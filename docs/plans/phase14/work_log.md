@@ -1,5 +1,22 @@
 # Phase 14 Work Log
 
+## 2026-11-18 — Frontend-only port from `feat/harness-v2` (stop-turn excluded)
+
+- **Task:** Merge only the frontend of `feat/harness-v2` into `dev`. `dev` is exactly the merge base; the branch is 44 commits ahead.
+- **Scope decision:** Excluded the `stop_turn` feature. Its IPC command and handler exist only in the harness-v2 pipeline refactor, so porting them would ship a button that calls a missing backend command.
+- **Ported files (10):** `settingsCopy.ts`, `index.css`, `remoteService.ts`, `EngineFlowBanner.tsx`, `SpeechCard.tsx`, `SpeechFlowBanner.tsx` (new), `SttModelList.tsx`, `SttModelsModal.tsx` (new), `VadModelList.tsx`, `VadModelsModal.tsx` (new).
+- **Excluded files (kept at `dev` state):** `homeCopy.ts`, `Home.tsx`, `pipelineService.ts`, `HomeControls.tsx`. These carried `stopTurn()`, the stop button, and the two-step Esc-abort logic.
+- **Behavior added:** Unified `SpeechFlowBanner` for TTS/STT/VAD; expandable STT and VAD model lists with modal catalogs; VAD detection knobs integrated below a divider; new copy strings and CSS keyframes; `unknown_peer` added to `RemoteFailureKind`.
+- **Verification:**
+  - `pnpm lint:arch`: passed.
+  - `pnpm build` (`tsc && vite build`): passed with zero type errors.
+  - `pnpm lint`: 24 errors and 486 warnings, all in untouched files; ported files produce warnings only.
+  - `pnpm test`: 267/269 passed. The 2 `AppearanceCard.dom.test.tsx` failures reproduce on clean `dev`.
+  - `stress_drawers.mjs`: completed, 0 runtime exceptions. New STT/VAD modals are not exercised by the script.
+- **Known risk:** `unknown_peer` is forward-looking; the `dev` backend does not emit it yet.
+
+---
+
 ## 2026-11-13 — README Rewrite: Plain-Language Positioning & New Screenshots
 
 - **Structure**: Reordered for a user-first read, modeled on popular open-source agentic READMEs (goose, Jan, Cline): centered logo and one-line tagline, badges and nav, plain two-job summary, hero screenshot, capability sections, screenshot gallery, install, build, shortcuts, architecture, stack, testing, privacy, docs, contributing, license.
