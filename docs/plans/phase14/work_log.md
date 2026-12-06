@@ -1766,3 +1766,16 @@
 - **N6:** `artifact.rs` and `assistant/mod.rs` rustfmt-clean.
 - **N7:** `persist_completed_turn`/`persist_cancelled_turn` are async and use the `send_event` fast-path + blocking-pool fallback; `step7_handle_cancelled` is async and drops the `persist_tx` guard before awaiting.
 - **Residual risk:** the duplicate-submit path can wait up to 1s (bounded prompt wait) before returning `InvalidState`.
+
+## 2026-12-06 — Domain 6 Final Backend Polish
+
+- **Role:** Backend Engineer (round-3 PASS, remaining minors).
+- **Commits:** `5d07baa` title CAS result; `c0f6e97` unclaim notify, persistence retry, loop fmt.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**.
+- **Item 1:** `harness/loop.rs` and the other changed src files are rustfmt-clean (`rustfmt --check`). Bare `cargo fmt` was avoided because it would reformat frozen `tests/**`.
+- **Item 2:** `PersistenceEvent::SetSessionTitle { ack }` carries the affected-row count from `set_session_title_if_unset`. The tool returns `{"status":"ignored",...}` and skips `SessionsChanged` on zero rows.
+- **Item 3:** `unclaim` calls `notify_waiters` after resetting the flag.
+- **Item 4:** placeholder titles live once in `persistence::sessions` constants and are reused by the tool and the CAS.
+- **Item 5:** after the 2 s bounded send, a detached `vox-persist-retry` thread retries for up to 30 s and logs an error if it still fails. Chosen over an error return so a completed turn is not dropped, and over unbounded blocking so the runtime never stalls.
+- **Residual risk:** the retry is a last-resort detached thread; on process exit before it completes, the record can still be lost, but it is logged, never silent.
