@@ -31,12 +31,12 @@ pub mod tool_calls;
 pub mod voices;
 pub mod worker;
 
+pub use artifacts::{
+    fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
+};
 pub use compactions::{
     commit_compaction_output, has_in_progress_compaction, record_compaction_start,
     resolve_uncompacted_range, CompactionRecord,
-};
-pub use artifacts::{
-    fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
 };
 pub use facts::{
     deactivate_observation, deactivate_observations_batch, fetch_active_observations_by_type,
@@ -146,6 +146,12 @@ pub enum PersistenceEvent {
         session_id: i64,
         key: String,
         value: String,
+    },
+    /// Compare-and-set title write; acknowledges the number of affected rows.
+    SetSessionTitle {
+        session_id: i64,
+        title: String,
+        ack: crossbeam_channel::Sender<u64>,
     },
     /// Barrier that acknowledges once every previously queued event has been written.
     Flush {

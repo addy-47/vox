@@ -517,6 +517,7 @@ fn persistence_event_label(event: &PersistenceEvent) -> &'static str {
         PersistenceEvent::ToolCallExecuted { .. } => "ToolCallExecuted",
         PersistenceEvent::ToolCallRecorded(_) => "ToolCallRecorded",
         PersistenceEvent::UpdateSessionMetadata { .. } => "UpdateSessionMetadata",
+        PersistenceEvent::SetSessionTitle { .. } => "SetSessionTitle",
         PersistenceEvent::Flush { .. } => "Flush",
         PersistenceEvent::Shutdown => "Shutdown",
     }
@@ -582,6 +583,15 @@ fn log_skipped_private_event(event: &PersistenceEvent) {
                 record.turn_id,
                 record.tool_name
             );
+        }
+        PersistenceEvent::SetSessionTitle {
+            session_id, ack, ..
+        } => {
+            log::info!(
+                "[Persistence::Worker] Private Mode active: skipping title write (session={})",
+                session_id
+            );
+            let _ = ack.send(0);
         }
         PersistenceEvent::Flush { ack } => {
             let _ = ack.send(());
@@ -712,18 +722,6 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
         } => {
             ensure_session_exists(conn, session_id).await?;
             match key.as_str() {
-                "title" => {
-                    // Compare-and-set: never overwrite a real title, and ignore the
-                    // placeholder titles that mean "still unassigned".
-                    conn.execute(
-                        "UPDATE sessions SET title = ?
-                         WHERE id = ?
-                           AND (title IS NULL OR trim(title) = ''
-                                OR title IN ('Untitled Session', 'New Session'))",
-                        (value, session_id),
-                    )
-                    .await?;
-                }
                 "project_id" => {
                     conn.execute(
                         "UPDATE sessions SET project_id = ? WHERE id = ?",
@@ -750,6 +748,17 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
         }
         PersistenceEvent::StepCompleted { .. } => {
             super::steps::persist_step(conn, &event).await?;
+        }
+        PersistenceEvent::SetSessionTitle {
+            session_id,
+            title,
+            ack,
+        } => {
+            ensure_session_exists(conn, session_id).await?;
+            let affected =
+                crate::persistence::sessions::set_session_title_if_unset(conn, session_id, &title)
+                    .await?;
+            let _ = ack.send(affected);
         }
         PersistenceEvent::ToolCallExecuted { .. } | PersistenceEvent::ToolCallRecorded(_) => {
             persist_tool_call(conn, &event).await?;
