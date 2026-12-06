@@ -513,6 +513,7 @@ fn persistence_event_label(event: &PersistenceEvent) -> &'static str {
         PersistenceEvent::TurnCompleted { .. } => "TurnCompleted",
         PersistenceEvent::StepCompleted { .. } => "StepCompleted",
         PersistenceEvent::ToolCallExecuted { .. } => "ToolCallExecuted",
+        PersistenceEvent::ToolCallRecorded(_) => "ToolCallRecorded",
         PersistenceEvent::UpdateSessionMetadata { .. } => "UpdateSessionMetadata",
         PersistenceEvent::Flush { .. } => "Flush",
         PersistenceEvent::Shutdown => "Shutdown",
@@ -570,6 +571,14 @@ fn log_skipped_private_event(event: &PersistenceEvent) {
                 session_id,
                 turn_id,
                 tool_name
+            );
+        }
+        PersistenceEvent::ToolCallRecorded(record) => {
+            log::info!(
+                "[Persistence::Worker] Private Mode active: skipping tool call record (session={}, turn={}, tool={})",
+                record.session_id,
+                record.turn_id,
+                record.tool_name
             );
         }
         PersistenceEvent::Flush { ack } => {
@@ -735,7 +744,7 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
         PersistenceEvent::StepCompleted { .. } => {
             super::steps::persist_step(conn, &event).await?;
         }
-        PersistenceEvent::ToolCallExecuted { .. } => {
+        PersistenceEvent::ToolCallExecuted { .. } | PersistenceEvent::ToolCallRecorded(_) => {
             persist_tool_call(conn, &event).await?;
         }
         PersistenceEvent::Flush { ack } => {

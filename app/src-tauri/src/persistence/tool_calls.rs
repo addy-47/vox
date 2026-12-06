@@ -2,72 +2,87 @@ use turso::Connection;
 
 use crate::{
     core::events::{ActivityCallStatus, ActivityCallSummary},
-    persistence::{schema::Result, sessions::ensure_session_exists, PersistenceEvent},
+    persistence::{schema::Result, sessions::ensure_session_exists, PersistenceEvent, ToolCallRecord},
 };
 
 const OUTPUT_PREVIEW_LIMIT: usize = 240;
 
 /// Persists a tool execution record into `session_tool_calls` with self-healing session parent insertion.
 pub async fn persist_tool_call(conn: &Connection, event: &PersistenceEvent) -> Result<()> {
-    let PersistenceEvent::ToolCallExecuted {
-        id,
-        session_id,
-        turn_id,
-        step_id,
-        step_index,
-        tool_name,
-        arguments,
-        result,
-        is_error,
-        duration_ms,
-        truncated,
-        spillover_path,
-        created_at,
-    } = event
-    else {
-        return Ok(());
+    let record = match event {
+        PersistenceEvent::ToolCallExecuted {
+            id,
+            session_id,
+            turn_id,
+            step_id,
+            step_index,
+            tool_name,
+            arguments,
+            result,
+            is_error,
+            duration_ms,
+            truncated,
+            spillover_path,
+            created_at,
+        } => ToolCallRecord {
+            id: id.clone(),
+            session_id: *session_id,
+            turn_id: *turn_id,
+            step_id: step_id.clone(),
+            step_index: *step_index,
+            tool_name: tool_name.clone(),
+            arguments: arguments.clone(),
+            result: result.clone(),
+            is_error: *is_error,
+            duration_ms: *duration_ms,
+            truncated: *truncated,
+            spillover_path: spillover_path.clone(),
+            parallel_group_id: step_id.clone(),
+            status: if *is_error { "failed" } else { "completed" }.to_string(),
+            metadata: None,
+            created_at: *created_at,
+        },
+        PersistenceEvent::ToolCallRecorded(record) => record.clone(),
+        _ => return Ok(()),
     };
 
-    ensure_session_exists(conn, *session_id).await?;
+    ensure_session_exists(conn, record.session_id).await?;
 
-    let args_str = serde_json::to_string(arguments).unwrap_or_else(|_| "{}".to_string());
-    let is_error_int = if *is_error { 1i64 } else { 0i64 };
-    let truncated_int = if *truncated { 1i64 } else { 0i64 };
-    let created_at_ms = *created_at as i64;
-    // Every tool call in a step belongs to one parallel group; the step id is the stable key.
-    let parallel_group_id = step_id.clone();
-    let status = if *is_error { "failed" } else { "completed" };
-    let metadata: Option<String> = None;
+    let args_str = serde_json::to_string(&record.arguments).unwrap_or_else(|_| "{}".to_string());
+    let is_error_int = if record.is_error { 1i64 } else { 0i64 };
+    let truncated_int = if record.truncated { 1i64 } else { 0i64 };
+    let created_at_ms = record.created_at as i64;
 
     conn.execute(
         "INSERT INTO session_tool_calls (id, session_id, turn_id, step_id, step_index, tool_name, arguments, result, is_error, duration_ms, truncated, spillover_path, parallel_group_id, status, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
         (
-            id.clone(),
-            *session_id,
-            *turn_id as i64,
-            step_id.clone(),
-            *step_index as i64,
-            tool_name.clone(),
+            record.id.clone(),
+            record.session_id,
+            record.turn_id as i64,
+            record.step_id.clone(),
+            record.step_index as i64,
+            record.tool_name.clone(),
             args_str,
-            result.clone(),
+            record.result.clone(),
             is_error_int,
-            *duration_ms as i64,
+            record.duration_ms as i64,
             truncated_int,
-            spillover_path.clone(),
-            parallel_group_id.clone(),
-            status.to_string(),
-            metadata.clone(),
+            record.spillover_path.clone(),
+            record.parallel_group_id.clone(),
+            record.status.clone(),
+            record.metadata.clone(),
             created_at_ms,
         ),
     )
     .await?;
 
     log::info!(
-        "[Persistence::ToolCalls] Persisted tool call {} ({}) for session {} turn {}",
-        id,
-        tool_name,
-        session_id,
-        turn_id
+        "[Persistence::ToolCalls] Persisted tool call {} ({}) for session {} turn {} status={}",
+        record.id,
+        record.tool_name,
+        record.session_id,
+        record.turn_id,
+        record.status
     );
 
     Ok(())

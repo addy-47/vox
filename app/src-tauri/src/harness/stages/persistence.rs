@@ -5,7 +5,7 @@ use crossbeam_channel::Sender;
 use crate::{
     core::error::PersistenceError,
     harness::{current_timestamp_ms, tools::ToolExecutionOutcome},
-    persistence::PersistenceEvent,
+    persistence::{PersistenceEvent, ToolCallRecord},
 };
 
 pub type PersistenceSender = Sender<PersistenceEvent>;
@@ -61,7 +61,7 @@ pub fn persist_step_and_tools(
     // 2. Dispatch child tool call records with a valid parent row.
     for outcome in outcomes {
         tx.send_timeout(
-            PersistenceEvent::ToolCallExecuted {
+            PersistenceEvent::ToolCallRecorded(ToolCallRecord {
                 id: outcome.call_id.clone(),
                 session_id,
                 turn_id,
@@ -74,8 +74,11 @@ pub fn persist_step_and_tools(
                 duration_ms: outcome.duration_ms,
                 truncated: outcome.truncated,
                 spillover_path: outcome.spillover_path.clone(),
+                parallel_group_id: Some(step_id.clone()),
+                status: outcome.status.as_str().to_string(),
+                metadata: outcome.metadata.as_ref().map(ToString::to_string),
                 created_at: now,
-            },
+            }),
             PERSIST_SEND_TIMEOUT,
         )
         .map_err(|_| channel_error(turn_id))?;

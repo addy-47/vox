@@ -74,6 +74,27 @@ pub use sessions::{
 pub use steps::persist_step;
 pub use tool_calls::{fetch_session_tool_calls_timeline, persist_tool_call};
 
+/// Fully-detailed tool-call persistence record carrying real status and group metadata.
+#[derive(Debug, Clone)]
+pub struct ToolCallRecord {
+    pub id: String,
+    pub session_id: i64,
+    pub turn_id: u32,
+    pub step_id: Option<String>,
+    pub step_index: u32,
+    pub tool_name: String,
+    pub arguments: serde_json::Value,
+    pub result: String,
+    pub is_error: bool,
+    pub duration_ms: u64,
+    pub truncated: bool,
+    pub spillover_path: Option<String>,
+    pub parallel_group_id: Option<String>,
+    pub status: String,
+    pub metadata: Option<String>,
+    pub created_at: u64,
+}
+
 /// Asynchronous pipeline events offloaded from the voice hot-path to the persistence worker.
 #[derive(Debug, Clone)]
 pub enum PersistenceEvent {
@@ -119,6 +140,8 @@ pub enum PersistenceEvent {
         spillover_path: Option<String>,
         created_at: u64,
     },
+    /// Detailed tool-call record with real status, parallel group, and metadata.
+    ToolCallRecorded(ToolCallRecord),
     UpdateSessionMetadata {
         session_id: i64,
         key: String,
