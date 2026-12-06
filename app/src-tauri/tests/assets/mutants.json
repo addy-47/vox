@@ -4267,9 +4267,9 @@
     {
       "id": "D6-M04",
       "name": "Write through the symlink path instead of its resolved target",
-      "file": "src/harness/tools/write_file.rs",
-      "target": "            let target = resolve_write_target(Path::new(path));",
-      "replacement": "            let target = Path::new(path).to_path_buf();",
+      "file": "src/harness/tools/file_ops.rs",
+      "target": "            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())",
+      "replacement": "            path.to_path_buf()",
       "test": {
         "binary": "harness_loop_test",
         "filter": "test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relative_names"
@@ -4316,8 +4316,8 @@
       "id": "D6-M08",
       "name": "Report a stopped question as answered instead of dismissed",
       "file": "src/pipeline/assistant/mod.rs",
-      "target": "                    status: \"dismissed\".to_string(),",
-      "replacement": "                    status: \"answered\".to_string(),",
+      "target": "                status: \"dismissed\".to_string(),",
+      "replacement": "                status: \"answered\".to_string(),",
       "test": {
         "binary": "harness_loop_test",
         "filter": "test_d6_08_ask_user_double_submit_and_stop_turn_teardown"
@@ -4340,8 +4340,8 @@
       "id": "D6-M10",
       "name": "Purge Brain artifacts on soft delete",
       "file": "src/persistence/sessions.rs",
-      "target": "    if hard {\n        let brain_dir = crate::utils::paths::brain_artifacts_dir(session_id);",
-      "replacement": "    if true {\n        let brain_dir = crate::utils::paths::brain_artifacts_dir(session_id);",
+      "target": "    if hard {\n        let brain_dir = brain_artifacts_dir(session_id);",
+      "replacement": "    if true {\n        let brain_dir = brain_artifacts_dir(session_id);",
       "test": {
         "binary": "harness_loop_test",
         "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
@@ -4371,6 +4371,30 @@
         "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
       },
       "expected": "The column never exists, so the PRAGMA table_info assertion fails."
+    },
+    {
+      "id": "D6-M13",
+      "name": "Stop routing the submit_user_answer remote command",
+      "file": "src/ipc/dispatcher.rs",
+      "target": "        \"submit_user_answer\" => {",
+      "replacement": "        \"submit_user_answer_legacy\" => {",
+      "test": {
+        "binary": "remote_security_test",
+        "filter": "test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments"
+      },
+      "expected": "The command falls through to Unknown command, so the InvalidState assertion fails."
+    },
+    {
+      "id": "D6-M14",
+      "name": "Restore the early return for PttStop in AwaitingInput",
+      "file": "src/pipeline/assistant/ptt.rs",
+      "target": "    let awaiting = current_state == InteractionState::AwaitingInput;",
+      "replacement": "    let awaiting = false;",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_interrupt"
+      },
+      "expected": "PttStop returns before validating the draft, so no SttCommand::Final is dispatched."
     }
   ]
 }
