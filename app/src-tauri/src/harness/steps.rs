@@ -760,9 +760,9 @@ pub async fn step6_execute_tool_batch(
         strike_count
     );
 
-    let persist_lock = ctx.req.app_state.persist_tx.lock();
+    let persist_tx = ctx.req.app_state.persist_tx.lock().clone();
     if let Err(e) = stages::persistence::persist_step_and_tools(
-        persist_lock.as_ref(),
+        persist_tx.as_ref(),
         ctx.session_id,
         turn_id,
         step_id,
@@ -773,7 +773,9 @@ pub async fn step6_execute_tool_batch(
         prompt_tokens,
         completion_tokens,
         strike_count as u32,
-    ) {
+    )
+    .await
+    {
         log::error!(
             "[Harness::Persistence] Step {} provenance lost for turn {}: {}",
             step_index,

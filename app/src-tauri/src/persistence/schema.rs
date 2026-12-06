@@ -245,7 +245,7 @@ const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS idx_session_artifacts_session_id ON session_artifacts(session_id, updated_at DESC);",
 ];
 
-/// Initializes the database schema to v19 and seeds initial static assets.
+/// Initializes the database schema to the current version and seeds initial static assets.
 pub async fn run_migrations(conn: &Connection) -> Result<()> {
     let current_version: u32 = {
         let mut rows = conn.query("PRAGMA user_version;", ()).await?;

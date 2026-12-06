@@ -704,7 +704,8 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
                 session_id,
                 turn_id
             );
-        }        PersistenceEvent::UpdateSessionMetadata {
+        }
+        PersistenceEvent::UpdateSessionMetadata {
             session_id,
             key,
             value,

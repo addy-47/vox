@@ -21,7 +21,12 @@ pub async fn flush_pending(tx: Option<&Sender<PersistenceEvent>>) {
         return;
     };
     let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
-    if tx.send(PersistenceEvent::Flush { ack: ack_tx }).is_err() {
+    let event = PersistenceEvent::Flush { ack: ack_tx };
+    let tx = tx.clone();
+    let sent =
+        tokio::task::spawn_blocking(move || tx.send_timeout(event, PERSIST_SEND_TIMEOUT).is_ok())
+            .await;
+    if !matches!(sent, Ok(true)) {
         return;
     }
     let _ = tokio::task::spawn_blocking(move || ack_rx.recv_timeout(PERSIST_FLUSH_TIMEOUT)).await;
@@ -38,7 +43,7 @@ fn channel_error(turn_id: u32) -> PersistenceError {
 
 /// Persists parent StepCompleted record followed by child ToolCallExecuted records in strict FIFO order.
 #[allow(clippy::too_many_arguments)]
-pub fn persist_step_and_tools(
+pub async fn persist_step_and_tools(
     persist_tx: Option<&Sender<PersistenceEvent>>,
     session_id: i64,
     turn_id: u32,
@@ -55,50 +60,71 @@ pub fn persist_step_and_tools(
     let now = current_timestamp_ms();
 
     // 1. Parent must be accepted before any child is queued (FK guarantee).
-    tx.send_timeout(
-        PersistenceEvent::StepCompleted {
-            id: step_id.clone(),
-            session_id,
-            turn_id,
-            step_index,
-            content: preamble_text,
-            tool_count: outcomes.len() as u32,
-            duration_ms: Some(duration_ms),
-            prompt_tokens: Some(prompt_tokens),
-            completion_tokens: Some(completion_tokens),
-            guardrail_strike: strike_count,
-            created_at: now,
-        },
-        PERSIST_SEND_TIMEOUT,
-    )
-    .map_err(|_| channel_error(turn_id))?;
+    let step_event = PersistenceEvent::StepCompleted {
+        id: step_id.clone(),
+        session_id,
+        turn_id,
+        step_index,
+        content: preamble_text,
+        tool_count: outcomes.len() as u32,
+        duration_ms: Some(duration_ms),
+        prompt_tokens: Some(prompt_tokens),
+        completion_tokens: Some(completion_tokens),
+        guardrail_strike: strike_count,
+        created_at: now,
+    };
+    send_event(tx, step_event, turn_id).await?;
 
     // 2. Dispatch child tool call records with a valid parent row.
     for outcome in outcomes {
-        tx.send_timeout(
-            PersistenceEvent::ToolCallRecorded(ToolCallRecord {
-                id: outcome.call_id.clone(),
-                session_id,
-                turn_id,
-                step_id: Some(step_id.clone()),
-                step_index,
-                tool_name: outcome.tool_name.clone(),
-                arguments: outcome.arguments.clone(),
-                result: outcome.result.content.clone(),
-                is_error: outcome.is_error,
-                duration_ms: outcome.duration_ms,
-                truncated: outcome.truncated,
-                spillover_path: outcome.spillover_path.clone(),
-                parallel_group_id: Some(step_id.clone()),
-                status: outcome.status.as_str().to_string(),
-                metadata: outcome.metadata.as_ref().map(ToString::to_string),
-                created_at: now,
-            }),
-            PERSIST_SEND_TIMEOUT,
-        )
-        .map_err(|_| channel_error(turn_id))?;
+        let record = PersistenceEvent::ToolCallRecorded(ToolCallRecord {
+            id: outcome.call_id.clone(),
+            session_id,
+            turn_id,
+            step_id: Some(step_id.clone()),
+            step_index,
+            tool_name: outcome.tool_name.clone(),
+            arguments: outcome.arguments.clone(),
+            result: outcome.result.content.clone(),
+            is_error: outcome.is_error,
+            duration_ms: outcome.duration_ms,
+            truncated: outcome.truncated,
+            spillover_path: outcome.spillover_path.clone(),
+            parallel_group_id: Some(step_id.clone()),
+            status: outcome.status.as_str().to_string(),
+            metadata: outcome.metadata.as_ref().map(ToString::to_string),
+            created_at: now,
+        });
+        send_event(tx, record, turn_id).await?;
     }
     Ok(())
+}
+
+/// Delivers one event without blocking the async worker.
+///
+/// Uses a non-blocking send when the queue has room; otherwise it performs the
+/// bounded blocking send on the blocking pool instead of stalling the runtime.
+async fn send_event(
+    tx: &Sender<PersistenceEvent>,
+    event: PersistenceEvent,
+    turn_id: u32,
+) -> Result<(), PersistenceError> {
+    match tx.try_send(event) {
+        Ok(()) => Ok(()),
+        Err(crossbeam_channel::TrySendError::Full(event)) => {
+            let tx = tx.clone();
+            let sent = tokio::task::spawn_blocking(move || {
+                tx.send_timeout(event, PERSIST_SEND_TIMEOUT).is_ok()
+            })
+            .await;
+            if matches!(sent, Ok(true)) {
+                Ok(())
+            } else {
+                Err(channel_error(turn_id))
+            }
+        }
+        Err(crossbeam_channel::TrySendError::Disconnected(_)) => Err(channel_error(turn_id)),
+    }
 }
 
 /// Enqueues the canonical `TurnCompleted` row for a finished turn.

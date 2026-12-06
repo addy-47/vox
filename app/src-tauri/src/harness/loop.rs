@@ -165,12 +165,16 @@ async fn execute_loop_iterations(
         {
             Ok(req_obj) => req_obj,
             Err(e) => {
-                return step7_handle_error(
-                    ctx.harness_arc,
-                    turn_id,
-                    e,
-                    Some(&ctx.stream_handles.event_tx),
-                );
+                return terminal_outcome(
+                    ctx,
+                    step7_handle_error(
+                        ctx.harness_arc,
+                        turn_id,
+                        e,
+                        Some(&ctx.stream_handles.event_tx),
+                    ),
+                )
+                .await;
             }
         };
 
@@ -198,12 +202,16 @@ async fn execute_loop_iterations(
             Ok(rx) => rx,
             Err(err) => {
                 cancel_bridge.abort();
-                return step7_handle_error(
-                    ctx.harness_arc,
-                    turn_id,
-                    err,
-                    Some(&ctx.stream_handles.event_tx),
-                );
+                return terminal_outcome(
+                    ctx,
+                    step7_handle_error(
+                        ctx.harness_arc,
+                        turn_id,
+                        err,
+                        Some(&ctx.stream_handles.event_tx),
+                    ),
+                )
+                .await;
             }
         };
 
@@ -244,22 +252,36 @@ async fn execute_loop_iterations(
                 }
             }
             Err(err) => {
-                return step7_handle_error(
-                    ctx.harness_arc,
-                    turn_id,
-                    err,
-                    Some(&ctx.stream_handles.event_tx),
-                );
+                return terminal_outcome(
+                    ctx,
+                    step7_handle_error(
+                        ctx.harness_arc,
+                        turn_id,
+                        err,
+                        Some(&ctx.stream_handles.event_tx),
+                    ),
+                )
+                .await;
             }
         }
     }
 
-    step7_handle_error(
-        ctx.harness_arc,
-        turn_id,
-        "Exceeded max tool iterations without terminal response".to_string(),
-        Some(&ctx.stream_handles.event_tx),
+    terminal_outcome(
+        ctx,
+        step7_handle_error(
+            ctx.harness_arc,
+            turn_id,
+            "Exceeded max tool iterations without terminal response".to_string(),
+            Some(&ctx.stream_handles.event_tx),
+        ),
     )
+    .await
+}
+
+/// Durably finalizes a terminal outcome before it is returned.
+async fn terminal_outcome(ctx: &TurnLoopContext<'_>, outcome: TurnOutcome) -> TurnOutcome {
+    finalize_persistence(ctx, &outcome).await;
+    outcome
 }
 
 /// Makes a terminal turn durable before its outcome is reported.
