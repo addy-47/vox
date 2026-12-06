@@ -8,7 +8,7 @@ use crate::{
 
 pub type Result<T> = std::result::Result<T, PersistenceError>;
 
-pub const SCHEMA_VERSION: u32 = 19;
+pub const SCHEMA_VERSION: u32 = 20;
 
 const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS projects (
@@ -229,6 +229,20 @@ const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
     );",
     "CREATE INDEX IF NOT EXISTS idx_session_tasks_session_id ON session_tasks(session_id);",
     "CREATE INDEX IF NOT EXISTS idx_session_tasks_status ON session_tasks(session_id, status);",
+    "CREATE TABLE IF NOT EXISTS session_artifacts (
+        artifact_id TEXT PRIMARY KEY,
+        session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        turn_id INTEGER NOT NULL,
+        call_id TEXT,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'report' CHECK (kind IN ('report', 'plan', 'document')),
+        filename TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        byte_size INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );",
+    "CREATE INDEX IF NOT EXISTS idx_session_artifacts_session_id ON session_artifacts(session_id, updated_at DESC);",
 ];
 
 /// Initializes the database schema to v19 and seeds initial static assets.
@@ -253,6 +267,8 @@ pub async fn run_migrations(conn: &Connection) -> Result<()> {
         for statement in SCHEMA_TABLE_STATEMENTS {
             conn.execute(statement, ()).await?;
         }
+
+        migrate_session_tool_calls(conn).await?;
 
         conn.execute(&format!("PRAGMA user_version = {};", SCHEMA_VERSION), ())
             .await?;
@@ -303,4 +319,42 @@ pub async fn run_migrations(conn: &Connection) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Applies the idempotent v19 -> v20 `session_tool_calls` column additions.
+async fn migrate_session_tool_calls(conn: &Connection) -> Result<()> {
+    const COLUMNS: &[(&str, &str)] = &[
+        ("parallel_group_id", "ALTER TABLE session_tool_calls ADD COLUMN parallel_group_id TEXT;"),
+        (
+            "status",
+            "ALTER TABLE session_tool_calls ADD COLUMN status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'failed', 'cancelled', 'backgrounded'));",
+        ),
+        ("metadata", "ALTER TABLE session_tool_calls ADD COLUMN metadata TEXT;"),
+    ];
+
+    for (column, statement) in COLUMNS {
+        if !column_exists(conn, "session_tool_calls", column).await? {
+            conn.execute(statement, ()).await?;
+            log::info!(
+                "[Persistence::Schema] Migrated session_tool_calls.{} for v20",
+                column
+            );
+        }
+    }
+
+    Ok(())
+}
+
+/// Returns whether `table` already declares `column` via `PRAGMA table_info`.
+async fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut rows = conn
+        .query(&format!("PRAGMA table_info({});", table), ())
+        .await?;
+    while let Some(row) = rows.next().await? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

@@ -14,6 +14,7 @@ pub const PERSISTENCE_RATE_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_QUEUE_RETRY_ATTEMPTS: u32 = 3;
 pub const SQLITE_BUSY_TIMEOUT_MS: u32 = 5000;
 
+pub mod artifacts;
 pub mod compactions;
 pub mod facts;
 pub mod models;
@@ -33,6 +34,9 @@ pub mod worker;
 pub use compactions::{
     commit_compaction_output, has_in_progress_compaction, record_compaction_start,
     resolve_uncompacted_range, CompactionRecord,
+};
+pub use artifacts::{
+    fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
 };
 pub use facts::{
     deactivate_observation, deactivate_observations_batch, fetch_active_observations_by_type,
@@ -68,7 +72,7 @@ pub use sessions::{
     HistorySearchHit, SessionRow, TurnRow,
 };
 pub use steps::persist_step;
-pub use tool_calls::persist_tool_call;
+pub use tool_calls::{fetch_session_tool_calls_timeline, persist_tool_call};
 
 /// Asynchronous pipeline events offloaded from the voice hot-path to the persistence worker.
 #[derive(Debug, Clone)]
@@ -119,6 +123,10 @@ pub enum PersistenceEvent {
         session_id: i64,
         key: String,
         value: String,
+    },
+    /// Barrier that acknowledges once every previously queued event has been written.
+    Flush {
+        ack: crossbeam_channel::Sender<()>,
     },
     Shutdown,
 }
