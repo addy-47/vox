@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -54,7 +57,6 @@ pub enum TruncationPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ToolDomain {
     Modular,
-    Realtime,
     #[default]
     All,
 }
@@ -65,7 +67,6 @@ impl ToolDomain {
         match self {
             ToolDomain::All => true,
             ToolDomain::Modular => mode == PipelineMode::Modular,
-            ToolDomain::Realtime => mode == PipelineMode::Realtime,
         }
     }
 }
@@ -198,6 +199,19 @@ pub enum ToolError {
 
     #[error("Tool '{0}' does not support pipeline mode {1:?}")]
     UnsupportedDomain(String, PipelineMode),
+}
+
+/// Resolves the real write target of `path`, following an existing symlink.
+///
+/// Locking and renaming must both use this resolved path so a symlink and its
+/// target share one lock and the symlink itself is preserved.
+pub(crate) fn resolve_write_target(path: &Path) -> PathBuf {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        }
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Object-safe definition contract implemented by all cognitive tools in the Vox runtime.

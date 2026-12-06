@@ -4,7 +4,8 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
+    resolve_write_target, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult,
+    TruncationPolicy,
 };
 use crate::core::events::PipelineMode;
 
@@ -214,24 +215,28 @@ impl ToolDefinition for EditFileTool {
                 .and_then(Value::as_str)
                 .ok_or_else(|| ToolError::InvalidArguments("missing 'path'".to_string()))?;
             let path = Path::new(path);
+            let target = resolve_write_target(path);
             let hunks = Self::prepare_edit_arguments(&args)?;
 
-            let _guard = ctx.app_state.file_locks.write_lock(path).await;
+            let _guard = ctx.app_state.file_locks.write_lock(&target).await;
 
-            let original = tokio::fs::read_to_string(path).await.map_err(|error| {
-                ToolError::ExecutionFailed(format!("Failed to read '{}': {error}", path.display()))
+            let original = tokio::fs::read_to_string(&target).await.map_err(|error| {
+                ToolError::ExecutionFailed(format!(
+                    "Failed to read '{}': {error}",
+                    target.display()
+                ))
             })?;
 
             let spans = Self::resolve_spans(&original, &hunks)?;
             let updated = Self::apply_spans(&original, &spans);
             let diff = Self::unified_diff(&original, &spans);
 
-            write_atomic(path, &updated).await?;
+            write_atomic(&target, &updated).await?;
 
             Ok(ToolResult::new(format!(
                 "Applied {} edit(s) to {}",
                 spans.len(),
-                path.display()
+                target.display()
             ))
             .with_metadata(json!({ "diff": diff, "edits_applied": spans.len() })))
         }

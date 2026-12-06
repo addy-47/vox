@@ -1,10 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
+    resolve_write_target, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult,
+    TruncationPolicy,
 };
 use crate::core::events::PipelineMode;
 
@@ -12,16 +13,6 @@ use crate::core::events::PipelineMode;
 pub struct WriteFileTool;
 
 impl WriteFileTool {
-    /// Resolves the real target of `path`, following an existing symlink.
-    fn resolve_target(path: &Path) -> PathBuf {
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-            }
-            _ => path.to_path_buf(),
-        }
-    }
-
     /// Returns the current POSIX mode bits of `path`, when it already exists.
     #[cfg(unix)]
     fn existing_mode(path: &Path) -> Option<u32> {
@@ -108,7 +99,7 @@ impl ToolDefinition for WriteFileTool {
                 .and_then(Value::as_str)
                 .ok_or_else(|| ToolError::InvalidArguments("missing 'content'".to_string()))?;
 
-            let target = Self::resolve_target(Path::new(path));
+            let target = resolve_write_target(Path::new(path));
             let _guard = ctx.app_state.file_locks.write_lock(&target).await;
             Self::write_atomic(&target, content).await?;
 
