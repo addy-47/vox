@@ -25,7 +25,7 @@ use crate::{
         metrics::TurnMetricsCollector,
     },
     harness::{
-        tools::web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE},
+        tools::{file_lock::FileLockRegistry, web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE}},
         Harness,
     },
     monitoring::snapshots::MonitoringState,
@@ -213,6 +213,7 @@ pub struct AppState {
     pub pending_pairing: Arc<ParkingMutex<Option<PendingPairingState>>>,
     pub trust_store: Arc<TrustStore>,
     pub tasks: Arc<BackgroundTaskManager>,
+    pub file_locks: Arc<FileLockRegistry>,
 }
 
 impl AppState {
@@ -363,6 +364,7 @@ impl AppState {
             pending_pairing: Arc::new(ParkingMutex::new(None)),
             trust_store,
             tasks: Arc::new(BackgroundTaskManager::new(db.clone(), None)),
+            file_locks: Arc::new(FileLockRegistry::new()),
         }
     }
 
