@@ -13,7 +13,12 @@ use crate::{
         },
         state::{AppState, InteractionOwner, InteractionState},
     },
-    persistence::sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+    persistence::{
+        artifacts::fetch_session_artifacts,
+        sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+        tool_calls::fetch_session_tool_calls_timeline,
+        PersistenceEvent,
+    },
 };
 
 /// Result payload for continuing an existing session.
@@ -394,6 +399,8 @@ pub async fn continue_session(
         .conversation_id
         .store(session_id as u64, Ordering::Relaxed);
 
+    flush_persistence(&state).await;
+
     let conn = state
         .db
         .connect()
@@ -408,6 +415,14 @@ pub async fn continue_session(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
+    let activities = fetch_session_tool_calls_timeline(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let artifacts = fetch_session_artifacts(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
     log::info!(
         "[IPC::Pipeline] Restored continuation for session {} into working memory",
         session_id
@@ -416,8 +431,8 @@ pub async fn continue_session(
     Ok(ContinueSessionResult {
         session,
         turns,
-        activities: Vec::new(),
-        artifacts: Vec::new(),
+        activities,
+        artifacts,
     })
 }
 
@@ -431,10 +446,23 @@ pub async fn submit_user_answer(
     skipped: bool,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
-    let _ = (session_id, turn_id, &call_id, &answers, skipped, &state);
-    Err(VoxIpcError::Engine(
-        "submit_user_answer lands in Batch 1".into(),
-    ))
+    let event_tx = state
+        .event_tx
+        .lock()
+        .clone()
+        .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+
+    event_tx
+        .send(VoxEvent::UserAnswerSubmitted {
+            session_id,
+            turn_id,
+            call_id,
+            answers,
+            skipped,
+        })
+        .map_err(|e| VoxIpcError::Engine(format!("Failed to send UserAnswerSubmitted: {}", e)))?;
+
+    Ok(())
 }
 
 /// Returns the read-only activity and artifact timeline for a session.
@@ -443,10 +471,24 @@ pub async fn get_session_timeline(
     session_id: i64,
     state: State<'_, Arc<AppState>>,
 ) -> Result<SessionTimelineResult, VoxIpcError> {
-    let _ = (session_id, &state);
-    Err(VoxIpcError::Engine(
-        "get_session_timeline lands in Batch 1".into(),
-    ))
+    flush_persistence(&state).await;
+
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let activities = fetch_session_tool_calls_timeline(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let artifacts = fetch_session_artifacts(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    Ok(SessionTimelineResult {
+        activities,
+        artifacts,
+    })
 }
 
 /// Returns the tail of a background task log on demand.
@@ -456,6 +498,37 @@ pub async fn get_task_log_tail(
     lines: Option<u32>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<String, VoxIpcError> {
-    let _ = (task_id, lines, &state);
-    Err(VoxIpcError::Engine("get_task_log_tail lands in Batch 1".into()))
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let log_path = crate::persistence::tasks::fetch_task_log_path(&conn, &task_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?
+        .ok_or_else(|| VoxIpcError::NotFound(format!("Task {} not found", task_id)))?;
+
+    state
+        .tasks
+        .read_log_tail(std::path::Path::new(&log_path), lines.unwrap_or(200) as usize)
+        .await
+        .map_err(|e| VoxIpcError::Engine(format!("Failed to read task log: {}", e)))
+}
+
+/// Waits until every persistence event queued before this call is durably written.
+///
+/// Hydration commands run off the hot path and must observe a consistent
+/// snapshot, so they flush the worker queue before reading the database.
+async fn flush_persistence(state: &AppState) {
+    let Some(tx) = state.persist_tx.lock().clone() else {
+        return;
+    };
+    let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
+    if tx.send(PersistenceEvent::Flush { ack: ack_tx }).is_err() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        ack_rx.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await;
 }

@@ -127,6 +127,24 @@ pub async fn fetch_task_by_id(
     }
 }
 
+/// Returns the on-disk log path for a task id, if the task is known.
+pub async fn fetch_task_log_path(
+    conn: &Connection,
+    task_id: &str,
+) -> Result<Option<String>, PersistenceError> {
+    let mut rows = conn
+        .query(
+            "SELECT log_path FROM session_tasks WHERE task_id = ?;",
+            (task_id.to_string(),),
+        )
+        .await?;
+
+    match rows.next().await? {
+        Some(row) => Ok(row.get::<String>(0).ok().filter(|path| !path.is_empty())),
+        None => Ok(None),
+    }
+}
+
 /// Marks a specific task as `killed`.
 pub async fn mark_task_killed(conn: &Connection, task_id: &str) -> Result<(), PersistenceError> {
     let now = SystemTime::now()
