@@ -14,14 +14,12 @@ export interface ArtifactProps {
  * `onClick`; the caller owns the `read_artifact` load and panel state.
  */
 export const Artifact = memo(({ title, kind, onClick, className }: ArtifactProps) => (
-  <a
-    href="#"
-    onClick={(e) => {
-      e.preventDefault();
-      onClick();
-    }}
+  <button
+    type="button"
+    role="link"
+    onClick={onClick}
     className={cn(
-      "inline-flex max-w-full items-center gap-2 rounded-lg bg-[rgba(var(--accent),0.08)] px-2.5 py-1.5 text-[11px] font-medium text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.16)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))]",
+      "inline-flex max-w-full items-center gap-2 rounded-lg bg-[rgba(var(--accent),0.08)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.16)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))]",
       className
     )}
   >
@@ -32,7 +30,7 @@ export const Artifact = memo(({ title, kind, onClick, className }: ArtifactProps
         {kind}
       </span>
     </span>
-  </a>
+  </button>
 ));
 
 Artifact.displayName = "Artifact";

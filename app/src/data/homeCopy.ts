@@ -84,6 +84,7 @@ export const ASK_USER_COPY = {
   inputAriaLabel: "Answer to the current question",
   skip: "Skip",
   submit: "Submit",
+  submitFailed: "Could not submit your answer.",
   progress: (index: number, total: number) => `${index + 1} / ${total}`,
 } as const;
 
@@ -91,7 +92,17 @@ export const ARTIFACT_COPY = {
   viewerAria: "Artifact viewer",
   markdownBadge: "Markdown",
   close: "Close artifact",
-  copied: "Copied",
   copy: "Copy",
+} as const;
+
+export const ACTIVITY_COPY = {
+  step: (index: number) => `Step ${index}`,
+  toolSingular: "tool",
+  toolPlural: "tools",
+  viewLog: "View log",
+  retry: "Retry",
+  lineRange: (start: number, end: number) => `lines ${start}–${end}`,
+  artifactLoadFailed: "Could not open the artifact.",
+  taskLogFailed: "Could not load the task log.",
 } as const;
 
