@@ -1779,3 +1779,16 @@
 - **Item 4:** placeholder titles live once in `persistence::sessions` constants and are reused by the tool and the CAS.
 - **Item 5:** after the 2 s bounded send, a detached `vox-persist-retry` thread retries for up to 30 s and logs an error if it still fails. Chosen over an error return so a completed turn is not dropped, and over unbounded blocking so the runtime never stalls.
 - **Residual risk:** the retry is a last-resort detached thread; on process exit before it completes, the record can still be lost, but it is logged, never silent.
+
+## 2026-12-06 — Domain 6 Batch 4: Frontend Transport, Stores & Stream Wiring
+
+- **Role:** Frontend Engineer (Batch 4 of the D6 frontend vertical).
+- **Commits:** `033cb29` services; `3665007` stores; `3d505f7` stream wiring; `b179661` component scaffolding.
+- **Compile gate:** `cd app && npx tsc --noEmit` → exit 0.
+- **Scope delivered:**
+  - `eventsService.ts`: `AwaitingInput` in `InteractionState` / `VALID_INTERACTION_STATES`; `ToolActivityPayload` union, `ActivityCallSummary`, `SessionArtifactSummary`, `ArtifactDocument`, `SessionTimelineResult`, question types; `IpcEventMap["tool_activity"]`.
+  - `pipelineService.ts`: enriched `ContinueSessionResult` (`activities`, `artifacts`), `submitUserAnswer`, `getTaskLogTail`. `persistenceService.ts`: `getSessionTimeline`, canonical `ContinueSessionResult` re-export. New `artifactService.ts`: `readArtifact`, `listSessionArtifacts`.
+  - New `activityTimelineStore.ts`: live step groups keyed by `groupId`, six statuses, `pendingQuestion`, `voiceDraft`, artifacts, `applyToolActivity`, `hydrateSession`, `hydrateTimeline`, `getTurnActivities`, `reset`. `sessionStore.ts` attaches turn activities on commit. `sessionPanelUiStore.ts` owns `activeArtifactId` / `activeArtifact`.
+  - `useVoiceSessionStream.ts` subscribes to `tool_activity`, routes partial/final STT to the voice draft while `AwaitingInput`, and hydrates the timeline via `getSessionTimeline`; `VoiceSessionContext.tsx` hydrates from `continueSession`. `activityRegistry.ts` maps `AwaitingInput`.
+- **Deviation:** created minimal `ActivityTimeline.tsx` and `AskUserDrawer.tsx` scaffolds. The four red specs import these Batch 5 components, and `tsconfig` includes `src/test`, so `tsc` cannot exit 0 without them. Full behavior remains Batch 5.
+- **Not run:** Vitest (per-file runs forbidden; components are Batch 5) and `lint:arch` (gate for this batch is `tsc` only; Node 18 is the shell default).
