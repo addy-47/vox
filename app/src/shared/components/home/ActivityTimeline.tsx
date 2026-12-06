@@ -1,10 +1,190 @@
-import type { ReactElement } from "react";
+import { memo, useState, type ReactElement, type ReactNode } from "react";
+import { Artifact, ChainOfThought, Tool } from "@/shared/components/ai-elements";
+import {
+  useActivityTimelineStore,
+  type ActivityStepGroup,
+  type TimelineCall,
+} from "@/store/activityTimelineStore";
+import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
+import { readArtifact } from "@/services/artifactService";
+import { getTaskLogTail } from "@/services/pipelineService";
+import type { SessionArtifactSummary } from "@/services/eventsService";
+
+/** Reads the background task id persisted in a call's metadata JSON. */
+function parseTaskId(metadata?: string): string | null {
+  if (!metadata) return null;
+  try {
+    const parsed = JSON.parse(metadata) as { taskId?: unknown };
+    return typeof parsed.taskId === "string" ? parsed.taskId : null;
+  } catch (e) {
+    console.debug("[ActivityTimeline] Unparseable call metadata:", e);
+    return null;
+  }
+}
+
+async function openArtifact(summary: SessionArtifactSummary): Promise<void> {
+  try {
+    const document = await readArtifact(summary.artifactId);
+    useSessionPanelUiStore.getState().openArtifact(document);
+  } catch (e) {
+    console.warn("[ActivityTimeline] Failed to load artifact:", e);
+  }
+}
+
+/** On-demand tail of a background task log; never fetched until expanded. */
+function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
+  const [log, setLog] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleViewLog = async () => {
+    if (loading) return;
+    setLoading(true);
+    try {
+      setLog(await getTaskLogTail(taskId));
+    } catch (e) {
+      console.warn("[ActivityTimeline] Failed to read task log tail:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => void handleViewLog()}
+        disabled={loading}
+        className="self-start rounded-md bg-[rgba(var(--info),0.12)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[rgb(var(--info))] transition-colors hover:bg-[rgba(var(--info),0.2)] disabled:opacity-60"
+      >
+        View log
+      </button>
+      {log !== null && (
+        <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[10px] leading-relaxed">
+          {log}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** Tool-specific expandable body: line bounds, unified diff, output preview. */
+function toolDetail(call: TimelineCall): ReactNode {
+  const args = (call.args ?? {}) as Record<string, unknown>;
+
+  if (call.toolName === "read_file") {
+    const offset = typeof args.offset === "number" ? args.offset : 1;
+    const limit = typeof args.limit === "number" ? args.limit : 500;
+    return (
+      <div className="flex flex-col gap-1 font-mono text-[10px]">
+        {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
+        <span className="text-[rgb(var(--foreground-muted))]">
+          lines {offset}–{offset + limit - 1}
+        </span>
+        {call.outputPreview && (
+          <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2">
+            {call.outputPreview}
+          </pre>
+        )}
+      </div>
+    );
+  }
+
+  if (call.toolName === "edit_file") {
+    const edits = Array.isArray(args.edits)
+      ? (args.edits as Array<{ old_text?: string; new_text?: string }>)
+      : [];
+    return (
+      <div className="flex flex-col gap-1 font-mono text-[10px]">
+        {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
+        {edits.map((edit, index) => (
+          <div key={index} className="flex flex-col">
+            <span className="whitespace-pre-wrap text-[rgb(var(--error))]">
+              - {edit.old_text ?? ""}
+            </span>
+            <span className="whitespace-pre-wrap text-[rgb(var(--success))]">
+              + {edit.new_text ?? ""}
+            </span>
+          </div>
+        ))}
+        {call.outputPreview && (
+          <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2">
+            {call.outputPreview}
+          </pre>
+        )}
+      </div>
+    );
+  }
+
+  return call.outputPreview ? (
+    <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[10px]">
+      {call.outputPreview}
+    </pre>
+  ) : null;
+}
+
+const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
+  <ChainOfThought
+    testId="activity-step-group"
+    label={`Step ${group.stepIndex + 1}`}
+    meta={`${group.calls.length} ${group.calls.length === 1 ? "tool" : "tools"}`}
+  >
+    {group.calls.map((call) => {
+      const taskId = parseTaskId(call.metadata);
+      return (
+        <Tool
+          key={call.callId}
+          callId={call.callId}
+          name={call.toolName}
+          status={call.status}
+          summary={call.outputPreview}
+          error={call.error}
+          actions={
+            taskId && call.status === "backgrounded" ? (
+              <TaskLogTail taskId={taskId} />
+            ) : undefined
+          }
+          detail={toolDetail(call)}
+        />
+      );
+    })}
+  </ChainOfThought>
+));
+StepGroupView.displayName = "StepGroupView";
 
 /**
- * Batch 5 scaffolding. The full step-group timeline (parallel clusters, six
- * statuses, tool expanders, artifact links) renders here. Present now so the
- * Domain 6 type contracts resolve in the frontend build.
+ * Frameless agent activity timeline: live step groups with parallel call
+ * clusters, six statuses, tool-specific expanders, and clickable artifact
+ * links. Renders directly on the ambient field (no card bubble).
  */
-export function ActivityTimeline(): ReactElement {
-  return <div data-testid="activity-timeline" />;
-}
+export const ActivityTimeline = memo(() => {
+  const stepGroups = useActivityTimelineStore((s) => s.stepGroups);
+  const artifacts = useActivityTimelineStore((s) => s.artifacts);
+
+  if (stepGroups.length === 0 && artifacts.length === 0) return null;
+
+  return (
+    <div
+      data-testid="activity-timeline"
+      className="flex w-full flex-col gap-3 bg-transparent text-left"
+    >
+      {stepGroups.map((group) => (
+        <StepGroupView key={group.groupId} group={group} />
+      ))}
+
+      {artifacts.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {artifacts.map((artifact) => (
+            <Artifact
+              key={artifact.artifactId}
+              title={artifact.title}
+              kind={artifact.kind}
+              onClick={() => void openArtifact(artifact)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+ActivityTimeline.displayName = "ActivityTimeline";

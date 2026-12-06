@@ -36,11 +36,14 @@ export interface TimelineHydration {
 export interface ActivityTimelineState {
   stepGroups: ActivityStepGroup[];
   pendingQuestion: PendingQuestion | null;
+  /** True when the question drawer was minimized; a transcript banner re-opens it. */
+  questionMinimized: boolean;
   /** Live STT text bound to the active question input box while AwaitingInput. */
   voiceDraft: string;
   artifacts: SessionArtifactSummary[];
 
   applyToolActivity: (payload: ToolActivityPayload) => void;
+  setQuestionMinimized: (minimized: boolean) => void;
   setVoiceDraft: (text: string) => void;
   clearVoiceDraft: () => void;
   hydrateSession: (result: TimelineHydration) => void;
@@ -52,6 +55,7 @@ export interface ActivityTimelineState {
 const INITIAL_STATE = {
   stepGroups: [] as ActivityStepGroup[],
   pendingQuestion: null as PendingQuestion | null,
+  questionMinimized: false,
   voiceDraft: "",
   artifacts: [] as SessionArtifactSummary[],
 };
@@ -179,6 +183,7 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
               callId: payload.callId,
               questions: payload.questions,
             },
+            questionMinimized: false,
             voiceDraft: "",
           };
 
@@ -186,6 +191,7 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
           return {
             pendingQuestion:
               state.pendingQuestion?.callId === payload.callId ? null : state.pendingQuestion,
+            questionMinimized: false,
             voiceDraft: "",
           };
 
@@ -197,6 +203,7 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
       }
     }),
 
+  setQuestionMinimized: (questionMinimized) => set({ questionMinimized }),
   setVoiceDraft: (voiceDraft) => set({ voiceDraft }),
   clearVoiceDraft: () => set({ voiceDraft: "" }),
 
@@ -205,6 +212,7 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
       stepGroups: groupActivities(result.activities),
       artifacts: upsertArtifacts([], result.artifacts),
       pendingQuestion: null,
+      questionMinimized: false,
       voiceDraft: "",
     }),
 
@@ -235,16 +243,17 @@ function updateCall(
   stepIndex: number,
   patch: Partial<TimelineCall>
 ): ActivityStepGroup[] {
-  let found = false;
+  const alreadyTracked = groups.some((group) =>
+    group.calls.some((call) => call.callId === callId)
+  );
   const next = groups.map((group) => {
     const index = group.calls.findIndex((call) => call.callId === callId);
     if (index < 0) return group;
-    found = true;
     const calls = [...group.calls];
     calls[index] = { ...calls[index], ...patch };
     return { ...group, calls };
   });
-  if (found || !groupId) return next;
+  if (alreadyTracked || !groupId) return next;
 
   const target = next.find((group) => group.groupId === groupId);
   if (target) {
