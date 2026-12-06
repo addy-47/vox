@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import type { InteractionState, TurnMetricsPayload, ActivityEnvelope } from "@/services/eventsService";
+import type {
+  ActivityCallSummary,
+  InteractionState,
+  TurnMetricsPayload,
+  ActivityEnvelope,
+} from "@/services/eventsService";
 import { compactSession } from "@/services/persistenceService";
 import type { InteractionModeUpper } from "@/shared/lib/interactionMode";
 
@@ -7,6 +12,8 @@ export interface DialogueTurn {
   user: string;
   assistant: string;
   id: number;
+  /** Tool activity attached to this turn when it was committed. */
+  activities?: ActivityCallSummary[];
 }
 
 export interface SessionStoreState {
@@ -62,6 +69,7 @@ export interface SessionStoreState {
   setActiveSessionId: (id: number | null) => void;
   setDialogueHistory: (history: DialogueTurn[] | ((prev: DialogueTurn[]) => DialogueTurn[])) => void;
   setTurnIdCounter: (counter: number | ((prev: number) => number)) => void;
+  attachTurnActivities: (turnId: number, activities: ActivityCallSummary[]) => void;
   setLatestTurnMetrics: (metrics: TurnMetricsPayload | null) => void;
   setIsRestoring: (restoring: boolean) => void;
   setRestoringSessionId: (id: number | null) => void;
@@ -133,6 +141,12 @@ export const useSessionStore = create<SessionStoreState>((set) => ({
         typeof counterOrUpdater === "function"
           ? counterOrUpdater(state.turnIdCounter)
           : counterOrUpdater,
+    })),
+  attachTurnActivities: (turnId, activities) =>
+    set((state) => ({
+      dialogueHistory: state.dialogueHistory.map((turn) =>
+        turn.id === turnId ? { ...turn, activities } : turn
+      ),
     })),
   setLatestTurnMetrics: (latestTurnMetrics) => set({ latestTurnMetrics }),
   setIsRestoring: (isRestoring) => set({ isRestoring }),
