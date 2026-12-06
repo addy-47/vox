@@ -2,6 +2,7 @@ import { invoke, invokeWithTimeout } from "./transport";
 import { getRuntimeSnapshot } from "./monitoringService";
 import {
   type ActivityCallSummary,
+  type ActivityGroupSummary,
   type InteractionState,
   type InteractionOwner,
   type SessionArtifactSummary,
@@ -46,7 +47,10 @@ export interface SessionOrchestrationResult {
 export interface ContinueSessionResult {
   session: SessionRow;
   turns: TurnRow[];
+  /** Flat call list (D6-10 contract, always present). */
   activities: ActivityCallSummary[];
+  /** Pre-grouped calls; absent on older payloads that only carry `activities`. */
+  activityGroups?: ActivityGroupSummary[];
   artifacts: SessionArtifactSummary[];
 }
 

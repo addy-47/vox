@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   ActivityCallSummary,
+  ActivityGroupSummary,
   QuestionItem,
   SessionArtifactSummary,
   ToolActivityPayload,
@@ -30,6 +31,7 @@ export interface PendingQuestion {
 /** Minimal shape shared by `continue_session` and `get_session_timeline` payloads. */
 export interface TimelineHydration {
   activities: ActivityCallSummary[];
+  activityGroups?: ActivityGroupSummary[];
   artifacts: SessionArtifactSummary[];
 }
 
@@ -38,17 +40,22 @@ export interface ActivityTimelineState {
   pendingQuestion: PendingQuestion | null;
   /** True when the question drawer was minimized; a transcript banner re-opens it. */
   questionMinimized: boolean;
+  /** Question tab currently focused; voice STT writes its draft. */
+  activeQuestionIndex: number;
   /** Live STT text bound to the active question input box while AwaitingInput. */
   voiceDraft: string;
+  /** Drafts preserved per question index while the user switches tabs. */
+  voiceDrafts: Record<number, string>;
   artifacts: SessionArtifactSummary[];
 
   applyToolActivity: (payload: ToolActivityPayload) => void;
   setQuestionMinimized: (minimized: boolean) => void;
+  setActiveQuestionIndex: (index: number) => void;
   setVoiceDraft: (text: string) => void;
-  clearVoiceDraft: () => void;
   hydrateSession: (result: TimelineHydration) => void;
   hydrateTimeline: (result: TimelineHydration) => void;
-  getTurnActivities: (turnId: number) => ActivityCallSummary[];
+  /** Drops a committed turn's groups from the live timeline. */
+  pruneTurn: (turnId: number) => void;
   reset: () => void;
 }
 
@@ -56,14 +63,29 @@ const INITIAL_STATE = {
   stepGroups: [] as ActivityStepGroup[],
   pendingQuestion: null as PendingQuestion | null,
   questionMinimized: false,
+  activeQuestionIndex: 0,
   voiceDraft: "",
+  voiceDrafts: {} as Record<number, string>,
   artifacts: [] as SessionArtifactSummary[],
 };
 
-/** Groups hydrated calls by their parallel group, falling back to one group per call. */
-function groupActivities(activities: ActivityCallSummary[]): ActivityStepGroup[] {
+/**
+ * Builds live step groups from a hydration payload. Prefers the backend's
+ * `activityGroups` (real turnId/stepIndex); falls back to grouping the flat
+ * `activities` by parallel group for older payloads where turn/step are unknown.
+ */
+function groupActivities(result: TimelineHydration): ActivityStepGroup[] {
+  if (result.activityGroups && result.activityGroups.length > 0) {
+    return result.activityGroups.map((group) => ({
+      groupId: group.groupId,
+      turnId: group.turnId,
+      stepIndex: group.stepIndex,
+      calls: group.calls.map((call) => ({ ...call })),
+    }));
+  }
+
   const groups = new Map<string, ActivityStepGroup>();
-  for (const call of activities) {
+  for (const call of result.activities) {
     const groupId = call.parallelGroupId ?? `call-${call.callId}`;
     const existing = groups.get(groupId);
     if (existing) {
@@ -120,7 +142,7 @@ function toMetadata(metadata: unknown): string | undefined {
   return typeof metadata === "string" ? metadata : JSON.stringify(metadata);
 }
 
-export const useActivityTimelineStore = create<ActivityTimelineState>((set, get) => ({
+export const useActivityTimelineStore = create<ActivityTimelineState>((set) => ({
   ...INITIAL_STATE,
 
   applyToolActivity: (payload) =>
@@ -184,7 +206,9 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
               questions: payload.questions,
             },
             questionMinimized: false,
+            activeQuestionIndex: 0,
             voiceDraft: "",
+            voiceDrafts: {},
           };
 
         case "question_resolved":
@@ -192,7 +216,9 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
             pendingQuestion:
               state.pendingQuestion?.callId === payload.callId ? null : state.pendingQuestion,
             questionMinimized: false,
+            activeQuestionIndex: 0,
             voiceDraft: "",
+            voiceDrafts: {},
           };
 
         case "artifact_ready":
@@ -204,28 +230,40 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
     }),
 
   setQuestionMinimized: (questionMinimized) => set({ questionMinimized }),
-  setVoiceDraft: (voiceDraft) => set({ voiceDraft }),
-  clearVoiceDraft: () => set({ voiceDraft: "" }),
+
+  setActiveQuestionIndex: (index) =>
+    set((state) => ({
+      activeQuestionIndex: index,
+      voiceDraft: state.voiceDrafts[index] ?? "",
+    })),
+
+  setVoiceDraft: (text) =>
+    set((state) => ({
+      voiceDraft: text,
+      voiceDrafts: { ...state.voiceDrafts, [state.activeQuestionIndex]: text },
+    })),
 
   hydrateSession: (result) =>
     set({
-      stepGroups: groupActivities(result.activities),
+      stepGroups: groupActivities(result),
       artifacts: upsertArtifacts([], result.artifacts),
       pendingQuestion: null,
       questionMinimized: false,
+      activeQuestionIndex: 0,
       voiceDraft: "",
+      voiceDrafts: {},
     }),
 
   hydrateTimeline: (result) =>
     set((state) => ({
-      stepGroups: mergeGroups(state.stepGroups, groupActivities(result.activities)),
+      stepGroups: mergeGroups(state.stepGroups, groupActivities(result)),
       artifacts: upsertArtifacts(state.artifacts, result.artifacts),
     })),
 
-  getTurnActivities: (turnId) =>
-    get()
-      .stepGroups.filter((group) => group.turnId === turnId)
-      .flatMap((group) => group.calls),
+  pruneTurn: (turnId) =>
+    set((state) => ({
+      stepGroups: state.stepGroups.filter((group) => group.turnId !== turnId),
+    })),
 
   reset: () => set({ ...INITIAL_STATE }),
 }));

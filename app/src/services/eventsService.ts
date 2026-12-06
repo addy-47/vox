@@ -184,9 +184,20 @@ export interface ArtifactDocument {
   content: string;
 }
 
+/** A pre-grouped parallel step batch as persisted by the backend. */
+export interface ActivityGroupSummary {
+  groupId: string;
+  turnId: number;
+  stepIndex: number;
+  calls: ActivityCallSummary[];
+}
+
 /** Read-only activity and artifact history for a session. */
 export interface SessionTimelineResult {
+  /** Flat call list (D6-10 contract, always present). */
   activities: ActivityCallSummary[];
+  /** Pre-grouped calls; absent on older payloads that only carry `activities`. */
+  activityGroups?: ActivityGroupSummary[];
   artifacts: SessionArtifactSummary[];
 }
 
