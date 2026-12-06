@@ -975,6 +975,66 @@ fn routing_table_contains_all_registered_ipc_commands() {
     assert_settings_keys_classified(table);
 }
 
+/// PURPOSE:  Catch a Domain 6 remote command losing its dispatcher arm or reading a snake_case argument key.
+/// SCENE:    A paired controller sends submit_user_answer, get_session_timeline, read_artifact,
+///           list_session_artifacts, or get_task_log_tail to the host.
+/// SEAM:     ipc::dispatcher::dispatch_command is the host routing boundary. It is typed
+///           `&AppHandle<Wry>`, which an integration test cannot construct (MockRuntime only),
+///           so the real seam is blocked and this test asserts the exact arm text instead.
+/// ASSERTS:  Each command has a match arm, the arm reads only camelCase argument keys
+///           (sessionId/turnId/callId/skipped, artifactId, taskId/lines), parse_answers reads
+///           "answers", and the Unknown-command fallback is still present.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   (Wiring) delete the `"get_task_log_tail" => {` arm; (Behavioral) read
+///           `required_string(args, "artifact_id")` instead of "artifactId".
+#[test]
+fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc/dispatcher.rs"),
+    )
+    .expect("dispatcher source must be readable");
+
+    assert!(
+        source.contains("\"Unknown command: {command}\""),
+        "the dispatcher must keep its unknown-command fallback"
+    );
+
+    let expected_arms: &[(&str, &[&str])] = &[
+        ("submit_user_answer", &["sessionId", "turnId", "callId", "skipped"]),
+        ("get_session_timeline", &["sessionId"]),
+        ("read_artifact", &["artifactId"]),
+        ("list_session_artifacts", &["sessionId"]),
+        ("get_task_log_tail", &["taskId", "lines"]),
+    ];
+
+    for (command, keys) in expected_arms {
+        let marker = format!("\"{command}\" => {{");
+        let start = source
+            .find(&marker)
+            .unwrap_or_else(|| panic!("dispatcher must route '{command}'"));
+        let rest = &source[start + marker.len()..];
+        let end = rest.find("\n        \"").unwrap_or(rest.len());
+        let arm = &rest[..end];
+        for key in *keys {
+            assert!(
+                arm.contains(&format!("\"{key}\"")),
+                "'{command}' arm must read camelCase key '{key}'; arm was:\n{arm}"
+            );
+        }
+    }
+
+    let parse_start = source
+        .find("fn parse_answers(")
+        .expect("parse_answers helper must exist");
+    let parse_body = &source[parse_start..];
+    let parse_end = parse_body.find("\n}").unwrap_or(parse_body.len());
+    assert!(
+        parse_body[..parse_end].contains("\"answers\""),
+        "parse_answers must read the camelCase 'answers' key"
+    );
+}
+
 /// PURPOSE:  Catch a snake_case `tool_activity` wire key or an unregistered/gated Domain 6 IPC command.
 /// SCENARIO: Serialize every `ToolActivityPayload` variant and classify the 5 new timeline/artifact commands.
 /// ASSERTS:  No JSON key contains `_`, every variant carries `turnId`, all 5 commands classify Remote, and only `submit_user_answer` is desktop-blocked.

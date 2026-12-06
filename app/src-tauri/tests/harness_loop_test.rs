@@ -14,7 +14,10 @@ mod common;
 
 use std::{
     fs,
-    sync::{atomic::Ordering, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::Duration,
 };
 
@@ -25,6 +28,7 @@ use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
 use tauri::{Listener, Manager};
 use vox_lib::{
+    config::AudioOutputMode,
     core::{
         error::{PipelineError, PipelineImpact},
         events::{InteractionMode, InteractionOwner, PipelineMode, UserQuestionAnswer, VoxEvent},
@@ -51,7 +55,9 @@ use vox_lib::{
             RealtimeActor, RealtimeAudioConfig, RealtimeProviderEvent, RealtimeProviderKind,
             RealtimeSession, RealtimeVoiceProvider,
         },
+        stt::actor::SttCommand,
         tts::actor::TtsCommand,
+        vad::{actor::VadActorConfig, VadBackendOption, VadCommand},
     },
 };
 
@@ -6209,6 +6215,273 @@ async fn test_d6_07_ask_user_same_turn_awaiting_input_voice_draft_and_submit() {
     })
     .await
     .expect("D6-07 timed out");
+}
+
+/// Names the VAD command variants this seam observes (VadCommand has no Debug).
+fn vad_command_label(command: &VadCommand) -> String {
+    match command {
+        VadCommand::StartWindowValidation { .. } => "StartWindowValidation".to_string(),
+        VadCommand::StopWindowValidation { .. } => "StopWindowValidation".to_string(),
+        VadCommand::BindUtterance { .. } => "BindUtterance".to_string(),
+        VadCommand::UpdateMode(_) => "UpdateMode".to_string(),
+        _ => "other".to_string(),
+    }
+}
+
+/// Counts how many times the PTT path sent `label` to the VAD actor.
+fn observed_vad_count(observed: &Arc<parking_lot::Mutex<Vec<String>>>, label: &str) -> usize {
+    observed.lock().iter().filter(|entry| entry.as_str() == label).count()
+}
+
+/// Bounded presence wait until `label` has been seen at least `min_count` times.
+async fn wait_for_vad_command(
+    observed: &Arc<parking_lot::Mutex<Vec<String>>>,
+    label: &str,
+    min_count: usize,
+    timeout: Duration,
+) -> usize {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let count = observed_vad_count(observed, label);
+        if count >= min_count {
+            return count;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return count;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// PURPOSE:  Catch PTT in `AwaitingInput` cancelling the suspended turn, changing state, or dropping the draft audio.
+/// SCENARIO: Turn 1 asks a question; the user holds PTT, speaks a real clip, releases, then opens and cancels a second PTT hold.
+/// ASSERTS:  PttStart/PttStop/PttCancel send the real VAD window commands, PttStop dispatches one SttCommand::Final with non-empty audio for the same turn, the pipeline stays AwaitingInput, the turn token stays uncancelled, turn_id never increments, the final transcript reaches the drawer draft IPC path, and PttCancel dispatches no STT audio.
+/// CLASS:    state-machine
+/// REQUIRES: none (Earshot VAD needs no weights)
+/// MUTANT:   (Wiring) in `ptt.rs`, treat `AwaitingInput` like `Listening` in `on_ptt_stop` so it transitions to Thinking; (Behavioral) skip `dispatch_ptt_final` in the `awaiting` branch so the draft never reaches STT.
+#[tokio::test]
+async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_interrupt() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let rig = Rig::new().await;
+        *rig.state.event_tx.lock() = Some(rig.pipeline_tx.clone());
+        rig.state
+            .settings
+            .write()
+            .unwrap()
+            .interaction
+            .mode = InteractionMode::PTT;
+        {
+            let mut guard = rig.state.harness.lock();
+            guard
+                .as_mut()
+                .expect("Harness mounted")
+                .register_tool(Arc::new(AskUserTool));
+        }
+
+        // Real VAD actor (Earshot needs no weights) behind a pass-through tap, so the
+        // test observes the exact VadCommand the production PTT path dispatches.
+        let vad_config = VadActorConfig {
+            initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+            initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+            initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
+            initial_speech_onset_ms: vox_lib::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+            initial_mode: InteractionMode::PTT,
+            initial_audio_mode: AudioOutputMode::Headset,
+        };
+        let (stt_tx, stt_rx) = mpsc::channel();
+        let vad_shutdown = Arc::new(AtomicBool::new(false));
+        let (vad_cmd_tx, mut producer, vad_join) = common::harness::setup_vad_actor(
+            common::harness::create_test_vad_backend(
+                VadBackendOption::Earshot,
+                vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+            ),
+            stt_tx.clone(),
+            vad_config,
+            rig.state.pipeline.assistant_state_atomic.clone(),
+            rig.state.pipeline.turn_id.clone(),
+            Arc::new(AtomicBool::new(false)),
+            rig.state.pipeline.ingestion_gate.clone(),
+            vad_shutdown.clone(),
+            rig.pipeline_tx.clone(),
+        );
+        let (vad_tap_tx, vad_tap_rx) = mpsc::channel::<VadCommand>();
+        let observed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let observed_clone = Arc::clone(&observed);
+        let vad_tap_join = std::thread::spawn(move || {
+            while let Ok(command) = vad_tap_rx.recv() {
+                observed_clone.lock().push(vad_command_label(&command));
+                if vad_cmd_tx.send(command).is_err() {
+                    break;
+                }
+            }
+        });
+        common::harness::attach_mock_engine_with_llm_vad_to_state(
+            &rig.app,
+            &rig.state,
+            stt_tx,
+            vad_tap_tx,
+            Some(rig.llm_tx.clone()),
+        );
+
+        let webview = tauri::WebviewWindowBuilder::new(&rig.app, "main", Default::default())
+            .build()
+            .expect("mock main webview");
+        let draft_ipc = Arc::new(parking_lot::Mutex::new(Vec::<serde_json::Value>::new()));
+        let draft_ipc_clone = Arc::clone(&draft_ipc);
+        webview.listen("transcript_final", move |event| {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                draft_ipc_clone.lock().push(value);
+            }
+        });
+
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
+                id: "call-ptt-ask".to_string(),
+                name: "ask_user".to_string(),
+                arguments: serde_json::json!({
+                    "questions": [{ "header": "Engine", "question": "Which database engine?" }]
+                }),
+            }));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::Token("Draft received.".to_string()));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+
+        let harness = Arc::clone(&rig.state.harness);
+        let request = rig.turn_request("ptt draft", 450);
+        let handle = tokio::spawn(async move { Harness::execute_turn(&harness, request).await });
+
+        let prompt = rig
+            .wait_for_event(
+                |event| matches!(event, VoxEvent::QuestionPrompted { .. }),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect("ask_user must emit QuestionPrompted");
+        let (question_turn_id, call_id) = match prompt {
+            VoxEvent::QuestionPrompted {
+                turn_id, call_id, ..
+            } => (turn_id, call_id),
+            other => panic!("unexpected event {other:?}"),
+        };
+        assert!(
+            rig.wait_for_state(InteractionState::AwaitingInput, Duration::from_secs(2))
+                .await,
+            "prompt must enter AwaitingInput"
+        );
+        let turn_before = rig.state.pipeline.peek_turn_id();
+        let cancel = rig.state.pipeline.turn_cancel_token();
+
+        // Hold 1: PTT start, real speech, PTT stop -> draft Final.
+        rig.send_event(VoxEvent::PttStart {
+            owner: InteractionOwner::Assistant,
+        });
+        assert_eq!(
+            wait_for_vad_command(&observed, "StartWindowValidation", 1, Duration::from_secs(2)).await,
+            1,
+            "PttStart in AwaitingInput must open a VAD window: {:?}",
+            observed.lock()
+        );
+        common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut producer);
+        rig.send_event(VoxEvent::PttStop {
+            owner: InteractionOwner::Assistant,
+        });
+        assert_eq!(
+            wait_for_vad_command(&observed, "StopWindowValidation", 1, Duration::from_secs(2)).await,
+            1,
+            "PttStop in AwaitingInput must validate the VAD window: {:?}",
+            observed.lock()
+        );
+        match stt_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("PttStop must dispatch SttCommand::Final for the draft")
+        {
+            SttCommand::Final {
+                turn_id,
+                audio,
+                owner,
+                ..
+            } => {
+                assert_eq!(owner, InteractionOwner::Assistant);
+                assert_eq!(turn_id, turn_before, "draft Final must keep the turn id");
+                assert!(!audio.is_empty(), "draft Final must carry the validated audio");
+            }
+            _ => panic!("expected SttCommand::Final for the PTT draft"),
+        }
+        assert_eq!(
+            rig.state.pipeline.state(),
+            InteractionState::AwaitingInput,
+            "PttStop draft must not change state"
+        );
+        assert!(!cancel.is_cancelled(), "PTT draft must not cancel the turn");
+        assert_eq!(rig.state.pipeline.peek_turn_id(), turn_before);
+
+        // The STT worker's final transcript must land on the drawer draft IPC path.
+        rig.send_event(VoxEvent::TranscriptFinal {
+            turn_id: turn_before,
+            text: "use Turso".to_string(),
+            owner: InteractionOwner::Assistant,
+        });
+        let draft_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while draft_ipc.lock().is_empty() && tokio::time::Instant::now() < draft_deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let draft = draft_ipc.lock().clone();
+        assert_eq!(draft.len(), 1, "one draft transcript IPC must be emitted");
+        assert_eq!(draft[0]["text"], "use Turso");
+        assert_eq!(draft[0]["owner"], "Assistant");
+
+        // Hold 2: PTT start + cancel -> window closed, no STT audio, no state change.
+        rig.send_event(VoxEvent::PttStart {
+            owner: InteractionOwner::Assistant,
+        });
+        assert_eq!(
+            wait_for_vad_command(&observed, "StartWindowValidation", 2, Duration::from_secs(2)).await,
+            2,
+            "second PttStart must open a second VAD window"
+        );
+        rig.send_event(VoxEvent::PttCancel {
+            owner: InteractionOwner::Assistant,
+        });
+        assert_eq!(
+            wait_for_vad_command(&observed, "StopWindowValidation", 2, Duration::from_secs(2)).await,
+            2,
+            "PttCancel in AwaitingInput must close the VAD window: {:?}",
+            observed.lock()
+        );
+        assert!(
+            stt_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "PttCancel must not dispatch STT audio"
+        );
+        assert_eq!(rig.state.pipeline.state(), InteractionState::AwaitingInput);
+        assert!(!cancel.is_cancelled(), "PttCancel draft must not cancel the turn");
+        assert_eq!(rig.state.pipeline.peek_turn_id(), turn_before);
+
+        rig.send_event(VoxEvent::UserAnswerSubmitted {
+            session_id: rig.session_id,
+            turn_id: question_turn_id,
+            call_id,
+            answers: Vec::new(),
+            skipped: true,
+        });
+        let outcome = tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("turn must resume after the skip")
+            .expect("turn task panicked");
+        assert!(
+            matches!(outcome, TurnOutcome::Completed { .. }),
+            "the ask_user turn must complete, got {outcome:?}"
+        );
+
+        vad_shutdown.store(true, Ordering::Relaxed);
+        *rig.state.engine.lock().await = None;
+        vad_tap_join.join().expect("vad tap thread panicked");
+        vad_join.join().expect("vad actor thread panicked");
+    })
+    .await
+    .expect("D6-07b timed out");
 }
 
 /// PURPOSE:  Catch a double-resumed `PendingQuestion` or a dangling oneshot when the turn is stopped while awaiting input.
