@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
 import { Drawer } from "@/shared/ui/Drawer";
 import { Confirmation } from "@/shared/components/ai-elements";
-import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+import { useActivityTimelineStore, type PendingQuestion } from "@/store/activityTimelineStore";
 import { useSessionStore } from "@/store/sessionStore";
 import { submitUserAnswer } from "@/services/pipelineService";
 import { ASK_USER_COPY } from "@/data/homeCopy";
@@ -9,24 +9,48 @@ import type { QuestionItem, UserQuestionAnswer } from "@/services/eventsService"
 
 /**
  * Bottom question drawer for `ask_user`. Opens on `QuestionPrompted`, keeps the
- * mic live while `AwaitingInput` (STT fills the input box), and resumes the turn
- * only through the explicit Skip / Submit actions.
+ * mic live while `AwaitingInput` (STT fills the active tab's input box), and
+ * resumes the turn only through the explicit Skip / Submit actions.
  */
 export const AskUserDrawer = memo(() => {
   const pendingQuestion = useActivityTimelineStore((s) => s.pendingQuestion);
   const questionMinimized = useActivityTimelineStore((s) => s.questionMinimized);
+  const setQuestionMinimized = useActivityTimelineStore((s) => s.setQuestionMinimized);
+
+  if (!pendingQuestion) return null;
+
+  return (
+    <QuestionComposer
+      // Remount on a new prompt so selections and errors never leak across questions.
+      key={`${pendingQuestion.turnId}:${pendingQuestion.callId}`}
+      pendingQuestion={pendingQuestion}
+      minimized={questionMinimized}
+      onMinimize={() => setQuestionMinimized(true)}
+    />
+  );
+});
+
+AskUserDrawer.displayName = "AskUserDrawer";
+
+interface QuestionComposerProps {
+  pendingQuestion: PendingQuestion;
+  minimized: boolean;
+  onMinimize: () => void;
+}
+
+function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionComposerProps) {
   const voiceDraft = useActivityTimelineStore((s) => s.voiceDraft);
   const setVoiceDraft = useActivityTimelineStore((s) => s.setVoiceDraft);
-  const setQuestionMinimized = useActivityTimelineStore((s) => s.setQuestionMinimized);
+  const activeIndex = useActivityTimelineStore((s) => s.activeQuestionIndex);
+  const setActiveIndex = useActivityTimelineStore((s) => s.setActiveQuestionIndex);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
   const [selected, setSelected] = useState<Record<number, string[]>>({});
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const questions = pendingQuestion?.questions ?? [];
+  const questions = pendingQuestion.questions;
   const activeQuestion: QuestionItem | undefined =
     questions.length > 0 ? questions[Math.min(activeIndex, questions.length - 1)] : undefined;
-  const open = pendingQuestion !== null && !questionMinimized;
 
   const toggleOption = (questionIndex: number, label: string, multiple: boolean) => {
     setSelected((prev) => {
@@ -43,16 +67,19 @@ export const AskUserDrawer = memo(() => {
   };
 
   const submit = async (skipped: boolean) => {
-    if (!pendingQuestion || activeSessionId === null) return;
+    if (activeSessionId === null) return;
     const answers: UserQuestionAnswer[] = skipped
       ? []
-      : pendingQuestion.questions.map((question, index) => ({
+      : questions.map((question, index) => ({
           questionIndex: index,
           header: question.header,
           selected: selected[index] ?? [],
-          customText: voiceDraft.trim() ? voiceDraft : undefined,
+          // The live voice draft belongs to the focused question only.
+          customText:
+            index === activeIndex && voiceDraft.trim() ? voiceDraft : undefined,
         }));
     try {
+      setSubmitError(null);
       await submitUserAnswer(
         activeSessionId,
         pendingQuestion.turnId,
@@ -62,25 +89,31 @@ export const AskUserDrawer = memo(() => {
       );
     } catch (e) {
       console.warn("[AskUserDrawer] Failed to submit answer:", e);
+      setSubmitError(ASK_USER_COPY.submitFailed);
     }
   };
 
   return (
     <Drawer
-      open={open}
-      onClose={() => setQuestionMinimized(true)}
+      open={!minimized}
+      onClose={onMinimize}
       backdrop={false}
       height={48}
       ariaLabel={ASK_USER_COPY.awaitingBanner}
       bodyClassName="px-6 py-3"
       title={
         <span className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[rgb(var(--foreground-muted))]">
-          {questions.length > 0 ? ASK_USER_COPY.progress(activeIndex, questions.length) : ""}
+          {ASK_USER_COPY.progress(activeIndex, questions.length)}
           {activeQuestion ? ` · ${activeQuestion.header}` : ""}
         </span>
       }
       footer={
         <div className="flex items-center justify-end gap-2 border-t border-[rgba(var(--accent),0.08)] px-6 py-3">
+          {submitError && (
+            <span role="alert" className="mr-auto text-[11px] text-[rgb(var(--error))]">
+              {submitError}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void submit(true)}
@@ -98,7 +131,7 @@ export const AskUserDrawer = memo(() => {
         </div>
       }
     >
-      {pendingQuestion && activeQuestion && (
+      {activeQuestion && (
         <div className="flex flex-col gap-3">
           {questions.length > 1 && (
             <div className="flex flex-wrap gap-1.5">
@@ -146,6 +179,4 @@ export const AskUserDrawer = memo(() => {
       )}
     </Drawer>
   );
-});
-
-AskUserDrawer.displayName = "AskUserDrawer";
+}
