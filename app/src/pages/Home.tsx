@@ -28,7 +28,11 @@ import { ChapterScrubber, type Chapter } from "@/shared/ui/ChapterScrubber";
 import { HomeControls } from "@/shared/components/home/HomeControls";
 import { stopTurn } from "@/services/pipelineService";
 
-import { useSessionStore, type DialogueTurn as DialogueTurnModel } from "@/store/sessionStore";
+import {
+  DIALOGUE_RENDER_WINDOW,
+  useSessionStore,
+  type DialogueTurn as DialogueTurnModel,
+} from "@/store/sessionStore";
 import { useRemoteStore } from "@/store/remoteStore";
 import { useRecallSearchStore } from "@/store/recallSearchStore";
 import { useRegisterPageDrawer } from "@/shared/context/PageDrawerContext";
@@ -389,7 +393,7 @@ export const Home = memo(() => {
 
   // Bound visible dialogue history to recent turns to prevent unbounded DOM accumulation
   const visibleDialogueTurns = useMemo(() => {
-    return dialogueHistory.slice(-10);
+    return dialogueHistory.slice(-DIALOGUE_RENDER_WINDOW);
   }, [dialogueHistory]);
 
   const userTurnHistory = useMemo(() => {
@@ -581,12 +585,12 @@ export const Home = memo(() => {
             </span>
           )}
           {isTemporarySession && (
-            <div className="flex items-center text-[9px] font-mono font-semibold tracking-[0.25em] uppercase text-[rgb(var(--accent))]/60 leading-none mb-1 animate-in fade-in duration-200">
+            <div className="flex items-center text-[11px] font-mono font-semibold tracking-[0.25em] uppercase text-[rgb(var(--accent))]/60 leading-none mb-1 animate-in fade-in duration-200">
               <span>{HOME_CONTROLS_COPY.temporary.activeBadge}</span>
             </div>
           )}
           {isRemoteActive && (
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-semibold tracking-[0.2em] uppercase text-[rgb(var(--accent))]/80 leading-none mb-1.5 animate-in fade-in duration-200">
+            <div className="flex items-center gap-1.5 text-[11px] font-mono font-semibold tracking-[0.2em] uppercase text-[rgb(var(--accent))]/80 leading-none mb-1.5 animate-in fade-in duration-200">
               <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--accent))] animate-pulse" />
               <span>{`${linkState.toUpperCase()}: ${peerDisplayName}`}</span>
             </div>
