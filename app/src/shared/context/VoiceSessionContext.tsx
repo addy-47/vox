@@ -2,6 +2,7 @@ import { createContext, useContext, useCallback, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react";
 import { useSessionStore } from "@/store/sessionStore";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+import { listSessionArtifacts } from "@/services/artifactService";
 import { useVoiceSessionStream } from "@/shared/hooks/useVoiceSessionStream";
 import {
   engageSession,
@@ -495,8 +496,16 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       const ipcElapsed = performance.now() - restoreStartTime;
       console.info(`[trace-restore] IPC fetched turns=${result.turns.length} in ${ipcElapsed.toFixed(1)}ms`);
 
-      // continue_session returns the full timeline in one round trip.
-      useActivityTimelineStore.getState().hydrateSession(result);
+      // continue_session returns the full timeline in one round trip. If it
+      // carries no artifacts, fall back to the dedicated list so artifacts
+      // written outside the last persisted turn still surface.
+      const artifacts = result.artifacts.length
+        ? result.artifacts
+        : await listSessionArtifacts(sessionId).catch((e: unknown) => {
+            console.warn("[VoiceSession] Artifact list fallback failed:", e);
+            return [];
+          });
+      useActivityTimelineStore.getState().hydrateSession({ ...result, artifacts });
 
       // Data path commits immediately; the ambient RestorePulse ripple plays
       // independently (driven by isRestoring/restoreSignal) and never blocks it.

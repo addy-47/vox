@@ -47,6 +47,8 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
     const frontEl = frontRef.current;
     const wrapEl = wrapRef.current;
     if (!backEl || !frontEl || !wrapEl) return;
+    // No 2D canvas (jsdom / unsupported webview): skip the field entirely.
+    if (!backEl.getContext("2d") || !frontEl.getContext("2d")) return;
     const engine = new OrbitFieldEngine(backEl, frontEl, wrapEl);
     engineRef.current = engine;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -55,8 +57,8 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
     syncTheme();
     relayout();
 
-    const ro = new ResizeObserver(relayout);
-    ro.observe(wrapEl);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(relayout) : null;
+    ro?.observe(wrapEl);
     window.addEventListener('resize', relayout);
     const mo = new MutationObserver(syncTheme);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
@@ -86,7 +88,7 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
 
     return () => {
       cancelAnimationFrame(raf);
-      ro.disconnect();
+      ro?.disconnect();
       mo.disconnect();
       window.removeEventListener('resize', relayout);
       document.removeEventListener('visibilitychange', onVis);
