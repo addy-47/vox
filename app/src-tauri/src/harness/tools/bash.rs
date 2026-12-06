@@ -144,12 +144,14 @@ impl ToolDefinition for BashTool {
                         PromotionOutcome::Promoted => {
                             let payload = json!({
                                 "status": "running_in_background",
-                                "task_id": task_id,
+                                "task_id": task_id.clone(),
                                 "command": command,
                                 "log_path": log_path.to_string_lossy(),
                                 "message": message
                             });
-                            Ok(ToolResult::backgrounded(payload.to_string()))
+                            // The timeline expander reads metadata.taskId to fetch the log tail.
+                            Ok(ToolResult::backgrounded(payload.to_string())
+                                .with_metadata(json!({ "taskId": task_id })))
                         }
                         PromotionOutcome::AlreadyFinished(status) => {
                             ctx.app_state.tasks.prune_unpromoted(&task_id);
@@ -189,14 +191,15 @@ async fn terminal_result(
                 )))
             }
         }
-        TaskStatus::Failed { error, .. } => {
-            Err(ToolError::ExecutionFailed(format!("Execution failed: {}", error)))
-        }
-        TaskStatus::Killed { .. } => {
-            Err(ToolError::ExecutionFailed("Process was terminated".to_string()))
-        }
-        TaskStatus::Running { .. } => {
-            Err(ToolError::ExecutionFailed("Task is still running".to_string()))
-        }
+        TaskStatus::Failed { error, .. } => Err(ToolError::ExecutionFailed(format!(
+            "Execution failed: {}",
+            error
+        ))),
+        TaskStatus::Killed { .. } => Err(ToolError::ExecutionFailed(
+            "Process was terminated".to_string(),
+        )),
+        TaskStatus::Running { .. } => Err(ToolError::ExecutionFailed(
+            "Task is still running".to_string(),
+        )),
     }
 }
