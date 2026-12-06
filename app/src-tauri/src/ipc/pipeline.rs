@@ -7,7 +7,10 @@ use crate::{
     core::{
         engine::{start_audio_engine, stop_audio_engine},
         error::VoxIpcError,
-        events::{TaskDto, VoxEvent},
+        events::{
+            ActivityCallSummary, SessionArtifactSummary, SessionTimelineResult, TaskDto,
+            UserQuestionAnswer, VoxEvent,
+        },
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
@@ -18,6 +21,8 @@ use crate::{
 pub struct ContinueSessionResult {
     pub session: SessionRow,
     pub turns: Vec<TurnRow>,
+    pub activities: Vec<ActivityCallSummary>,
+    pub artifacts: Vec<SessionArtifactSummary>,
 }
 
 /// Launches and initializes the 3-tier audio engine.
@@ -408,5 +413,49 @@ pub async fn continue_session(
         session_id
     );
 
-    Ok(ContinueSessionResult { session, turns })
+    Ok(ContinueSessionResult {
+        session,
+        turns,
+        activities: Vec::new(),
+        artifacts: Vec::new(),
+    })
+}
+
+/// Submits the user's answers (or skip) to a suspended `ask_user` call.
+#[tauri::command]
+pub async fn submit_user_answer(
+    session_id: i64,
+    turn_id: u32,
+    call_id: String,
+    answers: Vec<UserQuestionAnswer>,
+    skipped: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), VoxIpcError> {
+    let _ = (session_id, turn_id, &call_id, &answers, skipped, &state);
+    Err(VoxIpcError::Engine(
+        "submit_user_answer lands in Batch 1".into(),
+    ))
+}
+
+/// Returns the read-only activity and artifact timeline for a session.
+#[tauri::command]
+pub async fn get_session_timeline(
+    session_id: i64,
+    state: State<'_, Arc<AppState>>,
+) -> Result<SessionTimelineResult, VoxIpcError> {
+    let _ = (session_id, &state);
+    Err(VoxIpcError::Engine(
+        "get_session_timeline lands in Batch 1".into(),
+    ))
+}
+
+/// Returns the tail of a background task log on demand.
+#[tauri::command]
+pub async fn get_task_log_tail(
+    task_id: String,
+    lines: Option<u32>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, VoxIpcError> {
+    let _ = (task_id, lines, &state);
+    Err(VoxIpcError::Engine("get_task_log_tail lands in Batch 1".into()))
 }

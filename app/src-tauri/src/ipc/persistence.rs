@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 use crate::{
     core::{
         error::VoxIpcError,
-        events::{emit_ipc, IpcEvent},
+        events::{emit_ipc, ArtifactDocument, IpcEvent, SessionArtifactSummary},
         state::AppState,
     },
     persistence::sessions::{
@@ -218,4 +218,30 @@ pub async fn compact_session(
             })
         }
     }
+}
+
+/// Loads a durable artifact with its full Markdown body on demand.
+#[tauri::command]
+pub async fn read_artifact(
+    artifact_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ArtifactDocument, VoxIpcError> {
+    let _ = (artifact_id, &state);
+    Err(VoxIpcError::Engine("read_artifact lands in Batch 1".into()))
+}
+
+/// Lists the durable artifacts belonging to a session.
+#[tauri::command]
+pub async fn list_session_artifacts(
+    session_id: i64,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SessionArtifactSummary>, VoxIpcError> {
+    let _ = &state;
+    log::debug!(
+        "[IPC::Artifacts] Listing artifacts under {:?}",
+        paths::brain_artifacts_dir(session_id)
+    );
+    Err(VoxIpcError::Engine(
+        "list_session_artifacts lands in Batch 1".into(),
+    ))
 }

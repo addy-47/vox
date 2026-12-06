@@ -81,6 +81,11 @@ static ROUTING_TABLE: LazyLock<HashMap<String, CommandClass>> = LazyLock::new(||
     table.insert("delete_session".into(), CommandClass::Remote);
     table.insert("compact_session".into(), CommandClass::Remote);
     table.insert("get_transcript_history".into(), CommandClass::Remote);
+    table.insert("submit_user_answer".into(), CommandClass::Remote);
+    table.insert("get_session_timeline".into(), CommandClass::Remote);
+    table.insert("read_artifact".into(), CommandClass::Remote);
+    table.insert("list_session_artifacts".into(), CommandClass::Remote);
+    table.insert("get_task_log_tail".into(), CommandClass::Remote);
 
     // ─── 7. Personal Memory ──────────────────────────────────────────────
     table.insert("get_personal_memory".into(), CommandClass::Remote);

@@ -32,6 +32,11 @@ const PERMITTED_DESKTOP_READS: &[&str] = &[
     "get_sessions",
     "get_turns",
     "search_history",
+    // Activity Timeline & Artifacts (read-only)
+    "get_session_timeline",
+    "read_artifact",
+    "list_session_artifacts",
+    "get_task_log_tail",
     // Projects
     "get_projects",
     // Settings reads

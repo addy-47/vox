@@ -23,6 +23,7 @@ pub struct VoxPaths {
     pub voices: PathBuf,
     pub models: PathBuf,
     pub cache: PathBuf,
+    pub brain: PathBuf,
     pub temp: PathBuf,
     pub diagnostics: PathBuf,
     pub logs: PathBuf,
@@ -122,6 +123,7 @@ pub fn init_with_root(root: PathBuf) {
     };
 
     let cache = root.join("cache");
+    let brain = root.join("brain");
     let temp = cache.join("temp");
 
     let diagnostics = root.join("diagnostics");
@@ -148,6 +150,7 @@ pub fn init_with_root(root: PathBuf) {
         voices,
         models,
         cache,
+        brain,
         temp,
         diagnostics,
         logs,
@@ -352,6 +355,15 @@ pub fn agent_path() -> PathBuf {
 
 pub fn cache_dir() -> PathBuf {
     get().cache.clone()
+}
+
+pub fn brain_dir() -> PathBuf {
+    get().brain.clone()
+}
+
+/// Returns the durable artifact directory for a session: `brain/artifacts/<session_id>/`.
+pub fn brain_artifacts_dir(session_id: i64) -> PathBuf {
+    brain_dir().join("artifacts").join(session_id.to_string())
 }
 
 pub fn tool_outputs_dir() -> PathBuf {

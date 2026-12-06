@@ -65,13 +65,14 @@ use crate::{
         },
         persistence::{
             compact_session, delete_session, get_sessions, get_transcript_history, get_turns,
-            search_history, update_session,
+            list_session_artifacts, read_artifact, search_history, update_session,
         },
         pipeline::{
-            continue_session, create_session, end_session, get_active_tasks_count, launch_engine,
-            list_tasks, pause_session, ptt_cancel, ptt_start, ptt_stop, resume_session,
-            set_mic_muted, set_playback_muted, set_session_private_mode, start_session,
-            stop_engine, stop_turn, submit_text_input,
+            continue_session, create_session, end_session, get_active_tasks_count,
+            get_session_timeline, get_task_log_tail, launch_engine, list_tasks, pause_session,
+            ptt_cancel, ptt_start, ptt_stop, resume_session, set_mic_muted, set_playback_muted,
+            set_session_private_mode, start_session, stop_engine, stop_turn, submit_text_input,
+            submit_user_answer,
         },
         projects::{create_project, delete_project, get_projects, rename_project},
         remote::{
@@ -384,6 +385,12 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         delete_session,
         compact_session,
         get_transcript_history,
+        // Activity Timeline & Artifacts
+        submit_user_answer,
+        get_session_timeline,
+        read_artifact,
+        list_session_artifacts,
+        get_task_log_tail,
         // Personal Memory
         get_personal_memory,
         save_personal_memory,
