@@ -97,8 +97,6 @@ struct ToolArgs {
     ranking_mode: String,
     #[arg(long, default_value_t = 5)]
     max_passages: u64,
-    #[arg(long, default_value = "Searching the web now...")]
-    spoken_filler: String,
 
     /// Depth family knob. Not in the shipped schema; inert until the tool adopts it.
     #[arg(long)]
@@ -155,8 +153,6 @@ struct BatchArgs {
     ranking_mode: String,
     #[arg(long, default_value_t = 5)]
     max_passages: u64,
-    #[arg(long, default_value = "Searching the web now...")]
-    spoken_filler: String,
     #[arg(long, default_value = "minilm-prod")]
     embedder: EmbedderArm,
 
@@ -218,7 +214,6 @@ async fn main() -> Result<()> {
                 time_filter: a.time_filter.clone(),
                 ranking_mode: a.ranking_mode.clone(),
                 max_passages: a.max_passages,
-                spoken_filler: a.spoken_filler.clone(),
                 depth: a.depth.clone(),
                 focus: a.focus.clone(),
                 sub_queries: a.sub_queries.clone(),
@@ -244,7 +239,6 @@ async fn main() -> Result<()> {
                 time_filter: a.time_filter.clone(),
                 ranking_mode: a.ranking_mode.clone(),
                 max_passages: a.max_passages,
-                spoken_filler: a.spoken_filler.clone(),
                 ..Default::default()
             };
             let scripts: Vec<WebSearchScript> = corpus

@@ -2027,7 +2027,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_probe_reports_support_when_the_tool_is_called() {
-        let body = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"web_search\",\"arguments\":\"{\\\"query\\\":\\\"weather in Tokyo\\\",\\\"spoken_filler\\\":\\\"Searching now\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+        let body = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"web_search\",\"arguments\":\"{\\\"query\\\":\\\"weather in Tokyo\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
         let (url, server) = serve_canned(vec![(200, body.to_string())]);
         let (client, config) = mock_setup(&url, None);
         let mut checks = Vec::new();
@@ -2101,7 +2101,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_probe_accepts_the_ollama_ndjson_stream() {
-        let body = "{\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"name\":\"web_search\",\"arguments\":{\"query\":\"weather in Tokyo\",\"spoken_filler\":\"Searching now\"}}}]},\"done\":false}\n{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
+        let body = "{\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"name\":\"web_search\",\"arguments\":{\"query\":\"weather in Tokyo\"}}}]},\"done\":false}\n{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
         let (url, server) = serve_canned(vec![(200, body.to_string())]);
         let (client, config) = mock_setup(&url, Some("ollama"));
         assert_eq!(
