@@ -15,11 +15,16 @@ use tauri::Runtime;
 
 use crate::{
     core::{
-        events::VoxEvent,
+        events::{
+            emit_ipc_to, IpcEvent, PendingQuestion, QuestionItem, QuestionPromptedPayload,
+            QuestionResolvedPayload, QuestionResponder, ToolActivityPayload, UserAnswerResolution,
+            UserQuestionAnswer, VoxEvent,
+        },
         state::{AppState, InteractionOwner, InteractionState},
     },
-    harness::stages::streaming::ClauseChunker,
-    pipeline::{router::RoutingContext, transition},
+    harness::stages::{speech::dispatch_tts_response, streaming::ClauseChunker},
+    pipeline::{router::RoutingContext, target_window, transition},
+    services::audio::aec::AecCommand,
 };
 
 /// Canonical turn-level textual accumulator and TTS clause chunker.
@@ -272,13 +277,13 @@ fn on_question_prompted<R: Runtime>(
     ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
-    questions: Vec<crate::core::events::QuestionItem>,
-    responder: crate::core::events::QuestionResponder,
+    questions: Vec<QuestionItem>,
+    responder: QuestionResponder,
 ) {
     let Some(sender) = responder.lock().take() else {
         return;
     };
-    let pending = crate::core::events::PendingQuestion {
+    let pending = PendingQuestion {
         turn_id,
         call_id: call_id.clone(),
         questions: questions.clone(),
@@ -293,13 +298,11 @@ fn on_question_prompted<R: Runtime>(
     emit_activity(
         app,
         ctx,
-        crate::core::events::ToolActivityPayload::QuestionPrompted(
-            crate::core::events::QuestionPromptedPayload {
-                turn_id,
-                call_id,
-                questions: questions.clone(),
-            },
-        ),
+        ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
+            turn_id,
+            call_id,
+            questions: questions.clone(),
+        }),
     );
 
     dispatch_prompt_tts(state, turn_id, &questions);
@@ -307,11 +310,7 @@ fn on_question_prompted<R: Runtime>(
 }
 
 /// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
-fn dispatch_prompt_tts(
-    state: &AppState,
-    turn_id: u32,
-    questions: &[crate::core::events::QuestionItem],
-) {
+fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[QuestionItem]) {
     let Some(first) = questions.first() else {
         return;
     };
@@ -328,12 +327,9 @@ fn dispatch_prompt_tts(
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
             if let Some(ref tts_tx) = engine.tts_tx {
-                if let Err(e) = crate::harness::stages::speech::dispatch_tts_response(
-                    tts_tx,
-                    turn_id,
-                    text,
-                    &state.pipeline.pending_tts_jobs,
-                ) {
+                if let Err(e) =
+                    dispatch_tts_response(tts_tx, turn_id, text, &state.pipeline.pending_tts_jobs)
+                {
                     log::warn!("[Pipeline::Assistant] Failed to dispatch prompt TTS: {}", e);
                 }
             }
@@ -348,7 +344,7 @@ fn on_user_answer_submitted<R: Runtime>(
     ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
-    answers: Vec<crate::core::events::UserQuestionAnswer>,
+    answers: Vec<UserQuestionAnswer>,
     skipped: bool,
 ) {
     let current = state.pipeline.state();
@@ -390,7 +386,7 @@ fn on_user_answer_submitted<R: Runtime>(
             if let Some(ref engine) = *guard {
                 engine.playback_engine.cancel();
                 if let Some(ref aec_tx) = engine.aec_tx {
-                    let _ = aec_tx.send(crate::services::audio::aec::AecCommand::ClearRenderQueue);
+                    let _ = aec_tx.send(AecCommand::ClearRenderQueue);
                 }
             }
         }
@@ -400,14 +396,12 @@ fn on_user_answer_submitted<R: Runtime>(
     emit_activity(
         app,
         ctx,
-        crate::core::events::ToolActivityPayload::QuestionResolved(
-            crate::core::events::QuestionResolvedPayload {
-                turn_id,
-                call_id,
-                status: status.to_string(),
-                answers: answers.clone(),
-            },
-        ),
+        ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+            turn_id,
+            call_id,
+            status: status.to_string(),
+            answers: answers.clone(),
+        }),
     );
 
     if accepts && current != InteractionState::Working {
@@ -415,9 +409,9 @@ fn on_user_answer_submitted<R: Runtime>(
     }
 
     let resolution = if skipped {
-        crate::core::events::UserAnswerResolution::Skipped
+        UserAnswerResolution::Skipped
     } else {
-        crate::core::events::UserAnswerResolution::Answered { answers }
+        UserAnswerResolution::Answered { answers }
     };
     let _ = question.responder.send(resolution);
 }
@@ -434,18 +428,14 @@ pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
         emit_activity(
             app,
             ctx,
-            crate::core::events::ToolActivityPayload::QuestionResolved(
-                crate::core::events::QuestionResolvedPayload {
-                    turn_id: pending.turn_id,
-                    call_id: pending.call_id,
-                    status: "dismissed".to_string(),
-                    answers: Vec::new(),
-                },
-            ),
+            ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+                turn_id: pending.turn_id,
+                call_id: pending.call_id,
+                status: "dismissed".to_string(),
+                answers: Vec::new(),
+            }),
         );
-        let _ = pending
-            .responder
-            .send(crate::core::events::UserAnswerResolution::Dismissed);
+        let _ = pending.responder.send(UserAnswerResolution::Dismissed);
     }
 }
 
@@ -453,12 +443,12 @@ pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
 fn emit_activity<R: Runtime>(
     app: &tauri::AppHandle<R>,
     ctx: &RoutingContext,
-    payload: crate::core::events::ToolActivityPayload,
+    payload: ToolActivityPayload,
 ) {
-    if let Err(e) = crate::core::events::emit_ipc_to(
+    if let Err(e) = emit_ipc_to(
         app,
-        crate::pipeline::target_window(ctx.owner),
-        crate::core::events::IpcEvent::ToolActivity(payload),
+        target_window(ctx.owner),
+        IpcEvent::ToolActivity(payload),
     ) {
         log::warn!("[Pipeline::Assistant] Failed to emit tool_activity: {}", e);
     }

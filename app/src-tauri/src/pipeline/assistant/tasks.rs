@@ -11,6 +11,7 @@ use crate::{
         state::{AppState, InteractionState},
     },
     harness::stages::inbox::{InboxMessage, QueuedMessageDelivery},
+    persistence::tasks::record_task_finished,
     pipeline::{transition, RoutingContext},
     services::notifications::{notify, Action, NotificationCategory, NotificationParams},
 };
@@ -35,8 +36,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
     let stat = status.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(conn) = db.connect() {
-            let _ = crate::persistence::tasks::record_task_finished(&conn, &tid, session_id, &stat)
-                .await;
+            let _ = record_task_finished(&conn, &tid, session_id, &stat).await;
         }
     });
 

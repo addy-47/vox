@@ -13,9 +13,11 @@ use crate::{
         },
         state::{AppState, InteractionOwner, InteractionState},
     },
+    harness::stages::persistence::flush_pending,
     persistence::{
         artifacts::fetch_session_artifacts,
         sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+        tasks::fetch_task_log_path,
         tool_calls::fetch_session_activity_groups,
     },
 };
@@ -584,7 +586,7 @@ pub async fn get_task_log_tail(
         .connect()
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    let log_path = crate::persistence::tasks::fetch_task_log_path(&conn, &task_id)
+    let log_path = fetch_task_log_path(&conn, &task_id)
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?
         .ok_or_else(|| VoxIpcError::NotFound(format!("Task {} not found", task_id)))?;
@@ -613,5 +615,5 @@ fn flatten_calls(groups: &[ActivityStepGroup]) -> Vec<ActivityCallSummary> {
 /// snapshot, so they flush the worker queue before reading the database.
 async fn flush_persistence(state: &AppState) {
     let tx = state.persist_tx.lock().clone();
-    crate::harness::stages::persistence::flush_pending(tx.as_ref()).await;
+    flush_pending(tx.as_ref()).await;
 }
