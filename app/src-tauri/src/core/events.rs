@@ -331,6 +331,9 @@ pub struct PendingQuestion {
     pub call_id: String,
     pub questions: Vec<QuestionItem>,
     pub responder: tokio::sync::oneshot::Sender<UserAnswerResolution>,
+    /// Set by the IPC boundary when it claims this question, so duplicates are rejected
+    /// while the responder is still resolved by the router.
+    pub claimed: bool,
 }
 
 /// Canonical lifecycle status of a single tool call in the activity timeline.

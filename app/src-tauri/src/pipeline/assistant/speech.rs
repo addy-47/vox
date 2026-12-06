@@ -32,7 +32,9 @@ pub fn on_speech_start<R: tauri::Runtime>(
     if current_state == InteractionState::AwaitingInput {
         // Voice is a draft for the open question: keep STT running without barge-in.
         state.pipeline.rearm_hardware_cancel_flag();
-        log::info!("[Pipeline::Speech] SpeechStart in AwaitingInput: capturing draft without interrupt");
+        log::info!(
+            "[Pipeline::Speech] SpeechStart in AwaitingInput: capturing draft without interrupt"
+        );
         return;
     }
 

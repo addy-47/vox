@@ -445,7 +445,8 @@ pub async fn continue_session(
 /// Submits the user's answers (or skip) to a suspended `ask_user` call.
 ///
 /// The pending question is claimed atomically under one lock, so two concurrent
-/// submits can never both succeed. The event is then routed for UI/state updates.
+/// submits can never both succeed. The router then performs the ordered
+/// cancel/emit/transition/resolve; this command never resumes the turn itself.
 #[tauri::command]
 pub async fn submit_user_answer(
     session_id: i64,
@@ -464,54 +465,74 @@ pub async fn submit_user_answer(
     }
 
     let deadline = tokio::time::Instant::now() + SUBMIT_PROMPT_TIMEOUT;
-    let question = loop {
+    loop {
         // Arm the notification before checking so a concurrent store is never missed.
         let notified = state.pipeline.pending_question_notify.notified();
-        let claimed = {
+        enum Claim {
+            Claimed,
+            Duplicate,
+            Waiting,
+        }
+        let claim = {
             let mut pending = state.pipeline.pending_question.lock();
-            match pending.as_ref() {
-                Some(q) if q.turn_id == turn_id && q.call_id == call_id => pending.take(),
-                _ => None,
+            match pending.as_mut() {
+                Some(q) if q.turn_id == turn_id && q.call_id == call_id => {
+                    if q.claimed {
+                        Claim::Duplicate
+                    } else {
+                        q.claimed = true;
+                        Claim::Claimed
+                    }
+                }
+                _ => Claim::Waiting,
             }
         };
-        if claimed.is_some() {
-            break claimed;
+        match claim {
+            Claim::Claimed => break,
+            Claim::Duplicate => {
+                return Err(VoxIpcError::InvalidState(
+                    "Question has already been answered".into(),
+                ));
+            }
+            Claim::Waiting => {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err() {
+                    return Err(VoxIpcError::InvalidState(
+                        "No matching pending question to answer".into(),
+                    ));
+                }
+            }
         }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err() {
-            break None;
+    }
+
+    // Release the claim if the router is unavailable: the turn must not silently resume.
+    let claimed_call = call_id.clone();
+    let unclaim = || {
+        let mut pending = state.pipeline.pending_question.lock();
+        if let Some(q) = pending.as_mut() {
+            if q.turn_id == turn_id && q.call_id == claimed_call {
+                q.claimed = false;
+            }
         }
     };
-    let Some(question) = question else {
-        return Err(VoxIpcError::InvalidState(
-            "No matching pending question to answer".into(),
-        ));
-    };
+    let event_tx = state.event_tx.lock().clone().ok_or_else(|| {
+        unclaim();
+        VoxIpcError::Engine("Event router is not active".into())
+    })?;
 
-    let resolution = if skipped {
-        crate::core::events::UserAnswerResolution::Skipped
-    } else {
-        crate::core::events::UserAnswerResolution::Answered {
-            answers: answers.clone(),
-        }
-    };
-    let _ = question.responder.send(resolution);
-
-    let event_tx = state
-        .event_tx
-        .lock()
-        .clone()
-        .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
-
-    event_tx
-        .send(VoxEvent::UserAnswerSubmitted {
-            session_id,
-            turn_id,
-            call_id,
-            answers,
-            skipped,
-        })
-        .map_err(|e| VoxIpcError::Engine(format!("Failed to send UserAnswerSubmitted: {}", e)))?;
+    if let Err(e) = event_tx.send(VoxEvent::UserAnswerSubmitted {
+        session_id,
+        turn_id,
+        call_id,
+        answers,
+        skipped,
+    }) {
+        unclaim();
+        return Err(VoxIpcError::Engine(format!(
+            "Failed to send UserAnswerSubmitted: {}",
+            e
+        )));
+    }
 
     Ok(())
 }
