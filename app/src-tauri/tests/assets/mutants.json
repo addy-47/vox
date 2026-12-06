@@ -87,15 +87,15 @@
     },
     {
       "id": "S065",
-      "name": "PlaybackFinished pending-job deferral disabled",
+      "name": "PlaybackFinished zero-audio fallback drops Thinking",
       "file": "src/pipeline/assistant/playback.rs",
-      "target": "        InteractionState::Thinking | InteractionState::Working | InteractionState::Ready\n    ) {",
-      "replacement": "        InteractionState::Working | InteractionState::Ready\n    ) {",
+      "target": "        InteractionState::Thinking | InteractionState::Working\n    ) && state.pipeline.is_llm_done()",
+      "replacement": "        InteractionState::Working\n    ) && state.pipeline.is_llm_done()",
       "test": {
         "binary": "harness_loop_test",
         "filter": "zero_tool_turn_with_interim_filler_latches_to_ready_only_after_playback_drains"
       },
-      "expected": "PlaybackFinished transitions to Ready while a synthesis job is still pending"
+      "expected": "A zero-tool Thinking turn never latches Ready after playback drains."
     },
     {
       "id": "S066",
@@ -173,8 +173,8 @@
       "id": "S072",
       "name": "Drop non-empty partial text on cancellation",
       "file": "src/harness/steps.rs",
-      "target": "    if !ctx.partial_text.trim().is_empty() {",
-      "replacement": "    if false {",
+      "target": "    let has_partial = !ctx.partial_text.trim().is_empty();",
+      "replacement": "    let has_partial = false;",
       "test": {
         "binary": "harness_loop_test",
         "filter": "turn_cancellation_with_partial_spoken_text_commits_interrupted_turn"
@@ -230,7 +230,7 @@
     },
     {
       "id": "S077",
-      "name": "Execute parallel tool wave sequentially",
+      "name": "Execute parallel tool wave sequentially (retired)",
       "file": "src/harness/tools/executor.rs",
       "target": "        let futs = wave.into_iter().map(|call| {\n            let call_ctx = base_ctx.clone();\n            Self::execute_tool(registry, mode, call, call_ctx)\n        });\n        join_all(futs).await",
       "replacement": "        let mut outcomes = Vec::new();\n        for call in wave {\n            let call_ctx = base_ctx.clone();\n            outcomes.push(Self::execute_tool(registry, mode, call, call_ctx).await);\n        }\n        outcomes",
@@ -238,11 +238,12 @@
         "binary": "harness_loop_test",
         "filter": "parallel_tool_wave_executes_concurrently_and_commits_in_declaration_order"
       },
-      "expected": "Wave tools run serially instead of concurrently, failing the parallel-execution timing assertion."
+      "expected": "Wave tools run serially instead of concurrently, failing the parallel-execution timing assertion.",
+      "skip_reason": "Retired: the old run_parallel_wave body no longer exists; the sequential-dispatch regression is now covered by D6-M01 against the pre-scanned executor."
     },
     {
       "id": "S078",
-      "name": "Force every tool execution mode to Parallel",
+      "name": "Force every tool execution mode to Parallel (retired)",
       "file": "src/harness/tools/executor.rs",
       "target": "                .map(|t| t.execution_mode(&call.arguments))",
       "replacement": "                .map(|_| ToolExecutionMode::Parallel)",
@@ -250,7 +251,8 @@
         "binary": "harness_loop_test",
         "filter": "exclusive_tool_acts_as_strict_barrier_between_parallel_waves"
       },
-      "expected": "Exclusive tool loses its barrier semantics and runs inside a wave, failing the strict-barrier assertion."
+      "expected": "Exclusive tool loses its barrier semantics and runs inside a wave, failing the strict-barrier assertion.",
+      "skip_reason": "Retired: ToolExecutionMode and ToolDefinition::execution_mode were deleted (ZBC); realtime dispatch parity is now covered by D6-M09."
     },
     {
       "id": "S079",
@@ -647,8 +649,8 @@
       "id": "S032",
       "name": "Self-healing session insert removed from tool-call persistence",
       "file": "src/persistence/tool_calls.rs",
-      "target": "            *duration_ms as i64,",
-      "replacement": "            *duration_ms as i64 + 1,",
+      "target": "            record.duration_ms as i64,",
+      "replacement": "            record.duration_ms as i64 + 1,",
       "test": {
         "binary": "database_persistence_boundary_test",
         "filter": "tool_call_event_self_heals_a_missing_session"
@@ -2310,15 +2312,15 @@
     },
     {
       "id": "S006",
-      "name": "web_search_tool_declares_a_hermetic_non_terminal_contract",
+      "name": "web_search declares a modular-only domain",
       "file": "src/harness/tools/web_search.rs",
-      "target": "        ToolExecutionMode::Parallel",
-      "replacement": "        ToolExecutionMode::Exclusive",
+      "target": "    fn domain(&self) -> ToolDomain {\n        ToolDomain::All\n    }",
+      "replacement": "    fn domain(&self) -> ToolDomain {\n        ToolDomain::Modular\n    }",
       "test": {
         "binary": "agentic_tool_loop_test",
         "filter": "web_search_tool_declares_a_hermetic_non_terminal_contract"
       },
-      "expected": "web_search now declares an exclusive (barrier) execution mode; the non-terminal/parallel contract check fails."
+      "expected": "web_search is restricted to Modular, so the All-domain and Realtime-gating assertions fail."
     },
     {
       "id": "S007",
@@ -4086,8 +4088,8 @@
       "id": "D5-M02",
       "name": "Mark successful auto-promoted tool outcome as an error",
       "file": "src/harness/tools/executor.rs",
-      "target": "                    Ok(result) => (result, false),",
-      "replacement": "                    Ok(result) => (result, true),",
+      "target": "                    Ok(result) => {\n                        let status = result.status;\n                        (result, false, status)\n                    }",
+      "replacement": "                    Ok(result) => {\n                        let status = result.status;\n                        (result, true, ActivityCallStatus::Failed)\n                    }",
       "test": {
         "binary": "harness_loop_test",
         "filter": "bash_tool_auto_promotes_long_running_command_to_background_without_guardrail_strike"
@@ -4225,6 +4227,150 @@
         "filter": "task_finished_in_working_buffers_in_step_inbox_without_releasing_active_speech_hold"
       },
       "expected": "User speech is re-inserted into StepInbox; the strictly-non-voice inbox assertion fails."
+    },
+    {
+      "id": "D6-M01",
+      "name": "Reverse batch outcomes away from declaration order",
+      "file": "src/harness/tools/executor.rs",
+      "target": "                for (index, outcome) in results.into_iter().enumerate() {\n                    slots[index] = Some(outcome);\n                }",
+      "replacement": "                for (index, outcome) in results.into_iter().enumerate() {\n                    slots[total - 1 - index] = Some(outcome);\n                }",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_01_parallel_batch_executes_concurrently_without_barrier"
+      },
+      "expected": "Outcomes come back reversed, so the declaration-order assertion fails."
+    },
+    {
+      "id": "D6-M02",
+      "name": "Dispatch every call before pre-scanning ask_user",
+      "file": "src/harness/tools/executor.rs",
+      "target": "        match calls.iter().position(|call| call.name == \"ask_user\") {",
+      "replacement": "        match None::<usize> {",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_02_ask_user_pre_scan_halts_trailing_mutations_and_preserves_bijection"
+      },
+      "expected": "The trailing write_file runs, creating forbidden.txt before the question is answered."
+    },
+    {
+      "id": "D6-M03",
+      "name": "Skip canonicalization so symlinks get a separate lock",
+      "file": "src/harness/tools/file_lock.rs",
+      "target": "        return canonical;",
+      "replacement": "        return path.to_path_buf();",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_03_file_lock_registry_prevents_lost_updates_across_symlink_and_direct_path"
+      },
+      "expected": "The symlink key no longer blocks behind the real path's held guard, so the lock-identity assertion fails."
+    },
+    {
+      "id": "D6-M04",
+      "name": "Write through the symlink path instead of its resolved target",
+      "file": "src/harness/tools/write_file.rs",
+      "target": "            let target = resolve_write_target(Path::new(path));",
+      "replacement": "            let target = Path::new(path).to_path_buf();",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relative_names"
+      },
+      "expected": "The atomic rename replaces the symlink itself, so the is_symlink assertion fails."
+    },
+    {
+      "id": "D6-M05",
+      "name": "Normalize untouched CRLF segments to LF on writeback",
+      "file": "src/harness/tools/edit_file.rs",
+      "target": "            output.push_str(&original[cursor..span.start]);",
+      "replacement": "            output.push_str(&original[cursor..span.start].replace(\"\\r\\n\", \"\\n\"));",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnostics"
+      },
+      "expected": "Untouched lines lose their carriage returns, so assert_only_crlf fails."
+    },
+    {
+      "id": "D6-M06",
+      "name": "Drop the NUL-byte binary guard in read_file",
+      "file": "src/harness/tools/read_file.rs",
+      "target": "            if bytes.contains(&0) {",
+      "replacement": "            if false {",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_06_read_file_limits_self_truncation_directory_and_utf8_guards"
+      },
+      "expected": "Binary bytes are returned as text, so the binary refusal assertion fails."
+    },
+    {
+      "id": "D6-M07",
+      "name": "Treat SpeechStart in AwaitingInput as a barge-in",
+      "file": "src/pipeline/assistant/speech.rs",
+      "target": "    if current_state == InteractionState::AwaitingInput {\n        // Voice is a draft for the open question: keep STT running without barge-in.\n        state.pipeline.rearm_hardware_cancel_flag();\n        log::info!(\n            \"[Pipeline::Speech] SpeechStart in AwaitingInput: capturing draft without interrupt\"\n        );\n        return;\n    }",
+      "replacement": "    if current_state == InteractionState::AwaitingInput {\n        on_interrupt(app, state, ctx);\n        return;\n    }",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_07_ask_user_same_turn_awaiting_input_voice_draft_and_submit"
+      },
+      "expected": "Voice input cancels the suspended turn, so the not-cancelled assertion fails."
+    },
+    {
+      "id": "D6-M08",
+      "name": "Report a stopped question as answered instead of dismissed",
+      "file": "src/pipeline/assistant/mod.rs",
+      "target": "                    status: \"dismissed\".to_string(),",
+      "replacement": "                    status: \"answered\".to_string(),",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_08_ask_user_double_submit_and_stop_turn_teardown"
+      },
+      "expected": "The QuestionResolved status is wrong, so the dismissed-resolution wait times out."
+    },
+    {
+      "id": "D6-M09",
+      "name": "Drop RealtimeActor tool_activity emission",
+      "file": "src/services/realtime/actor.rs",
+      "target": "    if let Err(e) = emit_ipc_to(app, AppWindow::Main, IpcEvent::ToolActivity(payload)) {\n        log::warn!(\"[RealtimeActor] Failed to emit tool_activity: {}\", e);\n    }",
+      "replacement": "    let _ = (app, payload);",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_user"
+      },
+      "expected": "No CallStarted/CallFinished/ArtifactReady reaches the UI, so the activity waits time out."
+    },
+    {
+      "id": "D6-M10",
+      "name": "Purge Brain artifacts on soft delete",
+      "file": "src/persistence/sessions.rs",
+      "target": "    if hard {\n        let brain_dir = crate::utils::paths::brain_artifacts_dir(session_id);",
+      "replacement": "    if true {\n        let brain_dir = crate::utils::paths::brain_artifacts_dir(session_id);",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
+      },
+      "expected": "Soft delete removes the Brain directory, so the preservation assertion fails."
+    },
+    {
+      "id": "D6-M11",
+      "name": "Drop camelCase serialization on CallStartedPayload",
+      "file": "src/core/events.rs",
+      "target": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct CallStartedPayload {",
+      "replacement": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CallStartedPayload {",
+      "test": {
+        "binary": "remote_security_test",
+        "filter": "test_d6_11_ipc_camel_case_and_remote_routing_completeness"
+      },
+      "expected": "toolName serializes as tool_name, so the snake_case key assertion fails."
+    },
+    {
+      "id": "D6-M12",
+      "name": "Skip the v20 parallel_group_id column migration",
+      "file": "src/persistence/schema.rs",
+      "target": "        (\"parallel_group_id\", \"ALTER TABLE session_tool_calls ADD COLUMN parallel_group_id TEXT;\"),",
+      "replacement": "        (\"parallel_group_id\", \"SELECT 1;\"),",
+      "test": {
+        "binary": "harness_loop_test",
+        "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
+      },
+      "expected": "The column never exists, so the PRAGMA table_info assertion fails."
     }
   ]
 }

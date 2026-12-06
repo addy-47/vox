@@ -510,3 +510,42 @@ None in this run.
 
 All mutants were restored byte-for-byte after execution. A survivor means the test is weak or the mutant is wrong; triage before merge. RCA text is added manually after triage.
 
+---
+
+## Campaign — 2026-12-06 11:06 UTC
+
+**Status:** FULL CAMPAIGN
+**Mode:** local  
+**Mutant set:** `app/src-tauri/tests/assets/mutants.json`  
+**Runner:** `app/src-tauri/scripts/mutation-runner.py`
+
+| Mutant | Test | Killed | Seconds | Note |
+| :--- | :--- | :---: | ---: | :--- |
+| D6-M01 — Reverse batch outcomes away from declaration order | `harness_loop_test` | yes | 61.6 | expected-failure: Outcomes come back reversed, so the declaration-order assertion fails. |
+| D6-M02 — Dispatch every call before pre-scanning ask_user | `harness_loop_test` | yes | 61.9 | expected-failure: The trailing write_file runs, creating forbidden.txt before the question is answered. |
+| D6-M03 — Skip canonicalization so symlinks get a separate lock | `harness_loop_test` | yes | 61.6 | expected-failure: The symlink key no longer blocks behind the real path's held guard, so the lock-identity assertion fai |
+| D6-M04 — Write through the symlink path instead of its resolved target | `harness_loop_test` | yes | 61.6 | expected-failure: The atomic rename replaces the symlink itself, so the is_symlink assertion fails. |
+| D6-M05 — Normalize untouched CRLF segments to LF on writeback | `harness_loop_test` | yes | 61.8 | expected-failure: Untouched lines lose their carriage returns, so assert_only_crlf fails. |
+| D6-M06 — Drop the NUL-byte binary guard in read_file | `harness_loop_test` | yes | 61.8 | expected-failure: Binary bytes are returned as text, so the binary refusal assertion fails. |
+| D6-M07 — Treat SpeechStart in AwaitingInput as a barge-in | `harness_loop_test` | yes | 61.7 | expected-failure: Voice input cancels the suspended turn, so the not-cancelled assertion fails. |
+| D6-M08 — Report a stopped question as answered instead of dismissed | `harness_loop_test` | yes | 66.9 | expected-failure: The QuestionResolved status is wrong, so the dismissed-resolution wait times out. |
+| D6-M09 — Drop RealtimeActor tool_activity emission | `harness_loop_test` | yes | 67.0 | expected-failure: No CallStarted/CallFinished/ArtifactReady reaches the UI, so the activity waits time out. |
+| D6-M10 — Purge Brain artifacts on soft delete | `harness_loop_test` | yes | 62.2 | expected-failure: Soft delete removes the Brain directory, so the preservation assertion fails. |
+| D6-M11 — Drop camelCase serialization on CallStartedPayload | `remote_security_test` | yes | 55.6 | expected-failure: toolName serializes as tool_name, so the snake_case key assertion fails. |
+| D6-M12 — Skip the v20 parallel_group_id column migration | `harness_loop_test` | yes | 61.8 | expected-failure: The column never exists, so the PRAGMA table_info assertion fails. |
+
+**Mutation score:** 100.0% (12/12 killed; 0 survived; 0 skipped as unmutatable).
+
+## Surviving mutants — RCA pending
+
+None in this run.
+
+All mutants were restored byte-for-byte after execution. A survivor means the test is weak or the mutant is wrong; triage before merge. RCA text is added manually after triage.
+
+
+### D6 campaign notes (Test Engineer triage)
+
+- **Scope:** the D6 campaign ran with `--ids D6-M01,…,D6-M12` (local mode); all 12 killed, 100%.
+- **Manifest refresh:** `S006` now mutates `web_search`'s `ToolDomain::All` to `Modular`; `S065` now drops `Thinking` from the `PlaybackFinished` zero-audio fallback; `S072`, `S032`, and `D5-M02` were re-anchored to their current one-line targets. These legacy entries were validated with `--dry-run` only and were **not** executed in this campaign.
+- **Retired:** `S077` (old `run_parallel_wave` body no longer exists; superseded by `D6-M01`) and `S078` (`ToolExecutionMode` deleted under ZBC; realtime parity covered by `D6-M09`). Both carry a `skip_reason`.
+- **Test strengthened:** `test_d6_03_…` now also asserts lock identity (a held write guard on the real path must block the symlink key) so `D6-M03` fails deterministically instead of relying on a lost-update race.

@@ -5663,7 +5663,7 @@ async fn test_d6_02_ask_user_pre_scan_halts_trailing_mutations_and_preserves_bij
 
 /// PURPOSE:  Catch a no-op or non-canonicalizing `FileLockRegistry` that lets concurrent same-file edits lose updates.
 /// SCENARIO: 10 concurrent read-modify-write tasks edit disjoint lines, 5 through the real path and 5 through a symlink.
-/// ASSERTS:  All 10 edits survive on disk and `live_lock_count()` is 0 after every guard is dropped.
+/// ASSERTS:  All 10 edits survive on disk, a held write guard on the real path blocks the symlink key, and `live_lock_count()` is 0 after every guard is dropped.
 /// CLASS:    concurrency
 /// REQUIRES: unix symlinks
 /// MUTANT:   (Wiring) make `write_lock` return a fresh lock per call; (Behavioral) skip `canonicalize` so the symlink and direct path take separate locks.
@@ -5712,6 +5712,18 @@ async fn test_d6_03_file_lock_registry_prevents_lost_updates_across_symlink_and_
                 "lost update for line {line}: {final_content}"
             );
         }
+
+        // Deterministic lock identity: while the real path's write guard is held,
+        // the symlink key must block instead of acquiring a second, independent lock.
+        let held = registry.write_lock(&real).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(250), registry.write_lock(&link))
+                .await
+                .is_err(),
+            "the symlink and the direct path must resolve to one shared write lock"
+        );
+        drop(held);
+
         assert_eq!(
             registry.live_lock_count(),
             0,
