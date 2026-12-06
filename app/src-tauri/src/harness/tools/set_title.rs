@@ -59,36 +59,11 @@ impl ToolDefinition for SetTitleTool {
                 ));
             }
 
-            if session_title_is_set(ctx).await {
-                log::info!(
-                    "[SetTitle] Session {} already titled; ignoring '{}'",
-                    ctx.session_id,
-                    title
-                );
-                return Ok(ToolResult::new(
-                    "Session title already set; ignoring update.",
-                ));
-            }
-
             apply_session_title(&title, ctx).await?;
 
             Ok(ToolResult::new(format!("Session title set to '{}'", title)))
         }
         .boxed()
-    }
-}
-
-/// Returns true when the session already has a non-empty title.
-async fn session_title_is_set(ctx: &ToolExecutionContext) -> bool {
-    let Ok(conn) = ctx.app_state.db.connect() else {
-        return false;
-    };
-    match crate::persistence::sessions::fetch_session_by_id(&conn, ctx.session_id).await {
-        Ok(Some(session)) => session
-            .title
-            .as_deref()
-            .is_some_and(|title| !title.trim().is_empty()),
-        _ => false,
     }
 }
 

@@ -713,8 +713,13 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
             ensure_session_exists(conn, session_id).await?;
             match key.as_str() {
                 "title" => {
+                    // Compare-and-set: never overwrite a real title, and ignore the
+                    // placeholder titles that mean "still unassigned".
                     conn.execute(
-                        "UPDATE sessions SET title = ? WHERE id = ?",
+                        "UPDATE sessions SET title = ?
+                         WHERE id = ?
+                           AND (title IS NULL OR trim(title) = ''
+                                OR title IN ('Untitled Session', 'New Session'))",
                         (value, session_id),
                     )
                     .await?;
