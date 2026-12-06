@@ -1889,3 +1889,16 @@
 - **5 (fixed):** `Home.tsx` `text-[9px]` / `text-[10px]` raised to `text-[11px]`.
 - **Accepted limitation:** no mobile activity surface was added (T3 mobile-parity trade-off).
 - **Residual risk:** activity for turns older than the render window is intentionally discarded; re-hydration from the backend is the only way to recover it.
+
+## 2026-12-06 — Domain 6 Certified COMPLETE
+
+- **Role:** System Architect (final certification after the main-agent HOLD remediation).
+- **Spec rulings:** `activityGroups` kept and documented in `ipc-spec.md` §4.2/§4.5 and the Domain 6 contract (`967ca28`); `artifact_id` changed to `art_<session_id>_<uuid>` to match `db-spec` §5.15; `tool_activity` classified as a pipeline event in `remote-control-spec` §9.2.
+- **Blockers fixed:** remote dispatcher arms + runtime-generic `dispatch_command` (`c84d2b9`, `c412772`); PTT draft capture in `AwaitingInput` (`6c3b51a`); turn-owned activity rendering so finished turns and backgrounded log expanders survive `Ready` (`00bef71`..`73e0301`, `d42fc56`).
+- **Majors fixed:** artifact session/zero-turn guards (`ad7651a`), atomic locked artifact writes and shared `file_ops` (`ab6eca4`), hydrated `edit_file` diff (`69a5784`), `set_title` argument validation, required remote `answers` (`5e248b0`), 11px font floor.
+- **Final gates:** `verify-targets.sh` exit 0 (desktop + Android, 0 warnings); full `nextest` **596 passed, 2 skipped, 0 failed**; `tsc --noEmit` exit 0; `vite build` exit 0; `pnpm lint:arch` pass; `vitest run` **284 passed in 39 files**. Repo-wide `pnpm lint` still fails on pre-existing debt in unrelated files; targeted ESLint on all Domain 6 files is 0 errors.
+- **Mutation:** **17/17 D6 mutants killed (100%)** across the three campaigns, including dispatcher, PTT, fanout, artifact-guard mutants.
+- **Reviews:** backend clean-room PASS (3 rounds + remediation PASS), UI clean-room PASS (2 rounds + remediation PASS). Remaining `role="link"` and flat-activities fallback are required by frozen specs, verified by the architect.
+- **Known flake:** `audio_capture_aec_test::aec_pipeline::aec_suppresses_the_synthetic_tts_echo` failed once in a full run under load and passes in isolation and on re-run. No AEC code was touched by Domain 6.
+- **Accepted limitations:** no mobile activity surface below `md`; activity older than the 10-turn render window is discarded from the UI (backend timeline remains the recovery path).
+- **Outcome:** Domain 6 marked **COMPLETED** in `harness-v2-roadmap.md`.

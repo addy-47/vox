@@ -23,7 +23,7 @@ flowchart LR
 | **3** | **Loop Guardrails & Context Spillover** | [domain-3-guardrails.md](file:///home/addy/.gemini/antigravity/brain/0c12a585-e6e0-4aad-bda8-dead1cbc64a6/domain-3-guardrails.md) | **COMPLETED** |
 | **4** | **Mid-Work Interruption & Step Steering** | [domain-4-interruption.md](file:///home/addy/.gemini/antigravity/brain/0c12a585-e6e0-4aad-bda8-dead1cbc64a6/domain-4-interruption.md) | **COMPLETED** |
 | **5** | **Background Tasks & Proactive Wake-Up** | [domain-5-background-tasks.md](file:///home/addy/projects/apps/vox/docs/plans/phase14/domain-5-background-tasks.md) | **COMPLETED** |
-| **6** | **Core Built-In Tool Registry, Timeline & Brain** | [domain-6-tool-registry-and-activity-timeline.md](file:///home/addy/projects/apps/vox/docs/plans/phase14/domain-6-tool-registry-and-activity-timeline.md) · [Plan](file:///home/addy/projects/apps/vox/docs/plans/phase14/domain-6-plan.md) | **CLEARED FOR IMPLEMENTATION** |
+| **6** | **Core Built-In Tool Registry, Timeline & Brain** | [domain-6-tool-registry-and-activity-timeline.md](file:///home/addy/projects/apps/vox/docs/plans/phase14/domain-6-tool-registry-and-activity-timeline.md) · [Plan](file:///home/addy/projects/apps/vox/docs/plans/phase14/domain-6-plan.md) | **COMPLETED** |
 | **7** | **Vox Headless CLI & Self-Improving Evals** | `domain-7-cli-and-self-improving-evals.md` | Pending |
 
 ---
