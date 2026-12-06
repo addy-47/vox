@@ -18,7 +18,10 @@ import { makeTransportStub } from "@/test/harness/transportStub";
 import { installOverlayStack } from "@/shared/lib/overlayStack";
 import { PanelStateProvider } from "@/shared/context/PanelStateContext";
 import { PageDrawerProvider } from "@/shared/context/PageDrawerContext";
-import { VoiceSessionProvider } from "@/shared/context/VoiceSessionContext";
+import {
+  useVoiceSessionActions,
+  VoiceSessionProvider,
+} from "@/shared/context/VoiceSessionContext";
 import type { SessionArtifactSummary } from "@/services/eventsService";
 
 vi.mock("@/shared/components/home/AdvancedOrb", () => ({
@@ -93,13 +96,14 @@ function openArtifact(): void {
 type EventHandler = (event: { payload: unknown }) => void;
 let eventHandlers: Map<string, Set<EventHandler>> = new Map();
 let invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+let invokeResponses: Record<string, unknown> = {};
 
 /** Transport that delivers real backend envelopes and records every invoke. */
 function installCapturingTransport(): void {
   const stub: Transport = {
     invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
       invokeCalls.push({ cmd, args });
-      return Promise.resolve(null as unknown as T);
+      return Promise.resolve((invokeResponses[cmd] ?? null) as unknown as T);
     },
     listen<T>(event: string, capture: (event: { payload: T }) => void): Promise<UnlistenFn> {
       if (!eventHandlers.has(event)) eventHandlers.set(event, new Set());
@@ -129,10 +133,39 @@ function expectBefore(first: HTMLElement, second: HTMLElement): void {
   ).toBeTruthy();
 }
 
+/** Button that drives the real `selectSession` hydration action. */
+function SessionSelector(): React.ReactElement {
+  const { selectSession } = useVoiceSessionActions();
+  return (
+    <button type="button" onClick={() => void selectSession(77)}>
+      restore
+    </button>
+  );
+}
+
+/** Renders Home with the real voice provider plus a selector driving `selectSession`. */
+function renderHomeWithSelector(): void {
+  render(
+    <MemoryRouter>
+      <PanelStateProvider>
+        <PageDrawerProvider>
+          <VoiceSessionProvider>
+            <SessionSelector />
+            <Home />
+          </VoiceSessionProvider>
+        </PageDrawerProvider>
+      </PanelStateProvider>
+    </MemoryRouter>
+  );
+}
+
 beforeEach(() => {
   setTransport(makeTransportStub());
   installOverlayStack();
   window.innerWidth = 1280;
+  invokeResponses = {};
+  eventHandlers = new Map();
+  invokeCalls = [];
   useActivityTimelineStore.getState().reset();
   vi.mocked(readArtifact).mockReset();
   vi.mocked(readArtifact).mockResolvedValue(artifactDocument as never);
@@ -275,6 +308,114 @@ describe("Home artifact split", () => {
       turnIdCounter: 2,
     });
     renderHome();
+
+    const firstUser = screen.getAllByText("q one")[0];
+    const firstGroup = screen.getByText("read_file");
+    const firstAssistant = screen.getAllByText("a one")[0];
+    const secondUser = screen.getAllByText("q two")[0];
+    const secondGroup = screen.getByText("edit_file");
+    const secondAssistant = screen.getAllByText("a two")[0];
+
+    expectBefore(firstUser, firstGroup);
+    expectBefore(firstGroup, firstAssistant);
+    expectBefore(firstAssistant, secondUser);
+    expectBefore(secondUser, secondGroup);
+    expectBefore(secondGroup, secondAssistant);
+  });
+
+  /**
+   * HYDRATION DISTRIBUTION DOM SEAM
+   *
+   * PURPOSE:  Catch restored session groups never moving from the live timeline
+   *           onto their owning turns, so history loses every tool card.
+   * SCENE:    A user restores a past session with two turns that each carry one
+   *           hydrated activity group.
+   * SEAM:     selectSession -> continue_session IPC -> hydrateSession ->
+   *           distributeTimelineGroups -> attachTurnGroups/pruneTurn -> Home DOM.
+   * ASSERTS:  Each turn owns its group (read_file on turn 1, edit_file on turn 2),
+   *           the live stepGroups list is emptied, and each group renders between
+   *           its turn's user bubble and assistant prose.
+   * CLASS:    regression
+   * REQUIRES: none
+   * MUTANT:   (Wiring) delete `distributeTimelineGroups(...)` in `selectSession`;
+   *           (Behavioral) hardcode `turnId: 0` in `groupActivities` so no group
+   *           ever matches its owning turn.
+   */
+  it("test_d6_20_select_session_distributes_hydrated_groups_onto_their_turns", async () => {
+    const user = userEvent.setup();
+    installCapturingTransport();
+    invokeResponses["continue_session"] = {
+      session: {
+        id: 77,
+        project_id: "default",
+        title: "Hydrated",
+        created_at: 1,
+        updated_at: 2,
+        is_pinned: false,
+        deleted_at: null,
+        turn_count: 2,
+        first_message: "q one",
+        uncompacted_turns: 2,
+      },
+      turns: [
+        {
+          id: 1,
+          session_id: 77,
+          turn_id: 1,
+          user_text: "q one",
+          assistant_text: "a one",
+          created_at: 0,
+        },
+        {
+          id: 2,
+          session_id: 77,
+          turn_id: 2,
+          user_text: "q two",
+          assistant_text: "a two",
+          created_at: 0,
+        },
+      ],
+      activities: [],
+      activityGroups: [
+        {
+          groupId: "g1",
+          turnId: 1,
+          stepIndex: 0,
+          calls: [
+            { callId: "c1", toolName: "read_file", status: "completed", durationMs: 1 },
+          ],
+        },
+        {
+          groupId: "g2",
+          turnId: 2,
+          stepIndex: 0,
+          calls: [
+            { callId: "c2", toolName: "edit_file", status: "completed", durationMs: 1 },
+          ],
+        },
+      ],
+      artifacts: [artifactSummary],
+    };
+    useSessionStore.setState({
+      interactionState: "Ready",
+      activeSessionId: null,
+      isRestoring: false,
+      dialogueHistory: [],
+      turnIdCounter: 0,
+      transcript: "",
+      assistantText: "",
+    });
+
+    renderHomeWithSelector();
+    await user.click(screen.getByRole("button", { name: "restore" }));
+    await waitFor(() => {
+      expect(useSessionStore.getState().dialogueHistory).toHaveLength(2);
+    });
+
+    const history = useSessionStore.getState().dialogueHistory;
+    expect(history[0]?.activities?.[0]?.calls[0]?.toolName).toBe("read_file");
+    expect(history[1]?.activities?.[0]?.calls[0]?.toolName).toBe("edit_file");
+    expect(useActivityTimelineStore.getState().stepGroups).toHaveLength(0);
 
     const firstUser = screen.getAllByText("q one")[0];
     const firstGroup = screen.getByText("read_file");
