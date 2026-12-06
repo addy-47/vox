@@ -590,3 +590,33 @@ All mutants were restored byte-for-byte after execution. A survivor means the te
 - **Scope:** `--ids D6-M01,…,D6-M14` in local mode; 14/14 killed, 100%.
 - **Two new mutants:** `D6-M13` stops routing the `submit_user_answer` dispatcher arm (killed by `test_d6_16`); `D6-M14` restores the early return for `PttStop` in `AwaitingInput` (killed by `test_d6_07b`).
 - **Re-anchored after production refactors:** `D6-M04` now targets `file_ops::resolve_target` (the shared write path); `D6-M08` targets the current `QuestionResolved` emission site; `D6-M10` targets the imported `brain_artifacts_dir` call. No mutant assertion was weakened.
+
+---
+
+## Campaign — 2026-12-06 14:09 UTC
+
+**Status:** FULL CAMPAIGN
+**Mode:** local  
+**Mutant set:** `app/src-tauri/tests/assets/mutants.json`  
+**Runner:** `app/src-tauri/scripts/mutation-runner.py`
+
+| Mutant | Test | Killed | Seconds | Note |
+| :--- | :--- | :---: | ---: | :--- |
+| D6-M15 — Drop tool_activity from the pipeline-event fanout | `remote_connection_test` | yes | 58.1 | expected-failure: tool_activity is emitted on the host desktop while the controller is connected, failing the suppressio |
+| D6-M16 — Delete artifact-only sessions in zero-turn cleanup | `database_persistence_boundary_test` | yes | 58.4 | expected-failure: The artifact-only session is deleted, so the survival assertion fails. |
+| D6-M17 — Skip the session self-heal in insert_artifact | `database_persistence_boundary_test` | yes | 58.8 | expected-failure: The session row is never created (or the FK rejects the insert), so the artifact insert assertion fail |
+
+**Mutation score:** 100.0% (3/3 killed; 0 survived; 0 skipped as unmutatable).
+
+## Surviving mutants — RCA pending
+
+None in this run.
+
+All mutants were restored byte-for-byte after execution. A survivor means the test is weak or the mutant is wrong; triage before merge. RCA text is added manually after triage.
+
+
+### D6 coverage-gap campaign notes (Test Engineer triage)
+
+- **Scope:** `--ids D6-M15,D6-M16,D6-M17` in local mode; 3/3 killed, 100%.
+- **M2 guard (`persistence`):** `artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session` seeds an old artifact-only session and an artifact for a missing session id. `D6-M16` (drop the `session_artifacts` exclusion) and `D6-M17` (drop `ensure_session_exists`) are both killed by it.
+- **D3 fanout (`remote`):** `tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop` emits real IPC events with a Connected host manager and a loopback controller link. `D6-M15` (drop `tool_activity` from `is_pipeline_event`) is killed because the host desktop webview receives the event it must suppress.

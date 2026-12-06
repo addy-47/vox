@@ -4395,6 +4395,42 @@
         "filter": "test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_interrupt"
       },
       "expected": "PttStop returns before validating the draft, so no SttCommand::Final is dispatched."
+    },
+    {
+      "id": "D6-M15",
+      "name": "Drop tool_activity from the pipeline-event fanout",
+      "file": "src/core/events.rs",
+      "target": "            | \"telemetry\"\n            | \"tool_activity\"",
+      "replacement": "            | \"telemetry\"",
+      "test": {
+        "binary": "remote_connection_test",
+        "filter": "tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop"
+      },
+      "expected": "tool_activity is emitted on the host desktop while the controller is connected, failing the suppression assertion."
+    },
+    {
+      "id": "D6-M16",
+      "name": "Delete artifact-only sessions in zero-turn cleanup",
+      "file": "src/persistence/sessions.rs",
+      "target": "             WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)\n               AND id NOT IN (SELECT DISTINCT session_id FROM session_artifacts)",
+      "replacement": "             WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)",
+      "test": {
+        "binary": "database_persistence_boundary_test",
+        "filter": "artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session"
+      },
+      "expected": "The artifact-only session is deleted, so the survival assertion fails."
+    },
+    {
+      "id": "D6-M17",
+      "name": "Skip the session self-heal in insert_artifact",
+      "file": "src/persistence/artifacts.rs",
+      "target": "    ensure_session_exists(conn, artifact.session_id).await?;",
+      "replacement": "    let _ = artifact.session_id;",
+      "test": {
+        "binary": "database_persistence_boundary_test",
+        "filter": "artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session"
+      },
+      "expected": "The session row is never created (or the FK rejects the insert), so the artifact insert assertion fails."
     }
   ]
 }

@@ -20,22 +20,26 @@ use std::{
 
 use common::paths::TempPathsGuard;
 use tempfile::tempdir;
-use vox_lib::persistence::{
-    compactions::record_compaction_start,
-    decode_f32_blob, encode_f32_blob,
-    facts::{insert_observation, insert_vector, ObservationRecord},
-    notifications::{create_notification, NewNotification, Severity},
-    paired_devices::{
-        delete_paired_device, get_paired_device, insert_paired_device, list_paired_devices,
-        mark_paired_device_seen, update_paired_device_hints, NewPairedDevice, PairedDeviceRole,
+use vox_lib::{
+    core::events::SessionArtifactSummary,
+    persistence::{
+        compactions::record_compaction_start,
+        decode_f32_blob, encode_f32_blob,
+        facts::{insert_observation, insert_vector, ObservationRecord},
+        insert_artifact,
+        notifications::{create_notification, NewNotification, Severity},
+        paired_devices::{
+            delete_paired_device, get_paired_device, insert_paired_device, list_paired_devices,
+            mark_paired_device_seen, update_paired_device_hints, NewPairedDevice, PairedDeviceRole,
+        },
+        personal_memory::get_personal_memory,
+        projects::{delete_project, get_project_by_id},
+        schema::{run_migrations, SCHEMA_VERSION},
+        sessions::{cleanup_zero_turn_sessions, create_session_with_id, delete_session},
+        tasks::record_task_promoted,
+        worker::spawn_persistence_worker,
+        PersistenceEvent, VoxDb,
     },
-    personal_memory::get_personal_memory,
-    projects::{delete_project, get_project_by_id},
-    schema::{run_migrations, SCHEMA_VERSION},
-    sessions::{create_session_with_id, delete_session},
-    tasks::record_task_promoted,
-    worker::spawn_persistence_worker,
-    PersistenceEvent, VoxDb,
 };
 
 /// PURPOSE:  A freshly opened database must be migrated to the current schema
@@ -2203,6 +2207,111 @@ async fn session_tasks_persist_canonical_call_id_from_promotion_writer() {
             "promotion writer must persist the canonical tool-call id (B4 fix)"
         );
         assert_eq!(persisted_status, "running");
+    })
+    .await
+    .expect("test timed out");
+}
+
+/// PURPOSE:  Catch zero-turn cleanup deleting artifact-only sessions (cascading their rows and orphaning Brain files) or an artifact insert that skips its session parent.
+/// SCENARIO: An old session with one artifact and no turns runs through `cleanup_zero_turn_sessions`; a second artifact targets a session id that does not exist.
+/// ASSERTS:  The artifact-only session and its artifact row survive cleanup; the missing session is created by `insert_artifact` and the artifact is stored.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   (Wiring) drop the `session_artifacts` exclusion from the cleanup SQL; (Behavioral) remove `ensure_session_exists` from `insert_artifact`.
+#[tokio::test]
+async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = VoxDb::open(dir.path().join("test_artifact_guard.db"))
+            .await
+            .expect("open db");
+        let conn = db.connect().expect("connect db");
+        run_migrations(&conn).await.expect("run migrations");
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        let old = now - 120_000;
+        let artifact_only_session = 93_001i64;
+        conn.execute(
+            "INSERT INTO sessions (id, created_at, updated_at, project_id) VALUES (?, ?, ?, 'default');",
+            (artifact_only_session, old, old),
+        )
+        .await
+        .expect("seed artifact-only session");
+
+        let kept = SessionArtifactSummary {
+            artifact_id: "artifact-keep".to_string(),
+            session_id: artifact_only_session,
+            turn_id: 1,
+            call_id: None,
+            title: "Keep".to_string(),
+            kind: "report".to_string(),
+            filename: "artifact-keep.md".to_string(),
+            version: 1,
+            byte_size: 10,
+            created_at: old,
+            updated_at: old,
+        };
+        insert_artifact(&conn, &kept).await.expect("insert artifact");
+
+        let orphan_session = 93_002i64;
+        let orphan = SessionArtifactSummary {
+            artifact_id: "artifact-orphan".to_string(),
+            session_id: orphan_session,
+            ..kept.clone()
+        };
+        insert_artifact(&conn, &orphan)
+            .await
+            .expect("insert_artifact must ensure the session parent");
+
+        let mut rows = conn
+            .query("SELECT COUNT(*) FROM sessions WHERE id = ?;", (orphan_session,))
+            .await
+            .expect("query orphan session");
+        let orphan_rows: i64 = rows
+            .next()
+            .await
+            .expect("read orphan row")
+            .expect("orphan count row")
+            .get(0)
+            .expect("orphan count");
+        assert_eq!(orphan_rows, 1, "insert_artifact must create its session row");
+
+        cleanup_zero_turn_sessions(&conn).await.expect("cleanup");
+
+        let mut rows = conn
+            .query("SELECT COUNT(*) FROM sessions WHERE id = ?;", (artifact_only_session,))
+            .await
+            .expect("query surviving session");
+        let surviving: i64 = rows
+            .next()
+            .await
+            .expect("read surviving row")
+            .expect("surviving count row")
+            .get(0)
+            .expect("surviving count");
+        assert_eq!(
+            surviving, 1,
+            "artifact-only sessions must not be deleted by zero-turn cleanup"
+        );
+
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM session_artifacts WHERE artifact_id = ?;",
+                ("artifact-keep",),
+            )
+            .await
+            .expect("query surviving artifact");
+        let artifacts: i64 = rows
+            .next()
+            .await
+            .expect("read artifact row")
+            .expect("artifact count row")
+            .get(0)
+            .expect("artifact count");
+        assert_eq!(artifacts, 1, "the artifact row must not cascade away");
     })
     .await
     .expect("test timed out");
