@@ -372,6 +372,17 @@ pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> R
         );
     }
 
+    if hard {
+        let brain_dir = crate::utils::paths::brain_artifacts_dir(session_id);
+        if brain_dir.exists() {
+            let _ = std::fs::remove_dir_all(&brain_dir);
+            log::info!(
+                "[Persistence::Sessions] Purged Vox Brain artifacts for hard-deleted session_id={}",
+                session_id
+            );
+        }
+    }
+
     Ok(())
 }
 

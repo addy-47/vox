@@ -96,6 +96,13 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
             e
         );
     }
+
+    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db)) {
+        log::warn!(
+            "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
+            e
+        );
+    }
 }
 
 async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceError> {
@@ -360,6 +367,67 @@ async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
     Ok(())
 }
 
+/// Purges Vox Brain artifact directories whose session row no longer exists.
+///
+/// Soft-deleted sessions keep their row (`deleted_at` set) and are preserved
+/// (`RULE-STORAGE-14`); only missing or hard-deleted sessions are swept.
+async fn sweep_brain_artifacts(db: &Connection) -> Result<(), PersistenceError> {
+    let artifacts_dir = crate::utils::paths::brain_dir().join("artifacts");
+    if !artifacts_dir.exists() {
+        return Ok(());
+    }
+
+    let entries = match std::fs::read_dir(&artifacts_dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::warn!(
+                "[Persistence::Worker] Failed to read brain artifacts dir: {}",
+                e
+            );
+            return Ok(());
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(dir_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Ok(session_id) = dir_name.parse::<i64>() else {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        };
+
+        let session_exists: bool = match db
+            .query("SELECT 1 FROM sessions WHERE id = ?;", (session_id,))
+            .await
+        {
+            Ok(mut rows) => matches!(rows.next().await, Ok(Some(_))),
+            Err(e) => {
+                log::warn!(
+                    "[Persistence::Worker] Error checking Vox Brain session {}: {}",
+                    session_id,
+                    e
+                );
+                continue;
+            }
+        };
+
+        if !session_exists {
+            log::info!(
+                "[Persistence::Worker] Purging orphaned Vox Brain artifacts for session {}",
+                session_id
+            );
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+
+    Ok(())
+}
+
 fn run_event_loop(
     rx: Receiver<PersistenceEvent>,
     db: &Connection,
@@ -446,6 +514,7 @@ fn persistence_event_label(event: &PersistenceEvent) -> &'static str {
         PersistenceEvent::StepCompleted { .. } => "StepCompleted",
         PersistenceEvent::ToolCallExecuted { .. } => "ToolCallExecuted",
         PersistenceEvent::UpdateSessionMetadata { .. } => "UpdateSessionMetadata",
+        PersistenceEvent::Flush { .. } => "Flush",
         PersistenceEvent::Shutdown => "Shutdown",
     }
 }
@@ -502,6 +571,9 @@ fn log_skipped_private_event(event: &PersistenceEvent) {
                 turn_id,
                 tool_name
             );
+        }
+        PersistenceEvent::Flush { ack } => {
+            let _ = ack.send(());
         }
         _ => {}
     }
@@ -665,6 +737,9 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
         }
         PersistenceEvent::ToolCallExecuted { .. } => {
             persist_tool_call(conn, &event).await?;
+        }
+        PersistenceEvent::Flush { ack } => {
+            let _ = ack.send(());
         }
         PersistenceEvent::Shutdown => {
             log::info!("[Persistence::Worker] Shutdown event received. Exiting");

@@ -309,6 +309,8 @@ pub fn ensure_dirs() -> Result<()> {
     create_dir_all(&p.voices)?;
     create_dir_all(&p.models)?;
     create_dir_all(&p.cache)?;
+    create_dir_all(&p.brain)?;
+    create_dir_all(p.brain.join("artifacts"))?;
     create_dir_all(&p.temp)?;
     create_dir_all(&p.logs)?;
     create_dir_all(&p.crashes)?;
@@ -320,6 +322,7 @@ pub fn ensure_dirs() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&p.data_db, std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::set_permissions(&p.run, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&p.brain, std::fs::Permissions::from_mode(0o700));
     }
 
     #[cfg(target_os = "linux")]
