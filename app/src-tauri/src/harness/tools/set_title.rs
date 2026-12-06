@@ -1,12 +1,25 @@
+use std::time::Duration;
+
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
     ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
-use crate::{core::events::PipelineMode, persistence::PersistenceEvent};
+use crate::{
+    core::events::PipelineMode,
+    persistence::{sessions::PLACEHOLDER_SESSION_TITLE_UNTITLED, PersistenceEvent},
+};
 
-/// Built-in tool that assigns a concise title to initialize a conversation session in Modular mode.
+const TITLE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Outcome of a title write request.
+enum TitleOutcome {
+    Applied,
+    Ignored,
+}
+
+/// Built-in tool that assigns a concise title to initialize a conversation session.
 pub struct SetTitleTool;
 
 impl ToolDefinition for SetTitleTool {
@@ -49,7 +62,7 @@ impl ToolDefinition for SetTitleTool {
             let title = args
                 .get("title")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Untitled Session")
+                .unwrap_or(PLACEHOLDER_SESSION_TITLE_UNTITLED)
                 .trim()
                 .to_string();
 
@@ -59,61 +72,85 @@ impl ToolDefinition for SetTitleTool {
                 ));
             }
 
-            apply_session_title(&title, ctx).await?;
-
-            Ok(ToolResult::new(format!("Session title set to '{}'", title)))
+            match apply_session_title(&title, ctx).await? {
+                TitleOutcome::Applied => {
+                    Ok(ToolResult::new(format!("Session title set to '{}'", title)))
+                }
+                TitleOutcome::Ignored => Ok(ToolResult::new(
+                    json!({
+                        "status": "ignored",
+                        "message": "Session title has already been set and is locked for this session."
+                    })
+                    .to_string(),
+                )),
+            }
         }
         .boxed()
     }
 }
 
-/// Shared helper executing session title persistence and notification dispatch.
-async fn apply_session_title(title: &str, ctx: &ToolExecutionContext) -> Result<(), ToolError> {
+/// Executes the compare-and-set title write and reports whether it applied.
+async fn apply_session_title(
+    title: &str,
+    ctx: &ToolExecutionContext,
+) -> Result<TitleOutcome, ToolError> {
     let is_private = ctx
         .app_state
         .telemetry
         .is_private_mode
         .load(std::sync::atomic::Ordering::Relaxed);
-
-    if !is_private {
-        let persist_tx = ctx.app_state.persist_tx.lock().clone();
-        match persist_tx {
-            Some(tx) => {
-                if let Err(e) = tx.try_send(PersistenceEvent::UpdateSessionMetadata {
-                    session_id: ctx.session_id,
-                    key: "title".to_string(),
-                    value: title.to_string(),
-                }) {
-                    log::warn!("[SetTitle] Failed to queue title update: {}", e);
-                    return Err(ToolError::ExecutionFailed(format!(
-                        "Persistence queue error: {}",
-                        e
-                    )));
-                }
-            }
-            None => {
-                log::warn!(
-                    "[SetTitle] No persistence worker; title not set for session {}",
-                    ctx.session_id
-                );
-            }
-        }
-
-        if let Some(ref notify_cb) = ctx.on_sessions_changed {
-            notify_cb();
-        }
-
-        log::info!(
-            "[SetTitle] Queued title update for session {} to '{}'",
-            ctx.session_id,
-            title
-        );
-    } else {
+    if is_private {
         log::info!(
             "[SetTitle] Private mode active; skipping session title DB write for session {}",
             ctx.session_id
         );
+        return Ok(TitleOutcome::Applied);
     }
 
-    Ok(())
+    let persist_tx = ctx.app_state.persist_tx.lock().clone();
+    let Some(tx) = persist_tx else {
+        log::warn!(
+            "[SetTitle] No persistence worker; title not set for session {}",
+            ctx.session_id
+        );
+        return Ok(TitleOutcome::Applied);
+    };
+
+    let (ack_tx, ack_rx) = crossbeam_channel::bounded::<u64>(1);
+    tx.try_send(PersistenceEvent::SetSessionTitle {
+        session_id: ctx.session_id,
+        title: title.to_string(),
+        ack: ack_tx,
+    })
+    .map_err(|e| ToolError::ExecutionFailed(format!("Persistence queue error: {}", e)))?;
+
+    let affected = tokio::task::spawn_blocking(move || ack_rx.recv_timeout(TITLE_ACK_TIMEOUT))
+        .await
+        .map_err(|e| ToolError::ExecutionFailed(format!("Title ack task failed: {}", e)))?;
+
+    match affected {
+        Ok(0) => {
+            log::info!(
+                "[SetTitle] Session {} already titled; CAS suppressed '{}'",
+                ctx.session_id,
+                title
+            );
+            Ok(TitleOutcome::Ignored)
+        }
+        Ok(_) => {
+            if let Some(ref notify_cb) = ctx.on_sessions_changed {
+                notify_cb();
+            }
+            log::info!(
+                "[SetTitle] Set title for session {} to '{}'",
+                ctx.session_id,
+                title
+            );
+            Ok(TitleOutcome::Applied)
+        }
+        Err(e) => Err(ToolError::ExecutionFailed(format!(
+            "Title write not acknowledged: {}",
+            e
+        ))),
+    }
 }
