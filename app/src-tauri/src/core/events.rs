@@ -116,6 +116,23 @@ pub enum VoxEvent {
         session_id: i64,
         status: TaskStatus,
     },
+    QuestionPrompted {
+        turn_id: u32,
+        call_id: String,
+        questions: Vec<QuestionItem>,
+        /// Cloneable slot holding the single-shot responder. The router takes the
+        /// sender into `PendingQuestion`, preserving first-responder-wins semantics.
+        responder: std::sync::Arc<
+            parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<UserAnswerResolution>>>,
+        >,
+    },
+    UserAnswerSubmitted {
+        session_id: i64,
+        turn_id: u32,
+        call_id: String,
+        answers: Vec<UserQuestionAnswer>,
+        skipped: bool,
+    },
     Error(PipelineError),
     Shutdown,
 }
@@ -264,6 +281,210 @@ pub struct TaskDto {
     pub duration_ms: Option<u64>,
 }
 
+/// A selectable answer offered for a single question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub description: Option<String>,
+}
+
+/// A single question presented to the user by the `ask_user` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionItem {
+    pub header: String,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    #[serde(default)]
+    pub multiple: bool,
+}
+
+/// A user's structured answer to one question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuestionAnswer {
+    pub question_index: usize,
+    pub header: String,
+    #[serde(default)]
+    pub selected: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub custom_text: Option<String>,
+}
+
+/// Resolution delivered to a suspended `ask_user` call when the user answers, skips, or dismisses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum UserAnswerResolution {
+    Answered { answers: Vec<UserQuestionAnswer> },
+    Skipped,
+    Dismissed,
+}
+
+/// Canonical lifecycle status of a single tool call in the activity timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityCallStatus {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Backgrounded,
+}
+
+impl ActivityCallStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Backgrounded => "backgrounded",
+        }
+    }
+}
+
+/// Persisted summary of a single tool call for timeline hydration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityCallSummary {
+    pub call_id: String,
+    pub tool_name: String,
+    pub status: ActivityCallStatus,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub parallel_group_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub output_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error: Option<String>,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub metadata: Option<String>,
+}
+
+/// Metadata summary of a durable Markdown artifact stored under `brain/artifacts/<session_id>/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionArtifactSummary {
+    pub artifact_id: String,
+    pub session_id: i64,
+    pub turn_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub call_id: Option<String>,
+    pub title: String,
+    pub kind: String,
+    pub filename: String,
+    pub version: i64,
+    pub byte_size: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A durable artifact with its full Markdown body loaded on demand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactDocument {
+    pub summary: SessionArtifactSummary,
+    pub content: String,
+}
+
+/// Read-only activity and artifact history for a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTimelineResult {
+    pub activities: Vec<ActivityCallSummary>,
+    pub artifacts: Vec<SessionArtifactSummary>,
+}
+
+/// Payload announcing a new parallel step group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepGroupStartedPayload {
+    pub turn_id: u32,
+    pub step_index: u32,
+    pub group_id: String,
+    pub calls: Vec<ActivityCallSummary>,
+}
+
+/// Payload announcing a single tool call has started.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallStartedPayload {
+    pub turn_id: u32,
+    pub step_index: u32,
+    pub group_id: String,
+    pub call_id: String,
+    pub tool_name: String,
+    pub args: serde_json::Value,
+    pub started_at: u64,
+}
+
+/// Payload reporting a single tool call has finished.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallFinishedPayload {
+    pub turn_id: u32,
+    pub step_index: u32,
+    pub call_id: String,
+    pub status: ActivityCallStatus,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub output_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub spillover_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub metadata: Option<serde_json::Value>,
+}
+
+/// Payload announcing that the user must answer one or more questions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionPromptedPayload {
+    pub turn_id: u32,
+    pub call_id: String,
+    pub questions: Vec<QuestionItem>,
+}
+
+/// Payload reporting that a pending question was answered, skipped, or dismissed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionResolvedPayload {
+    pub turn_id: u32,
+    pub call_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub answers: Vec<UserQuestionAnswer>,
+}
+
+/// Payload announcing a durable artifact is ready to view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactReadyPayload {
+    pub turn_id: u32,
+    pub call_id: String,
+    pub artifact: SessionArtifactSummary,
+}
+
+/// Granular agent activity emitted on the `tool_activity` IPC channel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToolActivityPayload {
+    StepGroupStarted(StepGroupStartedPayload),
+    CallStarted(CallStartedPayload),
+    CallFinished(CallFinishedPayload),
+    QuestionPrompted(QuestionPromptedPayload),
+    QuestionResolved(QuestionResolvedPayload),
+    ArtifactReady(ArtifactReadyPayload),
+}
+
 /// Strongly-typed universal Tauri IPC event enum.
 /// Every IPC event emitted to any webview window must have a canonical entry here.
 #[derive(Debug, Clone, Serialize)]
@@ -287,6 +508,7 @@ pub enum IpcEvent {
     MemoryIngestionUpdated,
     RemoteStateChanged(RemoteStateDto),
     RemotePairingStateChanged(PairingStateDto),
+    ToolActivity(ToolActivityPayload),
 }
 
 impl IpcEvent {
@@ -311,6 +533,7 @@ impl IpcEvent {
             Self::MemoryIngestionUpdated => "memory_ingestion_updated",
             Self::RemoteStateChanged(_) => "remote_state_changed",
             Self::RemotePairingStateChanged(_) => "remote_pairing_state_changed",
+            Self::ToolActivity(_) => "tool_activity",
         }
     }
 }
@@ -348,6 +571,7 @@ fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
         IpcEvent::MemoryIngestionUpdated => Some(serde_json::json!({})),
         IpcEvent::RemoteStateChanged(_) => None,
         IpcEvent::RemotePairingStateChanged(_) => None,
+        IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
         IpcEvent::ToggleTray => None,
     }
 }
@@ -391,6 +615,7 @@ pub fn emit_ipc<R: Runtime>(app: &AppHandle<R>, event: IpcEvent) -> Result<(), t
         IpcEvent::MemoryIngestionUpdated => app.emit(name, ()),
         IpcEvent::RemoteStateChanged(payload) => app.emit(name, payload),
         IpcEvent::RemotePairingStateChanged(payload) => app.emit(name, payload),
+        IpcEvent::ToolActivity(payload) => app.emit(name, payload),
     }
 }
 
@@ -424,6 +649,7 @@ pub fn emit_ipc_to<R: Runtime>(
         IpcEvent::MemoryIngestionUpdated => app.emit_to(target_str, name, ()),
         IpcEvent::RemoteStateChanged(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::RemotePairingStateChanged(payload) => app.emit_to(target_str, name, payload),
+        IpcEvent::ToolActivity(payload) => app.emit_to(target_str, name, payload),
     }
 }
 

@@ -94,7 +94,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
         return;
     }
 
-    // 3. Evaluate 9-state handling matrix
+    // 3. Evaluate 10-state handling matrix
     let current_state = state.pipeline.state();
     match current_state {
         InteractionState::Ready => {
@@ -227,7 +227,8 @@ pub fn on_task_finished<R: Runtime + 'static>(
         InteractionState::Listening
         | InteractionState::Thinking
         | InteractionState::Working
-        | InteractionState::Speaking => {
+        | InteractionState::Speaking
+        | InteractionState::AwaitingInput => {
             let guard = state.harness.lock();
             if let Some(ref harness) = *guard {
                 let msg = InboxMessage::new(

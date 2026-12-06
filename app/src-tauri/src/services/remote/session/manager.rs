@@ -168,6 +168,7 @@ pub(crate) fn interaction_state_from_str(state: &str) -> InteractionState {
         "Speaking" => InteractionState::Speaking,
         "Paused" => InteractionState::Paused,
         "Sleeping" => InteractionState::Sleeping,
+        "AwaitingInput" => InteractionState::AwaitingInput,
         "Error" => InteractionState::Error,
         _ => InteractionState::Idle,
     }

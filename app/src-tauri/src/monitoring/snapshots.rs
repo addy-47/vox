@@ -183,6 +183,7 @@ fn map_pipeline_state_string(state_u32: u32) -> String {
         InteractionState::Error => "Error".into(),
         InteractionState::Sleeping => "Sleeping".into(),
         InteractionState::Working => "Working".into(),
+        InteractionState::AwaitingInput => "AwaitingInput".into(),
     }
 }
 

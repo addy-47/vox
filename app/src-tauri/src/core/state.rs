@@ -124,6 +124,7 @@ pub enum InteractionState {
     Error = 6,
     Sleeping = 7,
     Working = 8,
+    AwaitingInput = 9,
 }
 
 impl InteractionState {
@@ -138,6 +139,7 @@ impl InteractionState {
             Self::Error => "Error",
             Self::Sleeping => "Sleeping",
             Self::Working => "Working",
+            Self::AwaitingInput => "AwaitingInput",
         }
     }
 }
@@ -152,6 +154,7 @@ impl From<u32> for InteractionState {
             6 => InteractionState::Error,
             7 => InteractionState::Sleeping,
             8 => InteractionState::Working,
+            9 => InteractionState::AwaitingInput,
             _ => InteractionState::Idle,
         }
     }

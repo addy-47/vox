@@ -128,6 +128,7 @@ pub fn transition(
         InteractionState::Error => "Error",
         InteractionState::Sleeping => "Sleeping",
         InteractionState::Working => "Working",
+        InteractionState::AwaitingInput => "AwaitingInput",
     };
     let payload = StateChangedPayload {
         owner: ctx.owner,
