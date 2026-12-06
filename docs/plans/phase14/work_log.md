@@ -1849,3 +1849,20 @@
 - **2. Refused:** the frozen `useSessionHydrationTimeline` stub returns only flat `activities` (no `activityGroups`) from `continue_session` and `get_session_timeline`. Deleting the fallback would break a frozen spec. The flat path keeps `turnId: 0, stepIndex: 0` because that payload carries no turn/step identity.
 - **3. Fixed:** `ActiveTranscript` keys `ActivityTimeline` by `activeSessionId`, so local `artifactError` state is discarded on session change.
 - **4. Refused:** the frozen specs call `getByRole("link", { name: /D6 Report/ })` in `HomeArtifactSplit` and `useSessionHydrationTimeline`. `role="link"` stays on the button.
+
+## 2026-12-06 — Domain 6 Main-Agent Remediation (HOLD blockers)
+
+- **Role:** Backend Engineer (lead review HOLD).
+- **Commits:** `c84d2b9` remote dispatch; `6c3b51a` PTT drafts; `ad7651a` storage guards; `ab6eca4` tool file ops; `e6bc70f` tool_activity pipeline event; `fa88ba5` import hoisting.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**.
+- **B1:** dispatcher arms for the 5 D6 commands read camelCase keys and call the same Tauri command functions; missing args return `VoxIpcError::InvalidArgument`.
+- **B2:** `PttStop` in `AwaitingInput` stops window validation and dispatches `SttCommand::Final` without a transition or turn cancel; `PttCancel` stops validation only.
+- **M2:** `insert_artifact` ensures the session; zero-turn cleanup excludes sessions with artifacts.
+- **M3:** artifact create/update use atomic locked writes; update re-fetches the row under the lock; `read_artifact` takes the read lock.
+- **D2:** ids are `art_<session>_<uuid>`; filenames are `<artifact_id>.md`.
+- **T1:** missing/empty title is `InvalidArguments`; placeholder constants live only in the CAS.
+- **DUP:** shared `harness/tools/file_ops.rs` (resolve, lock, atomic write, mode).
+- **D3:** `tool_activity` is a pipeline event.
+- **N1:** inline `crate::` paths hoisted in the six named files.
+- **Residual risk:** none known; `tests/**` and `app/src/**` untouched.
