@@ -34,6 +34,8 @@ pub struct PipelineAtomics {
     pub proactive_turn_in_flight: Arc<AtomicBool>,
     /// Router-owned question awaiting a user answer (`RULE-EVT-01`).
     pub pending_question: Arc<parking_lot::Mutex<Option<PendingQuestion>>>,
+    /// Wakes waiters whenever `pending_question` changes.
+    pub pending_question_notify: Arc<tokio::sync::Notify>,
 }
 
 impl Default for PipelineAtomics {
@@ -78,6 +80,7 @@ impl PipelineAtomics {
             last_user_activity_ms: Arc::new(AtomicU64::new(now_ms)),
             proactive_turn_in_flight: Arc::new(AtomicBool::new(false)),
             pending_question: Arc::new(parking_lot::Mutex::new(None)),
+            pending_question_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

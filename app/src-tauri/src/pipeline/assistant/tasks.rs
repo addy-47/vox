@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::{
     core::{
-        events::{Severity, TaskStatus},
+        events::{PipelineMode, Severity, TaskStatus},
         state::{AppState, InteractionState},
     },
     harness::stages::inbox::{InboxMessage, QueuedMessageDelivery},
@@ -96,8 +96,17 @@ pub fn on_task_finished<R: Runtime + 'static>(
 
     // 3. Evaluate 10-state handling matrix
     let current_state = state.pipeline.state();
+
+    // Realtime conversations are full-duplex: notify the peer directly in every state.
+    if ctx.pipeline_mode == PipelineMode::Realtime {
+        forward_task_notice_to_realtime(&task_id, &status, state);
+    }
+
     match current_state {
         InteractionState::Ready => {
+            if ctx.pipeline_mode == PipelineMode::Realtime {
+                return;
+            }
             let last_activity = state.pipeline.last_user_activity_ms.load(Ordering::Relaxed);
             let is_active = now.saturating_sub(last_activity) < 5 * 60 * 1000;
             if !is_active {
@@ -247,25 +256,6 @@ pub fn on_task_finished<R: Runtime + 'static>(
                     task_id
                 );
             }
-            if current_state == InteractionState::AwaitingInput
-                && ctx.pipeline_mode == crate::core::events::PipelineMode::Realtime
-            {
-                if let Ok(guard) = state.realtime_engine.try_lock() {
-                    if let Some(ref rt) = *guard {
-                        let notice = format!(
-                            "Background task {} finished with status {}.",
-                            task_id,
-                            status.as_str()
-                        );
-                        if let Err(e) = rt.send_text(&notice) {
-                            log::warn!(
-                                "[Pipeline::Tasks] Failed to forward TaskFinished to realtime: {}",
-                                e
-                            );
-                        }
-                    }
-                }
-            }
         }
         InteractionState::Idle
         | InteractionState::Paused
@@ -286,6 +276,11 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
     state: &AppState,
     ctx: &RoutingContext,
 ) {
+    // Realtime sessions converse through the provider peer; never start a modular harness turn.
+    if ctx.pipeline_mode == PipelineMode::Realtime {
+        return;
+    }
+
     // Acquire before draining: a competing turn must not swallow the drained messages.
     if state
         .pipeline
@@ -380,6 +375,25 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
             .proactive_turn_in_flight
             .store(false, Ordering::Release);
     });
+}
+
+/// Forwards a task completion notice to the realtime provider peer.
+fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &AppState) {
+    if let Ok(guard) = state.realtime_engine.try_lock() {
+        if let Some(ref rt) = *guard {
+            let notice = format!(
+                "Background task {} finished with status {}.",
+                task_id,
+                status.as_str()
+            );
+            if let Err(e) = rt.send_text(&notice) {
+                log::warn!(
+                    "[Pipeline::Tasks] Failed to forward TaskFinished to realtime: {}",
+                    e
+                );
+            }
+        }
+    }
 }
 
 /// Buffers a task completion for the next inbox drain without spawning a turn.

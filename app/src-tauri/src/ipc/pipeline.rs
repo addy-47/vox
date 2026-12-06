@@ -21,7 +21,6 @@ use crate::{
 };
 
 const SUBMIT_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
-const SUBMIT_RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Result payload for continuing an existing session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,6 +318,11 @@ pub async fn submit_text_input<R: tauri::Runtime>(
             "Cannot submit text input: pipeline is not engaged".into(),
         ));
     }
+    if current_state == InteractionState::AwaitingInput {
+        return Err(VoxIpcError::InvalidState(
+            "Cannot submit text input while awaiting a question answer".into(),
+        ));
+    }
 
     let event_tx = state
         .event_tx
@@ -440,10 +444,8 @@ pub async fn continue_session(
 
 /// Submits the user's answers (or skip) to a suspended `ask_user` call.
 ///
-/// The prompt is delivered asynchronously to the router, so the command waits
-/// (bounded) for the question to register and then for the router to consume it.
-/// A second submit for the same prompt therefore returns an error, never a
-/// double resume.
+/// The pending question is claimed atomically under one lock, so two concurrent
+/// submits can never both succeed. The event is then routed for UI/state updates.
 #[tauri::command]
 pub async fn submit_user_answer(
     session_id: i64,
@@ -453,21 +455,47 @@ pub async fn submit_user_answer(
     skipped: bool,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
-    let target_call = call_id.clone();
-    let matches_pending = || {
-        state
-            .pipeline
-            .pending_question
-            .lock()
-            .as_ref()
-            .is_some_and(|q| q.turn_id == turn_id && q.call_id == target_call)
-    };
+    let active_session = state.conversation_id.load(Ordering::Relaxed) as i64;
+    if session_id != active_session {
+        return Err(VoxIpcError::InvalidState(format!(
+            "Session {} is not the active session {}",
+            session_id, active_session
+        )));
+    }
 
-    if !wait_until(&matches_pending, SUBMIT_PROMPT_TIMEOUT).await {
+    let deadline = tokio::time::Instant::now() + SUBMIT_PROMPT_TIMEOUT;
+    let question = loop {
+        // Arm the notification before checking so a concurrent store is never missed.
+        let notified = state.pipeline.pending_question_notify.notified();
+        let claimed = {
+            let mut pending = state.pipeline.pending_question.lock();
+            match pending.as_ref() {
+                Some(q) if q.turn_id == turn_id && q.call_id == call_id => pending.take(),
+                _ => None,
+            }
+        };
+        if claimed.is_some() {
+            break claimed;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err() {
+            break None;
+        }
+    };
+    let Some(question) = question else {
         return Err(VoxIpcError::InvalidState(
             "No matching pending question to answer".into(),
         ));
-    }
+    };
+
+    let resolution = if skipped {
+        crate::core::events::UserAnswerResolution::Skipped
+    } else {
+        crate::core::events::UserAnswerResolution::Answered {
+            answers: answers.clone(),
+        }
+    };
+    let _ = question.responder.send(resolution);
 
     let event_tx = state
         .event_tx
@@ -485,27 +513,7 @@ pub async fn submit_user_answer(
         })
         .map_err(|e| VoxIpcError::Engine(format!("Failed to send UserAnswerSubmitted: {}", e)))?;
 
-    if !wait_until(&|| !matches_pending(), SUBMIT_RESOLVE_TIMEOUT).await {
-        return Err(VoxIpcError::InvalidState(
-            "Pending question was not resolved".into(),
-        ));
-    }
-
     Ok(())
-}
-
-/// Polls `condition` every few milliseconds until it holds or `timeout` elapses.
-async fn wait_until(condition: &impl Fn() -> bool, timeout: std::time::Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if condition() {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
 }
 
 /// Returns the read-only activity and artifact timeline for a session.

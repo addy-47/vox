@@ -287,6 +287,7 @@ fn on_question_prompted<R: Runtime>(
     // Publish the question before emitting or transitioning: observers that react to the
     // prompt must always find the pending question already stored.
     *state.pipeline.pending_question.lock() = Some(pending);
+    state.pipeline.pending_question_notify.notify_waiters();
 
     emit_activity(
         app,
@@ -295,12 +296,40 @@ fn on_question_prompted<R: Runtime>(
             crate::core::events::QuestionPromptedPayload {
                 turn_id,
                 call_id,
-                questions,
+                questions: questions.clone(),
             },
         ),
     );
 
+    dispatch_prompt_tts(state, turn_id, &questions);
     transition(InteractionState::AwaitingInput, None, ctx, app, state);
+}
+
+/// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
+fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[crate::core::events::QuestionItem]) {
+    let Some(first) = questions.first() else {
+        return;
+    };
+    let text = if questions.len() == 1 {
+        first.question.clone()
+    } else {
+        format!("I have {} questions. First: {}", questions.len(), first.question)
+    };
+
+    if let Ok(guard) = state.engine.try_lock() {
+        if let Some(ref engine) = *guard {
+            if let Some(ref tts_tx) = engine.tts_tx {
+                if let Err(e) = crate::harness::stages::speech::dispatch_tts_response(
+                    tts_tx,
+                    turn_id,
+                    text,
+                    &state.pipeline.pending_tts_jobs,
+                ) {
+                    log::warn!("[Pipeline::Assistant] Failed to dispatch prompt TTS: {}", e);
+                }
+            }
+        }
+    }
 }
 
 /// Resolves the pending question exactly once (first responder wins).
@@ -314,44 +343,49 @@ fn on_user_answer_submitted<R: Runtime>(
     skipped: bool,
 ) {
     let current = state.pipeline.state();
-    let accepts = current == InteractionState::AwaitingInput || current == InteractionState::Speaking;
+    let accepts =
+        current == InteractionState::AwaitingInput || current == InteractionState::Speaking;
     if !accepts {
         log::debug!(
-            "[Pipeline::Assistant] UserAnswerSubmitted dropped in {:?}",
+            "[Pipeline::Assistant] UserAnswerSubmitted in {:?}; resolving without state change",
             current
         );
-        return;
     }
 
     let pending = state.pipeline.pending_question.lock().take();
-    let Some(pending) = pending else {
-        return;
+    state.pipeline.pending_question_notify.notify_waiters();
+    let resolution = if skipped {
+        crate::core::events::UserAnswerResolution::Skipped
+    } else {
+        crate::core::events::UserAnswerResolution::Answered {
+            answers: answers.clone(),
+        }
     };
-    if pending.turn_id != turn_id || pending.call_id != call_id {
-        // Not ours: restore the question so the correct submit can still resolve it.
-        *state.pipeline.pending_question.lock() = Some(pending);
-        return;
+    match pending {
+        Some(question) if question.turn_id == turn_id && question.call_id == call_id => {
+            let _ = question.responder.send(resolution);
+        }
+        Some(question) => {
+            // Not ours: restore the question so the correct submit can still resolve it.
+            *state.pipeline.pending_question.lock() = Some(question);
+            return;
+        }
+        // Already claimed and resolved by the IPC boundary; only UI/state remain.
+        None => {}
     }
 
-    if let Ok(guard) = state.engine.try_lock() {
-        if let Some(ref engine) = *guard {
-            engine.playback_engine.cancel();
+    if accepts {
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                engine.playback_engine.cancel();
+                if let Some(ref aec_tx) = engine.aec_tx {
+                    let _ = aec_tx.send(crate::services::audio::aec::AecCommand::ClearRenderQueue);
+                }
+            }
         }
     }
 
-    let (status, resolution) = if skipped {
-        (
-            "skipped",
-            crate::core::events::UserAnswerResolution::Skipped,
-        )
-    } else {
-        (
-            "answered",
-            crate::core::events::UserAnswerResolution::Answered {
-                answers: answers.clone(),
-            },
-        )
-    };
+    let status = if skipped { "skipped" } else { "answered" };
     emit_activity(
         app,
         ctx,
@@ -364,9 +398,8 @@ fn on_user_answer_submitted<R: Runtime>(
             },
         ),
     );
-    let _ = pending.responder.send(resolution);
 
-    if current != InteractionState::Working {
+    if accepts && current != InteractionState::Working {
         transition(InteractionState::Working, None, ctx, app, state);
     }
 }
@@ -378,6 +411,7 @@ pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
     state: &AppState,
 ) {
     let pending = state.pipeline.pending_question.lock().take();
+    state.pipeline.pending_question_notify.notify_waiters();
     if let Some(pending) = pending {
         emit_activity(
             app,
