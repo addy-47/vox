@@ -41,8 +41,6 @@ pub struct RealtimeActor {
     tokio_handle: tokio::runtime::Handle,
     event_loop_task: Option<JoinHandle<()>>,
     cancel: tokio_util::sync::CancellationToken,
-    /// Per-turn child token handed to running tools; cancelled on barge-in and re-armed.
-    turn_cancel: Arc<parking_lot::Mutex<tokio_util::sync::CancellationToken>>,
 }
 
 impl RealtimeActor {
@@ -52,7 +50,6 @@ impl RealtimeActor {
         tokio_handle: tokio::runtime::Handle,
     ) -> Self {
         let cancel = tokio_util::sync::CancellationToken::new();
-        let turn_cancel = Arc::new(parking_lot::Mutex::new(cancel.child_token()));
         Self {
             provider,
             session: None,
@@ -60,7 +57,6 @@ impl RealtimeActor {
             tokio_handle,
             event_loop_task: None,
             cancel,
-            turn_cancel,
         }
     }
 
@@ -95,8 +91,6 @@ impl RealtimeActor {
         let state_arc: Option<Arc<AppState>> =
             app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
         let sessions_callback = make_sessions_changed_callback(&app);
-        let turn_cancel = Arc::clone(&self.turn_cancel);
-
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
                 match event {
@@ -185,7 +179,6 @@ impl RealtimeActor {
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
                         let cb_clone = sessions_callback.clone();
-                        let cancel_clone = turn_cancel.lock().clone();
                         let app_clone = app.clone();
                         tokio::spawn(async move {
                             log::info!(
@@ -208,6 +201,10 @@ impl RealtimeActor {
                                 .turn_id
                                 .load(std::sync::atomic::Ordering::Relaxed);
                             let step_id = uuid::Uuid::new_v4().to_string();
+
+                            // Stage 2 cancellation: the per-turn token, not the session token,
+                            // so a false barge-in (Stage 1) never aborts running tools.
+                            let cancel_clone = app_state.pipeline.turn_cancel_token();
 
                             emit_activity(
                                 &app_clone,
@@ -378,20 +375,15 @@ impl RealtimeActor {
     }
 
     /// Sends cancellation signal to the active realtime provider session.
+    ///
+    /// Stage 1 only pauses the provider stream. Running tools are cancelled by
+    /// `PipelineAtomics::cancel_active_turn` (Stage 2) through the turn token.
     pub fn signal_interrupt(&self) -> Result<()> {
-        self.cancel_turn_tools();
         if let Some(ref session) = self.session {
             session.cancel()
         } else {
             Ok(())
         }
-    }
-
-    /// Cancels in-flight tool calls and arms a fresh token for the next turn.
-    fn cancel_turn_tools(&self) {
-        let mut guard = self.turn_cancel.lock();
-        guard.cancel();
-        *guard = self.cancel.child_token();
     }
 
     /// Dispatches a typed user text message to the active realtime provider session.
