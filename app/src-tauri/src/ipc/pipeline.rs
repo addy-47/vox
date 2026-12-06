@@ -29,6 +29,8 @@ pub struct ContinueSessionResult {
     pub turns: Vec<TurnRow>,
     pub activities: Vec<ActivityCallSummary>,
     pub artifacts: Vec<SessionArtifactSummary>,
+    /// Wire name is camelCase to match the TypeScript contract; siblings stay as-is.
+    #[serde(rename = "activityGroups")]
     pub activity_groups: Vec<ActivityStepGroup>,
 }
 
