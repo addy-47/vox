@@ -4,7 +4,10 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 use crate::{
-    core::{events::PipelineMode, state::AppState},
+    core::{
+        events::{ActivityCallStatus, IpcEmitter, PipelineMode},
+        state::AppState,
+    },
     services::llm::CanonicalToolDefinition,
 };
 
@@ -82,6 +85,7 @@ pub struct ToolExecutionContext {
     pub max_observation_tokens: Option<usize>,
     pub auto_promote_timeout: std::time::Duration,
     pub foreground_hard_timeout: std::time::Duration,
+    pub emitter: Option<Arc<dyn IpcEmitter>>,
 }
 
 impl ToolExecutionContext {
@@ -105,6 +109,7 @@ impl ToolExecutionContext {
             max_observation_tokens: None,
             auto_promote_timeout: crate::harness::chassis::HARNESS_AUTO_PROMOTE_TIMEOUT,
             foreground_hard_timeout: crate::harness::chassis::HARNESS_FOREGROUND_HARD_TIMEOUT,
+            emitter: None,
         }
     }
 
@@ -131,6 +136,12 @@ impl ToolExecutionContext {
         self.max_observation_tokens = Some(max_tokens);
         self
     }
+
+    /// Attaches an IPC emitter for live activity-timeline events.
+    pub fn with_emitter(mut self, emitter: Arc<dyn IpcEmitter>) -> Self {
+        self.emitter = Some(emitter);
+        self
+    }
 }
 
 /// Normalized result of an executed cognitive tool.
@@ -139,6 +150,8 @@ pub struct ToolResult {
     pub content: String,
     pub truncated: bool,
     pub spillover_path: Option<String>,
+    pub status: ActivityCallStatus,
+    pub metadata: Option<Value>,
 }
 
 impl ToolResult {
@@ -148,7 +161,23 @@ impl ToolResult {
             content: content.into(),
             truncated: false,
             spillover_path: None,
+            status: ActivityCallStatus::Completed,
+            metadata: None,
         }
+    }
+
+    /// Constructs a result for work that continues in a background task.
+    pub fn backgrounded(content: impl Into<String>) -> Self {
+        Self {
+            status: ActivityCallStatus::Backgrounded,
+            ..Self::new(content)
+        }
+    }
+
+    /// Attaches structured metadata (e.g. a unified diff) to the observation.
+    pub fn with_metadata(mut self, metadata: Value) -> Self {
+        self.metadata = Some(metadata);
+        self
     }
 }
 

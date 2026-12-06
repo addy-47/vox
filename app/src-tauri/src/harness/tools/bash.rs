@@ -20,7 +20,7 @@ impl ToolDefinition for BashTool {
     }
 
     fn domain(&self) -> ToolDomain {
-        ToolDomain::Modular
+        ToolDomain::All
     }
 
     fn truncation_policy(&self) -> TruncationPolicy {
@@ -49,8 +49,7 @@ impl ToolDefinition for BashTool {
                 },
                 "run_in_background": {
                     "type": "boolean",
-                    "description": "Whether this command can run in the background if it takes longer than 5 seconds. Defaults to true. Set to false only when you strictly require the output before proceeding in this turn.",
-                    "default": true
+                    "description": "Whether this command can run in the background if it takes longer than 5 seconds. Defaults to true. Set to false only when you strictly require the output before proceeding in this turn."
                 }
             },
             "required": ["command"]
@@ -150,7 +149,7 @@ impl ToolDefinition for BashTool {
                                 "log_path": log_path.to_string_lossy(),
                                 "message": message
                             });
-                            Ok(ToolResult::new(payload.to_string()))
+                            Ok(ToolResult::backgrounded(payload.to_string()))
                         }
                         PromotionOutcome::AlreadyFinished(status) => {
                             ctx.app_state.tasks.prune_unpromoted(&task_id);

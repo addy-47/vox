@@ -647,7 +647,8 @@ pub async fn step6_execute_tool_batch(
     )
     .with_step(step_id.clone(), step_index as u32)
     .with_observation_budget(max_observation_tokens)
-    .with_promotion_timeouts(auto_promote, foreground_hard);
+    .with_promotion_timeouts(auto_promote, foreground_hard)
+    .with_emitter(ctx.req.emitter.clone());
 
     let non_terminal = if let Some(first_call) = calls.first() {
         NonTerminalPhase::tool(&first_call.name, &first_call.id, None)

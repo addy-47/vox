@@ -1,11 +1,16 @@
 use std::{collections::HashMap, sync::Arc};
 
 use super::{
+    artifact::ArtifactTool,
+    ask_user::AskUserTool,
     bash::BashTool,
+    edit_file::EditFileTool,
     manage_task::ManageTaskTool,
+    read_file::ReadFileTool,
     search_memory::MemorySearchTool,
     set_title::SetTitleTool,
     web_search::WebSearchTool,
+    write_file::WriteFileTool,
     ToolDefinition,
 };
 use crate::{core::events::PipelineMode, services::llm::CanonicalToolDefinition};
@@ -41,6 +46,11 @@ impl ToolRegistry {
         reg.register(Arc::new(WebSearchTool));
         reg.register(Arc::new(BashTool));
         reg.register(Arc::new(ManageTaskTool));
+        reg.register(Arc::new(ReadFileTool));
+        reg.register(Arc::new(WriteFileTool));
+        reg.register(Arc::new(EditFileTool));
+        reg.register(Arc::new(AskUserTool));
+        reg.register(Arc::new(ArtifactTool));
         reg
     }
 
