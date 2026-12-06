@@ -97,7 +97,7 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 | `get_sessions` | `projectId?: string` | `Array<SessionRecord>` | Returns sessions where `deletedAt` is null, ordered pinned first then newest. Includes `turnCount` and `firstMessage`. |
 | `get_turns` | `sessionId: number` | `Array<TurnRecord>` | Returns finalized turns in sequential order (`turnId ASC`). |
-| `get_session_timeline` | `sessionId: number` | `{ activities, artifacts }` | Read-only hydration of persisted tool activities (`parallelGroupId`, `status`, `metadata`) and session artifacts for History `DetailPanel` and refresh hydration where `continue_session` cannot engage audio. |
+| `get_session_timeline` | `sessionId: number` | `{ activities, activityGroups, artifacts }` | Read-only hydration of persisted tool activities (`parallelGroupId`, `status`, `metadata`), pre-grouped `activityGroups` (each carrying real `turnId`/`stepIndex`), and session artifacts for History `DetailPanel` and refresh hydration where `continue_session` cannot engage audio. |
 | `read_artifact` | `artifactId: string` | `ArtifactDocument` | Reads durable Markdown content from `~/.vox/brain/artifacts/<session_id>/` with DB metadata. |
 | `list_session_artifacts` | `sessionId: number` | `Array<SessionArtifactSummary>` | Lists Markdown artifact summaries for a session ordered newest first. |
 | `update_session` | `sessionId: number`, `title?: string`, `isPinned?: boolean`, `projectId?: string` | `void` | Updates specified session fields. If any field changed, emits `sessions_changed` event. |
@@ -134,7 +134,7 @@ sequenceDiagram
 | `stop_engine` | None | `void` | Cleanly stops workers and releases microphone devices. |
 | `start_session` | `sessionId?: number` | `void` | Mounts session harness. If `sessionId` is provided (`Some(id)`), restores session continuation state; if omitted (`None`), initializes fresh conversation. Warms models and enters `Ready` state. |
 | `create_session` | `projectId?: string` | `void` | Resets in-memory conversation context and unmounts active session to prepare for a fresh session. |
-| `continue_session` | `sessionId: number` | `{ session, turns, activities, artifacts }` | Fetches historical turns, tool activities, artifacts, and session details from database and loads context into in-memory state for immediate resumption. |
+| `continue_session` | `sessionId: number` | `{ session, turns, activities, activityGroups, artifacts }` | Fetches historical turns, tool activities, pre-grouped `activityGroups` (each carrying real `turnId`/`stepIndex`), artifacts, and session details from database and loads context into in-memory state for immediate resumption. |
 | `submit_user_answer` | `sessionId: number, turnId: number, callId: string, answers: Array<UserQuestionAnswer>, skipped: boolean` | `void` | Resolves an active `ask_user` prompt in `AwaitingInput` or `Speaking`, mutes prompt TTS if active, emits `QuestionResolved`, and resumes the same turn. |
 | `get_task_log_tail` | `taskId: string, lines?: number` | `string` | Reads the last `N` lines of a background task log file on demand when a timeline card is expanded. |
 | `pause_session` | None | `void` | Pauses active assistant session; flushes audio buffers while keeping hardware warm. |

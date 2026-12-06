@@ -835,7 +835,7 @@ These two state machines are explicitly decoupled. `RemoteLinkState` gates event
 When a controller is attached, IPC events are fanned out as follows:
 
 **Pipeline events → controller only:**
-`state_changed`, `transcript_partial`, `transcript_final`, `llm_token`, `turn_metrics`, `telemetry`
+`state_changed`, `transcript_partial`, `transcript_final`, `llm_token`, `turn_metrics`, `telemetry`, `tool_activity`
 
 These events describe the active voice interaction. They go to the controller (the active UI surface) only. The host desktop does NOT receive these during a remote session to avoid duplicate rendering of pipeline state on a passive surface.
 

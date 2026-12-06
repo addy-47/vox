@@ -260,9 +260,9 @@ All new commands use `camelCase` parameters (`RULE-IPC-03`), MUST be registered 
 1. `submit_user_answer(sessionId: i64, turnId: u32, callId: String, answers: Vec<UserQuestionAnswer>, skipped: bool) -> Result<(), VoxIpcError>`
    where `UserQuestionAnswer { questionIndex: usize, header: String, selected: Vec<String>, customText?: String }`.
 2. `continue_session(sessionId: i64) -> Result<ContinueSessionResult, VoxIpcError>`
-   Enriched to return `{ session, turns, activities, artifacts }` in one round trip when resuming a session.
+   Enriched to return `{ session, turns, activities, activityGroups, artifacts }` in one round trip when resuming a session. `activityGroups` carries `ActivityStepGroup { groupId, turnId, stepIndex, calls }` because the flat `ActivityCallSummary` cannot expose turn/step identity without breaking its established shape.
 3. `get_session_timeline(sessionId: i64) -> Result<SessionTimelineResult, VoxIpcError>`
-   Returns `{ activities, artifacts }` strictly for **read-only** History `DetailPanel` inspection and page-refresh hydration (`useVoiceSessionStream.ts`) where `continue_session` cannot run because `continue_session` engages audio hardware.
+   Returns `{ activities, activityGroups, artifacts }` strictly for **read-only** History `DetailPanel` inspection and page-refresh hydration (`useVoiceSessionStream.ts`) where `continue_session` cannot run because `continue_session` engages audio hardware.
 4. `read_artifact(artifactId: String) -> Result<ArtifactDocument, VoxIpcError>`
    Lazy-loads full Markdown content from `~/.vox/brain/artifacts/` when the user clicks an artifact link.
 5. `list_session_artifacts(sessionId: i64) -> Result<Vec<SessionArtifactSummary>, VoxIpcError>`
