@@ -1821,3 +1821,21 @@
 - **B1:** backgrounded `bash` now returns `ToolResult::backgrounded(...).with_metadata({"taskId": id})`. The executor forwards it as `CallFinished.metadata`, and persistence stores it as JSON text, so `parseTaskId` works live and after hydration.
 - **B2 (design):** `ActivityCallSummary` keeps its 9 fields because `remote_security_test` builds it as a struct literal. A new `ActivityStepGroup { groupId, turnId, stepIndex, calls }` (camelCase) carries real identity. `fetch_session_activity_groups` selects `turn_id`, `step_index`, `step_id`, groups consecutive rows, and both `continue_session` and `get_session_timeline` return `activityGroups` alongside the flat `activities` list.
 - **Residual risk:** the frontend still must consume `activityGroups` in `groupActivities`; until then it keeps the hardcoded zeros.
+
+## 2026-12-06 — Domain 6 Frontend UI-Review Remediation
+
+- **Role:** Frontend Engineer (UI-review remediation, frontend half).
+- **Commits:** `5eaa62a` grouped payload + drafts; `2dcc028` timeline summary/errors/copy; `fc9e2de` question reset + panel motion; `e2de1ea` lifecycle prune/reset.
+- **Gates (Node 22.23.5):** `npx tsc --noEmit` exit 0; `npx vite build` exit 0; targeted ESLint on changed files **0 errors** (25 pre-existing warnings); `pnpm lint:arch` exit 0; `npx vitest run` **39 files, 280 tests, all pass** (4 D6 specs green).
+- **Findings:**
+  1. Fixed: `ActivityGroupSummary` added to `eventsService`; `activityGroups?` on `ContinueSessionResult` / `SessionTimelineResult` / `TimelineHydration`; `groupActivities` prefers it and keeps the flat fallback.
+  2. Fixed: `Tool` row summary is the capped first line; full `outputPreview` stays in the collapsible detail.
+  3. Fixed: drafts are keyed per question (`voiceDrafts` + `activeQuestionIndex`); `customText` is sent only for the active question.
+  4. Fixed: the composer remounts on `callId` change; `question_prompted` resets index and drafts.
+  5. Fixed: `pruneTurn` on commit; timeline resets on select, new conversation, disengage, Idle, and boot hydration.
+  6. Fixed: `motion.aside` slide-in with the Drawer easing (no exit animation, so Escape unmounts immediately for the frozen spec).
+  7. Fixed: inline errors with retry for artifact load, task log, and answer submit.
+  8. Fixed: `ACTIVITY_COPY` in `homeCopy.ts` for "View log", "Step", tool counts, and line ranges.
+  9. Fixed: removed `clearVoiceDraft`, `ARTIFACT_COPY.copied`, `DialogueTurn.activities`, and `attachTurnActivities`.
+  10. Fixed as `<button type="button" role="link">`: no `href="#"` navigation, while preserving the frozen specs' `getByRole("link")` query.
+- **Residual risk:** flat-only payloads still fall back to `turnId: 0, stepIndex: 0` because they carry no turn/step data; `role="link"` on a button is a deliberate compromise with the frozen spec.
