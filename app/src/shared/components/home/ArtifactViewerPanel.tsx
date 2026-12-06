@@ -97,7 +97,7 @@ export const ArtifactDrawer = memo(() => {
       ariaLabel={artifact?.summary.title ?? ARTIFACT_COPY.viewerAria}
       bodyClassName="px-6 py-4"
       headerActions={
-        <span className="font-mono text-[10px] uppercase tracking-wide text-[rgb(var(--foreground-muted))]">
+        <span className="font-mono text-[11px] uppercase tracking-wide text-[rgb(var(--foreground-muted))]">
           {ARTIFACT_COPY.markdownBadge}
         </span>
       }

@@ -86,7 +86,7 @@ export const Tool = memo(
             </span>
             <span
               className={cn(
-                "ml-auto shrink-0 font-mono text-[10px] capitalize",
+                "ml-auto shrink-0 font-mono text-[11px] capitalize",
                 STATUS_TEXT_CLASS[status]
               )}
             >

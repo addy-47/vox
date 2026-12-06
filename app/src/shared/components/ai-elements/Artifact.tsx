@@ -26,7 +26,7 @@ export const Artifact = memo(({ title, kind, onClick, className }: ArtifactProps
     <FileText size={13} aria-hidden className="shrink-0" />
     <span className="min-w-0 truncate">
       {`${title} · `}
-      <span className="rounded-full bg-[rgba(var(--accent),0.14)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide">
+      <span className="rounded-full bg-[rgba(var(--accent),0.14)] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide">
         {kind}
       </span>
     </span>

@@ -38,11 +38,11 @@ export const ChainOfThought = memo(
               !open && "-rotate-90"
             )}
           />
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[rgb(var(--foreground-muted))]">
+          <span className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[rgb(var(--foreground-muted))]">
             {label}
           </span>
           {meta && (
-            <span className="font-mono text-[10px] text-[rgb(var(--foreground-muted))]/70">
+            <span className="font-mono text-[11px] text-[rgb(var(--foreground-muted))]/70">
               {meta}
             </span>
           )}
