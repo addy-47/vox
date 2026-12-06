@@ -32,9 +32,7 @@ impl ArtifactTool {
 
     async fn ensure_dir(session_id: i64) -> Result<PathBuf, ToolError> {
         let dir = Self::artifact_dir(session_id);
-        tokio::fs::create_dir_all(&dir)
-            .await
-            .map_err(io_error)?;
+        tokio::fs::create_dir_all(&dir).await.map_err(io_error)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -53,13 +51,14 @@ impl ArtifactTool {
         }
     }
 
-    async fn create(
-        ctx: &ToolExecutionContext,
-        args: &Value,
-    ) -> Result<ToolResult, ToolError> {
+    async fn create(ctx: &ToolExecutionContext, args: &Value) -> Result<ToolResult, ToolError> {
         let title = required_str(args, "title")?;
         let content = required_str(args, "content")?;
-        let kind = Self::validate_kind(args.get("kind").and_then(Value::as_str).unwrap_or(DEFAULT_KIND))?;
+        let kind = Self::validate_kind(
+            args.get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_KIND),
+        )?;
         let now = crate::harness::current_timestamp_ms() as i64;
         let artifact_id = uuid::Uuid::new_v4().to_string();
         let filename = format!("{artifact_id}.md");
@@ -102,10 +101,7 @@ impl ArtifactTool {
         )))
     }
 
-    async fn update(
-        ctx: &ToolExecutionContext,
-        args: &Value,
-    ) -> Result<ToolResult, ToolError> {
+    async fn update(ctx: &ToolExecutionContext, args: &Value) -> Result<ToolResult, ToolError> {
         let artifact_id = required_str(args, "artifact_id")?;
         let content = required_str(args, "content")?;
         let conn = ctx
@@ -168,10 +164,7 @@ impl ArtifactTool {
         )))
     }
 
-    async fn read(
-        ctx: &ToolExecutionContext,
-        args: &Value,
-    ) -> Result<ToolResult, ToolError> {
+    async fn read(ctx: &ToolExecutionContext, args: &Value) -> Result<ToolResult, ToolError> {
         let artifact_id = required_str(args, "artifact_id")?;
         let conn = ctx
             .app_state
@@ -290,7 +283,8 @@ fn emit_artifact_ready(ctx: &ToolExecutionContext, summary: &SessionArtifactSumm
     }
 }
 
-fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {    args.get(key)
+fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
+    args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| ToolError::InvalidArguments(format!("missing '{key}'")))
 }

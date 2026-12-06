@@ -153,7 +153,7 @@ async fn execute_loop_iterations(
                 .lock()
                 .assistant_response
                 .clone();
-            let outcome = step7_handle_cancelled(ctx.cancelled_ctx(partial));
+            let outcome = step7_handle_cancelled(ctx.cancelled_ctx(partial)).await;
             finalize_persistence(ctx, &outcome).await;
             return outcome;
         }
@@ -305,7 +305,9 @@ async fn finalize_persistence(ctx: &TurnLoopContext<'_>, outcome: &TurnOutcome) 
                 *turn_id,
                 user_text,
                 assistant_response.clone(),
-            ) {
+            )
+            .await
+            {
                 log::warn!(
                     "[Harness::Finalize] Failed to enqueue turn {} persistence: {}",
                     turn_id,
@@ -339,7 +341,7 @@ async fn handle_pass_outcome(
             );
             if cancel_atomic.load(Relaxed) {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(assistant_text))),
+                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(assistant_text)).await),
                     false,
                 )
             } else {
@@ -356,7 +358,7 @@ async fn handle_pass_outcome(
         StreamPassOutcome::PausedForSpeech { partial_text } => {
             if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
                 return (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text))),
+                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await),
                     false,
                 );
             }
@@ -370,7 +372,7 @@ async fn handle_pass_outcome(
             }
             if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text))),
+                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await),
                     false,
                 )
             } else {
@@ -379,7 +381,7 @@ async fn handle_pass_outcome(
             }
         }
         StreamPassOutcome::Cancelled { partial_text } => (
-            LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text))),
+            LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await),
             false,
         ),
         StreamPassOutcome::Superseded { stale, current } => {
@@ -395,7 +397,7 @@ async fn handle_pass_outcome(
                 .assistant_response
                 .clone();
             (
-                LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial))),
+                LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial)).await),
                 false,
             )
         }
@@ -428,7 +430,7 @@ async fn handle_pass_outcome(
                     .await;
             if cancelled {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(String::new()))),
+                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(String::new())).await),
                     circuit_broken,
                 )
             } else {

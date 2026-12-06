@@ -130,7 +130,7 @@ async fn send_event(
 /// Enqueues the canonical `TurnCompleted` row for a finished turn.
 ///
 /// The worker insert is idempotent, so this may duplicate the pipeline's own write.
-pub fn persist_completed_turn(
+pub async fn persist_completed_turn(
     persist_tx: Option<&Sender<PersistenceEvent>>,
     session_id: i64,
     turn_id: u32,
@@ -140,17 +140,17 @@ pub fn persist_completed_turn(
     let Some(tx) = persist_tx else {
         return Ok(());
     };
-    tx.try_send(PersistenceEvent::TurnCompleted {
+    let event = PersistenceEvent::TurnCompleted {
         session_id,
         turn_id,
         user_text,
         assistant_text,
-    })
-    .map_err(|_| channel_error(turn_id))
+    };
+    send_event(tx, event, turn_id).await
 }
 
 /// Persists interrupted or cancelled turn when partial assistant text is present.
-pub fn persist_cancelled_turn(
+pub async fn persist_cancelled_turn(
     persist_tx: Option<&Sender<PersistenceEvent>>,
     session_id: i64,
     turn_id: u32,
@@ -158,14 +158,11 @@ pub fn persist_cancelled_turn(
     partial_text: String,
 ) -> Result<(), PersistenceError> {
     let tx = persist_tx.ok_or_else(|| channel_error(turn_id))?;
-    tx.send_timeout(
-        PersistenceEvent::TurnCompleted {
-            session_id,
-            turn_id,
-            user_text,
-            assistant_text: partial_text,
-        },
-        PERSIST_SEND_TIMEOUT,
-    )
-    .map_err(|_| channel_error(turn_id))
+    let event = PersistenceEvent::TurnCompleted {
+        session_id,
+        turn_id,
+        user_text,
+        assistant_text: partial_text,
+    };
+    send_event(tx, event, turn_id).await
 }

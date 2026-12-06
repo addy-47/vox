@@ -808,7 +808,7 @@ pub async fn step6_await_and_drain_inbox(
     if let Some(inbox) = inbox {
         inbox.wait_if_speech_held(&ctx.req.cancel).await;
         if ctx.req.cancel.is_cancelled() {
-            return Err(step7_handle_cancelled(ctx.cancelled_ctx(String::new())));
+            return Err(step7_handle_cancelled(ctx.cancelled_ctx(String::new())).await);
         }
 
         let immediate = inbox.drain_immediate();
@@ -866,7 +866,7 @@ pub struct CancelledTurnContext<'a> {
 }
 
 /// Handles Phase 7 Branch B: turn cancellation / user barge-in (Invariant 13).
-pub fn step7_handle_cancelled(ctx: CancelledTurnContext<'_>) -> TurnOutcome {
+pub async fn step7_handle_cancelled(ctx: CancelledTurnContext<'_>) -> TurnOutcome {
     log::info!(
         "[Harness::Finalize] Finalizing cancelled turn {} (partial_chars {})",
         ctx.turn_id,
@@ -880,28 +880,35 @@ pub fn step7_handle_cancelled(ctx: CancelledTurnContext<'_>) -> TurnOutcome {
         });
     }
 
-    let mut guard = ctx.harness_arc.lock();
-    if !ctx.partial_text.trim().is_empty() {
-        if let Some(ref mut harness) = *guard {
-            harness.commit_completed_turn(ctx.partial_text.clone());
+    let has_partial = !ctx.partial_text.trim().is_empty();
+    {
+        let mut guard = ctx.harness_arc.lock();
+        if has_partial {
+            if let Some(ref mut harness) = *guard {
+                harness.commit_completed_turn(ctx.partial_text.clone());
+            }
+        } else if let Some(ref mut harness) = *guard {
+            harness.discard_pending_turn(ctx.turn_id);
         }
-        drop(guard);
-        let persist_lock = ctx.app_state.persist_tx.lock();
+    }
+
+    if has_partial {
+        let persist_tx = ctx.app_state.persist_tx.lock().clone();
         if let Err(e) = stages::persistence::persist_cancelled_turn(
-            persist_lock.as_ref(),
+            persist_tx.as_ref(),
             ctx.session_id,
             ctx.turn_id,
             ctx.user_text,
             ctx.partial_text,
-        ) {
+        )
+        .await
+        {
             log::error!(
                 "[Harness::Finalize] Failed to persist interrupted turn {}: {}",
                 ctx.turn_id,
                 e
             );
         }
-    } else if let Some(ref mut harness) = *guard {
-        harness.discard_pending_turn(ctx.turn_id);
     }
 
     ctx.app_state
