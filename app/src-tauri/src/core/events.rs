@@ -573,6 +573,7 @@ pub fn is_pipeline_event(name: &str) -> bool {
             | "llm_token"
             | "turn_metrics"
             | "telemetry"
+            | "tool_activity"
     )
 }
 
