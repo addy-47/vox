@@ -10,6 +10,7 @@ import {
   VALID_INTERACTION_STATES,
   type InteractionState,
   type LlmTokenPayload,
+  type SessionTimelineResult,
   type StateChangedPayload,
   type ToolActivityPayload,
   type TranscriptPayload,
@@ -109,11 +110,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       });
     }
 
+    // The turn is committed: drop its groups from the live timeline so it does
+    // not grow without bound or linger after the turn ends.
     if (turnId !== null) {
-      const activities = useActivityTimelineStore.getState().getTurnActivities(turnId);
-      if (activities.length > 0) {
-        useSessionStore.getState().attachTurnActivities(turnId, activities);
-      }
+      useActivityTimelineStore.getState().pruneTurn(turnId);
     }
 
     activeTurnIdRef.current = null;
@@ -302,8 +302,9 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
           // Boot refresh cannot call continue_session (it engages audio), so the
           // read-only timeline hydrates activity groups and artifact links here.
           try {
-            const timeline = await getSessionTimeline(activeSessionId);
+            const timeline: SessionTimelineResult | null = await getSessionTimeline(activeSessionId);
             if (!cancelled && timeline) {
+              useActivityTimelineStore.getState().reset();
               useActivityTimelineStore.getState().hydrateTimeline(timeline);
             }
           } catch (e) {

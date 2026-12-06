@@ -183,6 +183,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
         }
       } else if (next === "Idle") {
         clearTranscriptRef.current();
+        useActivityTimelineStore.getState().reset();
         storeApi().setLatestTurnMetrics(null);
       }
     },
@@ -319,6 +320,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
         );
         if (result.success) {
           clearTranscript();
+          useActivityTimelineStore.getState().reset();
           const api = storeApi();
           api.setTranscript("");
           api.setAssistantText("");
@@ -479,6 +481,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     // Scenario 1: User clicks the currently active session -> no-op
     if (sessionId === s.activeSessionId || s.isRestoring) return;
     clearTranscript();
+    useActivityTimelineStore.getState().reset();
     const api = storeApi();
     api.setActiveSessionId(sessionId);
     api.setIsRestoring(true);
@@ -534,6 +537,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     isDisengagingRef.current = false;
     if (storeApi().isRestoring) return;
     clearTranscript();
+    useActivityTimelineStore.getState().reset();
     const api = storeApi();
     api.setTranscript("");
     api.setAssistantText("");
