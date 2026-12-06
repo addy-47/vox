@@ -177,6 +177,7 @@ impl ToolExecutor {
                 }
 
                 let cancelled = base_ctx.cancel.is_cancelled();
+                emit_call_started(base_ctx, &group_id, &rest[0]);
                 let ask_outcome = if cancelled {
                     synthesize_outcome(&rest[0], CANCELLED, ActivityCallStatus::Cancelled)
                 } else {

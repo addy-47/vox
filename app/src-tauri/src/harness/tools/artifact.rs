@@ -7,7 +7,13 @@ use super::{
     ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::{
-    core::events::{PipelineMode, SessionArtifactSummary},
+    core::{
+        events::{
+            ArtifactReadyPayload, IpcEvent, PipelineMode, SessionArtifactSummary,
+            ToolActivityPayload,
+        },
+        state::AppWindow,
+    },
     persistence::artifacts::{
         fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
     },
@@ -88,6 +94,8 @@ impl ArtifactTool {
             .await
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
 
+        emit_artifact_ready(ctx, &summary);
+
         Ok(ToolResult::new(format!(
             "Created artifact '{}' ({})",
             summary.title, summary.artifact_id
@@ -143,6 +151,16 @@ impl ArtifactTool {
         )
         .await
         .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
+
+        let summary = SessionArtifactSummary {
+            title: title.to_string(),
+            kind: kind.to_string(),
+            version,
+            byte_size: content.len() as i64,
+            updated_at: now,
+            ..existing
+        };
+        emit_artifact_ready(ctx, &summary);
 
         Ok(ToolResult::new(format!(
             "Updated artifact '{}' to version {}",
@@ -258,8 +276,21 @@ impl ToolDefinition for ArtifactTool {
     }
 }
 
-fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
-    args.get(key)
+fn emit_artifact_ready(ctx: &ToolExecutionContext, summary: &SessionArtifactSummary) {
+    let Some(emitter) = &ctx.emitter else {
+        return;
+    };
+    let payload = ToolActivityPayload::ArtifactReady(ArtifactReadyPayload {
+        turn_id: ctx.turn_id,
+        call_id: ctx.call_id.clone(),
+        artifact: summary.clone(),
+    });
+    if let Err(e) = emitter.emit_ipc(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+        log::warn!("[ArtifactTool] Failed to emit ArtifactReady: {}", e);
+    }
+}
+
+fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {    args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| ToolError::InvalidArguments(format!("missing '{key}'")))
 }
