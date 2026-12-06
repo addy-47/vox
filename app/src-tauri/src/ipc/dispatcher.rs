@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Manager, State};
 
 use crate::{
     core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState},
@@ -16,8 +16,8 @@ use crate::{
 };
 
 /// Unified command executor servicing both local webview calls and remote network requests.
-pub async fn dispatch_command(
-    app: &AppHandle<Wry>,
+pub async fn dispatch_command<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     _state: &AppState,
     command: &str,
     args: &serde_json::Value,

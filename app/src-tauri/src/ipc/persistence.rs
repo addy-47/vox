@@ -114,8 +114,8 @@ pub async fn search_history(
 
 /// Updates session metadata fields (title, is_pinned, and/or project_id).
 #[tauri::command]
-pub async fn update_session(
-    app: AppHandle,
+pub async fn update_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     title: Option<String>,
     is_pinned: Option<bool>,
@@ -148,8 +148,8 @@ pub async fn update_session(
 
 /// Deletes a session. If hard is true, executes permanent purge; otherwise soft delete.
 #[tauri::command]
-pub async fn delete_session(
-    app: AppHandle,
+pub async fn delete_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     hard: Option<bool>,
     state: State<'_, Arc<AppState>>,
@@ -180,8 +180,8 @@ pub struct CompactionIpcResult {
 
 /// Triggers manual compaction for a session, directly awaiting execution and returning the final status.
 #[tauri::command]
-pub async fn compact_session(
-    app: AppHandle,
+pub async fn compact_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     state: State<'_, Arc<AppState>>,
 ) -> Result<CompactionIpcResult, VoxIpcError> {
