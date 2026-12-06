@@ -44,6 +44,12 @@ import {
 } from "@/services/persistenceService";
 import { getProjects } from "@/services/projectsService";
 import { useOverlay } from "@/shared/hooks/useOverlay";
+import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
+import { ArtifactDrawer, ArtifactViewerPanel } from "@/shared/components/home/ArtifactViewerPanel";
+import { AskUserDrawer } from "@/shared/components/home/AskUserDrawer";
+import { isCompactWidth } from "@/layout/breakpoints";
+import { installViewportResizeGate, subscribeViewportFrame } from "@/layout/viewportResize";
+import { cn } from "@/shared/lib/utils";
 
 const DialogueTurn = memo(({ turn }: { turn: { user: string; assistant: string; id: number } }) => (
   <React.Fragment>
@@ -191,6 +197,20 @@ export const Home = memo(() => {
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
+  // Artifact split uses the 1024px compact boundary (design-spec §9), not the
+  // 768px mobile boundary that scales the orb.
+  const [isCompact, setIsCompact] = useState(() => isCompactWidth());
+  useEffect(() => {
+    installViewportResizeGate();
+    const update = () => setIsCompact(isCompactWidth());
+    update();
+    return subscribeViewportFrame(update);
+  }, []);
+
+  const activeArtifactId = useSessionPanelUiStore((s) => s.activeArtifactId);
+  const isArtifactOpen = activeArtifactId !== null;
+  const showDesktopSplit = isArtifactOpen && !isCompact;
+
   // Shift + Up global shortcut opens session detail drawer on Home:
   // Active session if currently engaged in one, or latest chronological session if idle.
   const openDetailDrawer = useCallback(async () => {
@@ -236,6 +256,7 @@ export const Home = memo(() => {
     const inner = contentInnerRef.current;
     const scrollContainer = dialogueScrollRef.current;
     if (!inner || !scrollContainer) return;
+    if (typeof ResizeObserver === "undefined") return;
 
     const observer = new ResizeObserver(() => {
       if (shouldAutoScrollRef.current) {
@@ -386,7 +407,14 @@ export const Home = memo(() => {
 
 
   return (
-    <div className="relative flex-1 flex flex-col items-center justify-between h-full w-full overflow-hidden bg-transparent select-none">
+    <div
+      data-testid="home-artifact-split"
+      className={cn(
+        "relative flex-1 flex h-full w-full overflow-hidden bg-transparent select-none",
+        showDesktopSplit ? "flex-row" : "flex-col"
+      )}
+    >
+      <div className="relative flex-1 min-w-0 flex flex-col items-center justify-between h-full overflow-hidden">
       {/* Sentient Field Background Energy */}
       <PipelineField state={isSearchMode ? "Sleeping" : interactionState} paused={isSearchMode} />
 
@@ -702,6 +730,12 @@ export const Home = memo(() => {
           onRetry={retryHomeTurns}
         />
       )}
+
+      <AskUserDrawer />
+      </div>
+
+      {showDesktopSplit && <ArtifactViewerPanel />}
+      {isCompact && isArtifactOpen && <ArtifactDrawer />}
     </div>
   );
 });

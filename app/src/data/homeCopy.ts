@@ -78,3 +78,20 @@ export const DIALOGUE_COPY = {
   toolCallOutputs: "Output:",
 } as const;
 
+export const ASK_USER_COPY = {
+  awaitingBanner: "Question awaiting answer",
+  inputPlaceholder: "Or type / speak your answer...",
+  inputAriaLabel: "Answer to the current question",
+  skip: "Skip",
+  submit: "Submit",
+  progress: (index: number, total: number) => `${index + 1} / ${total}`,
+} as const;
+
+export const ARTIFACT_COPY = {
+  viewerAria: "Artifact viewer",
+  markdownBadge: "Markdown",
+  close: "Close artifact",
+  copied: "Copied",
+  copy: "Copy",
+} as const;
+
