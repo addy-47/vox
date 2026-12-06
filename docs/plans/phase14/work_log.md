@@ -1792,3 +1792,22 @@
   - `useVoiceSessionStream.ts` subscribes to `tool_activity`, routes partial/final STT to the voice draft while `AwaitingInput`, and hydrates the timeline via `getSessionTimeline`; `VoiceSessionContext.tsx` hydrates from `continueSession`. `activityRegistry.ts` maps `AwaitingInput`.
 - **Deviation:** created minimal `ActivityTimeline.tsx` and `AskUserDrawer.tsx` scaffolds. The four red specs import these Batch 5 components, and `tsconfig` includes `src/test`, so `tsc` cannot exit 0 without them. Full behavior remains Batch 5.
 - **Not run:** Vitest (per-file runs forbidden; components are Batch 5) and `lint:arch` (gate for this batch is `tsc` only; Node 18 is the shell default).
+
+## 2026-12-06 — Domain 6 Batch 5: ai-elements, Timeline, AskUserDrawer & Artifact Split
+
+- **Role:** Frontend Engineer (Batch 5 of the D6 frontend vertical).
+- **Commits:** `5e9712a` ai-elements primitives; `3a96ffc` timeline/store/frameless prose; `5a4f8a4` ask-user drawer + artifact split; `1579038` headless hardening + restore hydration.
+- **Gates (Node 22.23.5):**
+  - `npx tsc --noEmit` → exit 0.
+  - `npx vite build` → exit 0.
+  - `pnpm lint:arch` → exit 0 (all invariants hold).
+  - `npx vitest run` → **39 files, 280 tests, all pass**.
+  - `pnpm lint` → **exit 1 on pre-existing repo debt**: 24 errors + 494 warnings in files outside this batch. Targeted ESLint on every changed file reports **0 errors** (only pre-existing warnings).
+- **D6 specs:** `test_d6_12` PASS, `test_d6_13` PASS, `test_d6_14` PASS, `test_d6_15` PASS.
+- **Delivered:**
+  - `ai-elements`: `ChainOfThought` (collapsible step phase), `Tool` (six-status row), `Artifact` (clickable document link), `Confirmation` (option list); assistant `MessageContent` is frameless.
+  - `ActivityTimeline`: parallel groups keyed by `groupId`, six statuses, read_file line bounds, edit_file diff, on-demand `getTaskLogTail` for bash/manage_task, artifact links via `readArtifact`; mounted in `ActiveTranscript` with a minimized-question banner.
+  - `AskUserDrawer`: composes `Drawer` (`backdrop={false}`), question tabs, option buttons, voice-bound input, Skip/Submit.
+  - `ArtifactViewerPanel` + `ArtifactDrawer`; `Home.tsx` splits `>= 1024px` (left stage reflows inside the left column) and falls back to the Drawer below it, with overlay-stack Escape dismissal.
+- **Deviation / ambiguity:** the frozen desktop assertion expects the literal `# D6 Report`, while `Markdown variant="document"` renders the heading as `D6 Report`. The viewer header therefore shows `# <title>` as one text node; mobile relies on the Drawer body heading only. Also added canvas/`ResizeObserver` guards in `OrbitField` and `Home` so the frozen Home spec can render under jsdom.
+- **Residual risk:** `SmoothScrollArea` uses native smooth scrolling with the canonical container classes rather than a Lenis instance, because the viewer is a read-only document pane and Lenis is untested under jsdom.
