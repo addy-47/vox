@@ -6307,14 +6307,17 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         let (vad_tap_tx, vad_tap_rx) = mpsc::channel::<VadCommand>();
         let observed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
         let observed_clone = Arc::clone(&observed);
-        let vad_tap_join = std::thread::spawn(move || {
-            while let Ok(command) = vad_tap_rx.recv() {
-                observed_clone.lock().push(vad_command_label(&command));
-                if vad_cmd_tx.send(command).is_err() {
-                    break;
+        let vad_tap_join = std::thread::Builder::new()
+            .name("d6-vad-command-tap".to_string())
+            .spawn(move || {
+                while let Ok(command) = vad_tap_rx.recv() {
+                    observed_clone.lock().push(vad_command_label(&command));
+                    if vad_cmd_tx.send(command).is_err() {
+                        break;
+                    }
                 }
-            }
-        });
+            })
+            .expect("spawn the VAD command tap thread");
         common::harness::attach_mock_engine_with_llm_vad_to_state(
             &rig.app,
             &rig.state,

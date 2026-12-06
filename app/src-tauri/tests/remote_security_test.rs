@@ -976,62 +976,135 @@ fn routing_table_contains_all_registered_ipc_commands() {
 }
 
 /// PURPOSE:  Catch a Domain 6 remote command losing its dispatcher arm or reading a snake_case argument key.
-/// SCENE:    A paired controller sends submit_user_answer, get_session_timeline, read_artifact,
-///           list_session_artifacts, or get_task_log_tail to the host.
-/// SEAM:     ipc::dispatcher::dispatch_command is the host routing boundary. It is typed
-///           `&AppHandle<Wry>`, which an integration test cannot construct (MockRuntime only),
-///           so the real seam is blocked and this test asserts the exact arm text instead.
-/// ASSERTS:  Each command has a match arm, the arm reads only camelCase argument keys
-///           (sessionId/turnId/callId/skipped, artifactId, taskId/lines), parse_answers reads
-///           "answers", and the Unknown-command fallback is still present.
+/// SCENE:    A paired controller sends each Domain 6 command to the host dispatcher.
+/// SEAM:     ipc::dispatcher::dispatch_command driven with a real MockRuntime AppHandle and AppState.
+/// ASSERTS:  Each command reaches its production implementation with a concrete Ok/Err
+///           (never "Unknown command"), and snake_case arguments are refused by naming the
+///           camelCase key.
 /// CLASS:    contract
 /// REQUIRES: none
 /// MUTANT:   (Wiring) delete the `"get_task_log_tail" => {` arm; (Behavioral) read
 ///           `required_string(args, "artifact_id")` instead of "artifactId".
-#[test]
-fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc/dispatcher.rs"),
-    )
-    .expect("dispatcher source must be readable");
+#[tokio::test]
+async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
+    use serde_json::json;
+    use vox_lib::{core::error::VoxIpcError, ipc::dispatcher::dispatch_command};
 
+    let _paths = common::paths::TempPathsGuard::new();
+    let (app, state) = common::harness::get_test_app_and_state().await;
+
+    // submit_user_answer: the arm runs and refuses an inactive session.
+    let submit = dispatch_command(
+        &app,
+        state.as_ref(),
+        "submit_user_answer",
+        &json!({
+            "sessionId": 999,
+            "turnId": 1,
+            "callId": "call-x",
+            "answers": [],
+            "skipped": false,
+        }),
+    )
+    .await
+    .expect_err("an inactive session must be refused");
     assert!(
-        source.contains("\"Unknown command: {command}\""),
-        "the dispatcher must keep its unknown-command fallback"
+        matches!(submit, VoxIpcError::InvalidState(_)),
+        "submit_user_answer must reach its arm, got {submit:?}"
+    );
+    assert!(
+        submit
+            .to_string()
+            .contains("Session 999 is not the active session 0"),
+        "the arm must consume the camelCase sessionId, got {submit}"
     );
 
-    let expected_arms: &[(&str, &[&str])] = &[
-        ("submit_user_answer", &["sessionId", "turnId", "callId", "skipped"]),
-        ("get_session_timeline", &["sessionId"]),
-        ("read_artifact", &["artifactId"]),
-        ("list_session_artifacts", &["sessionId"]),
-        ("get_task_log_tail", &["taskId", "lines"]),
-    ];
+    // get_session_timeline: empty session hydrates empty collections.
+    let timeline = dispatch_command(
+        &app,
+        state.as_ref(),
+        "get_session_timeline",
+        &json!({ "sessionId": 42 }),
+    )
+    .await
+    .expect("timeline for an empty session must succeed");
+    assert_eq!(timeline["activities"], json!([]));
+    assert_eq!(timeline["artifacts"], json!([]));
 
-    for (command, keys) in expected_arms {
-        let marker = format!("\"{command}\" => {{");
-        let start = source
-            .find(&marker)
-            .unwrap_or_else(|| panic!("dispatcher must route '{command}'"));
-        let rest = &source[start + marker.len()..];
-        let end = rest.find("\n        \"").unwrap_or(rest.len());
-        let arm = &rest[..end];
-        for key in *keys {
-            assert!(
-                arm.contains(&format!("\"{key}\"")),
-                "'{command}' arm must read camelCase key '{key}'; arm was:\n{arm}"
-            );
-        }
-    }
-
-    let parse_start = source
-        .find("fn parse_answers(")
-        .expect("parse_answers helper must exist");
-    let parse_body = &source[parse_start..];
-    let parse_end = parse_body.find("\n}").unwrap_or(parse_body.len());
+    // read_artifact: the arm queries the DB and reports the missing id.
+    let artifact = dispatch_command(
+        &app,
+        state.as_ref(),
+        "read_artifact",
+        &json!({ "artifactId": "missing-artifact" }),
+    )
+    .await
+    .expect_err("an unknown artifact must be refused");
+    assert!(matches!(artifact, VoxIpcError::NotFound(_)));
     assert!(
-        parse_body[..parse_end].contains("\"answers\""),
-        "parse_answers must read the camelCase 'answers' key"
+        artifact.to_string().contains("missing-artifact"),
+        "the arm must consume the camelCase artifactId, got {artifact}"
+    );
+
+    // list_session_artifacts: empty session lists nothing.
+    let listed = dispatch_command(
+        &app,
+        state.as_ref(),
+        "list_session_artifacts",
+        &json!({ "sessionId": 42 }),
+    )
+    .await
+    .expect("listing an empty session must succeed");
+    assert_eq!(listed, json!([]));
+
+    // get_task_log_tail: the arm queries the DB and reports the missing task.
+    let tail = dispatch_command(
+        &app,
+        state.as_ref(),
+        "get_task_log_tail",
+        &json!({ "taskId": "missing-task", "lines": 10 }),
+    )
+    .await
+    .expect_err("an unknown task must be refused");
+    assert!(matches!(tail, VoxIpcError::NotFound(_)));
+    assert!(
+        tail.to_string().contains("missing-task"),
+        "the arm must consume the camelCase taskId, got {tail}"
+    );
+
+    // camelCase is the wire contract: snake_case keys are not silently accepted.
+    let snake_turn = dispatch_command(
+        &app,
+        state.as_ref(),
+        "submit_user_answer",
+        &json!({
+            "sessionId": 1,
+            "turn_id": 1,
+            "call_id": "c",
+            "answers": [],
+            "skipped": false,
+        }),
+    )
+    .await
+    .expect_err("snake_case keys must be rejected");
+    assert!(matches!(snake_turn, VoxIpcError::InvalidArgument(_)));
+    assert!(
+        snake_turn.to_string().contains("'turnId'"),
+        "the camelCase key must be named, got {snake_turn}"
+    );
+
+    let snake_task = dispatch_command(
+        &app,
+        state.as_ref(),
+        "get_task_log_tail",
+        &json!({ "task_id": "t" }),
+    )
+    .await
+    .expect_err("snake_case keys must be rejected");
+    assert!(matches!(snake_task, VoxIpcError::InvalidArgument(_)));
+    assert!(
+        snake_task.to_string().contains("'taskId'"),
+        "the camelCase key must be named, got {snake_task}"
     );
 }
 
