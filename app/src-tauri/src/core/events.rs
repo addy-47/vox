@@ -379,6 +379,16 @@ pub struct ActivityCallSummary {
     pub metadata: Option<String>,
 }
 
+/// One hydrated step group with its real turn and step identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityStepGroup {
+    pub group_id: String,
+    pub turn_id: u32,
+    pub step_index: u32,
+    pub calls: Vec<ActivityCallSummary>,
+}
+
 /// Metadata summary of a durable Markdown artifact stored under `brain/artifacts/<session_id>/`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -411,6 +421,7 @@ pub struct ArtifactDocument {
 pub struct SessionTimelineResult {
     pub activities: Vec<ActivityCallSummary>,
     pub artifacts: Vec<SessionArtifactSummary>,
+    pub activity_groups: Vec<ActivityStepGroup>,
 }
 
 /// Payload announcing a new parallel step group.

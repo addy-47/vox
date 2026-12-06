@@ -8,15 +8,15 @@ use crate::{
         engine::{start_audio_engine, stop_audio_engine},
         error::VoxIpcError,
         events::{
-            ActivityCallSummary, SessionArtifactSummary, SessionTimelineResult, TaskDto,
-            UserQuestionAnswer, VoxEvent,
+            ActivityCallSummary, ActivityStepGroup, SessionArtifactSummary, SessionTimelineResult,
+            TaskDto, UserQuestionAnswer, VoxEvent,
         },
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::{
         artifacts::fetch_session_artifacts,
         sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
-        tool_calls::fetch_session_tool_calls_timeline,
+        tool_calls::fetch_session_activity_groups,
     },
 };
 
@@ -29,6 +29,7 @@ pub struct ContinueSessionResult {
     pub turns: Vec<TurnRow>,
     pub activities: Vec<ActivityCallSummary>,
     pub artifacts: Vec<SessionArtifactSummary>,
+    pub activity_groups: Vec<ActivityStepGroup>,
 }
 
 /// Launches and initializes the 3-tier audio engine.
@@ -421,9 +422,10 @@ pub async fn continue_session(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    let activities = fetch_session_tool_calls_timeline(&conn, session_id)
+    let activity_groups = fetch_session_activity_groups(&conn, session_id)
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let activities = flatten_calls(&activity_groups);
 
     let artifacts = fetch_session_artifacts(&conn, session_id)
         .await
@@ -439,6 +441,7 @@ pub async fn continue_session(
         turns,
         activities,
         artifacts,
+        activity_groups,
     })
 }
 
@@ -552,9 +555,10 @@ pub async fn get_session_timeline(
         .connect()
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    let activities = fetch_session_tool_calls_timeline(&conn, session_id)
+    let activity_groups = fetch_session_activity_groups(&conn, session_id)
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let activities = flatten_calls(&activity_groups);
     let artifacts = fetch_session_artifacts(&conn, session_id)
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
@@ -562,6 +566,7 @@ pub async fn get_session_timeline(
     Ok(SessionTimelineResult {
         activities,
         artifacts,
+        activity_groups,
     })
 }
 
@@ -590,6 +595,14 @@ pub async fn get_task_log_tail(
         )
         .await
         .map_err(|e| VoxIpcError::Engine(format!("Failed to read task log: {}", e)))
+}
+
+/// Flattens grouped timeline entries into the declaration-ordered call list.
+fn flatten_calls(groups: &[ActivityStepGroup]) -> Vec<ActivityCallSummary> {
+    groups
+        .iter()
+        .flat_map(|group| group.calls.iter().cloned())
+        .collect()
 }
 
 /// Waits until every persistence event queued before this call is durably written.

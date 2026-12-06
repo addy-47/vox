@@ -72,7 +72,7 @@ pub use sessions::{
     HistorySearchHit, SessionRow, TurnRow,
 };
 pub use steps::persist_step;
-pub use tool_calls::{fetch_session_tool_calls_timeline, persist_tool_call};
+pub use tool_calls::{fetch_session_activity_groups, persist_tool_call};
 
 /// Fully-detailed tool-call persistence record carrying real status and group metadata.
 #[derive(Debug, Clone)]

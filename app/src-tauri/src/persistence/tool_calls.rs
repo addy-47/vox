@@ -1,8 +1,10 @@
 use turso::Connection;
 
 use crate::{
-    core::events::{ActivityCallStatus, ActivityCallSummary},
-    persistence::{schema::Result, sessions::ensure_session_exists, PersistenceEvent, ToolCallRecord},
+    core::events::{ActivityCallStatus, ActivityCallSummary, ActivityStepGroup},
+    persistence::{
+        schema::Result, sessions::ensure_session_exists, PersistenceEvent, ToolCallRecord,
+    },
 };
 
 const OUTPUT_PREVIEW_LIMIT: usize = 240;
@@ -88,41 +90,71 @@ pub async fn persist_tool_call(conn: &Connection, event: &PersistenceEvent) -> R
     Ok(())
 }
 
-/// Fetches the persisted tool-call timeline for a session in execution order.
-pub async fn fetch_session_tool_calls_timeline(
+/// Fetches the persisted tool-call timeline for a session as step groups.
+///
+/// Each group carries the real turn id, step index, and parallel group id so the UI
+/// can attach hydrated calls to the correct turn instead of guessing.
+pub async fn fetch_session_activity_groups(
     conn: &Connection,
     session_id: i64,
-) -> Result<Vec<ActivityCallSummary>> {
+) -> Result<Vec<ActivityStepGroup>> {
     let mut rows = conn
         .query(
-            "SELECT id, tool_name, status, parallel_group_id, result, is_error, duration_ms, metadata
+            "SELECT id, tool_name, status, parallel_group_id, result, is_error, duration_ms, metadata,
+                    step_id, turn_id, step_index
              FROM session_tool_calls
              WHERE session_id = ?
-             ORDER BY created_at ASC, step_index ASC, id ASC;",
+             ORDER BY turn_id ASC, step_index ASC, created_at ASC, id ASC;",
             (session_id,),
         )
         .await?;
 
-    let mut activities = Vec::new();
+    let mut groups: Vec<ActivityStepGroup> = Vec::new();
     while let Some(row) = rows.next().await? {
         let raw_status: String = row.get(2).unwrap_or_else(|_| "completed".to_string());
         let result: Option<String> = row.get(4).ok();
         let is_error: i64 = row.get(5).unwrap_or(0);
         let duration_ms: i64 = row.get(6).unwrap_or(0);
         let error = if is_error != 0 { result.clone() } else { None };
+        let parallel_group_id: Option<String> = row.get(3).ok().flatten();
+        let step_id: Option<String> = row.get(8).ok().flatten();
+        let turn_id: i64 = row.get(9).unwrap_or(0);
+        let step_index: i64 = row.get(10).unwrap_or(0);
 
-        activities.push(ActivityCallSummary {
+        let call = ActivityCallSummary {
             call_id: row.get(0)?,
             tool_name: row.get(1)?,
             status: parse_status(&raw_status),
-            parallel_group_id: row.get(3).ok(),
+            parallel_group_id: parallel_group_id.clone(),
             output_preview: result.map(|text| truncate_preview(&text)),
             error,
             duration_ms: duration_ms.max(0) as u64,
             metadata: row.get(7).ok(),
-        });
+        };
+
+        let turn_id = turn_id.max(0) as u32;
+        let step_index = step_index.max(0) as u32;
+        let group_id = parallel_group_id
+            .or(step_id)
+            .unwrap_or_else(|| format!("{turn_id}-{step_index}"));
+
+        match groups.last_mut() {
+            Some(group)
+                if group.group_id == group_id
+                    && group.turn_id == turn_id
+                    && group.step_index == step_index =>
+            {
+                group.calls.push(call);
+            }
+            _ => groups.push(ActivityStepGroup {
+                group_id,
+                turn_id,
+                step_index,
+                calls: vec![call],
+            }),
+        }
     }
-    Ok(activities)
+    Ok(groups)
 }
 
 fn parse_status(raw: &str) -> ActivityCallStatus {
