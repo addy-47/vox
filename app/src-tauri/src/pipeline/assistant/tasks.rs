@@ -35,13 +35,8 @@ pub fn on_task_finished<R: Runtime + 'static>(
     let stat = status.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(conn) = db.connect() {
-            let _ = crate::persistence::tasks::record_task_finished(
-                &conn,
-                &tid,
-                session_id,
-                &stat,
-            )
-            .await;
+            let _ = crate::persistence::tasks::record_task_finished(&conn, &tid, session_id, &stat)
+                .await;
         }
     });
 
@@ -97,16 +92,15 @@ pub fn on_task_finished<R: Runtime + 'static>(
     // 3. Evaluate 10-state handling matrix
     let current_state = state.pipeline.state();
 
-    // Realtime conversations are full-duplex: notify the peer directly in every state.
+    // Realtime conversations are full-duplex: notify the peer and return. The StepInbox
+    // is never drained in realtime, so pushing to it would strand the message.
     if ctx.pipeline_mode == PipelineMode::Realtime {
         forward_task_notice_to_realtime(&task_id, &status, state);
+        return;
     }
 
     match current_state {
         InteractionState::Ready => {
-            if ctx.pipeline_mode == PipelineMode::Realtime {
-                return;
-            }
             let last_activity = state.pipeline.last_user_activity_ms.load(Ordering::Relaxed);
             let is_active = now.saturating_sub(last_activity) < 5 * 60 * 1000;
             if !is_active {
@@ -317,7 +311,9 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
         .unwrap_or_default()
         .as_millis() as u64;
     let last_activity = state.pipeline.last_user_activity_ms.load(Ordering::Relaxed);
-    if now.saturating_sub(last_activity) >= 5 * 60 * 1000 || state.pipeline.state() != InteractionState::Ready {
+    if now.saturating_sub(last_activity) >= 5 * 60 * 1000
+        || state.pipeline.state() != InteractionState::Ready
+    {
         release_latch();
         return;
     }
