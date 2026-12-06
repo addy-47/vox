@@ -1,6 +1,13 @@
 import { invoke, invokeWithTimeout } from "./transport";
 import { getRuntimeSnapshot } from "./monitoringService";
-import { type InteractionState, type InteractionOwner, VALID_INTERACTION_STATES } from "@/services/eventsService";
+import {
+  type ActivityCallSummary,
+  type InteractionState,
+  type InteractionOwner,
+  type SessionArtifactSummary,
+  type UserQuestionAnswer,
+  VALID_INTERACTION_STATES,
+} from "@/services/eventsService";
 import type { SessionRow, TurnRow } from "./persistenceService";
 import { useSessionStore } from "@/store/sessionStore";
 
@@ -39,6 +46,8 @@ export interface SessionOrchestrationResult {
 export interface ContinueSessionResult {
   session: SessionRow;
   turns: TurnRow[];
+  activities: ActivityCallSummary[];
+  artifacts: SessionArtifactSummary[];
 }
 
 // ── Engine Lifecycle ────────────────────────────────────────────────────────
@@ -63,6 +72,25 @@ export function endSession(force?: boolean): Promise<void> {
 
 export function getActiveTasksCount(sessionId?: number | null): Promise<number> {
   return invoke("get_active_tasks_count", { sessionId: sessionId ?? null });
+}
+
+/** On-demand tail of a background task log (`get_task_log_tail`). */
+export function getTaskLogTail(taskId: string, lines?: number): Promise<string> {
+  return invoke("get_task_log_tail", { taskId, lines: lines ?? null });
+}
+
+/**
+ * Submits the user's answers (or a skip) to a suspended `ask_user` call
+ * (`submit_user_answer`, ipc/pipeline.rs).
+ */
+export function submitUserAnswer(
+  sessionId: number,
+  turnId: number,
+  callId: string,
+  answers: UserQuestionAnswer[],
+  skipped: boolean,
+): Promise<void> {
+  return invoke("submit_user_answer", { sessionId, turnId, callId, answers, skipped });
 }
 
 export interface TaskRecordDto {
