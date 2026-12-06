@@ -1876,3 +1876,16 @@
 - **M1 (fixed):** `toolDetail` parses `call.metadata` and renders the persisted `diff` when `args.edits` is absent.
 - **N2 (fixed):** all `text-[9px]` / `text-[10px]` in the five named files raised to `text-[11px]`.
 - **Residual risk:** the Home dialogue rail is hidden below `md`, so committed activity is not shown in mobile history; `DetailPanel` was not extended. Artifacts stay in the live timeline rather than per turn. Groups whose `turnId` matches no loaded turn (flat fallback, `turnId: 0`) remain in the live timeline.
+
+## 2026-12-06 — Domain 6 Final Frontend Polish
+
+- **Role:** Frontend Engineer (post-PASS follow-ups).
+- **Commits:** `d42fc56` turn activity retention/memory/type; `16d5095` Home window + 11px floor.
+- **Gates (Node 22.23.5):** `npx tsc --noEmit` exit 0; targeted ESLint **0 errors** (26 pre-existing warnings); `pnpm lint:arch` exit 0; `npx vitest run` **39 files / 283 tests pass**.
+- **1 (fixed):** `commitTurn` prunes the turn's groups when no turn record is appended (empty text or missing `onTurnComplete`); `handleTurnComplete` also prunes unconditionally after resolving groups.
+- **2 (fixed):** `DIALOGUE_RENDER_WINDOW = 10`; `attachTurnGroups` clears activities on turns outside the rendered window; `Home` uses the same constant.
+- **3 (fixed):** one `DialogueTurn` type exported from `sessionStore`; `VoiceSessionTurn` is an alias and `VoiceSessionContext` re-exports it.
+- **4 (fixed):** groups resolve before the single `setDialogueHistory`, so one session-store update appends the turn with its activity.
+- **5 (fixed):** `Home.tsx` `text-[9px]` / `text-[10px]` raised to `text-[11px]`.
+- **Accepted limitation:** no mobile activity surface was added (T3 mobile-parity trade-off).
+- **Residual risk:** activity for turns older than the render window is intentionally discarded; re-hydration from the backend is the only way to recover it.
