@@ -22,16 +22,24 @@ function summarizeCall(call: TimelineCall): string | undefined {
     : firstLine;
 }
 
-/** Reads the background task id persisted in a call's metadata JSON. */
-function parseTaskId(metadata?: string): string | null {
-  if (!metadata) return null;
+/** Parses a call's persisted metadata JSON, tolerating absent or malformed values. */
+function parseMetadata(metadata?: string): Record<string, unknown> {
+  if (!metadata) return {};
   try {
-    const parsed = JSON.parse(metadata) as { taskId?: unknown };
-    return typeof parsed.taskId === "string" ? parsed.taskId : null;
+    const parsed: unknown = JSON.parse(metadata);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch (e) {
     console.debug("[ActivityTimeline] Unparseable call metadata:", e);
-    return null;
+    return {};
   }
+}
+
+/** Reads the background task id persisted in a call's metadata JSON. */
+function parseTaskId(metadata?: string): string | null {
+  const taskId = parseMetadata(metadata).taskId;
+  return typeof taskId === "string" ? taskId : null;
 }
 
 /** On-demand tail of a background task log; never fetched until expanded. */
@@ -60,17 +68,17 @@ function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
         type="button"
         onClick={() => void handleViewLog()}
         disabled={loading}
-        className="self-start rounded-md bg-[rgba(var(--info),0.12)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[rgb(var(--info))] transition-colors hover:bg-[rgba(var(--info),0.2)] disabled:opacity-60"
+        className="self-start rounded-md bg-[rgba(var(--info),0.12)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[rgb(var(--info))] transition-colors hover:bg-[rgba(var(--info),0.2)] disabled:opacity-60"
       >
         {error ? ACTIVITY_COPY.retry : ACTIVITY_COPY.viewLog}
       </button>
       {error && (
-        <p role="alert" className="text-[10px] text-[rgb(var(--error))]">
+        <p role="alert" className="text-[11px] text-[rgb(var(--error))]">
           {error}
         </p>
       )}
       {log !== null && (
-        <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[10px] leading-relaxed">
+        <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px] leading-relaxed">
           {log}
         </pre>
       )}
@@ -86,7 +94,7 @@ function toolDetail(call: TimelineCall): ReactNode {
     const offset = typeof args.offset === "number" ? args.offset : 1;
     const limit = typeof args.limit === "number" ? args.limit : 500;
     return (
-      <div className="flex flex-col gap-1 font-mono text-[10px]">
+      <div className="flex flex-col gap-1 font-mono text-[11px]">
         {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
         <span className="text-[rgb(var(--foreground-muted))]">
           {ACTIVITY_COPY.lineRange(offset, offset + limit - 1)}
@@ -104,8 +112,9 @@ function toolDetail(call: TimelineCall): ReactNode {
     const edits = Array.isArray(args.edits)
       ? (args.edits as Array<{ old_text?: string; new_text?: string }>)
       : [];
+    const persistedDiff = parseMetadata(call.metadata).diff;
     return (
-      <div className="flex flex-col gap-1 font-mono text-[10px]">
+      <div className="flex flex-col gap-1 font-mono text-[11px]">
         {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
         {edits.map((edit, index) => (
           <div key={index} className="flex flex-col">
@@ -117,6 +126,12 @@ function toolDetail(call: TimelineCall): ReactNode {
             </span>
           </div>
         ))}
+        {/* Hydrated calls carry no args; the backend persists the applied diff. */}
+        {edits.length === 0 && typeof persistedDiff === "string" && (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-[rgba(var(--foreground),0.05)] p-2 text-[rgb(var(--foreground-muted))]">
+            {persistedDiff}
+          </pre>
+        )}
         {call.outputPreview && (
           <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2">
             {call.outputPreview}
@@ -127,7 +142,7 @@ function toolDetail(call: TimelineCall): ReactNode {
   }
 
   return call.outputPreview ? (
-    <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[10px]">
+    <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px]">
       {call.outputPreview}
     </pre>
   ) : null;
@@ -164,6 +179,16 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
 ));
 StepGroupView.displayName = "StepGroupView";
 
+/** Renders a turn's step groups without the live-timeline root. */
+export const ActivityGroupList = memo(({ groups }: { groups: ActivityStepGroup[] }) => (
+  <>
+    {groups.map((group) => (
+      <StepGroupView key={group.groupId} group={group} />
+    ))}
+  </>
+));
+ActivityGroupList.displayName = "ActivityGroupList";
+
 /**
  * Frameless agent activity timeline: live step groups with parallel call
  * clusters, six statuses, tool-specific expanders, and clickable artifact
@@ -192,9 +217,7 @@ export const ActivityTimeline = memo(() => {
       data-testid="activity-timeline"
       className="flex w-full flex-col gap-3 bg-transparent text-left"
     >
-      {stepGroups.map((group) => (
-        <StepGroupView key={group.groupId} group={group} />
-      ))}
+      <ActivityGroupList groups={stepGroups} />
 
       {artifacts.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">

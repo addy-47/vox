@@ -28,7 +28,7 @@ import { ChapterScrubber, type Chapter } from "@/shared/ui/ChapterScrubber";
 import { HomeControls } from "@/shared/components/home/HomeControls";
 import { stopTurn } from "@/services/pipelineService";
 
-import { useSessionStore } from "@/store/sessionStore";
+import { useSessionStore, type DialogueTurn as DialogueTurnModel } from "@/store/sessionStore";
 import { useRemoteStore } from "@/store/remoteStore";
 import { useRecallSearchStore } from "@/store/recallSearchStore";
 import { useRegisterPageDrawer } from "@/shared/context/PageDrawerContext";
@@ -47,14 +47,20 @@ import { useOverlay } from "@/shared/hooks/useOverlay";
 import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
 import { ArtifactDrawer, ArtifactViewerPanel } from "@/shared/components/home/ArtifactViewerPanel";
 import { AskUserDrawer } from "@/shared/components/home/AskUserDrawer";
+import { ActivityGroupList } from "@/shared/components/home/ActivityTimeline";
 import { isCompactWidth } from "@/layout/breakpoints";
 import { installViewportResizeGate, subscribeViewportFrame } from "@/layout/viewportResize";
 import { cn } from "@/shared/lib/utils";
 
-const DialogueTurn = memo(({ turn }: { turn: { user: string; assistant: string; id: number } }) => (
+const DialogueTurn = memo(({ turn }: { turn: DialogueTurnModel }) => (
   <React.Fragment>
     {turn.user && (
       <DialogueBubble role="user" content={turn.user} />
+    )}
+    {turn.activities && turn.activities.length > 0 && (
+      <div className="w-full flex flex-col gap-2">
+        <ActivityGroupList groups={turn.activities} />
+      </div>
     )}
     {turn.assistant && (
       <DialogueBubble role="assistant" content={turn.assistant} />
@@ -617,7 +623,7 @@ export const Home = memo(() => {
             <div ref={contentInnerRef} className="w-full flex flex-col items-center gap-4">
               <div className="flex-1 min-h-[4vh]" />
               {/* Dialogue History */}
-              {visibleDialogueTurns.map((turn: { user: string; assistant: string; id: number }) => (
+              {visibleDialogueTurns.map((turn) => (
                 <DialogueTurn key={turn.id} turn={turn} />
               ))}
 
