@@ -974,3 +974,168 @@ fn routing_table_contains_all_registered_ipc_commands() {
     }
     assert_settings_keys_classified(table);
 }
+
+/// PURPOSE:  Catch a snake_case `tool_activity` wire key or an unregistered/gated Domain 6 IPC command.
+/// SCENARIO: Serialize every `ToolActivityPayload` variant and classify the 5 new timeline/artifact commands.
+/// ASSERTS:  No JSON key contains `_`, every variant carries `turnId`, all 5 commands classify Remote, and only `submit_user_answer` is desktop-blocked.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   (Wiring) remove `submit_user_answer` from `ROUTING_TABLE`; (Behavioral) drop `#[serde(rename_all = "camelCase")]` from a payload struct.
+#[test]
+fn test_d6_11_ipc_camel_case_and_remote_routing_completeness() {
+    use vox_lib::core::events::{
+        ActivityCallStatus, ActivityCallSummary, ArtifactReadyPayload, CallFinishedPayload,
+        CallStartedPayload, QuestionItem, QuestionPromptedPayload, QuestionResolvedPayload,
+        SessionArtifactSummary, StepGroupStartedPayload, ToolActivityPayload,
+    };
+    use vox_lib::services::remote::control::{
+        classify_command, is_desktop_command_permitted, CommandClass,
+    };
+    use vox_lib::services::remote::session::RemoteLinkState;
+
+    fn collect_keys(value: &serde_json::Value, keys: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, nested) in map {
+                    keys.push(key.clone());
+                    collect_keys(nested, keys);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    collect_keys(item, keys);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let call = ActivityCallSummary {
+        call_id: "call-1".to_string(),
+        tool_name: "read_file".to_string(),
+        status: ActivityCallStatus::Completed,
+        parallel_group_id: Some("group-1".to_string()),
+        output_preview: Some("preview".to_string()),
+        error: None,
+        duration_ms: 12,
+        metadata: Some("{}".to_string()),
+    };
+    let artifact = SessionArtifactSummary {
+        artifact_id: "artifact-1".to_string(),
+        session_id: 7,
+        turn_id: 3,
+        call_id: Some("call-1".to_string()),
+        title: "Report".to_string(),
+        kind: "report".to_string(),
+        filename: "artifact-1.md".to_string(),
+        version: 1,
+        byte_size: 42,
+        created_at: 1,
+        updated_at: 2,
+    };
+    let payloads = vec![
+        ToolActivityPayload::StepGroupStarted(StepGroupStartedPayload {
+            turn_id: 3,
+            step_index: 0,
+            group_id: "group-1".to_string(),
+            calls: vec![call.clone()],
+        }),
+        ToolActivityPayload::CallStarted(CallStartedPayload {
+            turn_id: 3,
+            step_index: 0,
+            group_id: "group-1".to_string(),
+            call_id: "call-1".to_string(),
+            tool_name: "read_file".to_string(),
+            args: serde_json::json!({ "path": "a.txt" }),
+            started_at: 1,
+        }),
+        ToolActivityPayload::CallFinished(CallFinishedPayload {
+            turn_id: 3,
+            step_index: 0,
+            call_id: "call-1".to_string(),
+            status: ActivityCallStatus::Completed,
+            duration_ms: 12,
+            summary: Some("read 1 line".to_string()),
+            output_preview: Some("1: a".to_string()),
+            spillover_path: None,
+            error: None,
+            metadata: Some(serde_json::json!({ "lines": 1 })),
+        }),
+        ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
+            turn_id: 3,
+            call_id: "call-1".to_string(),
+            questions: vec![QuestionItem {
+                header: "Engine".to_string(),
+                question: "Which engine?".to_string(),
+                options: Vec::new(),
+                multiple: false,
+            }],
+        }),
+        ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+            turn_id: 3,
+            call_id: "call-1".to_string(),
+            status: "answered".to_string(),
+            answers: Vec::new(),
+        }),
+        ToolActivityPayload::ArtifactReady(ArtifactReadyPayload {
+            turn_id: 3,
+            call_id: "call-1".to_string(),
+            artifact,
+        }),
+    ];
+
+    for payload in payloads {
+        let value = serde_json::to_value(&payload).expect("tool activity payload serializes");
+        let mut keys = Vec::new();
+        collect_keys(&value, &mut keys);
+        assert!(
+            !keys.is_empty(),
+            "payload must serialize at least one field: {value}"
+        );
+        assert!(
+            keys.iter().all(|key| !key.contains('_')),
+            "every tool_activity key must be camelCase, got {keys:?} in {value}"
+        );
+        assert!(
+            keys.iter().any(|key| key == "turnId"),
+            "every variant must expose turnId, got {keys:?}"
+        );
+    }
+
+    let commands = [
+        "submit_user_answer",
+        "get_session_timeline",
+        "read_artifact",
+        "list_session_artifacts",
+        "get_task_log_tail",
+    ];
+    let table = vox_lib::services::remote::control::get_routing_table();
+    for command in commands {
+        assert!(
+            table.contains_key(command),
+            "{command} must be registered in the routing table"
+        );
+        assert_eq!(
+            classify_command(command, None, None),
+            CommandClass::Remote,
+            "{command} must be remotely routable"
+        );
+    }
+
+    let connected = RemoteLinkState::Connected;
+    assert!(
+        !is_desktop_command_permitted("submit_user_answer", None, None, &connected),
+        "submit_user_answer mutates state and must be controller-gated"
+    );
+    for command in [
+        "get_session_timeline",
+        "read_artifact",
+        "list_session_artifacts",
+        "get_task_log_tail",
+    ] {
+        assert!(
+            is_desktop_command_permitted(command, None, None, &connected),
+            "{command} is read-only and must remain permitted from the desktop"
+        );
+    }
+}
