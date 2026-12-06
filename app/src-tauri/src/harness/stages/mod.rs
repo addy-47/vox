@@ -19,7 +19,7 @@ pub use guardrails::{
 };
 pub use history::ConversationHistoryStage;
 pub use inbox::{InboxMessage, QueuedMessageDelivery, StepInbox};
-pub use persistence::{persist_cancelled_turn, persist_step_and_tools};
+pub use persistence::{flush_pending, persist_cancelled_turn, persist_step_and_tools};
 pub use prompt::PromptBuilderStage;
 pub use speech::{dispatch_tts_filler, dispatch_tts_response};
 pub use streaming::{ClauseChunker, StreamPassOutcome, StreamRoutingHandles, StreamRoutingStage};

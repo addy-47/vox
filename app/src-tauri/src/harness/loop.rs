@@ -153,7 +153,9 @@ async fn execute_loop_iterations(
                 .lock()
                 .assistant_response
                 .clone();
-            return step7_handle_cancelled(ctx.cancelled_ctx(partial));
+            let outcome = step7_handle_cancelled(ctx.cancelled_ctx(partial));
+            finalize_persistence(ctx, &outcome).await;
+            return outcome;
         }
 
         step3_check_and_run_loop_budget(ctx, allow_tools, iteration).await;
@@ -219,7 +221,10 @@ async fn execute_loop_iterations(
                 }
                 match action {
                     // === STEP 7: Finalize & Terminal Commit ===
-                    LoopAction::Terminal(outcome) => return outcome,
+                    LoopAction::Terminal(outcome) => {
+                        finalize_persistence(ctx, &outcome).await;
+                        return outcome;
+                    }
                     LoopAction::Continue => {
                         iteration += 1;
                         log::info!(
@@ -255,6 +260,40 @@ async fn execute_loop_iterations(
         "Exceeded max tool iterations without terminal response".to_string(),
         Some(&ctx.stream_handles.event_tx),
     )
+}
+
+/// Makes a terminal turn durable before its outcome is reported.
+///
+/// A completed turn enqueues its canonical `TurnCompleted` row (idempotent with the
+/// pipeline's own write) and then waits for the persistence queue to drain, so
+/// callers never observe a "completed" turn that is missing from `turns`.
+async fn finalize_persistence(ctx: &TurnLoopContext<'_>, outcome: &TurnOutcome) {
+    let persist_tx = ctx.req.app_state.persist_tx.lock().clone();
+
+    if let TurnOutcome::Completed {
+        turn_id,
+        assistant_response,
+    } = outcome
+    {
+        if !assistant_response.trim().is_empty() {
+            let user_text = ctx.req.app_state.pipeline_accumulator.lock().user_transcript();
+            if let Err(e) = crate::harness::stages::persistence::persist_completed_turn(
+                persist_tx.as_ref(),
+                ctx.session_id,
+                *turn_id,
+                user_text,
+                assistant_response.clone(),
+            ) {
+                log::warn!(
+                    "[Harness::Finalize] Failed to enqueue turn {} persistence: {}",
+                    turn_id,
+                    e
+                );
+            }
+        }
+    }
+
+    crate::harness::stages::persistence::flush_pending(persist_tx.as_ref()).await;
 }
 
 /// Processes single-pass stream outcomes and branches to terminal resolution or reentrant looping.

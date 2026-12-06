@@ -69,6 +69,15 @@ pub fn spawn_persistence_worker(
 }
 
 fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
+    // Brain orphan sweep runs before zero-turn cleanup: a zero-turn session cannot own
+    // artifacts, and running it first prevents deleting a session that still has them.
+    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db)) {
+        log::warn!(
+            "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
+            e
+        );
+    }
+
     if let Err(e) = rt_handle.block_on(cleanup_zero_turn_sessions(db)) {
         log::warn!(
             "[Persistence::Worker] Zero-turn startup cleanup failed (non-fatal): {}",
@@ -93,13 +102,6 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
     if let Err(e) = rt_handle.block_on(sweep_tasks_cache(db)) {
         log::warn!(
             "[Persistence::Worker] Tasks cache startup sweep failed (non-fatal): {}",
-            e
-        );
-    }
-
-    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db)) {
-        log::warn!(
-            "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
             e
         );
     }
@@ -661,7 +663,7 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
                     .await?;
 
                     conn.execute(
-                        "INSERT INTO turns (session_id, turn_id, user_text, assistant_text, created_at)
+                        "INSERT OR IGNORE INTO turns (session_id, turn_id, user_text, assistant_text, created_at)
                          VALUES (?, ?, ?, ?, ?)",
                         (session_id, turn_id as i64, user_text.as_str(), assistant_text.as_str(), now),
                     )
@@ -702,8 +704,7 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
                 session_id,
                 turn_id
             );
-        }
-        PersistenceEvent::UpdateSessionMetadata {
+        }        PersistenceEvent::UpdateSessionMetadata {
             session_id,
             key,
             value,

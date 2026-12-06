@@ -11,6 +11,21 @@ use crate::{
 pub type PersistenceSender = Sender<PersistenceEvent>;
 
 const PERSIST_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const PERSIST_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Blocks until every event queued before this call has been written by the worker.
+///
+/// Bounded by `PERSIST_FLUSH_TIMEOUT` so a wedged worker cannot stall the caller.
+pub async fn flush_pending(tx: Option<&Sender<PersistenceEvent>>) {
+    let Some(tx) = tx else {
+        return;
+    };
+    let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
+    if tx.send(PersistenceEvent::Flush { ack: ack_tx }).is_err() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || ack_rx.recv_timeout(PERSIST_FLUSH_TIMEOUT)).await;
+}
 
 fn channel_error(turn_id: u32) -> PersistenceError {
     PersistenceError::ChannelUnavailable {
@@ -84,6 +99,28 @@ pub fn persist_step_and_tools(
         .map_err(|_| channel_error(turn_id))?;
     }
     Ok(())
+}
+
+/// Enqueues the canonical `TurnCompleted` row for a finished turn.
+///
+/// The worker insert is idempotent, so this may duplicate the pipeline's own write.
+pub fn persist_completed_turn(
+    persist_tx: Option<&Sender<PersistenceEvent>>,
+    session_id: i64,
+    turn_id: u32,
+    user_text: String,
+    assistant_text: String,
+) -> Result<(), PersistenceError> {
+    let Some(tx) = persist_tx else {
+        return Ok(());
+    };
+    tx.try_send(PersistenceEvent::TurnCompleted {
+        session_id,
+        turn_id,
+        user_text,
+        assistant_text,
+    })
+    .map_err(|_| channel_error(turn_id))
 }
 
 /// Persists interrupted or cancelled turn when partial assistant text is present.
