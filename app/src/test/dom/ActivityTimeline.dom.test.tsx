@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ActivityTimeline } from "@/shared/components/home/ActivityTimeline";
 import { DialogueBubble } from "@/shared/components/home/DialogueBubble";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
@@ -143,5 +144,40 @@ describe("ActivityTimeline live group rendering", () => {
     expect(userBubble?.className).toContain("bg-[rgb(var(--card))]");
     expect(assistantBubble?.className).not.toContain("border");
     expect(assistantBubble?.className).not.toContain("bg-[rgb(var(--card))]");
+  });
+
+  it("test_d6_19_hydrated_edit_file_renders_persisted_diff_without_args", async () => {
+    const user = userEvent.setup();
+    render(<ActivityTimeline />);
+
+    apply({
+      type: "step_group_started",
+      turnId: 3,
+      stepIndex: 0,
+      groupId: "g-edit",
+      calls: [
+        callSummary({
+          callId: "edit-hydrated",
+          toolName: "edit_file",
+          status: "completed",
+        }),
+      ],
+    });
+    // Hydrated history carries no args.edits; the backend persisted the applied diff.
+    apply({
+      type: "call_finished",
+      turnId: 3,
+      stepIndex: 0,
+      callId: "edit-hydrated",
+      status: "completed",
+      durationMs: 5,
+      metadata: { diff: "@@ -1 +1 @@\n-old line\n+new line" },
+    });
+
+    const card = screen.getByTestId("activity-call-edit-hydrated");
+    expect(within(card).queryByText(/@@ -1 \+1 @@/)).toBeNull();
+    await user.click(within(card).getByRole("button"));
+    expect(within(card).getByText(/@@ -1 \+1 @@/)).toBeTruthy();
+    expect(within(card).getByText(/\+new line/)).toBeTruthy();
   });
 });
