@@ -1952,26 +1952,26 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
 // Section 13: Domain 5 — Background Tasks & Session Tasks Lifecycle Persistence
 // ============================================================================
 
-/// PURPOSE:  Catch broken Schema v19 migrations, missing session_tasks columns, or invalid task status writes in Turso DB.
-/// SCENARIO: Run `run_migrations` to v19; insert a 'running' task in `session_tasks`, transition it to 'completed' (exit_code = 0, duration_ms = 4200), and attempt to insert an invalid status 'unknown_state'.
-/// ASSERTS:  `SCHEMA_VERSION == 19`; queried task record matches all persisted fields (task_id, session_id, tool_call_id, command, status = "completed", exit_code = Some(0), log_path, duration_ms = Some(4200)); inserting 'unknown_state' fails with a SQLite CHECK constraint error.
+/// PURPOSE:  Catch broken Schema v20 migrations, missing session_tasks columns, or invalid task status writes in Turso DB.
+/// SCENARIO: Run `run_migrations` to v20; insert a 'running' task in `session_tasks`, transition it to 'completed' (exit_code = 0, duration_ms = 4200), and attempt to insert an invalid status 'unknown_state'.
+/// ASSERTS:  `SCHEMA_VERSION == 20`; queried task record matches all persisted fields (task_id, session_id, tool_call_id, command, status = "completed", exit_code = Some(0), log_path, duration_ms = Some(4200)); inserting 'unknown_state' fails with a SQLite CHECK constraint error.
 /// CLASS:    contract
 /// REQUIRES: none
 /// MUTANT:   In `persistence/schema.rs`, omit the `CHECK (status IN ('running', 'completed', 'failed', 'killed'))` constraint from `session_tasks`.
 #[tokio::test]
-async fn schema_v19_persists_session_tasks_lifecycle_and_enforces_status_check_constraint() {
+async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_constraint() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let dir = tempdir().expect("Failed to create tempdir");
-        let db_path = dir.path().join("test_schema_v19.db");
+        let db_path = dir.path().join("test_schema_v20.db");
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
         run_migrations(&conn).await.expect("run migrations");
 
-        // 1. Assert schema version is 19
+        // 1. Assert schema version is 20
         assert_eq!(
-            SCHEMA_VERSION, 19,
-            "SCHEMA_VERSION constant must be 19 after v19 migration"
+            SCHEMA_VERSION, 20,
+            "SCHEMA_VERSION constant must be 20 after v20 migration"
         );
 
         let mut rows = conn
@@ -1979,7 +1979,7 @@ async fn schema_v19_persists_session_tasks_lifecycle_and_enforces_status_check_c
             .await
             .expect("query user_version");
         let user_version: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
-        assert_eq!(user_version, 19, "PRAGMA user_version must be 19");
+        assert_eq!(user_version, 20, "PRAGMA user_version must be 20");
 
         // Seed a valid session for foreign key constraint
         let session_id = 91901i64;

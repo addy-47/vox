@@ -781,7 +781,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
 ///           declaration; a full turn-level execution is covered by `web_search_flows_through_the_harness_turn_without_network`.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Declare `web_search` with a terminal execution mode.
+/// MUTANT:   In `web_search.rs`, declare `ToolDomain::Modular` instead of `ToolDomain::All`.
 #[tokio::test]
 async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
     let test_timeout = Duration::from_secs(15);
@@ -796,7 +796,7 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
             .expect("web_search tool must be registered in default tools");
 
         assert_eq!(tool.name(), "web_search");
-        assert_eq!(tool.domain(), ToolDomain::Modular);
+        assert_eq!(tool.domain(), ToolDomain::All);
 
         // 2. Verify Parameter Schema conforms to Section 3.1
         let schema = tool.parameters_schema(PipelineMode::Modular);
@@ -842,8 +842,8 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
         };
         let active_realtime = tool_registry.active_definitions(&realtime_filter);
         assert!(
-            !active_realtime.iter().any(|t| t.name == "web_search"),
-            "web_search must be suppressed in Realtime pipeline mode (ToolDomain::Modular only)"
+            active_realtime.iter().any(|t| t.name == "web_search"),
+            "web_search must stay active in Realtime pipeline mode (ToolDomain::All)"
         );
 
         // 4. Verify Prompt Inoculation System Guard
