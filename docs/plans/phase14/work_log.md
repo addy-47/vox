@@ -1839,3 +1839,13 @@
   9. Fixed: removed `clearVoiceDraft`, `ARTIFACT_COPY.copied`, `DialogueTurn.activities`, and `attachTurnActivities`.
   10. Fixed as `<button type="button" role="link">`: no `href="#"` navigation, while preserving the frozen specs' `getByRole("link")` query.
 - **Residual risk:** flat-only payloads still fall back to `turnId: 0, stepIndex: 0` because they carry no turn/step data; `role="link"` on a button is a deliberate compromise with the frozen spec.
+
+## 2026-12-06 — Domain 6 Round-2 Frontend UI Review
+
+- **Role:** Frontend Engineer (round-2 UI review).
+- **Commit:** `f078dcb` per-question custom text + session-keyed timeline.
+- **Gates (Node 22.23.5):** `npx tsc --noEmit` exit 0; targeted ESLint exit 0; `pnpm lint:arch` exit 0; `npx vitest run` 39 files / 280 tests pass.
+- **1. Fixed:** `AskUserDrawer` subscribes to `voiceDrafts` and submits `customText` per question index, so drafts from other tabs are no longer discarded.
+- **2. Refused:** the frozen `useSessionHydrationTimeline` stub returns only flat `activities` (no `activityGroups`) from `continue_session` and `get_session_timeline`. Deleting the fallback would break a frozen spec. The flat path keeps `turnId: 0, stepIndex: 0` because that payload carries no turn/step identity.
+- **3. Fixed:** `ActiveTranscript` keys `ActivityTimeline` by `activeSessionId`, so local `artifactError` state is discarded on session change.
+- **4. Refused:** the frozen specs call `getByRole("link", { name: /D6 Report/ })` in `HomeArtifactSplit` and `useSessionHydrationTimeline`. `role="link"` stays on the button.
