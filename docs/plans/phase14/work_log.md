@@ -1738,3 +1738,16 @@
   - Brain orphan sweep now runs before zero-turn cleanup; the zero-turn sweep had deleted a session row and the Brain sweep then purged its artifacts.
 - **Deviation:** `submit_user_answer` can wait up to 1s (prompt) + 2s (resolve) in the worst case; normal path resolves in milliseconds.
 - **Risk:** `database_persistence_boundary_test::schema_v19_...` still asserts `SCHEMA_VERSION == 19` (now 20) and needs a Test Engineer update; outside this batch's two-binary gate.
+
+## 2026-12-06 — Domain 6 Backend Review Remediation
+
+- **Role:** Backend Engineer (clean-room review remediation). Review verdict was FAIL.
+- **Commits:** `1298026` edit_file symlink target; `154c5a8` set_title guard + ask_user CallStarted + tool-emitted ArtifactReady; `f11add6` terminal flush + non-blocking persistence + schema comment + worker fmt; `be7ec94` AwaitingInput text rejection + atomic answer claim + prompt TTS + ClearRenderQueue; `5b41097` realtime per-turn tool token + actor fmt.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**.
+- **Findings 1–15:** all fixed. `ToolDomain::Realtime` removed as dead code; `dispatch_tts_response` is used again. The deferred `tests/assets/mutants.json` staleness was not touched.
+- **Design notes:**
+  - `submit_user_answer` waits on a `Notify` for the prompt to register, then claims the pending question under one lock, so two concurrent submits cannot both succeed; `session_id` is validated against the active session.
+  - Realtime tools receive a per-turn child `CancellationToken`; `signal_interrupt` cancels it and re-arms.
+  - `TaskFinished` forwards to the realtime peer in every state when in realtime mode, and realtime mode never starts a modular harness turn.
+- **Residual risk:** the prompt-registration wait is bounded at 1s; if the router never registers the prompt, submit returns `InvalidState` instead of hanging.
