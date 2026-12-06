@@ -192,6 +192,12 @@ impl ToolDefinition for AskUserTool {
                 result = receiver => result.map_err(|_| ()),
             };
 
+            // A stop-turn may dismiss the question and cancel the turn at the same time;
+            // cancellation always wins so the observation reads as cancelled.
+            if ctx.cancel.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
+
             Ok(ToolResult::new(Self::format_resolution(resolution)))
         }
         .boxed()

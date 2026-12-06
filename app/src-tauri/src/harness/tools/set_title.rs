@@ -15,7 +15,7 @@ impl ToolDefinition for SetTitleTool {
     }
 
     fn domain(&self) -> ToolDomain {
-        ToolDomain::Modular
+        ToolDomain::All
     }
 
     fn truncation_policy(&self) -> TruncationPolicy {

@@ -11,12 +11,14 @@ use crate::{
     core::{
         error::PipelineError,
         events::{
-            emit_ipc_to, InteractionMode, IpcEvent, LlmTokenPayload, PipelineMode,
-            TranscriptPayload, VoxEvent,
+            emit_ipc_to, ActivityCallStatus, ArtifactReadyPayload, CallFinishedPayload,
+            CallStartedPayload, InteractionMode, IpcEvent, LlmTokenPayload, PipelineMode,
+            ToolActivityPayload, TranscriptPayload, VoxEvent,
         },
         state::{AppState, AppWindow, InteractionOwner},
     },
     harness::tools::{ToolExecutionContext, ToolExecutor, ToolRegistry},
+    persistence::{PersistenceEvent, ToolCallRecord},
     pipeline::target_window,
     services::{
         audio::PlaybackEngine,
@@ -39,6 +41,7 @@ pub struct RealtimeActor {
     audio_bridge: AudioBridge,
     tokio_handle: tokio::runtime::Handle,
     event_loop_task: Option<JoinHandle<()>>,
+    cancel: tokio_util::sync::CancellationToken,
 }
 
 impl RealtimeActor {
@@ -53,6 +56,7 @@ impl RealtimeActor {
             audio_bridge: AudioBridge::new(),
             tokio_handle,
             event_loop_task: None,
+            cancel: tokio_util::sync::CancellationToken::new(),
         }
     }
 
@@ -87,6 +91,7 @@ impl RealtimeActor {
         let state_arc: Option<Arc<AppState>> =
             app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
         let sessions_callback = make_sessions_changed_callback(&app);
+        let cancel = self.cancel.clone();
 
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
@@ -176,6 +181,8 @@ impl RealtimeActor {
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
                         let cb_clone = sessions_callback.clone();
+                        let cancel_clone = cancel.clone();
+                        let app_clone = app.clone();
                         tokio::spawn(async move {
                             log::info!(
                                 "[RealtimeActor] Processing inbound ToolCall: name={} id={}",
@@ -196,13 +203,30 @@ impl RealtimeActor {
                                 .pipeline
                                 .turn_id
                                 .load(std::sync::atomic::Ordering::Relaxed);
+                            let step_id = uuid::Uuid::new_v4().to_string();
+
+                            emit_activity(
+                                &app_clone,
+                                ToolActivityPayload::CallStarted(CallStartedPayload {
+                                    turn_id,
+                                    step_index: 0,
+                                    group_id: step_id.clone(),
+                                    call_id: id.clone(),
+                                    tool_name: name.clone(),
+                                    args: args.clone(),
+                                    started_at: crate::harness::current_timestamp_ms(),
+                                }),
+                            );
+
                             let tool_ctx = ToolExecutionContext::new(
                                 app_state.clone(),
                                 session_id,
                                 turn_id,
-                                tokio_util::sync::CancellationToken::new(),
+                                cancel_clone,
                                 cb_clone,
-                            );
+                            )
+                            .with_step(step_id.clone(), 0)
+                            .with_emitter(Arc::new(app_clone.clone()));
                             let call = CanonicalToolCall {
                                 id: id.clone(),
                                 name: name.clone(),
@@ -215,6 +239,94 @@ impl RealtimeActor {
                                 tool_ctx,
                             )
                             .await;
+
+                            let persisted = [
+                                PersistenceEvent::StepCompleted {
+                                    id: step_id.clone(),
+                                    session_id,
+                                    turn_id,
+                                    step_index: 0,
+                                    content: None,
+                                    tool_count: 1,
+                                    duration_ms: Some(outcome.duration_ms),
+                                    prompt_tokens: None,
+                                    completion_tokens: None,
+                                    guardrail_strike: 0,
+                                    created_at: crate::harness::current_timestamp_ms(),
+                                },
+                                PersistenceEvent::ToolCallRecorded(ToolCallRecord {
+                                    id: id.clone(),
+                                    session_id,
+                                    turn_id,
+                                    step_id: Some(step_id.clone()),
+                                    step_index: 0,
+                                    tool_name: name.clone(),
+                                    arguments: outcome.arguments.clone(),
+                                    result: outcome.result.content.clone(),
+                                    is_error: outcome.is_error,
+                                    duration_ms: outcome.duration_ms,
+                                    truncated: outcome.truncated,
+                                    spillover_path: outcome.spillover_path.clone(),
+                                    parallel_group_id: Some(step_id.clone()),
+                                    status: outcome.status.as_str().to_string(),
+                                    metadata: outcome.metadata.as_ref().map(ToString::to_string),
+                                    created_at: crate::harness::current_timestamp_ms(),
+                                }),
+                            ];
+                            if let Some(ref tx) = *app_state.persist_tx.lock() {
+                                for event in persisted {
+                                    if let Err(e) = tx.try_send(event) {
+                                        log::warn!(
+                                            "[RealtimeActor] Failed to persist tool record: {}",
+                                            e
+                                        );
+                                    }
+                                }
+                            }
+
+                            emit_activity(
+                                &app_clone,
+                                ToolActivityPayload::CallFinished(CallFinishedPayload {
+                                    turn_id,
+                                    step_index: 0,
+                                    call_id: id.clone(),
+                                    status: outcome.status,
+                                    duration_ms: outcome.duration_ms,
+                                    summary: None,
+                                    output_preview: Some(outcome.result.content.clone()),
+                                    spillover_path: outcome.spillover_path.clone(),
+                                    error: outcome
+                                        .is_error
+                                        .then(|| outcome.result.content.clone()),
+                                    metadata: outcome.metadata.clone(),
+                                }),
+                            );
+                            if outcome.status == ActivityCallStatus::Completed
+                                && name == "artifact"
+                            {
+                                if let Ok(conn) = app_state.db.connect() {
+                                    if let Ok(artifacts) =
+                                        crate::persistence::artifacts::fetch_session_artifacts(
+                                            &conn, session_id,
+                                        )
+                                        .await
+                                    {
+                                        if let Some(artifact) = artifacts.first() {
+                                            emit_activity(
+                                                &app_clone,
+                                                ToolActivityPayload::ArtifactReady(
+                                                    ArtifactReadyPayload {
+                                                        turn_id,
+                                                        call_id: id.clone(),
+                                                        artifact: artifact.clone(),
+                                                    },
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+
                             let result_val: serde_json::Value =
                                 match serde_json::from_str(&outcome.result.content) {
                                     Ok(v) => v,
@@ -256,6 +368,8 @@ impl RealtimeActor {
         if let Some(task) = self.event_loop_task.take() {
             task.abort();
         }
+
+        self.cancel.cancel();
 
         self.audio_bridge.stop();
 
@@ -309,8 +423,17 @@ impl RealtimeActor {
     }
 }
 
-fn make_sessions_changed_callback<R: tauri::Runtime + 'static>(
+/// Emits a tool_activity payload to the main window from the realtime actor.
+fn emit_activity<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
+    payload: ToolActivityPayload,
+) {
+    if let Err(e) = emit_ipc_to(app, AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+        log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
+    }
+}
+
+fn make_sessions_changed_callback<R: tauri::Runtime + 'static>(    app: &tauri::AppHandle<R>,
 ) -> Option<Arc<dyn Fn() + Send + Sync>> {
     let app_clone = app.clone();
     Some(Arc::new(move || {
