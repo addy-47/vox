@@ -1,12 +1,17 @@
 use turso::Connection;
 
-use crate::{core::events::SessionArtifactSummary, persistence::schema::Result};
+use crate::{
+    core::events::SessionArtifactSummary,
+    persistence::{schema::Result, sessions::ensure_session_exists},
+};
 
 const ARTIFACT_COLUMNS: &str =
     "artifact_id, session_id, turn_id, call_id, title, kind, filename, version, byte_size, created_at, updated_at";
 
-/// Inserts a new durable artifact metadata row.
+/// Inserts a new durable artifact metadata row, ensuring the session parent exists.
 pub async fn insert_artifact(conn: &Connection, artifact: &SessionArtifactSummary) -> Result<()> {
+    ensure_session_exists(conn, artifact.session_id).await?;
+
     conn.execute(
         "INSERT INTO session_artifacts (artifact_id, session_id, turn_id, call_id, title, kind, filename, version, byte_size, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",

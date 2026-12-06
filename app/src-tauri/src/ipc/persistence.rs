@@ -240,6 +240,7 @@ pub async fn read_artifact(
         .ok_or_else(|| VoxIpcError::NotFound(format!("Artifact {} not found", artifact_id)))?;
 
     let path = paths::brain_artifacts_dir(summary.session_id).join(&summary.filename);
+    let _guard = state.file_locks.read_lock(&path).await;
     let content = tokio::fs::read_to_string(&path).await?;
 
     Ok(ArtifactDocument { summary, content })

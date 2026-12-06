@@ -12,7 +12,7 @@ use turso::Connection;
 
 use super::{
     queue::reconcile_crashed_queue_on_boot,
-    sessions::{cleanup_zero_turn_sessions, ensure_session_exists},
+    sessions::{cleanup_zero_turn_sessions, ensure_session_exists, set_session_title_if_unset},
     tool_calls::persist_tool_call,
     PersistenceEvent, PERSISTENCE_CHANNEL_CAPACITY, PERSISTENCE_RATE_INTERVAL,
     WORKER_EVENT_POLL_TIMEOUT,
@@ -20,6 +20,7 @@ use super::{
 use crate::{
     core::error::PersistenceError,
     persistence::{get_tokio_handle, VoxDb},
+    utils::paths::{brain_dir, tasks_dir, tool_outputs_dir},
 };
 
 pub const MAX_TOOL_OUTPUTS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
@@ -108,7 +109,7 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
 }
 
 async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceError> {
-    let outputs_dir = crate::utils::paths::tool_outputs_dir();
+    let outputs_dir = tool_outputs_dir();
     if !outputs_dir.exists() {
         return Ok(());
     }
@@ -246,7 +247,7 @@ async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceErro
 }
 
 async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
-    let tasks_dir = crate::utils::paths::tasks_dir();
+    let tasks_dir = tasks_dir();
     if !tasks_dir.exists() {
         return Ok(());
     }
@@ -374,7 +375,7 @@ async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
 /// Soft-deleted sessions keep their row (`deleted_at` set) and are preserved
 /// (`RULE-STORAGE-14`); only missing or hard-deleted sessions are swept.
 async fn sweep_brain_artifacts(db: &Connection) -> Result<(), PersistenceError> {
-    let artifacts_dir = crate::utils::paths::brain_dir().join("artifacts");
+    let artifacts_dir = brain_dir().join("artifacts");
     if !artifacts_dir.exists() {
         return Ok(());
     }
@@ -755,9 +756,7 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
             ack,
         } => {
             ensure_session_exists(conn, session_id).await?;
-            let affected =
-                crate::persistence::sessions::set_session_title_if_unset(conn, session_id, &title)
-                    .await?;
+            let affected = set_session_title_if_unset(conn, session_id, &title).await?;
             let _ = ack.send(affected);
         }
         PersistenceEvent::ToolCallExecuted { .. } | PersistenceEvent::ToolCallRecorded(_) => {
