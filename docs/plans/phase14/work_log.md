@@ -1700,3 +1700,15 @@
   - `docs/plans/phase14/domain-6-checklist.md` (batch-ordered symbol checklist)
   - `docs/plans/phase14/harness-v2-roadmap.md` (Domain 5 `COMPLETED`, Domain 6 `CLEARED FOR IMPLEMENTATION`, Domain 7 added)
 - **Next:** Handoff to incoming Domain 6 Implementation Architect to orchestrate Checkpoints A → B → C, followed by post-implementation review and CUJ trace audit.
+
+## 2026-12-06 — Domain 6 Batch 1 (Vox Brain, DB v20, File Locks & IPC)
+
+- **Role:** Backend Engineer (continuing Phase A.1 seam work).
+- **Commits:** `a21917b` storage tier/purge/sweep; `d263cc6` DB v20 + artifacts + tool-call timeline; `3b4872d` bounded `FileLockRegistry` + file/artifact tools; `12a0d8f` IPC timeline/artifact/user-answer commands.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → 83 run, 76 passed, 7 failed. `test_d6_03`, `test_d6_10`, `test_d6_11` PASS; remaining failures are later-batch D6 tests (01, 02, 05, 06, 07, 08, 09) tied to `ask_user`, `read_file`, `edit_file`, executor and `RealtimeActor`. No pre-existing test in either binary regressed.
+- **Deviations / notes:**
+  - `write_file` and `artifact` tools were implemented in this batch because the `test_d6_10` gate exercises them directly; their full Batch 2 hardening (read_file/edit_file) remains open.
+  - Frozen `tests/**` still construct `PersistenceEvent::ToolCallExecuted` with the old field set, so `parallel_group_id`/`status`/`metadata` are derived at persistence time (`step_id`, `is_error`) rather than added as event fields.
+  - Hydration commands flush the persistence queue (new `PersistenceEvent::Flush` barrier) before reading, so `continue_session`/`get_session_timeline` observe a consistent snapshot.
+  - `database_persistence_boundary_test::schema_v19_...` asserts `SCHEMA_VERSION == 19`; it now reports 20 and must be updated by the Test Engineer for v20 (outside this batch's two-binary gate).
