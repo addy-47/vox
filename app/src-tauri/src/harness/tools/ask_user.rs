@@ -35,7 +35,9 @@ impl AskUserTool {
                 let header = question
                     .get("header")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| ToolError::InvalidArguments("question missing 'header'".into()))?;
+                    .ok_or_else(|| {
+                        ToolError::InvalidArguments("question missing 'header'".into())
+                    })?;
                 if header.chars().count() > MAX_HEADER_CHARS {
                     return Err(ToolError::InvalidArguments(format!(
                         "'header' must be at most {MAX_HEADER_CHARS} characters"
@@ -44,7 +46,9 @@ impl AskUserTool {
                 let prompt = question
                     .get("question")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| ToolError::InvalidArguments("question missing 'question'".into()))?;
+                    .ok_or_else(|| {
+                        ToolError::InvalidArguments("question missing 'question'".into())
+                    })?;
                 let options = question
                     .get("options")
                     .and_then(Value::as_array)
@@ -104,7 +108,9 @@ impl AskUserTool {
                 "User skipped the questions.".to_string()
             }
             Ok(UserAnswerResolution::Dismissed) => "User dismissed the questions.".to_string(),
-            Ok(UserAnswerResolution::Answered { .. }) => "User submitted an empty answer.".to_string(),
+            Ok(UserAnswerResolution::Answered { .. }) => {
+                "User submitted an empty answer.".to_string()
+            }
         }
     }
 }

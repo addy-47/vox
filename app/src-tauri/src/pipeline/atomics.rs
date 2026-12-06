@@ -6,7 +6,10 @@ use std::{
     },
 };
 
-use crate::core::{events::{ActivityEnvelope, PendingQuestion}, state::InteractionState};
+use crate::core::{
+    events::{ActivityEnvelope, PendingQuestion},
+    state::InteractionState,
+};
 
 /// Centralized atomic primitives, watch channels, and token lifecycles for pipeline execution.
 pub struct PipelineAtomics {

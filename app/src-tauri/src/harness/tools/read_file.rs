@@ -18,7 +18,9 @@ pub struct ReadFileTool;
 
 impl ReadFileTool {
     fn parse_usize(args: &Value, key: &str) -> Option<usize> {
-        args.get(key).and_then(Value::as_u64).map(|value| value as usize)
+        args.get(key)
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
     }
 
     /// Renders the requested window with absolute line numbers and a pagination footer.

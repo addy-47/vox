@@ -217,7 +217,12 @@ async fn run_concurrent(
     for (index, call) in calls.into_iter().enumerate() {
         emit_call_started(base_ctx, group_id, &call);
         let ctx = base_ctx.clone();
-        pending.push(async move { (index, ToolExecutor::execute_tool(registry, mode, call, ctx).await) });
+        pending.push(async move {
+            (
+                index,
+                ToolExecutor::execute_tool(registry, mode, call, ctx).await,
+            )
+        });
     }
 
     let mut slots: Vec<Option<ToolExecutionOutcome>> = (0..count).map(|_| None).collect();

@@ -129,4 +129,3 @@ pub fn is_command_permitted(
         ControlOrigin::Desktop => is_desktop_command_permitted(command, domain, key, state),
     }
 }
-

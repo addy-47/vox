@@ -12,6 +12,8 @@
 
 mod common;
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     sync::{
@@ -20,9 +22,6 @@ use std::{
     },
     time::Duration,
 };
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
@@ -39,9 +38,9 @@ use vox_lib::{
         r#loop::MAX_TOOL_STEPS,
         stages::inbox::{InboxMessage, QueuedMessageDelivery, StepInbox},
         tools::{
-            ArtifactTool, AskUserTool, EditFileTool, FileLockRegistry, ReadFileTool, ToolDefinition,
-            ToolError, ToolExecutionContext, ToolExecutor, ToolFilter, ToolRegistry, ToolResult,
-            TruncationPolicy, WriteFileTool,
+            ArtifactTool, AskUserTool, EditFileTool, FileLockRegistry, ReadFileTool,
+            ToolDefinition, ToolError, ToolExecutionContext, ToolExecutor, ToolFilter,
+            ToolRegistry, ToolResult, TruncationPolicy, WriteFileTool,
         },
         Role, TurnOutcome,
     },
@@ -1229,30 +1228,18 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
         let trace = Arc::new(parking_lot::Mutex::new(Vec::new()));
 
         let p1 = Arc::new(
-            common::harness::BarrierTraceTool::new(
-                "P1",
-                Some(barrier.clone()),
-                trace.clone(),
-            )
-            .with_yields(4),
+            common::harness::BarrierTraceTool::new("P1", Some(barrier.clone()), trace.clone())
+                .with_yields(4),
         );
 
         let p2 = Arc::new(
-            common::harness::BarrierTraceTool::new(
-                "P2",
-                Some(barrier.clone()),
-                trace.clone(),
-            )
-            .with_yields(2),
+            common::harness::BarrierTraceTool::new("P2", Some(barrier.clone()), trace.clone())
+                .with_yields(2),
         );
 
         let p3 = Arc::new(
-            common::harness::BarrierTraceTool::new(
-                "P3",
-                Some(barrier.clone()),
-                trace.clone(),
-            )
-            .with_yields(0),
+            common::harness::BarrierTraceTool::new("P3", Some(barrier.clone()), trace.clone())
+                .with_yields(0),
         );
 
         {
@@ -1349,7 +1336,6 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
     .await
     .expect("test timed out");
 }
-
 
 /// PURPOSE:  Catch hard turn abort on reaching MAX_TOOL_STEPS instead of synthesizing a final tool-free spoken answer.
 /// SCENARIO: Configure Harness with `max_steps = 3`; scripted LLM emits a tool call on Steps 0, 1, and 2, then on the forced summary pass (`allow_tools == false`) emits final spoken text.
@@ -3346,7 +3332,10 @@ async fn stale_playback_finished_is_dropped_and_active_turn_is_resolved() {
         // With audio drained, the epoch guard is the only remaining barrier. A stale
         // PlaybackFinished must still leave the active turn in Speaking.
         // The positive control below then accepts the same event for the active turn.
-        rig.state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
+        rig.state
+            .pipeline
+            .pending_tts_jobs
+            .store(0, Ordering::Relaxed);
         rig.send_event(VoxEvent::PlaybackFinished {
             turn_id: stale_turn_id,
         });
@@ -3354,7 +3343,7 @@ async fn stale_playback_finished_is_dropped_and_active_turn_is_resolved() {
             || rig.state.pipeline.state(),
             InteractionState::Speaking,
             Duration::from_millis(300),
-            "a stale PlaybackFinished with drained audio must not transition the active turn"
+            "a stale PlaybackFinished with drained audio must not transition the active turn",
         )
         .await;
 
@@ -4053,8 +4042,8 @@ async fn manage_task_kill_terminates_entire_process_group_including_grandchildre
                 .iter()
                 .find(|m| m.role == Role::Tool)
                 .expect("Tool observation");
-            let parsed: serde_json::Value = serde_json::from_str(&tool_obs.content)
-                .expect("Valid JSON observation");
+            let parsed: serde_json::Value =
+                serde_json::from_str(&tool_obs.content).expect("Valid JSON observation");
             parsed["task_id"].as_str().expect("task_id").to_string()
         };
 
@@ -4071,7 +4060,10 @@ async fn manage_task_kill_terminates_entire_process_group_including_grandchildre
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(grandchild_pid > 0, "grandchild PID must be written and parsed");
+        assert!(
+            grandchild_pid > 0,
+            "grandchild PID must be written and parsed"
+        );
 
         // POSIX-only liveness proof; the crate does not link libc on Windows.
         #[cfg(unix)]
@@ -4372,7 +4364,9 @@ async fn assert_task_finished_suppressed_after_router_ack(
             Duration::from_secs(5),
         )
         .await
-        .expect("NotificationCreated(category=task) must be emitted even when speech is suppressed");
+        .expect(
+            "NotificationCreated(category=task) must be emitted even when speech is suppressed",
+        );
     assert_eq!(notification["category"].as_str(), Some("task"));
 
     // (5) A suppressed TaskFinished never transitions out of the expected state.
@@ -4405,7 +4399,8 @@ async fn assert_task_finished_suppressed_after_router_ack(
 /// REQUIRES: none
 /// MUTANT:   In `pipeline/assistant/tasks.rs`, bypass the 5-minute `last_user_activity_ms` check in Ready (or allow proactive turn dispatch in Paused).
 #[tokio::test]
-async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speech_and_emits_notification_only() {
+async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speech_and_emits_notification_only(
+) {
     tokio::time::timeout(Duration::from_secs(20), async {
         let rig = Rig::new().await;
         let task_id = "task-quiet-008";
@@ -4685,7 +4680,8 @@ async fn task_finished_in_working_buffers_in_step_inbox_without_releasing_active
 /// REQUIRES: none
 /// MUTANT:   In `lifecycle.rs`, remove the `!state.tasks.has_running_tasks()` guard before transitioning to `InteractionState::Sleeping` (or in `session.rs` `on_end`, ignore `force == false` when active tasks exist).
 #[tokio::test]
-async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disengage_enforces_force_guard() {
+async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disengage_enforces_force_guard(
+) {
     tokio::time::timeout(Duration::from_secs(15), async {
         let rig = Rig::new().await;
         let turn_id = 5010;
@@ -5068,7 +5064,9 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
             let _ = tx.send(LlmResponse::Finished);
         });
         rig.scripted_llm.push_step(|tx| {
-            let _ = tx.send(LlmResponse::Token("Task started in background.".to_string()));
+            let _ = tx.send(LlmResponse::Token(
+                "Task started in background.".to_string(),
+            ));
             let _ = tx.send(LlmResponse::Finished);
         });
         // Pass 2 is the single user turn that must carry both notices.
@@ -5111,13 +5109,18 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
             owner: InteractionOwner::Assistant,
         });
         assert!(
-            rig.wait_for_state(InteractionState::Listening, Duration::from_millis(500)).await,
+            rig.wait_for_state(InteractionState::Listening, Duration::from_millis(500))
+                .await,
             "SpeechStart must transition Ready -> Listening"
         );
         {
             let guard = rig.state.harness.lock();
             assert!(
-                !guard.as_ref().expect("Harness mounted").inbox().is_speech_held(),
+                !guard
+                    .as_ref()
+                    .expect("Harness mounted")
+                    .inbox()
+                    .is_speech_held(),
                 "Ready-path SpeechStart must NOT engage the step-boundary hold"
             );
         }
@@ -5202,7 +5205,8 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
             owner: InteractionOwner::Assistant,
         });
         assert!(
-            rig.wait_for_state(InteractionState::Thinking, Duration::from_millis(500)).await,
+            rig.wait_for_state(InteractionState::Thinking, Duration::from_millis(500))
+                .await,
             "SpeechEnd must transition Listening -> Thinking"
         );
         rig.send_event(VoxEvent::TranscriptFinal {
@@ -5240,7 +5244,12 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
         {
             let guard = rig.state.harness.lock();
             assert!(
-                guard.as_ref().expect("Harness mounted").inbox().drain_immediate().is_empty(),
+                guard
+                    .as_ref()
+                    .expect("Harness mounted")
+                    .inbox()
+                    .drain_immediate()
+                    .is_empty(),
                 "inbox must be drained into the user turn, leaving nothing for a second turn"
             );
         }
@@ -5253,9 +5262,7 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
         // Quiescence: FIFO sentinel proves the router consumed the user turn;
         // the mock playback engine never emits PlaybackFinished, so liveness is
         // proven by the dispatch count staying flat across a watched window.
-        rig.send_event(VoxEvent::LlmFinished {
-            turn_id: 9_012_002,
-        });
+        rig.send_event(VoxEvent::LlmFinished { turn_id: 9_012_002 });
         rig.wait_for_event(
             |ev| matches!(ev, VoxEvent::LlmFinished { turn_id } if *turn_id == 9_012_002),
             Duration::from_secs(5),
@@ -5303,7 +5310,9 @@ fn tool_message<'a>(harness: &'a Harness, call_id: &str) -> &'a str {
     harness
         .messages()
         .iter()
-        .find(|message| message.role == Role::Tool && message.tool_call_id.as_deref() == Some(call_id))
+        .find(|message| {
+            message.role == Role::Tool && message.tool_call_id.as_deref() == Some(call_id)
+        })
         .map(|message| message.content.as_str())
         .unwrap_or_else(|| panic!("missing tool observation for call {call_id}"))
 }
@@ -5515,16 +5524,25 @@ async fn test_d6_01_parallel_batch_executes_concurrently_without_barrier() {
         assert!(
             outcomes.iter().all(|outcome| !outcome.is_error),
             "all three tools must succeed: {:?}",
-            outcomes.iter().map(|o| (&o.tool_name, &o.result.content)).collect::<Vec<_>>()
+            outcomes
+                .iter()
+                .map(|o| (&o.tool_name, &o.result.content))
+                .collect::<Vec<_>>()
         );
         let trace = trace.lock();
         assert_eq!(
-            trace.iter().filter(|entry| entry.starts_with("start:")).count(),
+            trace
+                .iter()
+                .filter(|entry| entry.starts_with("start:"))
+                .count(),
             2,
             "both barrier tools must start: {trace:?}"
         );
         assert_eq!(
-            trace.iter().filter(|entry| entry.starts_with("end:")).count(),
+            trace
+                .iter()
+                .filter(|entry| entry.starts_with("end:"))
+                .count(),
             2,
             "both barrier tools must end: {trace:?}"
         );
@@ -5699,12 +5717,11 @@ async fn test_d6_03_file_lock_registry_prevents_lost_updates_across_symlink_and_
                 let content = tokio::fs::read_to_string(&path)
                     .await
                     .expect("read under lock");
-                let updated = content.replace(
-                    &format!("L{line}\n"),
-                    &format!("L{line}-edited\n"),
-                );
+                let updated = content.replace(&format!("L{line}\n"), &format!("L{line}-edited\n"));
                 tokio::task::yield_now().await;
-                tokio::fs::write(&path, updated).await.expect("write under lock");
+                tokio::fs::write(&path, updated)
+                    .await
+                    .expect("write under lock");
             }));
         }
         for task in tasks {
@@ -5756,8 +5773,7 @@ async fn test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relati
         std::env::set_current_dir(dir.path()).expect("enter temp cwd");
 
         fs::write("target.sh", "old\n").expect("seed target");
-        fs::set_permissions("target.sh", fs::Permissions::from_mode(0o755))
-            .expect("chmod target");
+        fs::set_permissions("target.sh", fs::Permissions::from_mode(0o755)).expect("chmod target");
         std::os::unix::fs::symlink("target.sh", "script.sh").expect("symlink script");
 
         {
@@ -5791,7 +5807,10 @@ async fn test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relati
             "write turn must complete, got {outcome:?}"
         );
 
-        assert_eq!(fs::read_to_string("bare_rel.txt").expect("bare file"), "bare body");
+        assert_eq!(
+            fs::read_to_string("bare_rel.txt").expect("bare file"),
+            "bare body"
+        );
         assert_eq!(
             fs::read_to_string("nested/dir/a.txt").expect("nested file"),
             "nested body"
@@ -5811,7 +5830,10 @@ async fn test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relati
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(mode, 0o755, "executable mode must survive the atomic rename");
+        assert_eq!(
+            mode, 0o755,
+            "executable mode must survive the atomic rename"
+        );
 
         let guard = rig.state.harness.lock();
         let harness = guard.as_ref().expect("Harness mounted");
@@ -5839,11 +5861,7 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
         let rig = Rig::new().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let crlf = dir.path().join("crlf.txt");
-        fs::write(
-            &crlf,
-            "alpha\r\nbeta\r\ngamma\r\ndelta\r\nepsilon\r\n",
-        )
-        .expect("seed crlf file");
+        fs::write(&crlf, "alpha\r\nbeta\r\ngamma\r\ndelta\r\nepsilon\r\n").expect("seed crlf file");
 
         {
             let mut guard = rig.state.harness.lock();
@@ -5866,11 +5884,8 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
                 }),
             },
         );
-        let outcome = Harness::execute_turn(
-            &rig.state.harness,
-            rig.turn_request("multi hunk", 501),
-        )
-        .await;
+        let outcome =
+            Harness::execute_turn(&rig.state.harness, rig.turn_request("multi hunk", 501)).await;
         assert!(
             matches!(outcome, TurnOutcome::Completed { .. }),
             "multi-hunk turn must complete, got {outcome:?}"
@@ -5878,7 +5893,9 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
         let content = fs::read(&crlf).expect("read after multi-hunk");
         assert_only_crlf(&content);
         let text = String::from_utf8(content).expect("utf8");
-        assert!(text.contains("ALPHA\r\n") && text.contains("GAMMA\r\n") && text.contains("delta\r\n"));
+        assert!(
+            text.contains("ALPHA\r\n") && text.contains("GAMMA\r\n") && text.contains("delta\r\n")
+        );
 
         script_tool_turn(
             &rig,
@@ -5892,11 +5909,8 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
                 }),
             },
         );
-        let outcome = Harness::execute_turn(
-            &rig.state.harness,
-            rig.turn_request("legacy edit", 502),
-        )
-        .await;
+        let outcome =
+            Harness::execute_turn(&rig.state.harness, rig.turn_request("legacy edit", 502)).await;
         assert!(
             matches!(outcome, TurnOutcome::Completed { .. }),
             "legacy edit turn must complete, got {outcome:?}"
@@ -5920,11 +5934,8 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
                 }),
             },
         );
-        let outcome = Harness::execute_turn(
-            &rig.state.harness,
-            rig.turn_request("overlap edit", 503),
-        )
-        .await;
+        let outcome =
+            Harness::execute_turn(&rig.state.harness, rig.turn_request("overlap edit", 503)).await;
         assert!(
             matches!(outcome, TurnOutcome::Completed { .. }),
             "overlap turn must still complete, got {outcome:?}"
@@ -5936,7 +5947,8 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
         );
         {
             let guard = rig.state.harness.lock();
-            let observation = tool_message(guard.as_ref().expect("Harness mounted"), "call-overlap");
+            let observation =
+                tool_message(guard.as_ref().expect("Harness mounted"), "call-overlap");
             assert!(
                 observation.to_lowercase().contains("overlap"),
                 "overlap rejection must be reported, got: {observation}"
@@ -5959,11 +5971,9 @@ async fn test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnos
                 }),
             },
         );
-        let outcome = Harness::execute_turn(
-            &rig.state.harness,
-            rig.turn_request("ambiguous edit", 504),
-        )
-        .await;
+        let outcome =
+            Harness::execute_turn(&rig.state.harness, rig.turn_request("ambiguous edit", 504))
+                .await;
         assert!(
             matches!(outcome, TurnOutcome::Completed { .. }),
             "ambiguous turn must still complete, got {outcome:?}"
@@ -6004,11 +6014,26 @@ async fn test_d6_06_read_file_limits_self_truncation_directory_and_utf8_guards()
             harness.register_tool(Arc::new(ReadFileTool));
         }
         let calls = [
-            ("read-default", serde_json::json!({ "path": text.to_string_lossy() })),
-            ("read-binary", serde_json::json!({ "path": binary.to_string_lossy() })),
-            ("read-dir", serde_json::json!({ "path": dir.path().to_string_lossy() })),
-            ("read-utf8", serde_json::json!({ "path": invalid.to_string_lossy() })),
-            ("read-offset", serde_json::json!({ "path": text.to_string_lossy(), "offset": 9999 })),
+            (
+                "read-default",
+                serde_json::json!({ "path": text.to_string_lossy() }),
+            ),
+            (
+                "read-binary",
+                serde_json::json!({ "path": binary.to_string_lossy() }),
+            ),
+            (
+                "read-dir",
+                serde_json::json!({ "path": dir.path().to_string_lossy() }),
+            ),
+            (
+                "read-utf8",
+                serde_json::json!({ "path": invalid.to_string_lossy() }),
+            ),
+            (
+                "read-offset",
+                serde_json::json!({ "path": text.to_string_lossy(), "offset": 9999 }),
+            ),
         ];
         rig.scripted_llm.push_step(move |tx| {
             for (id, arguments) in calls {
@@ -6193,7 +6218,10 @@ async fn test_d6_07_ask_user_same_turn_awaiting_input_voice_draft_and_submit() {
             .expect("count row")
             .get(0)
             .expect("count column");
-        assert_eq!(count, 1, "ask_user must not split the turn into a second row");
+        assert_eq!(
+            count, 1,
+            "ask_user must not split the turn into a second row"
+        );
 
         let guard = rig.state.harness.lock();
         let harness = guard.as_ref().expect("Harness mounted");
@@ -6209,7 +6237,8 @@ async fn test_d6_07_ask_user_same_turn_awaiting_input_voice_draft_and_submit() {
             harness
                 .messages()
                 .iter()
-                .any(|message| message.role == Role::Assistant && message.content.contains("All set.")),
+                .any(|message| message.role == Role::Assistant
+                    && message.content.contains("All set.")),
             "the final assistant answer must land in the same turn history"
         );
     })
@@ -6656,7 +6685,10 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
             realtime_tools.len(),
             9,
             "Realtime setup must declare exactly 9 tools, got {:?}",
-            realtime_tools.iter().map(|tool| &tool.name).collect::<Vec<_>>()
+            realtime_tools
+                .iter()
+                .map(|tool| &tool.name)
+                .collect::<Vec<_>>()
         );
         assert!(
             !realtime_tools.iter().any(|tool| tool.name == "ask_user"),
@@ -6680,8 +6712,7 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
         let provider_events = Arc::clone(&provider.events);
         let (engine, _consumer) =
             common::harness::create_mock_playback_engine_with_event_tx(rig.pipeline_tx.clone());
-        let mut actor =
-            RealtimeActor::new(Box::new(provider), tokio::runtime::Handle::current());
+        let mut actor = RealtimeActor::new(Box::new(provider), tokio::runtime::Handle::current());
         actor
             .start(
                 InteractionMode::Passive,
@@ -6761,7 +6792,10 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
             2,
             "both realtime tool calls must receive a toolResponse: {responses:?}"
         );
-        assert_eq!(fs::read_to_string(&written).expect("realtime write"), "realtime");
+        assert_eq!(
+            fs::read_to_string(&written).expect("realtime write"),
+            "realtime"
+        );
 
         let conn = rig.state.db.connect().expect("db connect");
         let mut persisted = Vec::new();
@@ -6850,9 +6884,11 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             let _ = tx.send(LlmResponse::Finished);
         });
 
-        let outcome =
-            Harness::execute_turn(&rig.state.harness, rig.turn_request("create artifact", 1001))
-                .await;
+        let outcome = Harness::execute_turn(
+            &rig.state.harness,
+            rig.turn_request("create artifact", 1001),
+        )
+        .await;
         assert!(
             matches!(outcome, TurnOutcome::Completed { .. }),
             "artifact turn must complete, got {outcome:?}"
@@ -6898,7 +6934,9 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             .expect("artifact entry")
             .path();
         assert_eq!(
-            artifact_file.extension().and_then(|extension| extension.to_str()),
+            artifact_file
+                .extension()
+                .and_then(|extension| extension.to_str()),
             Some("md")
         );
 

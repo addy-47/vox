@@ -2065,7 +2065,8 @@ async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_c
 /// REQUIRES: none
 /// MUTANT:   In `delete_session` (`persistence/sessions.rs`), omit `std::fs::remove_dir_all(paths::session_tasks_dir(session_id))` or omit `ON DELETE CASCADE` on `session_tasks.session_id`.
 #[tokio::test]
-async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and_purges_log_cache_dir() {
+async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and_purges_log_cache_dir(
+) {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
         vox_lib::utils::paths::init();

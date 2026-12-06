@@ -1116,15 +1116,17 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
 /// MUTANT:   (Wiring) remove `submit_user_answer` from `ROUTING_TABLE`; (Behavioral) drop `#[serde(rename_all = "camelCase")]` from a payload struct.
 #[test]
 fn test_d6_11_ipc_camel_case_and_remote_routing_completeness() {
-    use vox_lib::core::events::{
-        ActivityCallStatus, ActivityCallSummary, ArtifactReadyPayload, CallFinishedPayload,
-        CallStartedPayload, QuestionItem, QuestionPromptedPayload, QuestionResolvedPayload,
-        SessionArtifactSummary, StepGroupStartedPayload, ToolActivityPayload,
+    use vox_lib::{
+        core::events::{
+            ActivityCallStatus, ActivityCallSummary, ArtifactReadyPayload, CallFinishedPayload,
+            CallStartedPayload, QuestionItem, QuestionPromptedPayload, QuestionResolvedPayload,
+            SessionArtifactSummary, StepGroupStartedPayload, ToolActivityPayload,
+        },
+        services::remote::{
+            control::{classify_command, is_desktop_command_permitted, CommandClass},
+            session::RemoteLinkState,
+        },
     };
-    use vox_lib::services::remote::control::{
-        classify_command, is_desktop_command_permitted, CommandClass,
-    };
-    use vox_lib::services::remote::session::RemoteLinkState;
 
     fn collect_keys(value: &serde_json::Value, keys: &mut Vec<String>) {
         match value {

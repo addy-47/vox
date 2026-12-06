@@ -93,8 +93,7 @@ impl ToolDefinition for ManageTaskTool {
                         ));
                     }
 
-                    let log_path =
-                        crate::utils::paths::task_log_path(ctx.session_id, &task_id);
+                    let log_path = crate::utils::paths::task_log_path(ctx.session_id, &task_id);
                     let tail = ctx
                         .app_state
                         .tasks
@@ -144,13 +143,9 @@ impl ToolDefinition for ManageTaskTool {
                         ));
                     }
 
-                    ctx.app_state
-                        .tasks
-                        .kill_task(&task_id)
-                        .await
-                        .map_err(|e| {
-                            ToolError::ExecutionFailed(format!("Failed to kill task: {}", e))
-                        })?;
+                    ctx.app_state.tasks.kill_task(&task_id).await.map_err(|e| {
+                        ToolError::ExecutionFailed(format!("Failed to kill task: {}", e))
+                    })?;
 
                     let payload = json!({
                         "status": "killed",

@@ -170,19 +170,20 @@ impl BackgroundTaskManager {
         }
 
         match self.db.connect() {
-            Ok(conn) => match crate::persistence::tasks::fetch_task_by_id(&conn, task_id, session_id)
-                .await
-            {
-                Ok(record) => record,
-                Err(e) => {
-                    log::warn!(
-                        "[Tasks::Manager] Failed to read status for {}: {}",
-                        task_id,
-                        e
-                    );
-                    None
+            Ok(conn) => {
+                match crate::persistence::tasks::fetch_task_by_id(&conn, task_id, session_id).await
+                {
+                    Ok(record) => record,
+                    Err(e) => {
+                        log::warn!(
+                            "[Tasks::Manager] Failed to read status for {}: {}",
+                            task_id,
+                            e
+                        );
+                        None
+                    }
                 }
-            },
+            }
             Err(e) => {
                 log::warn!(
                     "[Tasks::Manager] Failed to connect for task status {}: {}",
@@ -390,7 +391,8 @@ impl BackgroundTaskManager {
         let db = Arc::clone(&self.db);
         tauri::async_runtime::spawn(async move {
             if let Ok(conn) = db.connect() {
-                let _ = crate::persistence::tasks::mark_session_tasks_killed(&conn, session_id).await;
+                let _ =
+                    crate::persistence::tasks::mark_session_tasks_killed(&conn, session_id).await;
             }
         });
     }

@@ -1,17 +1,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use super::{
-    artifact::ArtifactTool,
-    ask_user::AskUserTool,
-    bash::BashTool,
-    edit_file::EditFileTool,
-    manage_task::ManageTaskTool,
-    read_file::ReadFileTool,
-    search_memory::MemorySearchTool,
-    set_title::SetTitleTool,
-    web_search::WebSearchTool,
-    write_file::WriteFileTool,
-    ToolDefinition,
+    artifact::ArtifactTool, ask_user::AskUserTool, bash::BashTool, edit_file::EditFileTool,
+    manage_task::ManageTaskTool, read_file::ReadFileTool, search_memory::MemorySearchTool,
+    set_title::SetTitleTool, web_search::WebSearchTool, write_file::WriteFileTool, ToolDefinition,
 };
 use crate::{core::events::PipelineMode, services::llm::CanonicalToolDefinition};
 

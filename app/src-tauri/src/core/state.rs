@@ -25,7 +25,10 @@ use crate::{
         metrics::TurnMetricsCollector,
     },
     harness::{
-        tools::{file_lock::FileLockRegistry, web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE}},
+        tools::{
+            file_lock::FileLockRegistry,
+            web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE},
+        },
         Harness,
     },
     monitoring::snapshots::MonitoringState,

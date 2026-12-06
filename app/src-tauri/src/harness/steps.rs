@@ -627,7 +627,10 @@ pub async fn step6_execute_tool_batch(
     let (auto_promote, foreground_hard) = {
         let guard = ctx.harness_arc.lock();
         if let Some(ref harness) = *guard {
-            (harness.auto_promote_timeout, harness.foreground_hard_timeout)
+            (
+                harness.auto_promote_timeout,
+                harness.foreground_hard_timeout,
+            )
         } else {
             (
                 crate::harness::chassis::HARNESS_AUTO_PROMOTE_TIMEOUT,
