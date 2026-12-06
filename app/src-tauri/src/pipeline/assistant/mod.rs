@@ -242,8 +242,67 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
         } => {
             tasks::on_task_finished(task_id, session_id, status, app, state, ctx);
         }
+        VoxEvent::QuestionPrompted {
+            turn_id,
+            call_id,
+            questions,
+            responder,
+        } => {
+            on_question_prompted(state, turn_id, call_id, questions, responder);
+        }
+        VoxEvent::UserAnswerSubmitted {
+            turn_id,
+            call_id,
+            answers,
+            skipped,
+            ..
+        } => {
+            on_user_answer_submitted(state, turn_id, call_id, answers, skipped);
+        }
         _ => {}
     }
+}
+
+/// Stores the pending question's responder until the user answers.
+fn on_question_prompted(
+    state: &AppState,
+    turn_id: u32,
+    call_id: String,
+    questions: Vec<crate::core::events::QuestionItem>,
+    responder: crate::core::events::QuestionResponder,
+) {
+    let Some(sender) = responder.lock().take() else {
+        return;
+    };
+    *state.pipeline.pending_question.lock() = Some(crate::core::events::PendingQuestion {
+        turn_id,
+        call_id,
+        questions,
+        responder: sender,
+    });
+}
+
+/// Resolves the pending question exactly once (first responder wins).
+fn on_user_answer_submitted(
+    state: &AppState,
+    turn_id: u32,
+    call_id: String,
+    answers: Vec<crate::core::events::UserQuestionAnswer>,
+    skipped: bool,
+) {
+    let pending = state.pipeline.pending_question.lock().take();
+    let Some(pending) = pending else {
+        return;
+    };
+    if pending.turn_id != turn_id || pending.call_id != call_id {
+        return;
+    }
+    let resolution = if skipped {
+        crate::core::events::UserAnswerResolution::Skipped
+    } else {
+        crate::core::events::UserAnswerResolution::Answered { answers }
+    };
+    let _ = pending.responder.send(resolution);
 }
 
 #[cfg(test)]

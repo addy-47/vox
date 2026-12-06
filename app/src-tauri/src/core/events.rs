@@ -122,9 +122,7 @@ pub enum VoxEvent {
         questions: Vec<QuestionItem>,
         /// Cloneable slot holding the single-shot responder. The router takes the
         /// sender into `PendingQuestion`, preserving first-responder-wins semantics.
-        responder: std::sync::Arc<
-            parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<UserAnswerResolution>>>,
-        >,
+        responder: QuestionResponder,
     },
     UserAnswerSubmitted {
         session_id: i64,
@@ -321,6 +319,18 @@ pub enum UserAnswerResolution {
     Answered { answers: Vec<UserQuestionAnswer> },
     Skipped,
     Dismissed,
+}
+
+/// Cloneable slot holding the single-shot responder for a pending question.
+pub type QuestionResponder =
+    std::sync::Arc<parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<UserAnswerResolution>>>>;
+
+/// A question awaiting a user answer, owned by the router until resolved.
+pub struct PendingQuestion {
+    pub turn_id: u32,
+    pub call_id: String,
+    pub questions: Vec<QuestionItem>,
+    pub responder: tokio::sync::oneshot::Sender<UserAnswerResolution>,
 }
 
 /// Canonical lifecycle status of a single tool call in the activity timeline.

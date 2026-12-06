@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use crate::core::{events::ActivityEnvelope, state::InteractionState};
+use crate::core::{events::{ActivityEnvelope, PendingQuestion}, state::InteractionState};
 
 /// Centralized atomic primitives, watch channels, and token lifecycles for pipeline execution.
 pub struct PipelineAtomics {
@@ -32,6 +32,8 @@ pub struct PipelineAtomics {
     pub last_user_activity_ms: Arc<AtomicU64>,
     /// Single-flight latch for router-owned proactive turns (one writer at a time).
     pub proactive_turn_in_flight: Arc<AtomicBool>,
+    /// Router-owned question awaiting a user answer (`RULE-EVT-01`).
+    pub pending_question: Arc<parking_lot::Mutex<Option<PendingQuestion>>>,
 }
 
 impl Default for PipelineAtomics {
@@ -75,6 +77,7 @@ impl PipelineAtomics {
             current_activity: Arc::new(parking_lot::RwLock::new(None)),
             last_user_activity_ms: Arc::new(AtomicU64::new(now_ms)),
             proactive_turn_in_flight: Arc::new(AtomicBool::new(false)),
+            pending_question: Arc::new(parking_lot::Mutex::new(None)),
         }
     }
 
