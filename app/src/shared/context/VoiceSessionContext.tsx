@@ -1,6 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useSessionStore } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 import { useVoiceSessionStream } from "@/shared/hooks/useVoiceSessionStream";
 import {
   engageSession,
@@ -493,6 +494,9 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       const result = await continueSessionIpc(sessionId, () => {});
       const ipcElapsed = performance.now() - restoreStartTime;
       console.info(`[trace-restore] IPC fetched turns=${result.turns.length} in ${ipcElapsed.toFixed(1)}ms`);
+
+      // continue_session returns the full timeline in one round trip.
+      useActivityTimelineStore.getState().hydrateSession(result);
 
       // Data path commits immediately; the ambient RestorePulse ripple plays
       // independently (driven by isRestoring/restoreSignal) and never blocks it.

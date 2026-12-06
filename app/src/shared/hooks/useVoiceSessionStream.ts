@@ -3,6 +3,7 @@ import {
   onLlmToken,
   onSettingsUpdated,
   onStateChanged,
+  onToolActivity,
   onTranscriptFinal,
   onTranscriptPartial,
   onTurnMetrics,
@@ -10,14 +11,21 @@ import {
   type InteractionState,
   type LlmTokenPayload,
   type StateChangedPayload,
+  type ToolActivityPayload,
   type TranscriptPayload,
   type TurnMetricsPayload,
 } from "@/services/eventsService";
 import { isDictationOwner } from "@/services/pipelineService";
 import { getSettings } from "@/services/settingsService";
 import { getRuntimeSnapshot } from "@/services/monitoringService";
-import { getTurns } from "@/services/persistenceService";
+import { getSessionTimeline, getTurns } from "@/services/persistenceService";
 import { useSessionStore } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+
+/** True while the active turn is suspended on an `ask_user` question. */
+function isAwaitingInput(): boolean {
+  return useSessionStore.getState().interactionState === "AwaitingInput";
+}
 
 /** A completed dialogue turn flushed into the session history. */
 export interface VoiceSessionTurn {
@@ -101,6 +109,13 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       });
     }
 
+    if (turnId !== null) {
+      const activities = useActivityTimelineStore.getState().getTurnActivities(turnId);
+      if (activities.length > 0) {
+        useSessionStore.getState().attachTurnActivities(turnId, activities);
+      }
+    }
+
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
@@ -139,6 +154,12 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       onTranscriptPartial((payload: TranscriptPayload) => {
         if (!mounted.current) return;
         if (isDictationOwner(payload.owner)) return;
+        // While awaiting a question answer, live STT fills the drawer input box
+        // instead of the main transcript (no barge-in, no new turn).
+        if (isAwaitingInput()) {
+          useActivityTimelineStore.getState().setVoiceDraft(payload.text);
+          return;
+        }
         if (
           payload.turn_id !== undefined &&
           activeTurnIdRef.current !== null &&
@@ -169,6 +190,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       onTranscriptFinal((payload: TranscriptPayload) => {
         if (!mounted.current) return;
         if (isDictationOwner(payload.owner)) return;
+        if (isAwaitingInput()) {
+          useActivityTimelineStore.getState().setVoiceDraft(payload.text);
+          return;
+        }
         if (partialThrottleTimer.current) {
           clearTimeout(partialThrottleTimer.current);
           partialThrottleTimer.current = null;
@@ -224,6 +249,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (!mounted.current) return;
         handlersRef.current.onTurnMetrics?.(payload);
       }),
+      onToolActivity((payload: ToolActivityPayload) => {
+        if (!mounted.current) return;
+        useActivityTimelineStore.getState().applyToolActivity(payload);
+      }),
     ];
 
     return () => {
@@ -268,6 +297,17 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
           dialogueHistory = history;
           if (history.length > 0) {
             turnIdCounter = Math.max(...history.map((h) => h.id));
+          }
+
+          // Boot refresh cannot call continue_session (it engages audio), so the
+          // read-only timeline hydrates activity groups and artifact links here.
+          try {
+            const timeline = await getSessionTimeline(activeSessionId);
+            if (!cancelled && timeline) {
+              useActivityTimelineStore.getState().hydrateTimeline(timeline);
+            }
+          } catch (e) {
+            console.warn("[VoiceSessionStream] Failed to hydrate session timeline:", e);
           }
         }
 
