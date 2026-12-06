@@ -1751,3 +1751,18 @@
   - Realtime tools receive a per-turn child `CancellationToken`; `signal_interrupt` cancels it and re-arms.
   - `TaskFinished` forwards to the realtime peer in every state when in realtime mode, and realtime mode never starts a modular harness turn.
 - **Residual risk:** the prompt-registration wait is bounded at 1s; if the router never registers the prompt, submit returns `InvalidState` instead of hanging.
+
+## 2026-12-06 — Domain 6 Second Backend Re-Review Remediation
+
+- **Role:** Backend Engineer (second clean-room re-review remediation).
+- **Commits:** `d189e78` question resolution order/claimed flag; `ccc40cc` realtime tool cancel on Stage 2; `6561ab3` realtime task forwarding; `e8ce70c` title CAS; `2d61cea` non-lossy terminal persistence + fmt.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**.
+- **N1:** IPC sets a `claimed` flag under the pending lock (duplicate rejection) and never resolves the oneshot; the router takes, mutes TTS, emits, transitions, then resolves. A missing router unclaims and returns `Engine` error.
+- **N2:** `signal_interrupt` no longer cancels tools. Tools receive `PipelineAtomics::turn_cancel_token()`, so `cancel_active_turn` (Stage 2, non-empty transcript) aborts them and a fresh token follows `next_turn`.
+- **N3:** one-guard take; early return for foreign or late calls; no take/restore.
+- **N4:** realtime `TaskFinished` forwards to the peer and returns without pushing to the never-drained `StepInbox`.
+- **N5:** racy tool read removed; worker `UPDATE ... WHERE title IS NULL/placeholder` CAS.
+- **N6:** `artifact.rs` and `assistant/mod.rs` rustfmt-clean.
+- **N7:** `persist_completed_turn`/`persist_cancelled_turn` are async and use the `send_event` fast-path + blocking-pool fallback; `step7_handle_cancelled` is async and drops the `persist_tx` guard before awaiting.
+- **Residual risk:** the duplicate-submit path can wait up to 1s (bounded prompt wait) before returning `InvalidState`.
