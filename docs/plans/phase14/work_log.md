@@ -1811,3 +1811,13 @@
   - `ArtifactViewerPanel` + `ArtifactDrawer`; `Home.tsx` splits `>= 1024px` (left stage reflows inside the left column) and falls back to the Drawer below it, with overlay-stack Escape dismissal.
 - **Deviation / ambiguity:** the frozen desktop assertion expects the literal `# D6 Report`, while `Markdown variant="document"` renders the heading as `D6 Report`. The viewer header therefore shows `# <title>` as one text node; mobile relies on the Drawer body heading only. Also added canvas/`ResizeObserver` guards in `OrbitField` and `Home` so the frozen Home spec can render under jsdom.
 - **Residual risk:** `SmoothScrollArea` uses native smooth scrolling with the canonical container classes rather than a Lenis instance, because the viewer is a read-only document pane and Lenis is untested under jsdom.
+
+## 2026-12-06 — Domain 6 UI-Review Remediation (Backend Half)
+
+- **Role:** Backend Engineer (B1/B2 from the clean-room UI review).
+- **Commits:** `2ccf62e` bash task-id metadata; `5aedd2a` grouped timeline identity.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**.
+- **B1:** backgrounded `bash` now returns `ToolResult::backgrounded(...).with_metadata({"taskId": id})`. The executor forwards it as `CallFinished.metadata`, and persistence stores it as JSON text, so `parseTaskId` works live and after hydration.
+- **B2 (design):** `ActivityCallSummary` keeps its 9 fields because `remote_security_test` builds it as a struct literal. A new `ActivityStepGroup { groupId, turnId, stepIndex, calls }` (camelCase) carries real identity. `fetch_session_activity_groups` selects `turn_id`, `step_index`, `step_id`, groups consecutive rows, and both `continue_session` and `get_session_timeline` return `activityGroups` alongside the flat `activities` list.
+- **Residual risk:** the frontend still must consume `activityGroups` in `groupActivities`; until then it keeps the hardcoded zeros.
