@@ -11,9 +11,8 @@ use crate::{
     core::{
         error::PipelineError,
         events::{
-            emit_ipc_to, ActivityCallStatus, ArtifactReadyPayload, CallFinishedPayload,
-            CallStartedPayload, InteractionMode, IpcEvent, LlmTokenPayload, PipelineMode,
-            ToolActivityPayload, TranscriptPayload, VoxEvent,
+            emit_ipc_to, CallFinishedPayload, CallStartedPayload, InteractionMode, IpcEvent,
+            LlmTokenPayload, PipelineMode, ToolActivityPayload, TranscriptPayload, VoxEvent,
         },
         state::{AppState, AppWindow, InteractionOwner},
     },
@@ -42,6 +41,8 @@ pub struct RealtimeActor {
     tokio_handle: tokio::runtime::Handle,
     event_loop_task: Option<JoinHandle<()>>,
     cancel: tokio_util::sync::CancellationToken,
+    /// Per-turn child token handed to running tools; cancelled on barge-in and re-armed.
+    turn_cancel: Arc<parking_lot::Mutex<tokio_util::sync::CancellationToken>>,
 }
 
 impl RealtimeActor {
@@ -50,13 +51,16 @@ impl RealtimeActor {
         provider: Box<dyn RealtimeVoiceProvider>,
         tokio_handle: tokio::runtime::Handle,
     ) -> Self {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let turn_cancel = Arc::new(parking_lot::Mutex::new(cancel.child_token()));
         Self {
             provider,
             session: None,
             audio_bridge: AudioBridge::new(),
             tokio_handle,
             event_loop_task: None,
-            cancel: tokio_util::sync::CancellationToken::new(),
+            cancel,
+            turn_cancel,
         }
     }
 
@@ -91,7 +95,7 @@ impl RealtimeActor {
         let state_arc: Option<Arc<AppState>> =
             app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
         let sessions_callback = make_sessions_changed_callback(&app);
-        let cancel = self.cancel.clone();
+        let turn_cancel = Arc::clone(&self.turn_cancel);
 
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
@@ -181,7 +185,7 @@ impl RealtimeActor {
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
                         let cb_clone = sessions_callback.clone();
-                        let cancel_clone = cancel.clone();
+                        let cancel_clone = turn_cancel.lock().clone();
                         let app_clone = app.clone();
                         tokio::spawn(async move {
                             log::info!(
@@ -295,37 +299,10 @@ impl RealtimeActor {
                                     summary: None,
                                     output_preview: Some(outcome.result.content.clone()),
                                     spillover_path: outcome.spillover_path.clone(),
-                                    error: outcome
-                                        .is_error
-                                        .then(|| outcome.result.content.clone()),
+                                    error: outcome.is_error.then(|| outcome.result.content.clone()),
                                     metadata: outcome.metadata.clone(),
                                 }),
                             );
-                            if outcome.status == ActivityCallStatus::Completed
-                                && name == "artifact"
-                            {
-                                if let Ok(conn) = app_state.db.connect() {
-                                    if let Ok(artifacts) =
-                                        crate::persistence::artifacts::fetch_session_artifacts(
-                                            &conn, session_id,
-                                        )
-                                        .await
-                                    {
-                                        if let Some(artifact) = artifacts.first() {
-                                            emit_activity(
-                                                &app_clone,
-                                                ToolActivityPayload::ArtifactReady(
-                                                    ArtifactReadyPayload {
-                                                        turn_id,
-                                                        call_id: id.clone(),
-                                                        artifact: artifact.clone(),
-                                                    },
-                                                ),
-                                            );
-                                        }
-                                    }
-                                }
-                            }
 
                             let result_val: serde_json::Value =
                                 match serde_json::from_str(&outcome.result.content) {
@@ -402,11 +379,19 @@ impl RealtimeActor {
 
     /// Sends cancellation signal to the active realtime provider session.
     pub fn signal_interrupt(&self) -> Result<()> {
+        self.cancel_turn_tools();
         if let Some(ref session) = self.session {
             session.cancel()
         } else {
             Ok(())
         }
+    }
+
+    /// Cancels in-flight tool calls and arms a fresh token for the next turn.
+    fn cancel_turn_tools(&self) {
+        let mut guard = self.turn_cancel.lock();
+        guard.cancel();
+        *guard = self.cancel.child_token();
     }
 
     /// Dispatches a typed user text message to the active realtime provider session.
@@ -424,16 +409,14 @@ impl RealtimeActor {
 }
 
 /// Emits a tool_activity payload to the main window from the realtime actor.
-fn emit_activity<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    payload: ToolActivityPayload,
-) {
+fn emit_activity<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: ToolActivityPayload) {
     if let Err(e) = emit_ipc_to(app, AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
     }
 }
 
-fn make_sessions_changed_callback<R: tauri::Runtime + 'static>(    app: &tauri::AppHandle<R>,
+fn make_sessions_changed_callback<R: tauri::Runtime + 'static>(
+    app: &tauri::AppHandle<R>,
 ) -> Option<Arc<dyn Fn() + Send + Sync>> {
     let app_clone = app.clone();
     Some(Arc::new(move || {
