@@ -6,11 +6,14 @@ import type {
 } from "@/services/eventsService";
 import { compactSession } from "@/services/persistenceService";
 import type { InteractionModeUpper } from "@/shared/lib/interactionMode";
+import type { ActivityStepGroup } from "@/store/activityTimelineStore";
 
 export interface DialogueTurn {
   user: string;
   assistant: string;
   id: number;
+  /** Tool step groups that belong to this turn, rendered above its prose. */
+  activities?: ActivityStepGroup[];
 }
 
 export interface SessionStoreState {
@@ -66,6 +69,7 @@ export interface SessionStoreState {
   setActiveSessionId: (id: number | null) => void;
   setDialogueHistory: (history: DialogueTurn[] | ((prev: DialogueTurn[]) => DialogueTurn[])) => void;
   setTurnIdCounter: (counter: number | ((prev: number) => number)) => void;
+  attachTurnGroups: (turnId: number, groups: ActivityStepGroup[]) => void;
   setLatestTurnMetrics: (metrics: TurnMetricsPayload | null) => void;
   setIsRestoring: (restoring: boolean) => void;
   setRestoringSessionId: (id: number | null) => void;
@@ -137,6 +141,12 @@ export const useSessionStore = create<SessionStoreState>((set) => ({
         typeof counterOrUpdater === "function"
           ? counterOrUpdater(state.turnIdCounter)
           : counterOrUpdater,
+    })),
+  attachTurnGroups: (turnId, groups) =>
+    set((state) => ({
+      dialogueHistory: state.dialogueHistory.map((turn) =>
+        turn.id === turnId ? { ...turn, activities: groups } : turn
+      ),
     })),
   setLatestTurnMetrics: (latestTurnMetrics) => set({ latestTurnMetrics }),
   setIsRestoring: (isRestoring) => set({ isRestoring }),

@@ -1,7 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useSessionStore } from "@/store/sessionStore";
-import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+import { useActivityTimelineStore, type ActivityStepGroup } from "@/store/activityTimelineStore";
 import { listSessionArtifacts } from "@/services/artifactService";
 import { useVoiceSessionStream } from "@/shared/hooks/useVoiceSessionStream";
 import {
@@ -30,7 +30,12 @@ import type { InteractionState, StateChangedPayload } from "@/services/eventsSer
 import { type InteractionModeUpper, normalizeToInteractionModeUpper } from "@/shared/lib/interactionMode";
 
 export type InteractionMode = InteractionModeUpper;
-export type DialogueTurn = { user: string; assistant: string; id: number };
+export type DialogueTurn = {
+  user: string;
+  assistant: string;
+  id: number;
+  activities?: ActivityStepGroup[];
+};
 
 export interface VoiceSessionContextValue {
   interactionState: InteractionState;
@@ -110,6 +115,23 @@ function storeApi() {
   return useSessionStore.getState();
 }
 
+/**
+ * Moves step groups from the live timeline onto their owning turn records.
+ * The store stays the single source: groups are read from it and pruned once
+ * attached, so the live timeline never grows without bound.
+ */
+function distributeTimelineGroups(turnIds: Set<number>): void {
+  const timeline = useActivityTimelineStore.getState();
+  const groupTurnIds = new Set(timeline.stepGroups.map((group) => group.turnId));
+  for (const turnId of groupTurnIds) {
+    if (!turnIds.has(turnId)) continue;
+    const groups = timeline.getTurnGroups(turnId);
+    if (groups.length === 0) continue;
+    useSessionStore.getState().attachTurnGroups(turnId, groups);
+    timeline.pruneTurn(turnId);
+  }
+}
+
 export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const interactionState = useSessionStore((s) => s.interactionState);
   const interactionMode = useSessionStore((s) => s.interactionMode);
@@ -137,6 +159,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       api.setDialogueHistory([...current, turn]);
       api.setTurnIdCounter(Math.max(api.turnIdCounter, turn.id));
     }
+    distributeTimelineGroups(new Set([turn.id]));
   }, []);
 
   // commitTurn/clearTranscript are produced by useVoiceSessionStream below, while
@@ -229,6 +252,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       if (result.dialogueHistory.length > 0) {
         api.setDialogueHistory(result.dialogueHistory);
         api.setTurnIdCounter(result.turnIdCounter);
+        distributeTimelineGroups(new Set(result.dialogueHistory.map((turn) => turn.id)));
       }
     },
     [],
@@ -521,6 +545,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       const curApi = storeApi();
       curApi.setDialogueHistory(history);
       curApi.setTurnIdCounter(history.reduce((max, h) => Math.max(max, h.id), 0));
+      distributeTimelineGroups(new Set(history.map((h) => h.id)));
       curApi.setActiveSessionId(sessionId);
       curApi.setInteractionState("Ready");
       curApi.bumpSessionListVersion();

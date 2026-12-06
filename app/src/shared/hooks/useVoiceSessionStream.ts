@@ -110,12 +110,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       });
     }
 
-    // The turn is committed: drop its groups from the live timeline so it does
-    // not grow without bound or linger after the turn ends.
-    if (turnId !== null) {
-      useActivityTimelineStore.getState().pruneTurn(turnId);
-    }
-
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";

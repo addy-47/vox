@@ -54,6 +54,8 @@ export interface ActivityTimelineState {
   setVoiceDraft: (text: string) => void;
   hydrateSession: (result: TimelineHydration) => void;
   hydrateTimeline: (result: TimelineHydration) => void;
+  /** Live groups owned by one turn, in dispatch order. */
+  getTurnGroups: (turnId: number) => ActivityStepGroup[];
   /** Drops a committed turn's groups from the live timeline. */
   pruneTurn: (turnId: number) => void;
   reset: () => void;
@@ -142,7 +144,7 @@ function toMetadata(metadata: unknown): string | undefined {
   return typeof metadata === "string" ? metadata : JSON.stringify(metadata);
 }
 
-export const useActivityTimelineStore = create<ActivityTimelineState>((set) => ({
+export const useActivityTimelineStore = create<ActivityTimelineState>((set, get) => ({
   ...INITIAL_STATE,
 
   applyToolActivity: (payload) =>
@@ -259,6 +261,8 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set) => (
       stepGroups: mergeGroups(state.stepGroups, groupActivities(result)),
       artifacts: upsertArtifacts(state.artifacts, result.artifacts),
     })),
+
+  getTurnGroups: (turnId) => get().stepGroups.filter((group) => group.turnId === turnId),
 
   pruneTurn: (turnId) =>
     set((state) => ({
