@@ -1866,3 +1866,13 @@
 - **D3:** `tool_activity` is a pipeline event.
 - **N1:** inline `crate::` paths hoisted in the six named files.
 - **Residual risk:** none known; `tests/**` and `app/src/**` untouched.
+
+## 2026-12-06 — Domain 6 Main-Agent B3 / M1 / N2 Remediation
+
+- **Role:** Frontend Engineer (main-agent review remediation).
+- **Commits:** `00bef71` turn-owned step groups; `69a5784` turn rendering + hydrated diff; `73e0301` 11px floor.
+- **Gates (Node 22.23.5):** `npx tsc --noEmit` exit 0; targeted ESLint **0 errors** (26 pre-existing warnings); `pnpm lint:arch` exit 0; `npx vitest run` **39 files / 280 tests pass**.
+- **B3 (fixed):** `DialogueTurn.activities?: ActivityStepGroup[]` is the turn record. On commit, `handleTurnComplete` moves the turn's live groups onto the turn and prunes them from the store; hydrated groups are distributed by `turnId` after `selectSession` and boot hydration. `Home` renders `ActivityGroupList` above each turn's assistant prose. Resets on select/new/disengage/Idle/boot stay.
+- **M1 (fixed):** `toolDetail` parses `call.metadata` and renders the persisted `diff` when `args.edits` is absent.
+- **N2 (fixed):** all `text-[9px]` / `text-[10px]` in the five named files raised to `text-[11px]`.
+- **Residual risk:** the Home dialogue rail is hidden below `md`, so committed activity is not shown in mobile history; `DetailPanel` was not extended. Artifacts stay in the live timeline rather than per turn. Groups whose `turnId` matches no loaded turn (flat fallback, `turnId: 0`) remain in the live timeline.
