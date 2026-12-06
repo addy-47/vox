@@ -31,7 +31,7 @@ Vox coordinates low-latency voice interaction and operating system dictation acr
 
 ## 3. Interaction State Machine
 
-The interaction state machine transitions across nine discrete states:
+The interaction state machine transitions across ten discrete states:
 
 ```mermaid
 stateDiagram-v2
@@ -41,6 +41,13 @@ stateDiagram-v2
     Listening --> Thinking: Speech End / PTT Release
     Thinking --> Working: Intermediate Phase (Tool / Compaction)
     Working --> Working: Next Intermediate Step
+    Working --> AwaitingInput: ask_user Question Prompted
+    AwaitingInput --> Speaking: Prompt TTS Starts
+    Speaking --> AwaitingInput: Prompt TTS Drains (pending_question)
+    AwaitingInput --> Working: UserAnswerSubmitted (Submit or Skip)
+    AwaitingInput --> Ready: StopTurn / Esc
+    AwaitingInput --> Paused: PauseSession (Dismiss Question)
+    AwaitingInput --> Idle: EndSession (Dismiss Question)
     Working --> Listening: Mid-Work Speech Hold
     Thinking --> Listening: Barge-In (SpeechStart during Thinking)
     Thinking --> Speaking: Audio Playback Starts
@@ -102,7 +109,7 @@ stateDiagram-v2
   3. If dictation is enabled, the speech-to-text model MUST remain loaded in memory to allow instant hotkey dictation.
   4. Resuming from `Sleeping` MUST re-warm models in the background before entering `Ready`.
 - **RULE-EVT-07 (Lock-Free Ingestion Gating)**: Audio frame ingestion into processing buffers MUST be governed strictly by an atomic gate flag recomputed whenever either track changes state.
-  - The gate is OPEN if the assistant is `Ready`, `Listening`, `Thinking`, `Speaking`, or `Working`, OR dictation is `Ready`, `Listening`, or `Thinking`.
+  - The gate is OPEN if the assistant is `Ready`, `Listening`, `Thinking`, `Speaking`, `Working`, or `AwaitingInput`, OR dictation is `Ready`, `Listening`, or `Thinking`.
   - When the gate is CLOSED, incoming audio frames MUST be dropped immediately at the input callback, reducing background processing CPU to 0%.
 
 ### 4.3 Barge-In & Intermediate Execution
@@ -154,11 +161,12 @@ stateDiagram-v2
   3. **Ready Ingress**: In `Ready`, typed input advances `next_turn()`, transitions to `Thinking`, and dispatches the turn.
   4. **Standby Auto-Resume**: In `Paused` or `Sleeping`, the physical microphone is gated for acoustic privacy, but the session remains mounted. Receiving `TextInput` automatically resumes the session to `Ready` (`on_resume`) before executing the query, preventing dropped user input.
 - **RULE-EVT-09 (Duplex Speaking State Invariant & Quiescence Law)**:
-  1. **Playback Ingress**: Whenever audio playback begins on the sound card (`PlaybackStarted`), the pipeline transitions immediately from `Thinking`, `Working`, or `Ready` to `Speaking`. If transitioning from `Working`, the active `ActivityEnvelope` in `current_activity` MUST NOT be cleared. Transitioning from `Ready` accommodates late audio playback ingress where generation finished before sound card buffer onset, as well as spontaneous proactive speech synthesis (e.g. background alerts).
+  1. **Playback Ingress**: Whenever audio playback begins on the sound card (`PlaybackStarted`), the pipeline transitions immediately from `Thinking`, `Working`, `AwaitingInput`, or `Ready` to `Speaking`. If transitioning from `Working`, the active `ActivityEnvelope` in `current_activity` MUST NOT be cleared. Transitioning from `Ready` accommodates late audio playback ingress where generation finished before sound card buffer onset, as well as spontaneous proactive speech synthesis (e.g. background alerts).
   2. **Playback Completion & Duplex Return**: When sound card playback drains (`PlaybackFinished` where `pending_tts_jobs == 0`):
-     - If `llm_done == true` (the cognitive loop has emitted `LlmFinished`): the turn is complete, and the pipeline transitions `Speaking` $\to$ `Ready`.
-     - If `llm_done == false` AND `current_activity.is_some()`: audio has drained while tool execution remains active; the pipeline transitions `Speaking` $\to$ `Working` restoring the active activity envelope.
-     - If `llm_done == false` AND `current_activity.is_none()`: audio has drained (e.g. intermediate clause) while the model continues generating; the pipeline transitions `Speaking` $\to$ `Thinking`.
+     - If `pending_question.is_some()`: the turn is awaiting interactive answers (`ask_user`); the pipeline transitions `Speaking` $\to$ `AwaitingInput` (checked BEFORE `current_activity` and `llm_done`).
+     - Else if `llm_done == true` (the cognitive loop has emitted `LlmFinished`): the turn is complete, and the pipeline transitions `Speaking` $\to$ `Ready`.
+     - Else if `current_activity.is_some()`: audio has drained while tool execution remains active; the pipeline transitions `Speaking` $\to$ `Working` restoring the active activity envelope.
+     - Else (`llm_done == false` AND `current_activity.is_none()`): audio has drained (e.g. intermediate clause) while the model continues generating; the pipeline transitions `Speaking` $\to$ `Thinking`.
   3. **Cognitive Loop Completion (`LlmFinished`)**: When the cognitive loop completes with zero remaining tool steps, `loop.rs` emits `VoxEvent::LlmFinished { turn_id }`.
      - If audio is currently playing or queued (`pending_tts_jobs > 0 || sink_occupied`): the router marks `llm_done = true`; state remains in its current value (`Speaking`, `Working`, or `Thinking`) — no transition fires until audio drains.
      - If audio is already completely drained (`pending_tts_jobs == 0 && !sink_occupied`): the pipeline transitions immediately to `Ready`.
@@ -172,7 +180,8 @@ stateDiagram-v2
   - `TurnAborted`: The active turn fails cleanly; state resets directly to `Ready`.
   - `SessionHalted`: Unrecoverable error; state transitions to `Error`.
 - **RULE-EVT-11 (Two-Phase Disengage & StopTurn Protocol)**:
-  1. **Turn Abort (`StopTurn`)**: When `VoxEvent::StopTurn` is received during an active turn (`Listening`, `Thinking`, `Working`, `Speaking`):
+  1. **Turn Abort (`StopTurn`)**: When `VoxEvent::StopTurn` is received during an active turn (`Listening`, `Thinking`, `Working`, `Speaking`, `AwaitingInput`):
+     - If `pending_question.is_some()`, `vox-router` MUST drop its `oneshot` sender, emit `QuestionResolved { status: "dismissed" }`, and cancel `turn_cancel_token`.
      - Sound card playback MUST mute immediately and the AEC render queue MUST be cleared.
      - The active turn token MUST be cancelled (`turn_cancel_token().cancel()`), `hardware_cancel_flag` set to `true`, and turn guards reset.
      - The accumulator and `StepInbox` MUST be cleared synchronously on the `vox-router` thread.
@@ -182,6 +191,16 @@ stateDiagram-v2
      - The session context and harness MUST be unmounted.
      - Audio capture hardware MUST be stopped if dictation is idle.
      - Model weights cool down and state transitions cleanly to `InteractionState::Idle`.
+- **RULE-EVT-14 (Same-Turn `AwaitingInput` Question Suspension & Voice Draft Routing)**:
+  - `PipelineState` on `vox-router` exclusively owns `pending_question: Option<PendingQuestion>`.
+  - When `VoxEvent::QuestionPrompted` arrives, `vox-router` stores `PendingQuestion`, emits `ToolActivityPayload::QuestionPrompted`, dispatches concise TTS if enabled, and transitions to `InteractionState::AwaitingInput` (or `Speaking` $\to$ `AwaitingInput`).
+  - While `state == AwaitingInput`:
+    1. `SpeechStart`, `SpeechEnd`, `PttStart`, `PttStop`, and `PttCancel` MUST NOT trigger `on_interrupt`, `cancel_active_turn()`, or transitions to `Listening`/`Thinking`. They bind/capture the physical utterance under the active `turn_id`, dispatch to STT, and emit `TranscriptPartial` / `TranscriptFinal` directly to the UI Drawer without starting a new turn or touching `StepInbox`.
+    2. Inactivity auto-pause (`INACTIVITY_READY_TIMEOUT`) is inhibited while `pending_question.is_some()`.
+    3. `TextInput` via `submit_text_input` is rejected with `InvalidState`; users respond or skip via `submit_user_answer`.
+    4. `PauseSession` or `EndSession` dismisses `pending_question`, cancels `turn_cancel_token`, and emits `QuestionResolved { status: "dismissed" }` before entering `Paused`/`Idle`.
+  - When `VoxEvent::UserAnswerSubmitted` arrives while `state` is `AwaitingInput` or `Speaking` (with `pending_question.is_some()`): `vox-router` atomically `.take()`s `pending_question` (idempotent first-responder wins), mutes prompt TTS if still playing, emits `QuestionResolved`, transitions to `Working`, and resolves the `oneshot` so the active turn continues.
+  - **10-State `TaskFinished` Matrix Extension**: If `VoxEvent::TaskFinished` arrives while `state == AwaitingInput`, `vox-router` updates Turso DB, emits `ToastAndNotification`, and buffers into `StepInbox` via `push_task_notification` without triggering a proactive spoken turn.
 
 ### 4.4 Error Recovery & Failover Architecture
 

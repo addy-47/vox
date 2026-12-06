@@ -73,15 +73,17 @@ Every cognitive tool in Vox conforms to a single universal contract:
 2. **Zero Speech Schema Parameters**: Tools MUST NOT include `spoken_filler`, `spoken_response`, or any speech generation parameters in their JSON schemas. The language model formulates speech naturally through the standard content token stream.
 3. **Preamble Speech Autonomy**: If the model speaks before proposing a tool call (e.g., *"Let me search your notes"*), the 3-Stream Demuxer eagerly chunks and streams those introductory tokens to speech synthesis. Audio plays concurrently on speakers while tools execute in the background.
 
-### 4.2 Multi-Tool Batch Execution & Barriers
+### 4.2 Multi-Tool Batch Execution & Per-Path Locking
 1. **Batch Ingress**: When the model proposes $1..N$ tool calls in a single generation pass, the router collects all calls into an ordered batch before execution begins.
-2. **Barrier Scheduling**:
-   - **Parallel Barrier**: Consecutive read-only observation tools (e.g. `search_memory`, `web_search`) execute concurrently in parallel async tasks via `join_all`.
-   - **Exclusive Barrier**: Mutating or stateful tools (e.g. `set_title`) execute sequentially with isolation guarantees.
+2. **Parallel Default & Resource Locks (`ZBC`)**:
+   - All tools execute concurrently via `join_all` by default (zero static `ToolExecutionMode` barriers).
+   - If the batch includes `ask_user`, the executor pre-scans at `ask_idx`, executes `calls[0..ask_idx]` concurrently, runs `ask_user` alone (suspending via `vox-router`-owned `oneshot` inside the same turn), and synthesizes skipped outcomes for `calls[ask_idx + 1..]`.
+   - File mutations (`write_file`, `edit_file`, `artifact`) serialize per canonical path via `FileLockRegistry` (`Weak`-backed `tokio::sync::RwLock`), while `read_file` holds shared read locks.
 3. **Tool Failure Contract**:
    - If a tool invocation fails (malformed arguments, timeout, or external failure), the harness **never** aborts the turn. It returns a `ToolResult` with `is_error = true` and a sanitized error string back to the model, allowing the LLM to explain or recover gracefully in speech.
-   - Each tool execution is governed by a strict per-tool deadline and captures the turn `CancellationToken`.
+   - Each tool execution (except `ask_user` which sets `handles_own_timeout() == true` and `bash` which auto-promotes at 5s) is governed by a strict per-tool deadline and captures the turn `CancellationToken`.
 4. **Reentrant Step Loop**: Tool observation results are committed immediately to dialogue history at each step boundary. The cognitive coordinator executes up to `MAX_TOOL_STEPS = 20` steps per turn. If step 20 is reached without a terminal answer, a final generation pass with tools disabled produces a complete spoken summary.
+5. **Realtime Actor Parity**: `RealtimeActor` executes `ToolDomain::All` calls through `ToolExecutor`, emits `tool_activity` events, links real cancellation tokens, and dispatches `StepCompleted` prior to `ToolCallExecuted` (`RULE-HARN-11D`).
 
 ### 4.3 Tool Domain Classification (`ToolDomain { Modular, Realtime, All }`)
 Every tool definition declares its operational domain scope via the `ToolDomain` enum:
@@ -119,12 +121,13 @@ The following capabilities are formally architected into the data contracts but 
 
 Each tool registered in the Vox harness runtime adheres to the operational, state, and security invariants defined in Sections 1–5:
 
-1. **[Tool 1: `set_title`](file:///home/addy/projects/apps/vox/docs/specs/tools-specs/respond-and-set-tile.md)**
-   - Classification: Universal Action
-   - Scope: Session title assignment without artificial `spoken_response` wrappers.
-2. **[Tool 2: `search_memory`](file:///home/addy/projects/apps/vox/docs/specs/tools-specs/search-memory.md)**
-   - Classification: Cognitive Observation
-   - Scope: Episodic fact retrieval via dense ONNX vector embedding + sparse FTS5 BM25 hybrid RRF ranking without `spoken_filler`.
-3. **[Tool 3: `web_search`](file:///home/addy/projects/apps/vox/docs/specs/tools-specs/web-search.md)**
-   - Classification: Cognitive Observation
-   - Scope: Live web retrieval via 3-stage lifecycle (guarded fanout fetch $\to$ passage chunking & full corpus ranking $\to$ dynamic context-budgeted evidence delivery) without `spoken_filler`.
+1. **`set_title`** (`ToolDomain::All`): Session title assignment without artificial `spoken_response` wrappers (replaces `set_session_title`).
+2. **`search_memory`** (`ToolDomain::All`): Episodic fact retrieval via dense ONNX vector embedding + sparse FTS5 BM25 hybrid RRF ranking without `spoken_filler`.
+3. **`web_search`** (`ToolDomain::All`): Live web retrieval via `nexus-rs` without `spoken_filler`.
+4. **`bash`** (`ToolDomain::All`): Isolated process-group shell execution with 5s background auto-promotion.
+5. **`manage_task`** (`ToolDomain::All`): Lists, inspects disk log tails, and kills background task process groups.
+6. **`read_file`** (`ToolDomain::All`): Line-numbered (`<line>: <content>`), `offset`/`limit`-bounded (default 500, max 2000, 50 KB cap) UTF-8 reader with NUL binary guard and `TruncationPolicy::None`.
+7. **`write_file`** (`ToolDomain::All`): Atomic full-file create/overwrite (`{ path, content }`), preserving symlinks and POSIX permissions.
+8. **`edit_file`** (`ToolDomain::All`): Multi-hunk surgical editor (`{ path, edits: [{ old_text, new_text }] }`) with flat `old_string`/`new_string`/`replace_all` ingress normalization, CRLF preservation, and atomic overlap rejection.
+9. **`ask_user`** (`ToolDomain::Modular`): Multi-question interactive prompt (`questions: [{ header, question, options?, multiple? }]`) suspending inside the active turn via `InteractionState::AwaitingInput` + Bottom Drawer + voice-to-input-box routing.
+10. **`artifact`** (`ToolDomain::All`): Creates, updates, reads, and lists durable Markdown artifacts under `~/.vox/brain/artifacts/<session_id>/` and Turso `session_artifacts`.

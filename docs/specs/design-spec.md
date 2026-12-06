@@ -388,6 +388,7 @@ The pipeline status surface is a **frameless typographic line** centered above t
 | `Sleeping` | `Sleeping` | `dormant` | no |
 | `Error` | `Error` | `alert` | no |
 | `Working` (no activity) | `Working` | `live` | yes |
+| `AwaitingInput` | `Awaiting Input` | `live` | yes |
 
 Tone constrains typography only — never a colored container. The surface carries `role="status"` and `aria-live="polite"`. While `Working`, the label is overridden by the resolved **activity** (§8.2).
 
@@ -410,8 +411,10 @@ Behind the central orb, a radial membrane expands and contracts with VAD probabi
 
 Rather than standard conversation logs, Vox renders a holographic dialogue stream:
 
-* User queries bubble **left**; AI voice responses align **right**.
-* No card framing — text renders directly on the ambient field.
+* User queries render inside user message bubbles (`Message from="user"`), right-aligned or distinctly framed; **Agent Activity Timelines and final assistant spoken responses render frameless directly on the ambient field** (no card borders, background fills, or drop shadows around assistant prose or tool trace groups).
+* Activity timelines compose `ai-elements` primitives (`ChainOfThought`, `Tool`, `Artifact`, `Confirmation`) styled strictly with `Liquid Space` semantic status tokens (`--success`, `--error`, `--warning`, `--info`, `--accent`).
+* Artifact mentions in the timeline render as compact clickable document links (`title` + kind badge); clicking opens `ArtifactViewerPanel` in a responsive two-column split layout on desktop (`>= 1024px`, compressing the left ambient stage without unmounting) or Tier 2 `Drawer` on mobile (`< 1024px`).
+* Interactive `ask_user` prompts open inside the bottom Tier 2 `Drawer` (`AskUserDrawer`) with clickable option buttons, voice-bound text input, and **Skip** / **Submit** footer actions.
 * The scroll zone has a vertical CSS mask gradient so older turns dissolve upward.
 * Words and lines float up smoothly as they stream from the STT/LLM engines.
 * **History access:** the desktop dialogue rail is the history surface on `md` and

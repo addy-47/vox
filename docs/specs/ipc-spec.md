@@ -97,6 +97,9 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 | `get_sessions` | `projectId?: string` | `Array<SessionRecord>` | Returns sessions where `deletedAt` is null, ordered pinned first then newest. Includes `turnCount` and `firstMessage`. |
 | `get_turns` | `sessionId: number` | `Array<TurnRecord>` | Returns finalized turns in sequential order (`turnId ASC`). |
+| `get_session_timeline` | `sessionId: number` | `{ activities, artifacts }` | Read-only hydration of persisted tool activities (`parallelGroupId`, `status`, `metadata`) and session artifacts for History `DetailPanel` and refresh hydration where `continue_session` cannot engage audio. |
+| `read_artifact` | `artifactId: string` | `ArtifactDocument` | Reads durable Markdown content from `~/.vox/brain/artifacts/<session_id>/` with DB metadata. |
+| `list_session_artifacts` | `sessionId: number` | `Array<SessionArtifactSummary>` | Lists Markdown artifact summaries for a session ordered newest first. |
 | `update_session` | `sessionId: number`, `title?: string`, `isPinned?: boolean`, `projectId?: string` | `void` | Updates specified session fields. If any field changed, emits `sessions_changed` event. |
 | `delete_session` | `sessionId: number`, `hard?: boolean` | `void` | If `hard=true`, permanently deletes session and cascades to turns/compactions. If `hard=false`/omitted, soft-deletes via `deletedAt`. Emits `sessions_changed`. |
 | `get_transcript_history`| None | `Array<TranscriptTurn>`| Returns transient in-memory transcript deque for tray display without disk I/O. |
@@ -131,7 +134,9 @@ sequenceDiagram
 | `stop_engine` | None | `void` | Cleanly stops workers and releases microphone devices. |
 | `start_session` | `sessionId?: number` | `void` | Mounts session harness. If `sessionId` is provided (`Some(id)`), restores session continuation state; if omitted (`None`), initializes fresh conversation. Warms models and enters `Ready` state. |
 | `create_session` | `projectId?: string` | `void` | Resets in-memory conversation context and unmounts active session to prepare for a fresh session. |
-| `continue_session` | `sessionId: number` | `{ session, turns }` | Fetches historical turns and session details from database and loads context into in-memory state for immediate resumption. |
+| `continue_session` | `sessionId: number` | `{ session, turns, activities, artifacts }` | Fetches historical turns, tool activities, artifacts, and session details from database and loads context into in-memory state for immediate resumption. |
+| `submit_user_answer` | `sessionId: number, turnId: number, callId: string, answers: Array<UserQuestionAnswer>, skipped: boolean` | `void` | Resolves an active `ask_user` prompt in `AwaitingInput` or `Speaking`, mutes prompt TTS if active, emits `QuestionResolved`, and resumes the same turn. |
+| `get_task_log_tail` | `taskId: string, lines?: number` | `string` | Reads the last `N` lines of a background task log file on demand when a timeline card is expanded. |
 | `pause_session` | None | `void` | Pauses active assistant session; flushes audio buffers while keeping hardware warm. |
 | `resume_session` | None | `void` | Resumes paused assistant session; re-arms VAD without device reinitialization. |
 | `end_session` | None | `void` | Finalizes assistant session, records completion metrics, and tears down hardware if dictation is idle. |
@@ -221,7 +226,8 @@ All backend events broadcast over the IPC bridge carry the following contracts:
 
 | Event Name | Payload Shape | Description |
 | :--- | :--- | :--- |
-| `state_changed` | `{ owner, state, turnId, activity? }` | Primary state machine event (`Idle`, `Ready`, `Listening`, `Thinking`, `Speaking`, `Paused`, `Error`, `Sleeping`, `Working`). |
+| `state_changed` | `{ owner, state, turnId, activity? }` | Primary state machine event (`Idle`, `Ready`, `Listening`, `Thinking`, `Speaking`, `Paused`, `Error`, `Sleeping`, `Working`, `AwaitingInput`). |
+| `tool_activity` | `ToolActivityPayload` (`camelCase`) | Granular step-group and tool execution events (`step_group_started`, `call_started`, `call_finished`, `question_prompted`, `question_resolved`, `artifact_ready`). |
 | `transcript_partial` | `{ turnId, text, owner? }` | Real-time streaming subtitle updates. |
 | `transcript_final` | `{ turnId, text, owner? }` | Finalized STT transcript. |
 | `llm_token` | `{ turnId, token }` | High-frequency assistant generation token stream. |

@@ -102,7 +102,7 @@ flowchart TD
 ### 4.3 Deletion & Cascade Semantics
 - **RULE-DB-09 (Session Soft-Delete)**: User-facing session deletion MUST mark the session record with a deletion timestamp (`deleted_at = now()`). Default queries MUST filter out soft-deleted sessions (`WHERE deleted_at IS NULL`).
 - **RULE-DB-10 (Hard Cascade Boundaries)**: Hard deletion of a session:
-  - MUST cascade delete its `turns`, `session_compactions`, `session_steps`, and `session_tool_calls`.
+  - MUST cascade delete its `turns`, `session_compactions`, `session_steps`, `session_tool_calls`, and `session_artifacts` (along with purging `~/.vox/brain/artifacts/<session_id>/`). Soft deletion (`RULE-DB-09`) MUST preserve `~/.vox/brain/artifacts/<session_id>/`.
   - MUST detach provenance on `memory_facts`, `memory_ingestion_queue`, and `notifications` by setting `session_id = NULL`.
   - MUST NOT delete extracted observations, vector embeddings, or personal memory entries.
 
@@ -286,6 +286,9 @@ Audit ledger recording individual tool execution parameters, outcomes, and step 
 - `duration_ms` (INTEGER, NULLABLE): Tool execution latency in milliseconds.
 - `truncated` (INTEGER, NOT NULL DEFAULT 0): Boolean indicator whether observation exceeded budget and was truncated.
 - `spillover_path` (TEXT, NULLABLE): Absolute filesystem path to unabridged tool observation spillover file.
+- `parallel_group_id` (TEXT, NULLABLE): Shared batch/group identifier for tools executed concurrently in the same step wave.
+- `status` (TEXT, NOT NULL DEFAULT 'completed'): Closed lifecycle status (`completed`, `failed`, `cancelled`, `backgrounded`).
+- `metadata` (TEXT, NULLABLE): Optional JSON UI replay metadata (diff hunks, read line bounds, task IDs).
 - `created_at` (INTEGER, NOT NULL): Millisecond epoch timestamp of invocation.
 *Indexes*: `(session_id, turn_id)`, `(step_id, step_index)`, `(created_at DESC)`.
 *Invariants*:
@@ -365,6 +368,21 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 - No foreign keys. `paired_devices` is a standalone entity with no relationship to `projects`, `sessions` or any other table.
 - The table is named `paired_devices`, not `devices`, to avoid collision with the `AudioDevice` / `list_audio_devices` IPC domain.
 - Deleting a row is the complete and immediate revocation of a peer. There is no soft-delete or disabled flag.
+
+### 5.15 `session_artifacts` (Vox Brain Markdown Artifacts — Schema v20)
+Tracks durable Markdown reports, plans, and documents created by the `artifact` tool under `~/.vox/brain/artifacts/<session_id>/`.
+- `artifact_id` (TEXT, PK): Unique artifact identifier (`art_<session_id>_<uuid>`).
+- `session_id` (INTEGER, NOT NULL, FK -> `sessions.id` ON DELETE CASCADE): Owning conversation session.
+- `turn_id` (INTEGER, NOT NULL): Originating turn counter.
+- `call_id` (TEXT, NULLABLE): Originating tool call ID.
+- `title` (TEXT, NOT NULL): Human-readable title displayed in timeline links and the Artifact Viewer header.
+- `kind` (TEXT, NOT NULL DEFAULT 'report'): Closed enum (`report`, `plan`, `document`).
+- `filename` (TEXT, NOT NULL): Relative filename (`<artifact_id>.md`) resolved dynamically via `paths::brain_artifacts_dir(session_id)`.
+- `version` (INTEGER, NOT NULL DEFAULT 1): Monotonic edit version incremented on `artifact(action="update")`.
+- `byte_size` (INTEGER, NOT NULL): UTF-8 byte count on disk.
+- `created_at` (INTEGER, NOT NULL): Creation millisecond epoch.
+- `updated_at` (INTEGER, NOT NULL): Last update millisecond epoch.
+*Index*: `(session_id, updated_at DESC)`.
 
 ---
 

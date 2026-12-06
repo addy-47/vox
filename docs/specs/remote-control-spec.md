@@ -722,7 +722,7 @@ When a controller is attached, the host MUST refuse **every** local write comman
 | Memory | `get_personal_memory`, `get_personal_memory_versions`, `get_observations`, `get_ingestion_stats`, `get_memory_revisions` |
 | Monitoring | `get_runtime_snapshot`, `get_profiler_snapshot` |
 | Notifications | `notification_permission_state`, `get_notifications` |
-| Persistence | `get_transcript_history`, `get_sessions`, `get_turns` |
+| Persistence | `get_transcript_history`, `get_sessions`, `get_turns`, `get_session_timeline`, `read_artifact`, `list_session_artifacts`, `get_task_log_tail` |
 | Projects | `get_projects` |
 | Settings | `get_restart_status`, `get_settings`, `get_settings_contract` |
 | Setup | `check_updates`, `fetch_manifest`, `get_runtime_report`, `get_onboarding_status` |
@@ -747,7 +747,7 @@ When a controller is attached, the host MUST refuse **every** local write comman
 
 By default, every command not listed in §8.2.1 is blocked. In practical terms that is:
 
-- **Every session and pipeline command:** `launch_engine`, `stop_engine`, `start_session`, `end_session`, `pause_session`, `resume_session`, `ptt_start`, `ptt_stop`, `ptt_cancel`, `submit_text_input`, `set_playback_muted`, `set_mic_muted`, `set_session_private_mode`, `create_session`, `continue_session`.
+- **Every session and pipeline command:** `launch_engine`, `stop_engine`, `start_session`, `end_session`, `pause_session`, `resume_session`, `ptt_start`, `ptt_stop`, `ptt_cancel`, `submit_text_input`, `submit_user_answer`, `set_playback_muted`, `set_mic_muted`, `set_session_private_mode`, `create_session`, `continue_session`.
 - **Every settings domain except `appearance`:** `vad`, `stt`, `llm`, `tts`, `interaction`, `dictation`, `working_memory`, `persona`, `personal_memory`, `system`, `remote.execution_mode`, and the `model_parameters` pseudo-domain. `reset_settings` is blocked.
 - **Every memory, project and notification mutation:** `save_personal_memory`, `consolidate_personal_memory`, `regenerate_personal_memory`, `set_active_personal_memory_version`, `resolve_memory_revisions`, `create_project`, `rename_project`, `delete_project`, `update_session`, `delete_session`, `compact_session`, `request_notification_permission`, `debug_fire_transient`, `mark_notifications_read`, `dismiss_notifications`, `execute_notification_action`.
 - **Every model, provider and voice mutation:** `manage_models`, `setup_remote_server`, `toggle_model_favorite`, `complete_setup_wizard`, `reveal_wizard`, `set_active_voice`, `toggle_voice_favorite`, `record_voice_used`, `synthesize_voice_preview`, `add_voice_from_file`, `add_voice_from_recording`, `delete_voice`, `rename_voice`, `start_backend_recording`, `stop_backend_recording`, `sync_remote_voices`.

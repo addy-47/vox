@@ -60,7 +60,7 @@ flowchart TD
     StreamDemux -- Finished --> EvaluatePass{"Tool Calls in Batch?"}
     
     EvaluatePass -- "Yes (1..N Tools)" --> TransWorking["transition_harness_phase(Working, Activity)"]
-    TransWorking --> ExecBatch[Execute Tool Batch: Parallel / Exclusive Barrier]
+    TransWorking --> ExecBatch["Execute Tool Batch: Pre-Scan ask_user + Parallel join_all + FileLockRegistry"]
     SoundCard -.-> ExecBatch
     ExecBatch --> CommitStep[Commit Step Boundary to History]
     CommitStep --> CheckSteps{"Step Index < 20?"}
@@ -170,30 +170,30 @@ flowchart TD
   7. Audio intent classification (`AudioIntent`) is eliminated from the playback completion contract. `PlaybackFinished` carries no intent discriminator and evaluates quiescence strictly against `llm_done` and `current_activity`.
 
 ### 4.5 Agentic Tool Execution Chassis
-- **RULE-HARN-11 (ZBC Universal Tool Interface & Concurrency Mode)**:
-  - Cognitive tool definitions MUST NOT declare execution flow categories (`Terminal` vs `NonTerminal`).
-  - Cognitive tool JSON schemas MUST NOT include synthetic speech parameters (`spoken_filler` or `spoken_response`).
+- **RULE-HARN-11 (ZBC Universal Tool Interface & Parallel Default)**:
+  - Cognitive tool definitions MUST NOT declare execution flow categories (`Terminal` vs `NonTerminal`), `ToolExecutionMode` barriers, or `ToolControlAction` flow enums.
+  - Cognitive tool JSON schemas MUST NOT include synthetic speech parameters (`spoken_filler` or `spoken_response`) or JSON Schema `default` keywords incompatible with strict Gemini declarations.
   - All tools adhere to a single canonical contract: name, description, JSON schema, and asynchronous execution returning `ToolResult`.
-  - The legacy `respond_and_set_title` tool is replaced by the universal `set_title` tool taking only `{"title": "..."}`.
-  - Tools self-declare their Harness-owned concurrency mode via `execution_mode(&self, args: &Value) -> ToolExecutionMode { Parallel, Exclusive }`.
-  - Read-only tools (`search_memory`, `web_search`, `read_file`) and metadata update tools (`set_title`) declare `ToolExecutionMode::Parallel`.
-  - Mutating tools (`write_file`, `bash`) declare `ToolExecutionMode::Exclusive`.
-- **RULE-HARN-11A (Multi-Tool Batch Collection & Barrier Wave Scheduling)**:
+  - The legacy `respond_and_set_title` and `set_session_title` tools are replaced by the single universal `set_title` tool (`ToolDomain::All`) taking only `{"title": "..."}`.
+  - File mutations (`write_file`, `edit_file`, `artifact`) coordinate per canonical path via `FileLockRegistry` (`Weak`-backed `tokio::sync::RwLock`), while `read_file` acquires shared read locks. Disjoint paths execute 100% concurrently.
+- **RULE-HARN-11A (Multi-Tool Batch Collection & Pre-Scanned `ask_user` Partition)**:
   - The streaming demuxer collects all tool call requests emitted during a generation pass into a single batch.
-  - The tool execution engine (`ToolExecutor::execute_batch`) schedules batch execution using Harness-owned barriers: contiguous `Parallel` tools run concurrently via `futures_util::future::join_all`, while `Exclusive` tools form strict sequential barriers that drain preceding waves before executing alone.
+  - Before dispatching `futures_util::future::join_all`, `ToolExecutor::execute_batch` pre-scans for `ask_user` at `ask_idx`:
+    - If absent, all calls execute concurrently via `join_all`.
+    - If present, `calls[0..ask_idx]` run concurrently via `join_all`, `calls[ask_idx]` (`ask_user`) awaits `vox-router` `oneshot` resolution (`handles_own_timeout() == true`), and `calls[ask_idx + 1..]` receive deterministic skipped fallback outcomes (`is_error: true`) without ever spawning.
   - Outcomes MUST be committed to history in the exact sequence declared by the model, preserving deterministic declaration order across concurrent completions.
 - **RULE-HARN-11B (Coordinator State Machine Authority & Immediate Step Commits)**:
   - The Harness coordinator (`loop.rs`) exclusively owns cognitive step state transitions via `transition_harness_phase`.
-  - When a tool batch is received, the coordinator transitions the pipeline to `InteractionState::Working` with the active `ActivityEnvelope`. Downstream tools and audio callbacks MUST NOT initiate pipeline state transitions.
+  - When a tool batch is received, the coordinator transitions the pipeline to `InteractionState::Working` with the active `ActivityEnvelope` and emits `ToolActivityPayload::StepGroupStarted`. Downstream audio callbacks MUST NOT initiate pipeline state transitions.
   - Intermediate cognitive ReAct iterations MUST NOT be accumulated in volatile turn-scoped scratchpads. At each step boundary, the assistant preamble message and all associated tool observations MUST be committed immediately to `ConversationHistoryStage` via `commit_tool_step`. On Step 0, `commit_tool_step` flushes the staged user query (`pending_user_query`) to canonical history before recording tool steps.
-  - If batch execution is cancelled or suspended mid-batch (`cancel.is_cancelled()` or `SuspendForUser`), `commit_tool_step` MUST synthesize `"Tool execution cancelled"` fallback observations for all unexecuted calls in the batch, guaranteeing a strict 1:1 `tool_calls` $\leftrightarrow$ `Role::Tool` bijection and preventing provider HTTP 400 errors on subsequent turns.
+  - If batch execution is cancelled mid-batch (`cancel.is_cancelled()`) or pre-empted past `ask_user`, `commit_tool_step` MUST synthesize `"Tool execution cancelled"` or `"Tool execution skipped due to user interaction suspension"` fallback observations for all unexecuted calls in the batch, guaranteeing a strict 1:1 `tool_calls` $\leftrightarrow$ `Role::Tool` bijection and preventing provider HTTP 400 errors on subsequent turns. Legacy `ToolControlAction::SuspendForUser` and `step7_commit_suspended_question` are permanently deleted (`ZBC`).
 - **RULE-HARN-11C (Reentrant Step Loop Ceiling & Mandatory Summary Pass)**:
   - The coordinator supports iterative ReAct execution up to `MAX_TOOL_STEPS = 20`.
   - If step 20 is reached without a terminal answer, the coordinator disables tools (`allow_tools = false`) and executes a mandatory final summary generation pass, producing a complete spoken summary. The coordinator MUST NOT abort with an unhandled error unless the summary pass itself fails.
 - **RULE-HARN-11D (Relational Trajectory SSOT in Turso DB)**:
   - Cognitive trajectories MUST be persisted relationally in the local Turso database engine under a 1:N hierarchy:
-    `sessions (1)` $\to$ `turns (N)` $\to$ `session_steps (M)` $\to$ `session_tool_calls (K)`.
-  - `PersistenceWorker` processes events in FIFO order. `PersistenceEvent::StepCompleted` MUST be dispatched before the batch's `PersistenceEvent::ToolCallExecuted` events to guarantee the foreign key parent row exists before child rows are inserted.
+    `sessions (1)` $\to$ `turns (N)` $\to$ `session_steps (M)` $\to$ `session_tool_calls (K)` and `session_artifacts (A)`.
+  - `PersistenceWorker` processes events in FIFO order. Both Modular `steps.rs` and `RealtimeActor` MUST dispatch `PersistenceEvent::StepCompleted` before `PersistenceEvent::ToolCallExecuted` events to guarantee the foreign key parent row exists before child rows are inserted.
 - **RULE-HARN-12 (Interruption, Cancellation & Non-Rollback Invariant)**:
   - Interruption and steering lifecycle transitions are governed authoritatively by `docs/specs/events-spec.md §4.3` (SSOT: `RULE-EVT-08`, `RULE-EVT-08A`, `RULE-EVT-08B`, `RULE-EVT-08C`).
   - **Cancellation Tokens & Scopes**:

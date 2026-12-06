@@ -1685,3 +1685,18 @@
   - Mutation campaign: **13/13 KILLED**, byte-exact reverts, all 13 targets revalidated byte-for-byte with no retargets, append-only report history preserved.
   - Frontend: `tsc --noEmit` exit 0; Vite build under Node 22 `✓ built in 4.30s`; Vitest **35 files / 276 tests passed**.
 - **Verdict:** Domain 5 is complete. No blockers, majors, or open findings remain.
+
+
+## 2026-12-06 — Domain 6 Specs, Lead Clearance & Implementation Plan Locked
+
+- **Role:** Principal System Architect / Tech Lead (Domain 6 architecture & spec-to-plan ownership).
+- **Research & Alignment:** Verified tool parameter contracts across cloned `opencode`, `pi-mono`, `deepseek-harness`, and `hermes-agent` (`write_file` strictly `{ path, content }` 4/4 consensus; dedicated `edit_file` with Pi multi-hunk `edits` + `prepare_edit_arguments`; OpenCode multi-question `ask_user` & `artifact`). Split `vox-cli` + `/create-eval` + ADAS/RHI self-improvement cleanly into Domain 7.
+- **Tech Lead Clearance & 4 Mandatory Guards Applied:**
+  - Folded Guard 1 (`AwaitingInput` ingestion gate, speech/PTT/transcript guards, `PlaybackFinished` precedence before `current_activity` & `llm_done`, fast submit in `Speaking`, 10-state `TaskFinished`, auto-pause inhibition), Guard 2 (`RealtimeActor` `StepCompleted` FIFO before `ToolCallExecuted`), Guard 3 (`ToolControlAction` + `step7_commit_suspended_question` ZBC removal), and Guard 4 (`routing.rs` + `guard.rs` `PERMITTED_DESKTOP_READS` vs controller-gated `submit_user_answer`).
+- **Authoritative Specs Updated (`docs/specs/`):** `events-spec.md`, `harness-spec.md`, `tools-specs/lld.md`, `ipc-spec.md`, `remote-control-spec.md`, `db-spec.md`, `storage-spec.md`, `design-spec.md`.
+- **Phase 14 Plan & Checklist Created:**
+  - `docs/plans/phase14/domain-6-tool-registry-and-activity-timeline.md` (updated with Guards 1–4)
+  - `docs/plans/phase14/domain-6-plan.md` (Red-Seam First / TDD across Checkpoints A, B, C)
+  - `docs/plans/phase14/domain-6-checklist.md` (batch-ordered symbol checklist)
+  - `docs/plans/phase14/harness-v2-roadmap.md` (Domain 5 `COMPLETED`, Domain 6 `CLEARED FOR IMPLEMENTATION`, Domain 7 added)
+- **Next:** Handoff to incoming Domain 6 Implementation Architect to orchestrate Checkpoints A → B → C, followed by post-implementation review and CUJ trace audit.
