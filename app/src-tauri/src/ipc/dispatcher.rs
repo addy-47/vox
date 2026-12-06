@@ -241,11 +241,11 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             let session_id = required_i64(args, "sessionId")?;
             let turn_id = required_u32(args, "turnId")?;
             let call_id = required_string(args, "callId")?;
-            let answers = parse_answers(args)?;
             let skipped = args
                 .get("skipped")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let answers = parse_answers(args, skipped)?;
             pipeline::submit_user_answer(session_id, turn_id, call_id, answers, skipped, st)
                 .await?;
             Ok(serde_json::json!({ "status": "ok" }))
@@ -718,11 +718,20 @@ fn required_string(args: &serde_json::Value, key: &str) -> Result<String, VoxIpc
         .ok_or_else(|| VoxIpcError::InvalidArgument(format!("missing or invalid '{key}'")))
 }
 
-fn parse_answers(args: &serde_json::Value) -> Result<Vec<UserQuestionAnswer>, VoxIpcError> {
-    let raw = args
-        .get("answers")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!([]));
+fn parse_answers(
+    args: &serde_json::Value,
+    skipped: bool,
+) -> Result<Vec<UserQuestionAnswer>, VoxIpcError> {
+    let raw = match args.get("answers") {
+        Some(value) => value.clone(),
+        // A skip needs no answers; any other submission must carry the key.
+        None if skipped => serde_json::json!([]),
+        None => {
+            return Err(VoxIpcError::InvalidArgument(
+                "missing 'answers'".to_string(),
+            ))
+        }
+    };
     serde_json::from_value(raw)
         .map_err(|e| VoxIpcError::InvalidArgument(format!("invalid 'answers': {e}")))
 }

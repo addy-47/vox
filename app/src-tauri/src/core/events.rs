@@ -563,7 +563,7 @@ impl IpcEvent {
 }
 
 /// Returns whether an IPC event is an active pipeline event routed exclusively to the controller during a remote session.
-/// Spec §9.2: state_changed, transcript_partial, transcript_final, llm_token, turn_metrics, telemetry.
+/// Spec §9.2: state_changed, transcript_partial, transcript_final, llm_token, turn_metrics, telemetry, tool_activity.
 pub fn is_pipeline_event(name: &str) -> bool {
     matches!(
         name,
