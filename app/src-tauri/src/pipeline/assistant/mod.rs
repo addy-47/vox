@@ -11,13 +11,15 @@ pub mod transcript;
 
 use std::mem::take;
 
+use tauri::Runtime;
+
 use crate::{
     core::{
         events::VoxEvent,
-        state::{AppState, InteractionOwner},
+        state::{AppState, InteractionOwner, InteractionState},
     },
     harness::stages::streaming::ClauseChunker,
-    pipeline::router::RoutingContext,
+    pipeline::{router::RoutingContext, transition},
 };
 
 /// Canonical turn-level textual accumulator and TTS clause chunker.
@@ -248,7 +250,7 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
             questions,
             responder,
         } => {
-            on_question_prompted(state, turn_id, call_id, questions, responder);
+            on_question_prompted(app, state, ctx, turn_id, call_id, questions, responder);
         }
         VoxEvent::UserAnswerSubmitted {
             turn_id,
@@ -257,15 +259,17 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
             skipped,
             ..
         } => {
-            on_user_answer_submitted(state, turn_id, call_id, answers, skipped);
+            on_user_answer_submitted(app, state, ctx, turn_id, call_id, answers, skipped);
         }
         _ => {}
     }
 }
 
-/// Stores the pending question's responder until the user answers.
-fn on_question_prompted(
+/// Stores the pending question's responder, enters `AwaitingInput`, and emits the prompt.
+fn on_question_prompted<R: Runtime>(
+    app: &tauri::AppHandle<R>,
     state: &AppState,
+    ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
     questions: Vec<crate::core::events::QuestionItem>,
@@ -274,35 +278,136 @@ fn on_question_prompted(
     let Some(sender) = responder.lock().take() else {
         return;
     };
-    *state.pipeline.pending_question.lock() = Some(crate::core::events::PendingQuestion {
+    let pending = crate::core::events::PendingQuestion {
         turn_id,
-        call_id,
-        questions,
+        call_id: call_id.clone(),
+        questions: questions.clone(),
         responder: sender,
-    });
+    };
+    // Publish the question before emitting or transitioning: observers that react to the
+    // prompt must always find the pending question already stored.
+    *state.pipeline.pending_question.lock() = Some(pending);
+
+    emit_activity(
+        app,
+        ctx,
+        crate::core::events::ToolActivityPayload::QuestionPrompted(
+            crate::core::events::QuestionPromptedPayload {
+                turn_id,
+                call_id,
+                questions,
+            },
+        ),
+    );
+
+    transition(InteractionState::AwaitingInput, None, ctx, app, state);
 }
 
 /// Resolves the pending question exactly once (first responder wins).
-fn on_user_answer_submitted(
+fn on_user_answer_submitted<R: Runtime>(
+    app: &tauri::AppHandle<R>,
     state: &AppState,
+    ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
     answers: Vec<crate::core::events::UserQuestionAnswer>,
     skipped: bool,
 ) {
+    let current = state.pipeline.state();
+    let accepts = current == InteractionState::AwaitingInput || current == InteractionState::Speaking;
+    if !accepts {
+        log::debug!(
+            "[Pipeline::Assistant] UserAnswerSubmitted dropped in {:?}",
+            current
+        );
+        return;
+    }
+
     let pending = state.pipeline.pending_question.lock().take();
     let Some(pending) = pending else {
         return;
     };
     if pending.turn_id != turn_id || pending.call_id != call_id {
+        // Not ours: restore the question so the correct submit can still resolve it.
+        *state.pipeline.pending_question.lock() = Some(pending);
         return;
     }
-    let resolution = if skipped {
-        crate::core::events::UserAnswerResolution::Skipped
+
+    if let Ok(guard) = state.engine.try_lock() {
+        if let Some(ref engine) = *guard {
+            engine.playback_engine.cancel();
+        }
+    }
+
+    let (status, resolution) = if skipped {
+        (
+            "skipped",
+            crate::core::events::UserAnswerResolution::Skipped,
+        )
     } else {
-        crate::core::events::UserAnswerResolution::Answered { answers }
+        (
+            "answered",
+            crate::core::events::UserAnswerResolution::Answered {
+                answers: answers.clone(),
+            },
+        )
     };
+    emit_activity(
+        app,
+        ctx,
+        crate::core::events::ToolActivityPayload::QuestionResolved(
+            crate::core::events::QuestionResolvedPayload {
+                turn_id,
+                call_id,
+                status: status.to_string(),
+                answers,
+            },
+        ),
+    );
     let _ = pending.responder.send(resolution);
+
+    if current != InteractionState::Working {
+        transition(InteractionState::Working, None, ctx, app, state);
+    }
+}
+
+/// Dismisses any pending question, emitting a dismissed resolution.
+pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    ctx: &RoutingContext,
+    state: &AppState,
+) {
+    let pending = state.pipeline.pending_question.lock().take();
+    if let Some(pending) = pending {
+        emit_activity(
+            app,
+            ctx,
+            crate::core::events::ToolActivityPayload::QuestionResolved(
+                crate::core::events::QuestionResolvedPayload {
+                    turn_id: pending.turn_id,
+                    call_id: pending.call_id,
+                    status: "dismissed".to_string(),
+                    answers: Vec::new(),
+                },
+            ),
+        );
+        let _ = pending.responder.send(crate::core::events::UserAnswerResolution::Dismissed);
+    }
+}
+
+/// Emits a tool_activity payload to the main window.
+fn emit_activity<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    ctx: &RoutingContext,
+    payload: crate::core::events::ToolActivityPayload,
+) {
+    if let Err(e) = crate::core::events::emit_ipc_to(
+        app,
+        crate::pipeline::target_window(ctx.owner),
+        crate::core::events::IpcEvent::ToolActivity(payload),
+    ) {
+        log::warn!("[Pipeline::Assistant] Failed to emit tool_activity: {}", e);
+    }
 }
 
 #[cfg(test)]

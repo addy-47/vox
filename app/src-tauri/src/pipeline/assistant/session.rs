@@ -427,6 +427,8 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
         }
     }
 
+    super::mod_dismiss_pending_question(app, ctx, state);
+
     // Unconditionally yield owner to Dictation without reading settings for ownership.
     // dictation_state (Ready vs Idle) governs whether dictation actually reacts.
     state
@@ -576,6 +578,7 @@ pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &Rout
 
     state.pipeline.cancel_active_turn();
     state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
+    super::mod_dismiss_pending_question(app, ctx, state);
 
     let has_assistant_response = !state
         .pipeline_accumulator
@@ -623,6 +626,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
     state.pipeline.cancel_active_turn();
     state.pipeline_accumulator.lock().clear();
     state.harness.lock().take();
+    super::mod_dismiss_pending_question(app, ctx, state);
 
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {

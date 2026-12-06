@@ -29,6 +29,13 @@ pub fn on_speech_start<R: tauri::Runtime>(
         return;
     }
 
+    if current_state == InteractionState::AwaitingInput {
+        // Voice is a draft for the open question: keep STT running without barge-in.
+        state.pipeline.rearm_hardware_cancel_flag();
+        log::info!("[Pipeline::Speech] SpeechStart in AwaitingInput: capturing draft without interrupt");
+        return;
+    }
+
     let active_turn_id = if current_state == InteractionState::Thinking
         || current_state == InteractionState::Speaking
         || current_state == InteractionState::Working
@@ -77,6 +84,11 @@ pub fn on_speech_end<R: tauri::Runtime>(
 ) {
     if ctx.interaction_mode == InteractionMode::PTT {
         log::debug!("[Pipeline::Speech] SpeechEnd ignored in PTT mode");
+        return;
+    }
+
+    if state.pipeline.state() == InteractionState::AwaitingInput {
+        log::debug!("[Pipeline::Speech] SpeechEnd ignored while AwaitingInput");
         return;
     }
 

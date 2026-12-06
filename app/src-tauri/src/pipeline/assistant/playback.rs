@@ -30,7 +30,10 @@ pub fn on_playback_started<R: tauri::Runtime>(
     let current_state = state.pipeline.state();
     if !matches!(
         current_state,
-        InteractionState::Thinking | InteractionState::Working | InteractionState::Ready
+        InteractionState::Thinking
+            | InteractionState::Working
+            | InteractionState::Ready
+            | InteractionState::AwaitingInput
     ) {
         log::debug!(
             "[Pipeline::Playback] PlaybackStarted dropped (turn {}): state is {:?}",
@@ -114,6 +117,20 @@ pub fn on_playback_finished<R: tauri::Runtime>(
     // because is_llm_done() is verified true, ensuring the harness turn artifact has
     // already been committed prior to quiescence latch resolution.
     state.pipeline_accumulator.lock().clear();
+
+    // A prompt just finished speaking while a question is still open: return to AwaitingInput
+    // before llm_done or current_activity can pull the state elsewhere.
+    if state.pipeline.pending_question.lock().is_some() {
+        transition(InteractionState::AwaitingInput, None, ctx, app, state);
+        state.turn_metrics.record_playback_finished(turn_id);
+        log::info!(
+            "[Pipeline::Playback] Playback finished ({:?} -> AwaitingInput, turn {})",
+            current_state,
+            turn_id
+        );
+        return;
+    }
+
     let target = if state.pipeline.is_llm_done() {
         InteractionState::Ready
     } else if state.pipeline.current_activity().is_some() {

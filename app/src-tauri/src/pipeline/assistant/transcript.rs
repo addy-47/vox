@@ -173,6 +173,27 @@ pub fn on_transcript_final<R: tauri::Runtime>(
     if !trimmed.is_empty() {
         state.pipeline.record_user_activity();
     }
+
+    if current_state == InteractionState::AwaitingInput {
+        // Voice draft for the open question: emit the transcript without starting a turn.
+        let payload = TranscriptPayload {
+            turn_id,
+            text: text.clone(),
+            owner: Some(ctx.owner),
+        };
+        let _ = emit_ipc_to(
+            app,
+            target_window(ctx.owner),
+            IpcEvent::TranscriptFinal(payload),
+        );
+        log::info!(
+            "[Pipeline::Transcript] AwaitingInput draft captured for turn {} ({} chars)",
+            turn_id,
+            text.chars().count()
+        );
+        return;
+    }
+
     let is_held = {
         let guard = state.harness.lock();
         guard

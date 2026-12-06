@@ -247,6 +247,25 @@ pub fn on_task_finished<R: Runtime + 'static>(
                     task_id
                 );
             }
+            if current_state == InteractionState::AwaitingInput
+                && ctx.pipeline_mode == crate::core::events::PipelineMode::Realtime
+            {
+                if let Ok(guard) = state.realtime_engine.try_lock() {
+                    if let Some(ref rt) = *guard {
+                        let notice = format!(
+                            "Background task {} finished with status {}.",
+                            task_id,
+                            status.as_str()
+                        );
+                        if let Err(e) = rt.send_text(&notice) {
+                            log::warn!(
+                                "[Pipeline::Tasks] Failed to forward TaskFinished to realtime: {}",
+                                e
+                            );
+                        }
+                    }
+                }
+            }
         }
         InteractionState::Idle
         | InteractionState::Paused

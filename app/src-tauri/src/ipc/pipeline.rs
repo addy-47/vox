@@ -17,9 +17,11 @@ use crate::{
         artifacts::fetch_session_artifacts,
         sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
         tool_calls::fetch_session_tool_calls_timeline,
-        PersistenceEvent,
     },
 };
+
+const SUBMIT_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+const SUBMIT_RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Result payload for continuing an existing session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -437,6 +439,11 @@ pub async fn continue_session(
 }
 
 /// Submits the user's answers (or skip) to a suspended `ask_user` call.
+///
+/// The prompt is delivered asynchronously to the router, so the command waits
+/// (bounded) for the question to register and then for the router to consume it.
+/// A second submit for the same prompt therefore returns an error, never a
+/// double resume.
 #[tauri::command]
 pub async fn submit_user_answer(
     session_id: i64,
@@ -446,6 +453,22 @@ pub async fn submit_user_answer(
     skipped: bool,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
+    let target_call = call_id.clone();
+    let matches_pending = || {
+        state
+            .pipeline
+            .pending_question
+            .lock()
+            .as_ref()
+            .is_some_and(|q| q.turn_id == turn_id && q.call_id == target_call)
+    };
+
+    if !wait_until(&matches_pending, SUBMIT_PROMPT_TIMEOUT).await {
+        return Err(VoxIpcError::InvalidState(
+            "No matching pending question to answer".into(),
+        ));
+    }
+
     let event_tx = state
         .event_tx
         .lock()
@@ -462,7 +485,27 @@ pub async fn submit_user_answer(
         })
         .map_err(|e| VoxIpcError::Engine(format!("Failed to send UserAnswerSubmitted: {}", e)))?;
 
+    if !wait_until(&|| !matches_pending(), SUBMIT_RESOLVE_TIMEOUT).await {
+        return Err(VoxIpcError::InvalidState(
+            "Pending question was not resolved".into(),
+        ));
+    }
+
     Ok(())
+}
+
+/// Polls `condition` every few milliseconds until it holds or `timeout` elapses.
+async fn wait_until(condition: &impl Fn() -> bool, timeout: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if condition() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 /// Returns the read-only activity and artifact timeline for a session.
@@ -520,15 +563,6 @@ pub async fn get_task_log_tail(
 /// Hydration commands run off the hot path and must observe a consistent
 /// snapshot, so they flush the worker queue before reading the database.
 async fn flush_persistence(state: &AppState) {
-    let Some(tx) = state.persist_tx.lock().clone() else {
-        return;
-    };
-    let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
-    if tx.send(PersistenceEvent::Flush { ack: ack_tx }).is_err() {
-        return;
-    }
-    let _ = tokio::task::spawn_blocking(move || {
-        ack_rx.recv_timeout(std::time::Duration::from_secs(5))
-    })
-    .await;
+    let tx = state.persist_tx.lock().clone();
+    crate::harness::stages::persistence::flush_pending(tx.as_ref()).await;
 }

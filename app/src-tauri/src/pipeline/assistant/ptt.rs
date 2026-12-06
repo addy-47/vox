@@ -35,6 +35,22 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
         return;
     }
 
+    if current_state == InteractionState::AwaitingInput {
+        log::info!("[Pipeline::Ptt] PttStart in AwaitingInput: capturing draft without interrupt");
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                if let Err(e) = engine.vad_tx.send(VadCommand::StartWindowValidation {
+                    auto_stop_silence_ms: None,
+                    stream_partials: false,
+                    owner: InteractionOwner::Assistant,
+                }) {
+                    log::warn!("[Pipeline::Ptt] Failed to start window validation: {}", e);
+                }
+            }
+        }
+        return;
+    }
+
     if current_state == InteractionState::Listening {
         log::warn!("[Pipeline::Ptt] PttStart dropped: already Listening");
         return;
@@ -134,6 +150,11 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
         return;
     }
 
+    if state.pipeline.state() == InteractionState::AwaitingInput {
+        log::debug!("[Pipeline::Ptt] PttStop ignored while AwaitingInput");
+        return;
+    }
+
     if state.pipeline.state() != InteractionState::Listening {
         log::debug!("[Pipeline::Ptt] PttStop dropped: state is not Listening");
         return;
@@ -202,6 +223,11 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(
 ) {
     if ctx.interaction_mode == InteractionMode::Passive {
         log::debug!("[Pipeline::Ptt] PttCancel dropped in Passive mode");
+        return;
+    }
+
+    if state.pipeline.state() == InteractionState::AwaitingInput {
+        log::debug!("[Pipeline::Ptt] PttCancel ignored while AwaitingInput");
         return;
     }
 

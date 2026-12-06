@@ -21,6 +21,12 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
         log::debug!("[Pipeline::Text] TextInput dropped in {:?}", current_state);
         return;
     }
+    if current_state == InteractionState::AwaitingInput {
+        log::debug!(
+            "[Pipeline::Text] TextInput rejected while AwaitingInput; answer via the question drawer"
+        );
+        return;
+    }
 
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {

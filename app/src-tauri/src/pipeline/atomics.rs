@@ -98,6 +98,7 @@ impl PipelineAtomics {
                 | InteractionState::Thinking
                 | InteractionState::Speaking
                 | InteractionState::Working
+                | InteractionState::AwaitingInput
         ) || matches!(
             d,
             InteractionState::Ready | InteractionState::Listening | InteractionState::Thinking
