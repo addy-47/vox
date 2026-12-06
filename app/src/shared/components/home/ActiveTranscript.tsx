@@ -13,6 +13,7 @@ interface ActiveTranscriptProps {
 export const ActiveTranscript: React.FC<ActiveTranscriptProps> = memo(({ transcript: propTranscript, assistantText: propAssistantText }) => {
   const storeTranscript = useSessionStore((s) => s.transcript);
   const storeAssistantText = useSessionStore((s) => s.assistantText);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const hasActivity = useActivityTimelineStore(
     (s) => s.stepGroups.length > 0 || s.artifacts.length > 0
   );
@@ -32,7 +33,8 @@ export const ActiveTranscript: React.FC<ActiveTranscriptProps> = memo(({ transcr
         <DialogueBubble role="user" content={transcript} />
       )}
 
-      {hasActivity && <ActivityTimeline />}
+      {/* Keyed by session so local timeline error state never survives a session change. */}
+      {hasActivity && <ActivityTimeline key={activeSessionId ?? "no-session"} />}
 
       {showQuestionBanner && (
         <button

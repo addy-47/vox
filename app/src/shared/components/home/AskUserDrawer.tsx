@@ -40,6 +40,7 @@ interface QuestionComposerProps {
 
 function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionComposerProps) {
   const voiceDraft = useActivityTimelineStore((s) => s.voiceDraft);
+  const voiceDrafts = useActivityTimelineStore((s) => s.voiceDrafts);
   const setVoiceDraft = useActivityTimelineStore((s) => s.setVoiceDraft);
   const activeIndex = useActivityTimelineStore((s) => s.activeQuestionIndex);
   const setActiveIndex = useActivityTimelineStore((s) => s.setActiveQuestionIndex);
@@ -74,9 +75,8 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
           questionIndex: index,
           header: question.header,
           selected: selected[index] ?? [],
-          // The live voice draft belongs to the focused question only.
-          customText:
-            index === activeIndex && voiceDraft.trim() ? voiceDraft : undefined,
+          // Each question keeps its own typed/spoken draft across tab switches.
+          customText: (voiceDrafts[index] ?? "").trim() || undefined,
         }));
     try {
       setSubmitError(null);
