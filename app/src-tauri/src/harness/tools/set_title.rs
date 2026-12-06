@@ -6,10 +6,7 @@ use serde_json::{json, Value};
 use super::{
     ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
-use crate::{
-    core::events::PipelineMode,
-    persistence::{sessions::PLACEHOLDER_SESSION_TITLE_UNTITLED, PersistenceEvent},
-};
+use crate::{core::events::PipelineMode, persistence::PersistenceEvent};
 
 const TITLE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -62,8 +59,8 @@ impl ToolDefinition for SetTitleTool {
             let title = args
                 .get("title")
                 .and_then(|v| v.as_str())
-                .unwrap_or(PLACEHOLDER_SESSION_TITLE_UNTITLED)
-                .trim()
+                .map(str::trim)
+                .unwrap_or("")
                 .to_string();
 
             if title.is_empty() {

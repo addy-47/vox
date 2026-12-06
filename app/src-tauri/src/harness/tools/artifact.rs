@@ -2,8 +2,10 @@ use std::path::PathBuf;
 
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
+use turso::Connection;
 
 use super::{
+    file_ops::{resolve_and_lock, write_atomic},
     ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::{
@@ -14,9 +16,11 @@ use crate::{
         },
         state::AppWindow,
     },
+    harness::current_timestamp_ms,
     persistence::artifacts::{
         fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
     },
+    utils::paths::brain_artifacts_dir,
 };
 
 const DEFAULT_KIND: &str = "report";
@@ -27,7 +31,7 @@ pub struct ArtifactTool;
 
 impl ArtifactTool {
     fn artifact_dir(session_id: i64) -> PathBuf {
-        crate::utils::paths::brain_artifacts_dir(session_id)
+        brain_artifacts_dir(session_id)
     }
 
     async fn ensure_dir(session_id: i64) -> Result<PathBuf, ToolError> {
@@ -59,16 +63,14 @@ impl ArtifactTool {
                 .and_then(Value::as_str)
                 .unwrap_or(DEFAULT_KIND),
         )?;
-        let now = crate::harness::current_timestamp_ms() as i64;
-        let artifact_id = uuid::Uuid::new_v4().to_string();
+        let now = current_timestamp_ms() as i64;
+        let artifact_id = format!("art_{}_{}", ctx.session_id, uuid::Uuid::new_v4());
         let filename = format!("{artifact_id}.md");
 
         let dir = Self::ensure_dir(ctx.session_id).await?;
         let artifact_path = dir.join(&filename);
-        let _guard = ctx.app_state.file_locks.write_lock(&artifact_path).await;
-        tokio::fs::write(&artifact_path, content)
-            .await
-            .map_err(io_error)?;
+        let (target, _guard) = resolve_and_lock(&ctx.app_state, &artifact_path).await;
+        write_atomic(&target, content).await?;
 
         let summary = SessionArtifactSummary {
             artifact_id,
@@ -109,14 +111,14 @@ impl ArtifactTool {
             .db
             .connect()
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
-        let existing = fetch_artifact_by_id(&conn, artifact_id)
-            .await
-            .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?
-            .filter(|artifact| artifact.session_id == ctx.session_id)
-            .ok_or_else(|| {
-                ToolError::ExecutionFailed(format!("artifact '{artifact_id}' not found"))
-            })?;
 
+        let located = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
+        let dir = Self::ensure_dir(ctx.session_id).await?;
+        let artifact_path = dir.join(&located.filename);
+        let (target, _guard) = resolve_and_lock(&ctx.app_state, &artifact_path).await;
+
+        // Re-fetch under the lock so concurrent updates cannot collide on version + 1.
+        let existing = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
         let title = args
             .get("title")
             .and_then(Value::as_str)
@@ -126,15 +128,10 @@ impl ArtifactTool {
                 .and_then(Value::as_str)
                 .unwrap_or(&existing.kind),
         )?;
-        let now = crate::harness::current_timestamp_ms() as i64;
+        let now = current_timestamp_ms() as i64;
         let version = existing.version + 1;
 
-        let dir = Self::ensure_dir(ctx.session_id).await?;
-        let artifact_path = dir.join(&existing.filename);
-        let _guard = ctx.app_state.file_locks.write_lock(&artifact_path).await;
-        tokio::fs::write(&artifact_path, content)
-            .await
-            .map_err(io_error)?;
+        write_atomic(&target, content).await?;
 
         update_artifact(
             &conn,
@@ -171,13 +168,7 @@ impl ArtifactTool {
             .db
             .connect()
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
-        let summary = fetch_artifact_by_id(&conn, artifact_id)
-            .await
-            .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?
-            .filter(|artifact| artifact.session_id == ctx.session_id)
-            .ok_or_else(|| {
-                ToolError::ExecutionFailed(format!("artifact '{artifact_id}' not found"))
-            })?;
+        let summary = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
 
         let artifact_path = Self::artifact_dir(ctx.session_id).join(&summary.filename);
         let _guard = ctx.app_state.file_locks.read_lock(&artifact_path).await;
@@ -212,8 +203,22 @@ impl ArtifactTool {
             .join("\n");
         Ok(ToolResult::new(listing))
     }
-}
 
+    /// Loads an artifact only when it belongs to `session_id` (ownership check).
+    async fn load_owned(
+        conn: &Connection,
+        artifact_id: &str,
+        session_id: i64,
+    ) -> Result<SessionArtifactSummary, ToolError> {
+        fetch_artifact_by_id(conn, artifact_id)
+            .await
+            .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?
+            .filter(|artifact| artifact.session_id == session_id)
+            .ok_or_else(|| {
+                ToolError::ExecutionFailed(format!("artifact '{artifact_id}' not found"))
+            })
+    }
+}
 impl ToolDefinition for ArtifactTool {
     fn name(&self) -> &str {
         "artifact"

@@ -4,8 +4,8 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    resolve_write_target, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult,
-    TruncationPolicy,
+    file_ops::{resolve_and_lock, write_atomic},
+    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::core::events::PipelineMode;
 
@@ -215,10 +215,9 @@ impl ToolDefinition for EditFileTool {
                 .and_then(Value::as_str)
                 .ok_or_else(|| ToolError::InvalidArguments("missing 'path'".to_string()))?;
             let path = Path::new(path);
-            let target = resolve_write_target(path);
             let hunks = Self::prepare_edit_arguments(&args)?;
 
-            let _guard = ctx.app_state.file_locks.write_lock(&target).await;
+            let (target, _guard) = resolve_and_lock(&ctx.app_state, path).await;
 
             let original = tokio::fs::read_to_string(&target).await.map_err(|error| {
                 ToolError::ExecutionFailed(format!(
@@ -286,33 +285,4 @@ fn join_lines(lines: &[usize]) -> String {
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// Atomically replaces `path`, preserving the existing POSIX mode.
-async fn write_atomic(path: &Path, content: &str) -> Result<(), ToolError> {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = parent.join(format!(".{}.{}.tmp", file_name, uuid::Uuid::new_v4()));
-
-    tokio::fs::write(&tmp, content).await.map_err(io_error)?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = std::fs::metadata(path) {
-            let _ = tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(metadata.permissions().mode())).await;
-        }
-    }
-
-    tokio::fs::rename(&tmp, path).await.map_err(|error| {
-        let _ = std::fs::remove_file(&tmp);
-        io_error(error)
-    })
-}
-
-fn io_error(error: std::io::Error) -> ToolError {
-    ToolError::ExecutionFailed(error.to_string())
 }
