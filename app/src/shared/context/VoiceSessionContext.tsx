@@ -1,7 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useSessionStore } from "@/store/sessionStore";
-import { useActivityTimelineStore, type ActivityStepGroup } from "@/store/activityTimelineStore";
+import { useSessionStore, type DialogueTurn } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 import { listSessionArtifacts } from "@/services/artifactService";
 import { useVoiceSessionStream } from "@/shared/hooks/useVoiceSessionStream";
 import {
@@ -30,12 +30,7 @@ import type { InteractionState, StateChangedPayload } from "@/services/eventsSer
 import { type InteractionModeUpper, normalizeToInteractionModeUpper } from "@/shared/lib/interactionMode";
 
 export type InteractionMode = InteractionModeUpper;
-export type DialogueTurn = {
-  user: string;
-  assistant: string;
-  id: number;
-  activities?: ActivityStepGroup[];
-};
+export type { DialogueTurn };
 
 export interface VoiceSessionContextValue {
   interactionState: InteractionState;
@@ -155,11 +150,18 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
   const handleTurnComplete = useCallback((turn: DialogueTurn) => {
     const api = storeApi();
     const current = api.dialogueHistory;
+    const groups = useActivityTimelineStore.getState().getTurnGroups(turn.id);
     if (!current.some((t) => t.id === turn.id)) {
-      api.setDialogueHistory([...current, turn]);
+      // One store update: append the turn already carrying its groups.
+      api.setDialogueHistory([
+        ...current,
+        groups.length > 0 ? { ...turn, activities: groups } : turn,
+      ]);
       api.setTurnIdCounter(Math.max(api.turnIdCounter, turn.id));
     }
-    distributeTimelineGroups(new Set([turn.id]));
+    if (groups.length > 0) {
+      useActivityTimelineStore.getState().pruneTurn(turn.id);
+    }
   }, []);
 
   // commitTurn/clearTranscript are produced by useVoiceSessionStream below, while

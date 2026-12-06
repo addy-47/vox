@@ -8,6 +8,10 @@ import { compactSession } from "@/services/persistenceService";
 import type { InteractionModeUpper } from "@/shared/lib/interactionMode";
 import type { ActivityStepGroup } from "@/store/activityTimelineStore";
 
+/** Number of most recent turns the dialogue rail renders. */
+export const DIALOGUE_RENDER_WINDOW = 10;
+
+/** Canonical dialogue turn record shared by the store, stream hook, and context. */
 export interface DialogueTurn {
   user: string;
   assistant: string;
@@ -143,11 +147,21 @@ export const useSessionStore = create<SessionStoreState>((set) => ({
           : counterOrUpdater,
     })),
   attachTurnGroups: (turnId, groups) =>
-    set((state) => ({
-      dialogueHistory: state.dialogueHistory.map((turn) =>
+    set((state) => {
+      const history = state.dialogueHistory.map((turn) =>
         turn.id === turnId ? { ...turn, activities: groups } : turn
-      ),
-    })),
+      );
+      // Only the rendered window keeps activity; older turns drop their heavy
+      // args, previews, and diffs so long sessions stay bounded.
+      const windowStart = Math.max(history.length - DIALOGUE_RENDER_WINDOW, 0);
+      return {
+        dialogueHistory: history.map((turn, index) =>
+          index < windowStart && turn.activities
+            ? { ...turn, activities: undefined }
+            : turn
+        ),
+      };
+    }),
   setLatestTurnMetrics: (latestTurnMetrics) => set({ latestTurnMetrics }),
   setIsRestoring: (isRestoring) => set({ isRestoring }),
   setRestoringSessionId: (restoringSessionId) => set({ restoringSessionId }),

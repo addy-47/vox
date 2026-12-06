@@ -20,7 +20,7 @@ import { isDictationOwner } from "@/services/pipelineService";
 import { getSettings } from "@/services/settingsService";
 import { getRuntimeSnapshot } from "@/services/monitoringService";
 import { getSessionTimeline, getTurns } from "@/services/persistenceService";
-import { useSessionStore } from "@/store/sessionStore";
+import { useSessionStore, type DialogueTurn } from "@/store/sessionStore";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 
 /** True while the active turn is suspended on an `ask_user` question. */
@@ -29,11 +29,7 @@ function isAwaitingInput(): boolean {
 }
 
 /** A completed dialogue turn flushed into the session history. */
-export interface VoiceSessionTurn {
-  user: string;
-  assistant: string;
-  id: number;
-}
+export type VoiceSessionTurn = DialogueTurn;
 
 /** Initial-state snapshot assembled from settings, runtime snapshot, and persisted turns. */
 export interface VoiceSessionHydration {
@@ -108,6 +104,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         user,
         assistant,
       });
+    } else if (turnId !== null) {
+      // No turn record is appended (stopped or tool-only turn): reap its
+      // groups so they do not leak into the live timeline for the session.
+      useActivityTimelineStore.getState().pruneTurn(turnId);
     }
 
     activeTurnIdRef.current = null;
