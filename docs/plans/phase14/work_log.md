@@ -1712,3 +1712,13 @@
   - Frozen `tests/**` still construct `PersistenceEvent::ToolCallExecuted` with the old field set, so `parallel_group_id`/`status`/`metadata` are derived at persistence time (`step_id`, `is_error`) rather than added as event fields.
   - Hydration commands flush the persistence queue (new `PersistenceEvent::Flush` barrier) before reading, so `continue_session`/`get_session_timeline` observe a consistent snapshot.
   - `database_persistence_boundary_test::schema_v19_...` asserts `SCHEMA_VERSION == 19`; it now reports 20 and must be updated by the Test Engineer for v20 (outside this batch's two-binary gate).
+
+## 2026-12-06 — Domain 6 Batch 2 (Tools, Executor, Status Metadata)
+
+- **Role:** Backend Engineer (Domain 6 Batch 2).
+- **Commits:** `7e017b4` read_file/edit_file; `26c2f7c` ask_user + pre-scan partition + live activity + domains/registry; `0ac90bf` tool group/status/metadata persistence; `e653e28` router question resolution.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → 83 run, 80 passed, 3 failed. `test_d6_01`, `test_d6_02`, `test_d6_04`, `test_d6_05`, `test_d6_06` PASS (plus previously green `d6_03/10/11`). Remaining red: `d6_07`, `d6_08`, `d6_09` (Batch 3: AwaitingInput voice matrix, double-submit teardown, RealtimeActor parity).
+- **Status metadata:** `ToolExecutionOutcome` carries a real `ActivityCallStatus` and optional metadata from `ToolResult`; `persist_step_and_tools` emits a new `PersistenceEvent::ToolCallRecorded(ToolCallRecord)` with `parallel_group_id`, faithful `status` (`completed|failed|cancelled|backgrounded`) and `metadata`. The legacy `ToolCallExecuted` variant is retained because frozen tests construct it.
+- **Router seam:** minimal `pending_question` handling resolves the `ask_user` oneshot for the same turn; the full `AwaitingInput` matrix remains Batch 3.
+- **Deviation:** the overlap detector resolves all hunks against the original snapshot, so dependent sequential edits are rejected as overlapping. Documented behavior, not a silent limit.
