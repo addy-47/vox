@@ -1722,3 +1722,19 @@
 - **Status metadata:** `ToolExecutionOutcome` carries a real `ActivityCallStatus` and optional metadata from `ToolResult`; `persist_step_and_tools` emits a new `PersistenceEvent::ToolCallRecorded(ToolCallRecord)` with `parallel_group_id`, faithful `status` (`completed|failed|cancelled|backgrounded`) and `metadata`. The legacy `ToolCallExecuted` variant is retained because frozen tests construct it.
 - **Router seam:** minimal `pending_question` handling resolves the `ask_user` oneshot for the same turn; the full `AwaitingInput` matrix remains Batch 3.
 - **Deviation:** the overlap detector resolves all hunks against the original snapshot, so dependent sequential edits are rejected as overlapping. Documented behavior, not a silent limit.
+
+## 2026-12-06 — Domain 6 Batch 3 (AwaitingInput Matrix, Realtime Parity)
+
+- **Role:** Backend Engineer (Domain 6 Batch 3, Checkpoint A).
+- **Commits:** `38d28a6` AwaitingInput voice/playback/question matrix + submit gating; `3ffadef` realtime tool cancellation/activity/persistence order + 9-tool realtime domain; `b028436` durable terminal turns and Brain sweep ordering.
+- **Compile gate:** `ANDROID_HOME=/opt/android-sdk NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 ./scripts/verify-targets.sh` → exit 0, desktop + Android, 0 warnings / 0 errors.
+- **Gate run:** `cargo nextest run --release --test harness_loop_test --test remote_security_test --test-threads=1 --no-fail-fast` → **83 run, 83 passed, 0 skipped**. `test_d6_01`–`test_d6_11` all green.
+- **Key fixes:**
+  - `AwaitingInput` added to the ingestion gate; voice (speech/PTT/transcript) is captured as a draft without barge-in; typed input is rejected; playback `AwaitingInput -> Speaking` and `PlaybackFinished` returns to `AwaitingInput` while a question is pending.
+  - Router owns `pending_question`; prompt is stored before it is emitted; stop-turn/pause/end dismiss it with `QuestionResolved { status: "dismissed" }`.
+  - `submit_user_answer` waits (bounded) for the prompt to register and be consumed, so a duplicate submit is rejected deterministically instead of racing the router.
+  - `RealtimeActor` passes a real cancellation token, emits `CallStarted`/`CallFinished`/`ArtifactReady`, persists `StepCompleted` before the tool record (RULE-HARN-11D), and forwards `TaskFinished` via `send_text`.
+  - Terminal turns enqueue their canonical `TurnCompleted` (idempotent worker insert) and flush the persistence queue before the outcome returns, so a reported completion is durable.
+  - Brain orphan sweep now runs before zero-turn cleanup; the zero-turn sweep had deleted a session row and the Brain sweep then purged its artifacts.
+- **Deviation:** `submit_user_answer` can wait up to 1s (prompt) + 2s (resolve) in the worst case; normal path resolves in milliseconds.
+- **Risk:** `database_persistence_boundary_test::schema_v19_...` still asserts `SCHEMA_VERSION == 19` (now 20) and needs a Test Engineer update; outside this batch's two-binary gate.
