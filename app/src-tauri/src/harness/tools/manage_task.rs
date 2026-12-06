@@ -2,8 +2,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolExecutionMode, ToolResult,
-    TruncationPolicy,
+    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::core::events::PipelineMode;
 
@@ -21,13 +20,6 @@ impl ToolDefinition for ManageTaskTool {
 
     fn truncation_policy(&self) -> TruncationPolicy {
         TruncationPolicy::None
-    }
-
-    fn execution_mode(&self, args: &Value) -> ToolExecutionMode {
-        match args.get("action").and_then(|v| v.as_str()) {
-            Some("list") | Some("status") => ToolExecutionMode::Parallel,
-            _ => ToolExecutionMode::Exclusive,
-        }
     }
 
     fn handles_own_timeout(&self) -> bool {

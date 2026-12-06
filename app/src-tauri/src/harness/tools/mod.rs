@@ -8,30 +8,33 @@ use crate::{
     services::llm::CanonicalToolDefinition,
 };
 
+pub mod artifact;
+pub mod ask_user;
 pub mod bash;
+pub mod edit_file;
 pub mod executor;
+pub mod file_lock;
 pub mod manage_task;
+pub mod read_file;
 pub mod registry;
 pub mod search_memory;
 pub mod set_title;
 pub mod web_search;
+pub mod write_file;
 
+pub use artifact::ArtifactTool;
+pub use ask_user::AskUserTool;
 pub use bash::BashTool;
+pub use edit_file::EditFileTool;
 pub use executor::{ToolExecutionOutcome, ToolExecutor};
+pub use file_lock::FileLockRegistry;
 pub use manage_task::ManageTaskTool;
+pub use read_file::ReadFileTool;
 pub use registry::{ToolFilter, ToolRegistry};
 pub use search_memory::MemorySearchTool;
-pub use set_title::{SetSessionTitleTool, SetTitleTool};
+pub use set_title::SetTitleTool;
 pub use web_search::WebSearchTool;
-
-/// Concurrency mode declaring whether a tool can execute in parallel or requires an exclusive barrier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolExecutionMode {
-    /// Read-only or idempotent operations safe to run concurrently with other Parallel calls.
-    Parallel,
-    /// Mutating, stateful, or control-flow operations that form strict sequential barriers.
-    Exclusive,
-}
+pub use write_file::WriteFileTool;
 
 /// Truncation policy declaring how oversized observations should be sliced and spilled.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,19 +45,6 @@ pub enum TruncationPolicy {
     HeadTail { head_ratio: f32 },
     /// Preserves tail-heavy slice (e.g. 0.8 for terminal commands and test logs).
     TailHeavy { tail_ratio: f32 },
-}
-
-/// Control flow directive returned by cognitive tools to alter ReAct loop iteration.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum ToolControlAction {
-    /// Normal continuation of ReAct loop.
-    #[default]
-    Continue,
-    /// Suspends ReAct cognitive loop to await user clarification or input.
-    SuspendForUser {
-        question: String,
-        options: Option<Vec<String>>,
-    },
 }
 
 /// Operational domain classification defining where a tool can be utilized.
@@ -141,29 +131,12 @@ impl ToolExecutionContext {
         self.max_observation_tokens = Some(max_tokens);
         self
     }
-    /// Checks if a non-placeholder title is already persisted for the active session.
-    pub async fn is_title_already_set(&self) -> bool {
-        if let Ok(conn) = self.app_state.db.connect() {
-            if let Ok(Some(session)) =
-                crate::persistence::sessions::fetch_session_by_id(&conn, self.session_id).await
-            {
-                if let Some(ref title) = session.title {
-                    let trimmed = title.trim();
-                    return !trimmed.is_empty()
-                        && trimmed != "Untitled Session"
-                        && trimmed != "New Session";
-                }
-            }
-        }
-        false
-    }
 }
 
 /// Normalized result of an executed cognitive tool.
 #[derive(Debug, Clone)]
 pub struct ToolResult {
     pub content: String,
-    pub control: ToolControlAction,
     pub truncated: bool,
     pub spillover_path: Option<String>,
 }
@@ -173,12 +146,10 @@ impl ToolResult {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
-            control: ToolControlAction::Continue,
             truncated: false,
             spillover_path: None,
         }
     }
-
 }
 
 /// Normalized errors encountered during tool execution.
@@ -215,11 +186,6 @@ pub trait ToolDefinition: Send + Sync {
 
     /// JSON schema describing the required and optional arguments for this tool in the active mode.
     fn parameters_schema(&self, mode: PipelineMode) -> Value;
-
-    /// Concurrency mode declaring whether this tool can run in parallel waves or forms an exclusive barrier.
-    fn execution_mode(&self, _args: &Value) -> ToolExecutionMode {
-        ToolExecutionMode::Parallel
-    }
 
     /// Whether this tool manages its own internal timeout promotion (e.g. bash auto-backgrounding).
     fn handles_own_timeout(&self) -> bool {

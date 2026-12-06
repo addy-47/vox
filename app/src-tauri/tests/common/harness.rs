@@ -1979,7 +1979,6 @@ impl Drop for HarnessRig {
 
 pub struct BarrierTraceTool {
     pub name: String,
-    pub mode: vox_lib::harness::ToolExecutionMode,
     pub barrier: Option<Arc<tokio::sync::Barrier>>,
     pub trace: Arc<parking_lot::Mutex<Vec<String>>>,
     pub post_barrier_yields: usize,
@@ -1988,13 +1987,11 @@ pub struct BarrierTraceTool {
 impl BarrierTraceTool {
     pub fn new(
         name: impl Into<String>,
-        mode: vox_lib::harness::ToolExecutionMode,
         barrier: Option<Arc<tokio::sync::Barrier>>,
         trace: Arc<parking_lot::Mutex<Vec<String>>>,
     ) -> Self {
         Self {
             name: name.into(),
-            mode,
             barrier,
             trace,
             post_barrier_yields: 0,
@@ -2018,10 +2015,6 @@ impl vox_lib::harness::ToolDefinition for BarrierTraceTool {
 
     fn parameters_schema(&self, _: vox_lib::core::events::PipelineMode) -> serde_json::Value {
         serde_json::json!({})
-    }
-
-    fn execution_mode(&self, _: &serde_json::Value) -> vox_lib::harness::ToolExecutionMode {
-        self.mode
     }
 
     fn execute<'a>(

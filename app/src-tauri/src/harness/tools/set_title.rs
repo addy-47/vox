@@ -2,8 +2,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolExecutionMode, ToolResult,
-    TruncationPolicy,
+    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::{core::events::PipelineMode, persistence::PersistenceEvent};
 
@@ -25,10 +24,6 @@ impl ToolDefinition for SetTitleTool {
 
     fn description(&self, _mode: PipelineMode) -> &str {
         "Assigns a concise 3 to 5 word title summarizing the user's intent to initialize this new conversation session."
-    }
-
-    fn execution_mode(&self, _args: &Value) -> ToolExecutionMode {
-        ToolExecutionMode::Parallel
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
@@ -67,86 +62,6 @@ impl ToolDefinition for SetTitleTool {
             apply_session_title(&title, ctx).await?;
 
             Ok(ToolResult::new(format!("Session title set to '{}'", title)))
-        }
-        .boxed()
-    }
-}
-
-/// Built-in tool that assigns a concise title to initialize a conversation session in Realtime S2S mode.
-pub struct SetSessionTitleTool;
-
-impl ToolDefinition for SetSessionTitleTool {
-    fn name(&self) -> &str {
-        "set_session_title"
-    }
-
-    fn domain(&self) -> ToolDomain {
-        ToolDomain::Realtime
-    }
-
-    fn truncation_policy(&self) -> TruncationPolicy {
-        TruncationPolicy::None
-    }
-
-    fn description(&self, _mode: PipelineMode) -> &str {
-        "Assigns a concise 3-5 word title to initialize this conversation session."
-    }
-
-    fn execution_mode(&self, _args: &Value) -> ToolExecutionMode {
-        ToolExecutionMode::Parallel
-    }
-
-    fn parameters_schema(&self, _mode: PipelineMode) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "title": {
-                    "type": "string",
-                    "description": "A concise, descriptive 3-5 word title summarizing the user's initial query."
-                }
-            },
-            "required": ["title"]
-        })
-    }
-
-    fn execute<'a>(
-        &'a self,
-        _mode: PipelineMode,
-        args: Value,
-        ctx: &'a ToolExecutionContext,
-    ) -> BoxFuture<'a, Result<ToolResult, ToolError>> {
-        async move {
-            let title = args
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Untitled Session")
-                .trim()
-                .to_string();
-
-            if title.is_empty() {
-                return Err(ToolError::InvalidArguments(
-                    "Parameter 'title' must be a non-empty string".to_string(),
-                ));
-            }
-
-            // Realtime execution guard: ensure title cannot be overwritten once assigned
-            if ctx.is_title_already_set().await {
-                log::info!(
-                    "[SetSessionTitleTool] Session {} title is already set; ignoring update request for '{}'",
-                    ctx.session_id,
-                    title
-                );
-                return Ok(ToolResult::new(
-                    "{\"status\": \"ignored\", \"message\": \"Session title has already been set and is locked for this session.\"}"
-                ));
-            }
-
-            apply_session_title(&title, ctx).await?;
-
-            Ok(ToolResult::new(format!(
-                "{{\"status\": \"ok\", \"title\": \"{}\"}}",
-                title
-            )))
         }
         .boxed()
     }

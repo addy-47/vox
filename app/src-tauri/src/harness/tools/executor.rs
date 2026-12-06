@@ -1,15 +1,8 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Instant,
-};
+use std::{sync::Arc, time::Instant};
 
 use futures_util::future::join_all;
 
-use super::{
-    registry::ToolRegistry, ToolControlAction, ToolDefinition, ToolExecutionContext,
-    ToolExecutionMode, ToolResult,
-};
+use super::{registry::ToolRegistry, ToolDefinition, ToolExecutionContext, ToolResult};
 use crate::{
     core::events::PipelineMode, harness::TOOL_EXECUTION_TIMEOUT, services::llm::CanonicalToolCall,
 };
@@ -131,134 +124,14 @@ impl ToolExecutor {
         }
     }
 
-    /// Schedules and executes a batch of canonical tool calls using wave partitioning and exclusive barriers.
+    /// Executes a batch of canonical tool calls concurrently, preserving declaration order.
     pub async fn execute_batch(
         registry: &ToolRegistry,
         mode: PipelineMode,
         calls: Vec<CanonicalToolCall>,
         base_ctx: &ToolExecutionContext,
-    ) -> (Vec<ToolExecutionOutcome>, Option<String>) {
-        let mut outcomes = Vec::with_capacity(calls.len());
-        let mut parallel_wave: Vec<CanonicalToolCall> = Vec::new();
-        let mut suspended_question: Option<String> = None;
-        let mut executed_ids: HashSet<String> = HashSet::new();
-
-        for call in &calls {
-            if base_ctx.cancel.is_cancelled() {
-                break;
-            }
-
-            let exec_mode = registry
-                .get(&call.name)
-                .map(|t| t.execution_mode(&call.arguments))
-                .unwrap_or(ToolExecutionMode::Exclusive);
-
-            match exec_mode {
-                ToolExecutionMode::Parallel => {
-                    parallel_wave.push(call.clone());
-                }
-                ToolExecutionMode::Exclusive => {
-                    // Drain any accumulated parallel wave before executing the exclusive barrier
-                    if !parallel_wave.is_empty() {
-                        let wave = std::mem::take(&mut parallel_wave);
-                        let wave_outcomes =
-                            Self::run_parallel_wave(registry, mode, wave, base_ctx).await;
-                        for wo in &wave_outcomes {
-                            executed_ids.insert(wo.call_id.clone());
-                        }
-                        outcomes.extend(wave_outcomes);
-                    }
-
-                    if base_ctx.cancel.is_cancelled() {
-                        break;
-                    }
-
-                    let call_ctx = base_ctx.clone();
-                    let outcome = Self::execute_tool(registry, mode, call.clone(), call_ctx).await;
-                    executed_ids.insert(call.id.clone());
-                    if let ToolControlAction::SuspendForUser { ref question, .. } =
-                        outcome.result.control
-                    {
-                        suspended_question = Some(question.clone());
-                    }
-                    outcomes.push(outcome);
-
-                    if suspended_question.is_some() {
-                        break;
-                    }
-                }
-            }
-        }
-
-        // Flush any trailing parallel wave
-        if !parallel_wave.is_empty()
-            && !base_ctx.cancel.is_cancelled()
-            && suspended_question.is_none()
-        {
-            let wave = std::mem::take(&mut parallel_wave);
-            let wave_outcomes = Self::run_parallel_wave(registry, mode, wave, base_ctx).await;
-            for wo in &wave_outcomes {
-                executed_ids.insert(wo.call_id.clone());
-            }
-            outcomes.extend(wave_outcomes);
-        }
-
-        // Synthesize fallback outcomes for any tool call not reached due to cancellation or suspension
-        if outcomes.len() < calls.len() {
-            for call in &calls {
-                if !executed_ids.contains(&call.id) {
-                    let reason = if base_ctx.cancel.is_cancelled() {
-                        "Tool execution cancelled due to turn interruption"
-                    } else {
-                        "Tool execution skipped due to user interaction suspension"
-                    };
-                    outcomes.push(ToolExecutionOutcome {
-                        call_id: call.id.clone(),
-                        tool_name: call.name.clone(),
-                        arguments: call.arguments.clone(),
-                        result: ToolResult::new(reason),
-                        is_error: true,
-                        duration_ms: 0,
-                        truncated: false,
-                        spillover_path: None,
-                    });
-                }
-            }
-        }
-
-        // Enforce model declaration order: sort outcomes to match calls sequence
-        let call_id_to_index: HashMap<&str, usize> = calls
-            .iter()
-            .enumerate()
-            .map(|(idx, c)| (c.id.as_str(), idx))
-            .collect();
-        outcomes.sort_by_key(|o| {
-            call_id_to_index
-                .get(o.call_id.as_str())
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-
-        (outcomes, suspended_question)
-    }
-
-    async fn run_parallel_wave(
-        registry: &ToolRegistry,
-        mode: PipelineMode,
-        wave: Vec<CanonicalToolCall>,
-        base_ctx: &ToolExecutionContext,
     ) -> Vec<ToolExecutionOutcome> {
-        if wave.len() == 1 {
-            let call = wave.into_iter().next().expect("non-empty wave");
-            let call_ctx = base_ctx.clone();
-            return vec![Self::execute_tool(registry, mode, call, call_ctx).await];
-        }
-
-        log::info!(
-            "[ToolExecutor] Running parallel wave of {} read-only tools",
-            wave.len()
-        );
-        let futs = wave.into_iter().map(|call| {
+        let futs = calls.into_iter().map(|call| {
             let call_ctx = base_ctx.clone();
             Self::execute_tool(registry, mode, call, call_ctx)
         });

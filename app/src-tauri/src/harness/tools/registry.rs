@@ -4,7 +4,7 @@ use super::{
     bash::BashTool,
     manage_task::ManageTaskTool,
     search_memory::MemorySearchTool,
-    set_title::{SetSessionTitleTool, SetTitleTool},
+    set_title::SetTitleTool,
     web_search::WebSearchTool,
     ToolDefinition,
 };
@@ -37,7 +37,6 @@ impl ToolRegistry {
     pub fn with_default_tools() -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(SetTitleTool));
-        reg.register(Arc::new(SetSessionTitleTool));
         reg.register(Arc::new(MemorySearchTool));
         reg.register(Arc::new(WebSearchTool));
         reg.register(Arc::new(BashTool));

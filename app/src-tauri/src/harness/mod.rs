@@ -41,9 +41,8 @@ pub use steps::{
     CancelledTurnContext, NonTerminalContext, NonTerminalPhase, NonTerminalTrigger,
 };
 pub use tools::{
-    MemorySearchTool, SetSessionTitleTool, SetTitleTool, ToolControlAction, ToolDefinition,
-    ToolDomain, ToolError, ToolExecutionContext, ToolExecutionMode, ToolExecutionOutcome,
-    ToolExecutor, ToolFilter, ToolRegistry, ToolResult,
+    MemorySearchTool, SetTitleTool, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext,
+    ToolExecutionOutcome, ToolExecutor, ToolFilter, ToolRegistry, ToolResult,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -589,7 +589,7 @@ pub async fn step6_execute_tool_batch(
     preamble_text: &str,
     thinking_text: &str,
     step_index: usize,
-) -> (bool, Option<String>, bool) {
+) -> (bool, bool) {
     let turn_id = ctx.req.turn_id;
     let step_start = std::time::Instant::now();
     ctx.stream_handles
@@ -666,7 +666,7 @@ pub async fn step6_execute_tool_batch(
     };
     enter_non_terminal_phase(&non_terminal, &nt_ctx);
 
-    let (mut outcomes, suspended_question) = ToolExecutor::execute_batch(
+    let mut outcomes = ToolExecutor::execute_batch(
         &ctx.tool_registry,
         PipelineMode::Modular,
         calls.clone(),
@@ -790,11 +790,7 @@ pub async fn step6_execute_tool_batch(
             }));
     }
 
-    (
-        ctx.req.cancel.is_cancelled(),
-        suspended_question,
-        circuit_broken,
-    )
+    (ctx.req.cancel.is_cancelled(), circuit_broken)
 }
 
 /// Awaits any active speech-hold on StepInbox and drains immediate steering messages into history at the step boundary.
@@ -864,38 +860,6 @@ pub struct CancelledTurnContext<'a> {
     pub app_state: &'a AppState,
     pub event_tx: Option<&'a std::sync::mpsc::Sender<VoxEvent>>,
     pub owner: InteractionOwner,
-}
-
-/// Finalizes a suspended question by dispatching response TTS, emitting LlmFinished, and committing to history.
-pub fn step7_commit_suspended_question(ctx: &TurnLoopContext<'_>, question: String) -> TurnOutcome {
-    let turn_id = ctx.req.turn_id;
-    if let Some(ref tts_tx) = ctx.req.tts_tx {
-        let normalized = TextNormalizer::normalize_for_speech(&question);
-        if !normalized.is_empty() {
-            if let Err(e) = stages::speech::dispatch_tts_response(
-                tts_tx,
-                turn_id,
-                normalized,
-                &ctx.req.pending_synthesis_jobs,
-            ) {
-                log::warn!(
-                    "[Harness::Loop] Failed to dispatch suspended question TTS: {}",
-                    e
-                );
-            }
-        }
-    }
-    if let Err(e) = ctx
-        .stream_handles
-        .event_tx
-        .send(VoxEvent::LlmFinished { turn_id })
-    {
-        log::warn!(
-            "[Harness::Loop] Failed to emit LlmFinished on turn suspension: {}",
-            e
-        );
-    }
-    step7_commit_completed(ctx.harness_arc, turn_id, question)
 }
 
 /// Handles Phase 7 Branch B: turn cancellation / user barge-in (Invariant 13).

@@ -13,8 +13,8 @@ use crate::harness::{
         step1_intake, step3_check_and_run_loop_budget, step3_execute_compaction,
         step4_assemble_request, step5_dispatch_llm, step6_await_and_drain_inbox,
         step6_execute_tool_batch, step6_run_stream_pass, step7_commit_completed,
-        step7_commit_suspended_question, step7_handle_cancelled, step7_handle_error, IntakeResult,
-        StreamPassOutcome, StreamRoutingHandles, StreamRoutingStage, TurnLoopContext,
+        step7_handle_cancelled, step7_handle_error, IntakeResult, StreamPassOutcome,
+        StreamRoutingHandles, StreamRoutingStage, TurnLoopContext,
     },
     TurnExecutionRequest, TurnOutcome,
 };
@@ -362,7 +362,7 @@ async fn handle_pass_outcome(
                 );
             }
 
-            let (cancelled, suspended_question, circuit_broken) =
+            let (cancelled, circuit_broken) =
                 step6_execute_tool_batch(ctx, calls, &preamble_text, &thinking_text, iteration)
                     .await;
             if cancelled {
@@ -370,9 +370,6 @@ async fn handle_pass_outcome(
                     LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(String::new()))),
                     circuit_broken,
                 )
-            } else if let Some(question) = suspended_question {
-                let outcome = step7_commit_suspended_question(ctx, question);
-                (LoopAction::Terminal(outcome), circuit_broken)
             } else {
                 match step6_await_and_drain_inbox(ctx).await {
                     Ok(_) => (LoopAction::Continue, circuit_broken),

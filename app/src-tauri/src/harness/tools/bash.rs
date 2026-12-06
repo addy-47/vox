@@ -4,8 +4,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
 
 use super::{
-    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolExecutionMode, ToolResult,
-    TruncationPolicy,
+    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
 };
 use crate::{
     core::events::{PipelineMode, TaskStatus},
@@ -26,10 +25,6 @@ impl ToolDefinition for BashTool {
 
     fn truncation_policy(&self) -> TruncationPolicy {
         TruncationPolicy::TailHeavy { tail_ratio: 0.8 }
-    }
-
-    fn execution_mode(&self, _args: &Value) -> ToolExecutionMode {
-        ToolExecutionMode::Exclusive
     }
 
     fn handles_own_timeout(&self) -> bool {

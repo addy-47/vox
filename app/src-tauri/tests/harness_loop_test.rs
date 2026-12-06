@@ -33,7 +33,7 @@ use vox_lib::{
             ToolDefinition, ToolError, ToolExecutionContext, ToolFilter, ToolResult,
             TruncationPolicy,
         },
-        Role, ToolExecutionMode, TurnOutcome,
+        Role, TurnOutcome,
     },
     services::{
         llm::{actor::LlmResponse, CanonicalToolCall},
@@ -1211,7 +1211,6 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
         let p1 = Arc::new(
             common::harness::BarrierTraceTool::new(
                 "P1",
-                vox_lib::harness::ToolExecutionMode::Parallel,
                 Some(barrier.clone()),
                 trace.clone(),
             )
@@ -1221,7 +1220,6 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
         let p2 = Arc::new(
             common::harness::BarrierTraceTool::new(
                 "P2",
-                vox_lib::harness::ToolExecutionMode::Parallel,
                 Some(barrier.clone()),
                 trace.clone(),
             )
@@ -1231,7 +1229,6 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
         let p3 = Arc::new(
             common::harness::BarrierTraceTool::new(
                 "P3",
-                vox_lib::harness::ToolExecutionMode::Parallel,
                 Some(barrier.clone()),
                 trace.clone(),
             )
@@ -1333,166 +1330,6 @@ async fn parallel_tool_wave_executes_concurrently_and_commits_in_declaration_ord
     .expect("test timed out");
 }
 
-/// PURPOSE:  Catch read-after-write race conditions if an Exclusive tool runs concurrently with preceding or succeeding Parallel tools.
-/// SCENARIO: Model emits [P1 (Parallel), P2 (Parallel), E1 (Exclusive), P3 (Parallel), P4 (Parallel)] in Step 1.
-/// ASSERTS:  Trace log proves P1 and P2 both complete ("end:P1", "end:P2") before "start:E1" is recorded, and "end:E1" is recorded before either "start:P3" or "start:P4" is recorded; all 5 observations commit in [P1, P2, E1, P3, P4] order.
-/// CLASS:    edge-case
-/// REQUIRES: none
-/// MUTANT:   In `ToolExecutor::execute_batch` (`executor.rs`), return `ToolExecutionMode::Parallel` unconditionally instead of querying `t.execution_mode(&call.arguments)`.
-#[tokio::test]
-async fn exclusive_tool_acts_as_strict_barrier_between_parallel_waves() {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        let rig = Rig::new().await;
-        let turn_id = 602;
-
-        let trace = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let wave1_barrier = Arc::new(tokio::sync::Barrier::new(2));
-        let wave2_barrier = Arc::new(tokio::sync::Barrier::new(2));
-
-        let p1 = Arc::new(common::harness::BarrierTraceTool::new(
-            "P1",
-            vox_lib::harness::ToolExecutionMode::Parallel,
-            Some(wave1_barrier.clone()),
-            trace.clone(),
-        ));
-        let p2 = Arc::new(common::harness::BarrierTraceTool::new(
-            "P2",
-            vox_lib::harness::ToolExecutionMode::Parallel,
-            Some(wave1_barrier.clone()),
-            trace.clone(),
-        ));
-        let e1 = Arc::new(common::harness::BarrierTraceTool::new(
-            "E1",
-            vox_lib::harness::ToolExecutionMode::Exclusive,
-            None,
-            trace.clone(),
-        ));
-        let p3 = Arc::new(common::harness::BarrierTraceTool::new(
-            "P3",
-            vox_lib::harness::ToolExecutionMode::Parallel,
-            Some(wave2_barrier.clone()),
-            trace.clone(),
-        ));
-        let p4 = Arc::new(common::harness::BarrierTraceTool::new(
-            "P4",
-            vox_lib::harness::ToolExecutionMode::Parallel,
-            Some(wave2_barrier.clone()),
-            trace.clone(),
-        ));
-
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness must be mounted");
-            harness.register_tool(p1);
-            harness.register_tool(p2);
-            harness.register_tool(e1);
-            harness.register_tool(p3);
-            harness.register_tool(p4);
-        }
-
-        // Pass 1: Model emits [P1, P2, E1, P3, P4] in Step 1
-        rig.scripted_llm.push_step(|tx| {
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-p1".to_string(),
-                name: "P1".to_string(),
-                arguments: serde_json::json!({}),
-            }));
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-p2".to_string(),
-                name: "P2".to_string(),
-                arguments: serde_json::json!({}),
-            }));
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-e1".to_string(),
-                name: "E1".to_string(),
-                arguments: serde_json::json!({}),
-            }));
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-p3".to_string(),
-                name: "P3".to_string(),
-                arguments: serde_json::json!({}),
-            }));
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-p4".to_string(),
-                name: "P4".to_string(),
-                arguments: serde_json::json!({}),
-            }));
-            let _ = tx.send(LlmResponse::Finished);
-        });
-
-        // Pass 2: Final synthesis
-        rig.scripted_llm.push_step(|tx| {
-            let _ = tx.send(LlmResponse::Token(
-                "Batch with exclusive barrier executed.".to_string(),
-            ));
-            let _ = tx.send(LlmResponse::Finished);
-        });
-
-        let req = rig.turn_request("Run exclusive barrier batch", turn_id);
-        let outcome = Harness::execute_turn(&rig.state.harness, req).await;
-
-        assert!(
-            matches!(outcome, TurnOutcome::Completed { .. }),
-            "Turn must complete successfully, got {:?}",
-            outcome
-        );
-
-        let t = trace.lock().clone();
-        assert_eq!(t.len(), 10, "Expected 10 events for 5 tools, got {:?}", t);
-
-        let p1_end = t.iter().position(|e| e == "end:P1").expect("end:P1");
-        let p2_end = t.iter().position(|e| e == "end:P2").expect("end:P2");
-        let e1_start = t.iter().position(|e| e == "start:E1").expect("start:E1");
-        let e1_end = t.iter().position(|e| e == "end:E1").expect("end:E1");
-        let p3_start = t.iter().position(|e| e == "start:P3").expect("start:P3");
-        let p4_start = t.iter().position(|e| e == "start:P4").expect("start:P4");
-
-        // P1 and P2 both complete before start:E1
-        assert!(
-            p1_end < e1_start,
-            "P1 must complete before E1 starts (p1_end={}, e1_start={})",
-            p1_end,
-            e1_start
-        );
-        assert!(
-            p2_end < e1_start,
-            "P2 must complete before E1 starts (p2_end={}, e1_start={})",
-            p2_end,
-            e1_start
-        );
-
-        // end:E1 is recorded before either start:P3 or start:P4
-        assert!(
-            e1_end < p3_start,
-            "E1 must complete before P3 starts (e1_end={}, p3_start={})",
-            e1_end,
-            p3_start
-        );
-        assert!(
-            e1_end < p4_start,
-            "E1 must complete before P4 starts (e1_end={}, p4_start={})",
-            e1_end,
-            p4_start
-        );
-
-        // Declaration order commit: [P1, P2, E1, P3, P4]
-        let guard = rig.state.harness.lock();
-        let harness = guard.as_ref().expect("Harness must be mounted");
-        let tool_msgs: Vec<_> = harness
-            .messages()
-            .iter()
-            .filter(|m| m.role == Role::Tool)
-            .collect();
-        assert_eq!(tool_msgs.len(), 5, "All 5 observations must commit");
-        assert_eq!(tool_msgs[0].tool_call_id.as_deref(), Some("call-p1"));
-        assert_eq!(tool_msgs[1].tool_call_id.as_deref(), Some("call-p2"));
-        assert_eq!(tool_msgs[2].tool_call_id.as_deref(), Some("call-e1"));
-        assert_eq!(tool_msgs[3].tool_call_id.as_deref(), Some("call-p3"));
-        assert_eq!(tool_msgs[4].tool_call_id.as_deref(), Some("call-p4"));
-    })
-    .await
-    .expect("test timed out");
-}
 
 /// PURPOSE:  Catch hard turn abort on reaching MAX_TOOL_STEPS instead of synthesizing a final tool-free spoken answer.
 /// SCENARIO: Configure Harness with `max_steps = 3`; scripted LLM emits a tool call on Steps 0, 1, and 2, then on the forced summary pass (`allow_tools == false`) emits final spoken text.
@@ -2408,10 +2245,6 @@ impl ToolDefinition for HoldTool {
         serde_json::json!({})
     }
 
-    fn execution_mode(&self, _: &serde_json::Value) -> ToolExecutionMode {
-        ToolExecutionMode::Exclusive
-    }
-
     fn execute<'a>(
         &'a self,
         _mode: PipelineMode,
@@ -2444,10 +2277,6 @@ impl ToolDefinition for SimpleTestTool {
 
     fn parameters_schema(&self, _: PipelineMode) -> serde_json::Value {
         serde_json::json!({})
-    }
-
-    fn execution_mode(&self, _: &serde_json::Value) -> ToolExecutionMode {
-        ToolExecutionMode::Parallel
     }
 
     fn execute<'a>(
@@ -4012,7 +3841,7 @@ async fn background_task_streams_stdout_and_stderr_directly_to_disk_log_without_
 
 /// PURPOSE:  Catch stale task status reporting or full-file memory reads when inspecting a multi-hundred-line background task log via `manage_task`.
 /// SCENARIO: Promote a `bash` command that writes 120 numbered lines (LINE_001 .. LINE_120) to its log file and stays running; in the next step, model calls `manage_task({"action": "list"})` and `manage_task({"action": "status", "task_id": task_id})` in a single parallel wave.
-/// ASSERTS:  Both `manage_task` calls execute in `ToolExecutionMode::Parallel`; `list` returns the active `task_id` with `status: "running"`; `status` returns the last 50 lines (containing "LINE_120" and "LINE_071", excluding "LINE_001") AND reports the requested task's own `running` status, not a session-wide boolean.
+/// ASSERTS:  Both `manage_task` calls execute concurrently; `list` returns the active `task_id` with `status: "running"`; `status` returns the last 50 lines (containing "LINE_120" and "LINE_071", excluding "LINE_001") AND reports the requested task's own `running` status, not a session-wide boolean.
 /// CLASS:    happy-path
 /// REQUIRES: none
 /// MUTANT:   In `ManageTaskTool`, return only the first 50 lines (head) instead of seeking the last 50 lines (tail) of `log_path`.
@@ -4074,30 +3903,6 @@ async fn manage_task_list_and_status_read_live_state_and_log_tail_from_disk() {
                 .expect("Valid JSON observation");
             parsed["task_id"].as_str().expect("task_id string").to_string()
         };
-
-        // Declaration-level contract: both reads must be schedulable in a parallel
-        // wave. `ToolRegistry` and `ToolDefinition` are the production schedulers.
-        {
-            let guard = rig.state.harness.lock();
-            let harness = guard.as_ref().expect("Harness mounted");
-            let tool = harness
-                .tool_registry()
-                .get("manage_task")
-                .expect("manage_task must be registered");
-            assert_eq!(
-                tool.execution_mode(&serde_json::json!({ "action": "list" })),
-                ToolExecutionMode::Parallel,
-                "manage_task list must declare Parallel execution mode"
-            );
-            assert_eq!(
-                tool.execution_mode(&serde_json::json!({
-                    "action": "status",
-                    "task_id": task_id.clone(),
-                })),
-                ToolExecutionMode::Parallel,
-                "manage_task status must declare Parallel execution mode"
-            );
-        }
 
         // Turn 2: Inspect via manage_task parallel wave (list + status)
         let turn_id_2 = 5006;
