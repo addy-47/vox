@@ -514,6 +514,8 @@ pub async fn submit_user_answer(
                 q.claimed = false;
             }
         }
+        drop(pending);
+        state.pipeline.pending_question_notify.notify_waiters();
     };
     let event_tx = state.event_tx.lock().clone().ok_or_else(|| {
         unclaim();
@@ -582,7 +584,10 @@ pub async fn get_task_log_tail(
 
     state
         .tasks
-        .read_log_tail(std::path::Path::new(&log_path), lines.unwrap_or(200) as usize)
+        .read_log_tail(
+            std::path::Path::new(&log_path),
+            lines.unwrap_or(200) as usize,
+        )
         .await
         .map_err(|e| VoxIpcError::Engine(format!("Failed to read task log: {}", e)))
 }

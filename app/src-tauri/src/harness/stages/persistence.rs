@@ -12,6 +12,8 @@ pub type PersistenceSender = Sender<PersistenceEvent>;
 
 const PERSIST_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const PERSIST_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bound on the detached retry that prevents losing an event after the first timeout.
+const PERSIST_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Blocks until every event queued before this call has been written by the worker.
 ///
@@ -102,8 +104,10 @@ pub async fn persist_step_and_tools(
 
 /// Delivers one event without blocking the async worker.
 ///
-/// Uses a non-blocking send when the queue has room; otherwise it performs the
-/// bounded blocking send on the blocking pool instead of stalling the runtime.
+/// Uses a non-blocking send when the queue has room; otherwise it performs a
+/// bounded blocking send on the blocking pool. If that also times out, the event
+/// is handed to a detached blocking retry so a completed record is never dropped
+/// silently, while the runtime stays unblocked.
 async fn send_event(
     tx: &Sender<PersistenceEvent>,
     event: PersistenceEvent,
@@ -113,18 +117,47 @@ async fn send_event(
         Ok(()) => Ok(()),
         Err(crossbeam_channel::TrySendError::Full(event)) => {
             let tx = tx.clone();
-            let sent = tokio::task::spawn_blocking(move || {
-                tx.send_timeout(event, PERSIST_SEND_TIMEOUT).is_ok()
+            let outcome = tokio::task::spawn_blocking(move || {
+                match tx.send_timeout(event, PERSIST_SEND_TIMEOUT) {
+                    Ok(()) => SendOutcome::Sent,
+                    Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
+                        SendOutcome::Disconnected
+                    }
+                    Err(crossbeam_channel::SendTimeoutError::Timeout(event)) => {
+                        match std::thread::Builder::new()
+                            .name("vox-persist-retry".to_string())
+                            .spawn(
+                                move || match tx.send_timeout(event, PERSIST_RETRY_TIMEOUT) {
+                                    Ok(()) => log::info!(
+                                        "[Persistence::Retry] Late persistence event delivered"
+                                    ),
+                                    Err(e) => log::error!(
+                                    "[Persistence::Retry] Persistence event lost after retry: {}",
+                                    e
+                                ),
+                                },
+                            ) {
+                            Ok(_) => SendOutcome::Retrying,
+                            Err(_) => SendOutcome::Disconnected,
+                        }
+                    }
+                }
             })
             .await;
-            if matches!(sent, Ok(true)) {
-                Ok(())
-            } else {
-                Err(channel_error(turn_id))
+            match outcome {
+                Ok(SendOutcome::Sent | SendOutcome::Retrying) => Ok(()),
+                _ => Err(channel_error(turn_id)),
             }
         }
         Err(crossbeam_channel::TrySendError::Disconnected(_)) => Err(channel_error(turn_id)),
     }
+}
+
+/// Result of one bounded send attempt, kept small for the blocking closure.
+enum SendOutcome {
+    Sent,
+    Retrying,
+    Disconnected,
 }
 
 /// Enqueues the canonical `TurnCompleted` row for a finished turn.

@@ -298,7 +298,12 @@ async fn finalize_persistence(ctx: &TurnLoopContext<'_>, outcome: &TurnOutcome) 
     } = outcome
     {
         if !assistant_response.trim().is_empty() {
-            let user_text = ctx.req.app_state.pipeline_accumulator.lock().user_transcript();
+            let user_text = ctx
+                .req
+                .app_state
+                .pipeline_accumulator
+                .lock()
+                .user_transcript();
             if let Err(e) = crate::harness::stages::persistence::persist_completed_turn(
                 persist_tx.as_ref(),
                 ctx.session_id,
@@ -341,7 +346,9 @@ async fn handle_pass_outcome(
             );
             if cancel_atomic.load(Relaxed) {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(assistant_text)).await),
+                    LoopAction::Terminal(
+                        step7_handle_cancelled(ctx.cancelled_ctx(assistant_text)).await,
+                    ),
                     false,
                 )
             } else {
@@ -358,7 +365,9 @@ async fn handle_pass_outcome(
         StreamPassOutcome::PausedForSpeech { partial_text } => {
             if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
                 return (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await),
+                    LoopAction::Terminal(
+                        step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await,
+                    ),
                     false,
                 );
             }
@@ -372,7 +381,9 @@ async fn handle_pass_outcome(
             }
             if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await),
+                    LoopAction::Terminal(
+                        step7_handle_cancelled(ctx.cancelled_ctx(partial_text)).await,
+                    ),
                     false,
                 )
             } else {
@@ -430,7 +441,9 @@ async fn handle_pass_outcome(
                     .await;
             if cancelled {
                 (
-                    LoopAction::Terminal(step7_handle_cancelled(ctx.cancelled_ctx(String::new())).await),
+                    LoopAction::Terminal(
+                        step7_handle_cancelled(ctx.cancelled_ctx(String::new())).await,
+                    ),
                     circuit_broken,
                 )
             } else {
