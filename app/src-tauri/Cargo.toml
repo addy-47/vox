@@ -25,7 +25,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset", "test"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-fs = "2"
 # Pinned EXACTLY. 2.5.x requires tauri ^2.12, which would drag the whole app
@@ -39,7 +38,6 @@ cpal = "0.15"                  # Cross-platform audio I/O (ALSA, Pulse, CoreAudi
 ringbuf = "0.4.7"              # SPSC lock-free audio buffer
 earshot = "1.1"                # Embedded lightweight VAD neural network (~1ms latency)
 hound = "3.5"                  # WAV encoder/decoder
-nnnoiseless = "0.4"            # Realtime speech noise suppression
 rubato = "3.0.0"               # High-performance sinc-interpolated sample rate converter
 audioadapter = "3.0.0"         # Audio buffer adapter abstraction
 audioadapter-buffers = "3.0.0" # Audio buffer containers
@@ -100,7 +98,6 @@ encoding_rs = "0.8.35"                           # Character encoding conversion
 base64 = "0.22.1"                                # Base64 encoder/decoder
 sha2 = "0.10"                                    # SHA-256 model verification
 walkdir = "2"                                    # Directory tree traversal
-clap = { version = "4", features = ["derive"] }  # Command line argument parser
 tar = "0.4"                                      # Tar archive extraction
 flate2 = "1.0"                                   # Gzip decompression
 zip = "2.0"                                      # Zip archive extraction
@@ -175,6 +172,8 @@ sherpa-onnx = { version = "1.13.8", default-features = false, features = ["share
 sherpa-onnx = { version = "1.13.8", default-features = false, features = ["shared"] }
 
 [dev-dependencies]
+# Benches/evals only: no clap usage in src/ (cargo::unused_dependencies).
+clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }
 # `test-util` gives the test tree a deterministic clock, so a timeout is

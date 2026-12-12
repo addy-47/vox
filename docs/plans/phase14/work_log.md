@@ -1925,3 +1925,17 @@
 - **Known flake:** `audio_capture_aec_test::aec_pipeline::aec_suppresses_the_synthetic_tts_echo` failed once in a full run under load and passes in isolation and on re-run. No AEC code was touched by Domain 6.
 - **Accepted limitations:** no mobile activity surface below `md`; activity older than the 10-turn render window is discarded from the UI (backend timeline remains the recovery path).
 - **Outcome:** Domain 6 marked **COMPLETED** in `harness-v2-roadmap.md`.
+
+## 2026-12-12 — Android target missing for pinned toolchain 1.100.1 (E0463)
+
+- **Task:** Diagnose post-merge `verify-targets.sh` failure. Desktop release build passed; the Android clippy gate failed with `E0463: can't find crate for core`.
+- **Root cause:** The merge pinned `rustc 1.100.1` via `rust-toolchain.toml`. Rust targets are per-toolchain, and `1.100.1` had only `x86_64-unknown-linux-gnu` installed (the Android targets existed only on the old `stable` toolchain). CI was unaffected because `release-android.yml` installs `aarch64-linux-android` explicitly.
+- **Fix:** Installed the target locally (`rustup target add aarch64-linux-android --toolchain 1.100.1`) and added `targets = ["aarch64-linux-android"]` to `rust-toolchain.toml` so rustup auto-installs it on fresh machines.
+- **Verification:** `./scripts/verify-targets.sh` passed end to end — `OK: both targets compile with 0 warnings / 0 errors` (Android clippy finished in 2m 57s).
+- **Note:** Unused-dependency warnings in `vox-llm` (`tracing-subscriber`) and `vox-tts-clone` (`hound`, `thiserror`) are pre-existing and unrelated; not touched.
+
+## 2026-12-12 — Unused-dependency warnings removed (sidecars + main crate)
+
+- **Removed:** `tracing-subscriber` from `vox-llm`; `hound` and `thiserror` from `vox-tts-clone`; `nnnoiseless` and `tauri-plugin-updater` from the main `Vox` crate (zero usages in source, benches, evals, or Tauri config — verified by grep before removal).
+- **Moved:** `clap` from `[dependencies]` to `[dev-dependencies]` in `app/src-tauri/Cargo.toml` — its only consumers are benches/evals (`*_bench.rs`, `evals/memory-pipeline`, `evals/agentic-tool`), all `[[bench]]` dev targets.
+- **Verification:** `./scripts/verify-targets.sh` exit 0 with zero `warning`/`error` lines across the full gate (arch lint, desktop clippy all-targets incl. benches, desktop release build, Android clippy); `OK: both targets compile with 0 warnings / 0 errors.`

@@ -175,7 +175,9 @@ pub fn decode_f32_blob(bytes: &[u8]) -> Vec<f32> {
         return Vec::new();
     }
     bytes
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
 }

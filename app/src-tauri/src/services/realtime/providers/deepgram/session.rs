@@ -98,7 +98,9 @@ impl ProviderDriver for DeepgramDriver {
             }
             Message::Binary(bytes) => {
                 let pcm: Vec<i16> = bytes
-                    .as_chunks::<2>().0.iter()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| i16::from_le_bytes(*c))
                     .collect();
                 if let Err(e) = event_tx.try_send(RealtimeProviderEvent::AudioChunk(pcm)) {

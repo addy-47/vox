@@ -252,7 +252,9 @@ fn dispatch_server_message(
                                 let decoded =
                                     base64::Engine::decode(&base64::prelude::BASE64_STANDARD, b64)?;
                                 let pcm: Vec<i16> = decoded
-                                    .as_chunks::<2>().0.iter()
+                                    .as_chunks::<2>()
+                                    .0
+                                    .iter()
                                     .map(|c| i16::from_le_bytes(*c))
                                     .collect();
                                 static RECV_COUNT: AtomicU64 = AtomicU64::new(0);

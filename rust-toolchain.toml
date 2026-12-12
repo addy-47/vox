@@ -5,3 +5,6 @@
 # workflow `toolchain:` inputs.
 [toolchain]
 channel = "1.100.1"
+# Android std is per-toolchain: without this, `verify-targets.sh` fails on
+# fresh machines with E0463 ("can't find crate for core") for the Android gate.
+targets = ["aarch64-linux-android"]

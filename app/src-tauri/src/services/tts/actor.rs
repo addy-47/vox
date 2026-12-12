@@ -71,7 +71,7 @@ pub fn spawn_tts_worker(
                         turn_id
                     );
                     if let Some(ref jobs) = handles.pending_synthesis_jobs {
-                        let _ = jobs.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                        let _ = jobs.try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                             Some(v.saturating_sub(1))
                         });
                     }
@@ -116,7 +116,7 @@ pub fn spawn_tts_worker(
                 let mut flushed_pre_roll = false;
                 if let Some(ref jobs) = handles.pending_synthesis_jobs {
                     let prev = jobs
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                        .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                             Some(v.saturating_sub(1))
                         })
                         .unwrap_or(0);
