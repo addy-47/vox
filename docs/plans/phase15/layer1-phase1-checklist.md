@@ -314,8 +314,11 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 - Depends on: B1.
 - Status: DONE (see commit). Every `tauri::async_runtime::{spawn,spawn_blocking}`
   site in B0 core-bound files now spawns via an explicit
-  `tokio::runtime::Handle`. No `Handle::try_current()` fallback, no global
-  handle shim anywhere. Shell sites untouched: `lib.rs` (14 hits incl. the
+  `tokio::runtime::Handle`. No `Handle::try_current()` fallback introduced
+  by B2 conversions. CORRECTION (review m1): the pre-existing ambient
+  `TOKIO_HANDLE` global in `persistence/mod.rs` (with its own
+  `try_current()`/fallback runtime) was out of B2 scope and remains —
+  Phase 2 entry gate removes it. Shell sites untouched: `lib.rs` (14 hits incl. the
   boot `handle()` read), `tray.rs` (1), `adapters/tauri_alert_sink.rs` (1,
   Android dismissal — shell adapter).
 - Conversion pattern where `state` is in scope: `state.runtime_handle.clone().spawn[_blocking](...)`
@@ -448,10 +451,13 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
   because `ipc::dispatcher::dispatch_command` must pass `State` guards
   and handles to `#[tauri::command]` fns directly, and Tauri `State`
   guards cannot be fabricated from `&Arc<AppState>` (private field, no
-  constructor — verified in tauri-2.12.5 `state.rs`). The redaction
-  policy path no longer re-resolves state from the handle
-  (`dispatch` uses `self.state` directly). Splitting command logic
-  behind `State`-free signatures is Phase 2 (`CommandGateway`) scope.
+  constructor — verified in tauri-2.12.5 `state.rs`). CORRECTION
+  (clean-room review M2, 2026-12-12): the adapter passes `&self.state`
+  but `dispatch_command` currently ignores it (`_state`) and still
+  re-resolves `app.state()` at `ipc/dispatcher.rs:25` — the earlier
+  "uses `self.state` directly" claim was false. Behavior unchanged
+  (same managed `Arc<AppState>`); retiring the vestigial field /
+  re-resolution is Phase 2 `CommandGateway` scope (RULE-ARCH-08).
 - **Tray resolution (orchestrator decision):** tray-window ensure/show is
   a shell action dispatched through `EventSink` (RULE-ARCH-07), not a
   fifth port: `EventSink::tray_window_action(TrayWindowAction)` with
