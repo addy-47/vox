@@ -432,7 +432,7 @@ async fn fresh_download_writes_the_verified_payload() {
     );
 
     let server = TestHttpServer::start(payload.clone(), ServeConfig::honour_range()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -495,7 +495,7 @@ async fn resume_sends_a_range_header_and_fetches_only_the_tail() {
     seed_partial_tmp(models_dir, &payload, PREFIX_LEN);
 
     let server = TestHttpServer::start(payload.clone(), ServeConfig::honour_range()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -569,7 +569,7 @@ async fn resumed_download_hash_matches_the_manifest() {
     seed_partial_tmp(models_dir, &payload, PREFIX_LEN);
 
     let server = TestHttpServer::start(payload.clone(), ServeConfig::honour_range()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -647,7 +647,7 @@ async fn server_ignoring_range_restarts_without_duplicating_bytes() {
 
     let server =
         TestHttpServer::start(payload.clone(), ServeConfig::ignore_range_return200()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -731,7 +731,7 @@ async fn range_not_satisfiable_discards_the_stale_tmp_and_restarts() {
     seed_partial_tmp(models_dir, &payload, PREFIX_LEN);
 
     let server = TestHttpServer::start(payload.clone(), ServeConfig::range_not_satisfiable()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -812,7 +812,7 @@ async fn cancel_mid_transfer_retains_the_partial_tmp() {
 
     let config = ServeConfig::honour_range().with_drip(256, Duration::from_millis(30));
     let server = TestHttpServer::start(payload.clone(), config).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let base_url = server.base_url();
     let setup = manager.setup_model(&entry, &base_url, models_dir);
@@ -910,7 +910,7 @@ async fn dropped_connection_retains_the_partial_tmp() {
     let dropped = 512usize;
     let config = ServeConfig::honour_range().with_truncate_after(dropped);
     let server = TestHttpServer::start(payload.clone(), config).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -986,7 +986,7 @@ async fn hash_mismatch_deletes_the_partial_tmp() {
     seed_partial_tmp(models_dir, &expected, PREFIX_LEN);
 
     let server = TestHttpServer::start(served, ServeConfig::honour_range()).await;
-    let manager = ModelManager::new::<tauri::Wry>(None);
+    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -1051,7 +1051,7 @@ async fn resume_reports_absolute_progress() {
     let emitter: ModelStatusEmitter = Arc::new(move |status: ModelSetupStatus| {
         sink.lock().expect("progress sink poisoned").push(status);
     });
-    let manager = ModelManager::with_emitter::<tauri::Wry>(None, Some(emitter));
+    let manager = ModelManager::with_emitter(None, Some(emitter), common::harness::test_runtime_handle());
 
     // The drip interval is deliberately set EQUAL to PROGRESS_EMIT_INTERVAL_MS
     // (150 ms). That forces the first in-transfer progress event to fire within

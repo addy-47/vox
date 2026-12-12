@@ -69,7 +69,7 @@ use vox_lib::{
 async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
     let test_timeout = Duration::from_secs(15);
     tokio::time::timeout(test_timeout, async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         let conn = state.db.connect().expect("Failed to connect to db");
         run_migrations(&conn).await.expect("Failed to run migrations");
@@ -113,7 +113,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -172,7 +172,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
             query: "Let's discuss Rust async concurrency".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::new(app.clone()),
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,
@@ -280,7 +280,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
 async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
     let test_timeout = Duration::from_secs(15);
     tokio::time::timeout(test_timeout, async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         let conn = state.db.connect().expect("Failed to connect to db");
         run_migrations(&conn).await.expect("Failed to run migrations");
@@ -344,7 +344,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -400,7 +400,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
             query: "What graphics card do I have?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::new(app.clone()),
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,
@@ -482,7 +482,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
 async fn tool_call_preserves_the_buffered_preamble_clause() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
         let pending_jobs = Arc::new(AtomicU32::new(0));
@@ -501,7 +501,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
             cancel: cancel_atomic,
             app_state: Arc::clone(&state),
             event_tx: pipeline_tx,
-            emitter: Arc::new(app.clone()),
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
             turn_metrics: Arc::new(TurnMetricsCollector::new()),
         };
 
@@ -932,7 +932,7 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
 async fn web_search_flows_through_the_harness_turn_without_network() {
     let test_timeout = Duration::from_secs(15);
     tokio::time::timeout(test_timeout, async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         std::env::set_var("NEXUS_TEST_HOOKS", "1");
 
@@ -956,7 +956,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -1015,7 +1015,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
             query: "What shipped in Rust 2026?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::new(app.clone()),
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,

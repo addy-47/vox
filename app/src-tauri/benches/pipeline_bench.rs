@@ -209,7 +209,7 @@ fn main() {
 
     // 2. Initialize Pipeline & Capture Tap
     let mem_before = get_process_memory_mb();
-    let (app, state, in_prod_arc, captured_tap, event_rx, _bench_guard) =
+    let (_event_sink, state, in_prod_arc, captured_tap, event_rx, _bench_guard) =
         setup_e2e_pipeline(settings);
     let (captured_audio_buf, captured_shutdown, captured_pump) = captured_tap;
     let mem_after = get_process_memory_mb();
@@ -252,7 +252,6 @@ fn main() {
 
     let in_prod_feed = Arc::clone(&in_prod_arc);
     let audio_feed = audio_samples.clone();
-    let app_feed = app.clone();
     let state_feed = state.clone();
     // PTT stop timestamp (feeder → main) so post-speech latencies in PTT mode
     // measure from the release instant — there is no VAD SpeechEnd in PTT mode.
@@ -262,7 +261,7 @@ fn main() {
         .name("bench-feed-producer".to_string())
         .spawn(move || {
             if is_ptt {
-                let _ = vox_lib::pipeline::assistant::ptt::ptt_start(&app_feed, &state_feed);
+                let _ = vox_lib::pipeline::assistant::ptt::ptt_start(&state_feed);
                 println!(
                     "  [FEED] PTT window opened; streaming {} input samples",
                     audio_feed.len()
@@ -287,12 +286,11 @@ fn main() {
             );
 
             if is_ptt {
-                let app_c = app_feed.clone();
                 let state_c = state_feed.clone();
                 tokio::runtime::Runtime::new()
                     .unwrap()
                     .block_on(async move {
-                        let _ = vox_lib::pipeline::assistant::ptt::ptt_stop(&app_c, &state_c).await;
+                        let _ = vox_lib::pipeline::assistant::ptt::ptt_stop(&state_c).await;
                     });
                 *ptt_stop_time_feed.lock() = Some(Instant::now());
                 println!("  [FEED] PTT window closed (PttStop dispatched)");

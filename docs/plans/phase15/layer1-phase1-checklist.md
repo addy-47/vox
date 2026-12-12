@@ -480,6 +480,94 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 - `app/src-tauri/tests/dictation_output_test.rs`, `tests/dictation_ptt_test.rs`, `tests/llm_to_tts_test.rs`, `tests/e2e_voice_pipeline_test.rs`, `tests/harness_loop_test.rs`, `tests/remote_security_test.rs` — `AppHandle<MockRuntime>` fixtures → mock ports (per B0 manifest; shell-only helpers that truly need a Tauri app stay and are named as such)
 - `app/src-tauri/benches/common/stt_harness.rs`, `benches/common/pipeline_harness.rs`, `evals/agentic-tool/harness_ctx.rs` — same fixture adaptation (whitelist confirmed in orchestrator brief)
 - Done: each adapted seam binary run once, whole-binary, `--release`; results reported verbatim; unrun seams stated as unverified.
+- Status: DONE (see commit `test(phase15): adapt harnesses to host port signatures`).
+  - `tests/common/harness.rs`: `get_test_app_handle()` deleted. New mock-ports
+    factory `make_test_ports()` / `TestPorts` (capturing `MockEventSink` with
+    broadcast/targeted/tray records + named serialized-payload captures,
+    recording `MockAlertSink`, recording no-op `MockHotkeyDriver`, shared
+    leaked multi-thread test-runtime `Handle`). `get_test_app_and_state`,
+    `get_test_app_and_state_sync`, `setup_isolated_app_state(_sync)` now return
+    `(TestPorts, Arc<AppState>)`; `AppState::new` receives
+    `ports.to_app_state_ports(paths::get().root)`. `attach_*` helpers and
+    `setup_stt_worker` drop their dead app parameter; `AudioSceneRig` /
+    `E2eVoiceRig` / `HarnessRig` drop the app parameter/field (`HarnessRig`
+    exposes `sink` + retained `shell_app`, see below). `PlaybackEngine::from_parts`
+    call sites pass `test_runtime_handle()`.
+  - Retained `mock_app` uses (itemized, each a genuine shell seam):
+    1. `harness.rs::get_test_shell_app(state)` — helper building a managed
+       MockRuntime app; the only sanctioned source of `tauri::State` guards.
+    2. `dictation_ptt_test.rs` Rig `shell_app` — drives shell
+       `ipc::pipeline::ptt_start/ptt_stop` command wrappers (State guard).
+    3. `remote_security_test.rs` D6-16 — `ipc::dispatcher::dispatch_command`
+       takes `&AppHandle` and resolves `app.state()` (`ipc/dispatcher.rs:19-25`).
+    4. `harness_loop_test.rs` `Rig.shell_app` — `submit_user_answer`,
+       `continue_session`, `get_session_timeline`, `read_artifact` command
+       wrappers require `State` guards.
+    5. `tts_catalogue/transition.rs` + `settings_persistence_test.rs` —
+       `ipc::settings::update_setting` command wrapper (`AppHandle` + `State`).
+    6. `remote_connection_test.rs` fanout subtest — drives the real shell
+       `TauriEventSink` (suppress-and-forward policy lives in the adapter,
+       B0-P1; a mock sink would bypass the policy under test) with a mock
+       webview listener; replaces the deleted `emit_ipc` free fn.
+  - Compiler-enumerated signature adaptations beyond the named seams (no
+    assertion changed): `llm_provider_test` `CapturingEmitter` → `EventSink`;
+    `spawn_router(Arc<AppState>, rx)` everywhere; `transition_dictation` /
+    assistant+dictation PTT wrappers / `on_transcript_final` (assistant +
+    dictation) drop the app argument; `route_transcript(settings, event_sink,
+    alert_sink, …)`; `RealtimeActor::start(…, state, event_sink)`;
+    `spawn_idle_monitor_with_timeouts(state, …)`; `tasks.kill_all(&handle, id)`;
+    `CompactionCoordinator` (`run_compaction_slice(&state,…)`,
+    `notify_uncompacted_session(&event_sink, &alert_sink, …)`);
+    `notifications::notify(&event_sink, &alert_sink, …)` +
+    `execute_notification_action(&state, …)`; `ModelManager::new(sink, handle)` /
+    `with_emitter(None, Some(emitter), handle)`; bench PTT helpers.
+  - `benches/common/*` (`stt_harness` bench-local `get_test_app_handle`
+    deleted as unused; `pipeline_harness` bench-local capturing sink ports;
+    `tts_harness` handle threading) and `evals/agentic-tool/*` (`harness_ctx`
+    eval-local ports, `tts_capture` handle) adapted the same way. Bench/eval
+    binaries compile clean (`cargo bench --no-run`); eval runs themselves are
+    out of B5 scope (unverified runtime).
+  - Webview-listener captures (`notification_created`, `tool_activity`,
+    draft `transcript_final`) moved to `MockEventSink` named payload captures
+    with the adapter's `serde_json::to_value` serialization; assertions and
+    payload shapes unchanged. Capture now spans emit + emit_to targets
+    (previously main-webview listener); no assertion depended on the narrower
+    target filter.
+  - Behavior watch (assistant/llm.rs inbox dispatch): pre-B1 code gated
+    `check_and_dispatch_inbox_tasks` on `app.is_some()` (`llm.rs` pre-229a6b3fb
+    line 147). No test in `tests/` asserted suppression on `None` (grep:
+    no `handle_llm_finished` call sites, no None-suppression intent blocks;
+    every fixture always supplied a real app). Fixtures now always inject a
+    sink by construction, so no assertion was weakened or silently adapted.
+  - Seam results (whole-binary, `--release`, `--test-threads=1`, run once
+    each after final adaptation; re-runs only where a compile fix or a
+    semantics-neutral `_app` rename intervened):
+    `dictation_output_test` 10/10 PASS · `llm_provider_test` 13/13 PASS ·
+    `dictation_ptt_test` 3/3 PASS · `llm_to_tts_test` 4/4 PASS ·
+    `remote_security_test` 22/22 PASS · `harness_loop_test` 62 passed,
+    1 failed (`lint_arch_script_blocks_forbidden_actor_commands` — production
+    finding below) · `vad_segmentation_test` 3/3 PASS ·
+    `session_lifecycle_test` 20/20 PASS · `transcript_ingestion_test` 12/12
+    PASS · `playback_test` 10/10 PASS · `agentic_tool_loop_test` 11/11 PASS ·
+    `memory_compaction_test` 12/12 PASS (1 pre-existing skip) ·
+    `memory_ingestion_test` 11/11 PASS · `notifications_crud_test` 15/15 PASS ·
+    `personal_memory_test` 17/17 PASS · `realtime_transport_test` 8/8 PASS
+    (1 pre-existing skip) · `tts_catalogue_test` 11/11 PASS ·
+    `audio_capture_aec_test` 7/7 PASS · `e2e_voice_pipeline_test` 4/4 PASS ·
+    `remote_connection_test` 18/18 PASS · `model_manager_test` 15/15 PASS ·
+    `settings_persistence_test` 17/17 PASS.
+  - Unverified (compiled clean via one all-targets `cargo test --no-run
+    --release`, not run): `database_persistence_boundary_test`,
+    `ipc_command_registration_test`, `model_eviction_test`, `remote_link_test`,
+    `stt_turn_identity_test` (untouched by B5; compile-verified only).
+  - Production finding (not patched, testing guide §11):
+    `lint-arch.sh` RULE-ARCH-12 fails on dead public
+    `RemoteSessionManager::with_callback`
+    (`src/services/remote/session/manager.rs:207`, zero call sites in `src/`
+    or `tests/`). This fails the `lint_arch_script_blocks_forbidden_actor_commands`
+    subtest and will fail the B6 gate until Backend removes or wires the fn.
+- Done-evidence: all-targets `cargo test --no-run --release` clean (0 errors,
+  0 warnings); `cargo bench --no-run` clean; per-seam results above.
 
 ## B6 — Phase gate (Test Engineer executes · GREEN required)
 

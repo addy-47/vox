@@ -78,7 +78,7 @@ impl Rig {
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -114,7 +114,7 @@ impl Rig {
             })
             .expect("spawn test-stub-llm");
 
-        let router_join = spawn_router(app.clone(), vox_event_rx).expect("router thread");
+        let router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router thread");
         drop(app);
 
         Self {

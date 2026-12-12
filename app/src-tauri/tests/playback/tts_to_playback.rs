@@ -41,7 +41,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let supertonic_model_dir = common::paths::get_supertonic_model_dir();
         assert!(
@@ -80,7 +80,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         } = common::harness::setup_pipeline_channels();
 
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -91,8 +91,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         // Spawn central pipeline router pump to consume VoxEvent::PlaybackStarted and transition state
-        let router_app = app.clone();
-        let router_handle = vox_lib::pipeline::router::spawn_router(router_app, event_rx)
+        let router_handle = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
             .expect("Failed to spawn router thread");
 
         let worker_handles = TtsWorkerHandles {
@@ -262,6 +261,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
             discard_request,
             Arc::clone(&turn_armed),
             None,
+            common::harness::test_runtime_handle(),
         ));
 
         // Short utterance provider: synthesizes 2,000 samples (< 12,000 MODULAR_PREROLL_THRESHOLD_SAMPLES).

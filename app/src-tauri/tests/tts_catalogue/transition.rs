@@ -44,7 +44,10 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_ports, state) = common::harness::get_test_app_and_state().await;
+        // Retained shell seam: `ipc::settings::update_setting` is a
+        // `#[tauri::command]` taking `AppHandle` and resolving `State`.
+        let app = common::harness::get_test_shell_app(&state);
 
         let supertonic_model_dir = common::paths::get_supertonic_model_dir();
         assert!(
@@ -124,7 +127,7 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
         } = common::harness::setup_pipeline_channels();
 
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -267,7 +270,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
     let test_timeout = Duration::from_secs(30);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let common::harness::PipelineTestChannels {
             stt_tx,
@@ -282,7 +285,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
 
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -334,7 +337,6 @@ async fn compaction_filler_is_dispatched_and_counted() {
         on_transcript_final(
             turn_id,
             "How does memory threshold compaction work?".to_string(),
-            &app,
             &state,
             &ctx,
         );

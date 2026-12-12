@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use vox_lib::{
     core::{
         defaults::DEFAULT_SYSTEM_PROMPT_MODULAR,
-        events::{IpcEmitter, IpcEvent, PipelineMode},
+        events::{EventSink, IpcEvent, PipelineMode, TrayWindowAction},
         metrics::TurnMetricsCollector,
         state::{AppWindow, InteractionOwner},
     },
@@ -538,9 +538,18 @@ struct CapturingEmitter {
     events: Arc<Mutex<Vec<IpcEvent>>>,
 }
 
-impl IpcEmitter for CapturingEmitter {
-    fn emit_ipc(&self, _target: AppWindow, event: IpcEvent) -> Result<(), String> {
+impl EventSink for CapturingEmitter {
+    fn emit(&self, event: IpcEvent) -> Result<(), String> {
         self.events.lock().push(event);
+        Ok(())
+    }
+
+    fn emit_to(&self, _target: AppWindow, event: IpcEvent) -> Result<(), String> {
+        self.events.lock().push(event);
+        Ok(())
+    }
+
+    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
         Ok(())
     }
 }

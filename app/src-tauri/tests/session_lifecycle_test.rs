@@ -120,18 +120,18 @@ async fn shutdown_router(event_tx: mpsc::Sender<VoxEvent>, handle: std::thread::
 #[tokio::test]
 async fn session_start_transitions_to_ready_and_assigns_a_conversation_id() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
         assert_eq!(state.pipeline.state(), InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -163,19 +163,19 @@ async fn session_start_transitions_to_ready_and_assigns_a_conversation_id() {
 #[tokio::test]
 async fn session_start_persists_the_session_row() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         wire_persistence_worker(&state);
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -231,7 +231,7 @@ async fn session_start_persists_the_session_row() {
 #[tokio::test]
 async fn session_start_loads_identity_facts_into_the_working_prompt() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let db_path = vox_lib::utils::paths::db_path();
         seed_test_identity_facts(&db_path)
@@ -242,13 +242,13 @@ async fn session_start_loads_identity_facts_into_the_working_prompt() {
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -290,17 +290,17 @@ async fn session_start_loads_identity_facts_into_the_working_prompt() {
 #[tokio::test]
 async fn session_start_switches_vad_to_continuous_segmentation() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -351,17 +351,17 @@ async fn duplicate_session_start_while_ready_is_ignored() {
     tokio::time::timeout(Duration::from_secs(10), async {
         common::log_capture::install();
 
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -412,7 +412,7 @@ async fn duplicate_session_start_while_ready_is_ignored() {
 #[tokio::test]
 async fn session_continuation_hydrates_the_harness_with_prior_turns() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) =
+        let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
         vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap())
@@ -423,7 +423,7 @@ async fn session_continuation_hydrates_the_harness_with_prior_turns() {
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         // Seed existing session with turns and compaction in Turso DB
         let existing_sid = 987654321i64;
@@ -468,7 +468,7 @@ async fn session_continuation_hydrates_the_harness_with_prior_turns() {
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
-        let router_handle = spawn_router(app.clone(), event_rx)
+        let router_handle = spawn_router(Arc::clone(&state), event_rx)
             .expect("Failed to spawn router thread");
 
         event_tx
@@ -517,7 +517,7 @@ async fn session_continuation_hydrates_the_harness_with_prior_turns() {
 #[tokio::test]
 async fn session_continuation_advances_the_turn_counter_past_the_persisted_max() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) =
+        let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
         vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap())
@@ -528,7 +528,7 @@ async fn session_continuation_advances_the_turn_counter_past_the_persisted_max()
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         let existing_sid = 987654322i64;
         let now = 1700000000000i64;
@@ -557,7 +557,7 @@ async fn session_continuation_advances_the_turn_counter_past_the_persisted_max()
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
-        let router_handle = spawn_router(app.clone(), event_rx)
+        let router_handle = spawn_router(Arc::clone(&state), event_rx)
             .expect("Failed to spawn router thread");
 
         event_tx
@@ -677,11 +677,11 @@ async fn empty_compaction_output_falls_back_to_the_raw_turns() {
 #[tokio::test]
 async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -698,7 +698,7 @@ async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::PauseSession)
@@ -737,11 +737,11 @@ async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
 #[tokio::test]
 async fn pause_switches_the_vad_to_the_dictation_mode() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -755,7 +755,7 @@ async fn pause_switches_the_vad_to_the_dictation_mode() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::PauseSession)
@@ -797,11 +797,11 @@ async fn pause_switches_the_vad_to_the_dictation_mode() {
 #[tokio::test]
 async fn resume_restores_ready_and_the_assistant_ownership() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -815,7 +815,7 @@ async fn resume_restores_ready_and_the_assistant_ownership() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::PauseSession)
@@ -875,15 +875,15 @@ async fn resume_restores_ready_and_the_assistant_ownership() {
 #[tokio::test]
 async fn resume_from_sleeping_and_error_restores_ready() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         // Case A: Resume from Sleeping
         state.pipeline.set_state(InteractionState::Sleeping);
@@ -935,17 +935,17 @@ async fn resume_from_idle_is_ignored() {
     tokio::time::timeout(Duration::from_secs(10), async {
         common::log_capture::install();
 
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         state.pipeline.set_state(InteractionState::Idle);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::ResumeSession)
@@ -983,10 +983,10 @@ async fn session_end_keeps_the_audio_engine_while_dictation_is_ready() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let _paths_guard = common::paths::TempPathsGuard::new();
 
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
         let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         // Configure dictation enabled and Ready
         {
@@ -994,7 +994,7 @@ async fn session_end_keeps_the_audio_engine_while_dictation_is_ready() {
             settings.dictation.enabled = true;
             settings.dictation.interaction_mode = DictationInteractionMode::Ptt;
         }
-        transition_dictation(InteractionState::Ready, &app, &state);
+        transition_dictation(InteractionState::Ready, &state);
         state.pipeline.set_state(InteractionState::Ready);
         state
             .owner
@@ -1002,7 +1002,7 @@ async fn session_end_keeps_the_audio_engine_while_dictation_is_ready() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::EndSession { force: false })
@@ -1058,17 +1058,17 @@ async fn session_end_stops_the_audio_engine_when_dictation_is_idle() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let _paths_guard = common::paths::TempPathsGuard::new();
 
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         // Configure dictation disabled and Idle
         {
             let mut settings = state.settings.write().unwrap();
             settings.dictation.enabled = false;
         }
-        transition_dictation(InteractionState::Idle, &app, &state);
+        transition_dictation(InteractionState::Idle, &state);
         state.pipeline.set_state(InteractionState::Ready);
         state
             .owner
@@ -1076,7 +1076,7 @@ async fn session_end_stops_the_audio_engine_when_dictation_is_idle() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::EndSession { force: false })
@@ -1110,11 +1110,11 @@ async fn session_end_stops_the_audio_engine_when_dictation_is_idle() {
 #[tokio::test]
 async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_cache() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         wire_persistence_worker(&state);
 
@@ -1164,7 +1164,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::EndSession { force: false })
@@ -1216,11 +1216,11 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
 #[tokio::test]
 async fn session_end_cancels_the_in_flight_turn() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         wire_persistence_worker(&state);
 
@@ -1231,7 +1231,7 @@ async fn session_end_cancels_the_in_flight_turn() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::EndSession { force: false })
@@ -1264,7 +1264,7 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
     tokio::time::timeout(Duration::from_secs(30), async {
         common::log_capture::install();
 
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         // Initialize TOKIO_HANDLE so background probe tasks spawned from the
         // router thread execute on the test's tokio runtime (not the undriven
@@ -1280,7 +1280,7 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         let cache_dir = vox_lib::utils::paths::get().cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
@@ -1312,7 +1312,7 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -1386,7 +1386,7 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
     tokio::time::timeout(Duration::from_secs(30), async {
         common::log_capture::install();
 
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let _ = vox_lib::persistence::TOKIO_HANDLE.set(tokio::runtime::Handle::current());
 
@@ -1394,7 +1394,7 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         let cache_dir = vox_lib::utils::paths::get().cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
@@ -1449,7 +1449,7 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {
@@ -1495,7 +1495,7 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
     tokio::time::timeout(Duration::from_secs(30), async {
         common::log_capture::install();
 
-        let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
         let _ = vox_lib::persistence::TOKIO_HANDLE.set(tokio::runtime::Handle::current());
 
@@ -1503,7 +1503,7 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
-            attach_lifecycle_mock_engine(&app, &state, vad_cmd_tx);
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
         let cache_dir = vox_lib::utils::paths::get().cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
@@ -1558,7 +1558,7 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         event_tx
             .send(VoxEvent::SessionStart {

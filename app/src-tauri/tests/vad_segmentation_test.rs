@@ -155,7 +155,7 @@ fn realtime_passive(state: &AppState) {
 fn passive_streaming_segments_speech_and_suppresses_silence() {
     let test_deadline = Instant::now() + Duration::from_secs(90);
 
-    let (_guard, app, state) = common::harness::setup_isolated_app_state_sync();
+    let (_guard, _app, state) = common::harness::setup_isolated_app_state_sync();
     state
         .owner
         .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
@@ -183,7 +183,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
         state.pipeline.turn_id.store(1, Ordering::Relaxed);
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
-        let router_join = spawn_router(app.clone(), vox_event_rx).expect("router");
+        let router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router");
         let (vad_cmd_tx, mut producer, vad_join) = spawn_vad(
             stt_tx.clone(),
             vox_event_tx,
@@ -194,7 +194,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -251,7 +251,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
         vad_shutdown.store(false, Ordering::SeqCst);
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
-        let _router_join = spawn_router(app.clone(), vox_event_rx).expect("router");
+        let _router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router");
         let (vad_cmd_tx, mut producer, vad_join) = spawn_vad(
             stt_tx.clone(),
             vox_event_tx,
@@ -262,13 +262,13 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -329,7 +329,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
         vad_shutdown.store(false, Ordering::SeqCst);
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
-        let _router_join = spawn_router(app.clone(), vox_event_rx).expect("router");
+        let _router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router");
         let (vad_cmd_tx, mut producer, vad_join) = spawn_vad(
             stt_tx.clone(),
             vox_event_tx,
@@ -340,13 +340,13 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -404,7 +404,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
         vad_shutdown.store(false, Ordering::SeqCst);
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
-        let _router_join = spawn_router(app.clone(), vox_event_rx).expect("router");
+        let _router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router");
         let (vad_cmd_tx, mut producer, vad_join) = spawn_vad(
             stt_tx.clone(),
             vox_event_tx,
@@ -415,13 +415,13 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -471,7 +471,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
         vad_shutdown.store(false, Ordering::SeqCst);
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
-        let _router_join = spawn_router(app.clone(), vox_event_rx).expect("router");
+        let _router_join = spawn_router(Arc::clone(&state), vox_event_rx).expect("router");
         let (vad_cmd_tx, mut producer, vad_join) = spawn_vad(
             stt_tx.clone(),
             vox_event_tx,
@@ -482,13 +482,13 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-            &app,
+
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),

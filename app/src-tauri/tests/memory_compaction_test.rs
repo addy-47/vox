@@ -311,7 +311,7 @@ async fn second_in_progress_compaction_on_a_session_is_rejected() {
 async fn coordinator_declines_a_slice_while_a_compaction_is_in_progress() {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        let (app, state) = get_test_app_and_state().await;
+        let (_app, state) = get_test_app_and_state().await;
         let conn = state.db.connect().unwrap();
         let session_id = 9103;
 
@@ -330,7 +330,7 @@ async fn coordinator_declines_a_slice_while_a_compaction_is_in_progress() {
             .unwrap();
 
         let slice_res =
-            CompactionCoordinator::run_compaction_slice(&app, &state, session_id, "manual", None)
+            CompactionCoordinator::run_compaction_slice(&state, session_id, "manual", None)
                 .await;
         assert!(slice_res.is_ok());
         assert!(
@@ -433,12 +433,12 @@ fn pruned_system_prompt_carries_the_session_context() {
 async fn uncompacted_session_notification_is_created_as_a_pending_card() {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        let (app, state) = get_test_app_and_state().await;
+        let (_app, state) = get_test_app_and_state().await;
         let conn = state.db.connect().unwrap();
         let session_id = 9105;
 
         let _notif_id =
-            CompactionCoordinator::notify_uncompacted_session(&app, &state.db, session_id, 15)
+            CompactionCoordinator::notify_uncompacted_session(&state.event_sink, &state.alert_sink, &state.db, session_id, 15)
                 .await
                 .unwrap()
                 .expect("Must emit notification ID");
@@ -473,12 +473,12 @@ async fn uncompacted_session_notification_is_created_as_a_pending_card() {
 async fn compaction_card_is_resolved_in_place_on_completion() {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        let (app, state) = get_test_app_and_state().await;
+        let (_app, state) = get_test_app_and_state().await;
         let conn = state.db.connect().unwrap();
         let session_id = 9105;
 
         let notif_id =
-            CompactionCoordinator::notify_uncompacted_session(&app, &state.db, session_id, 15)
+            CompactionCoordinator::notify_uncompacted_session(&state.event_sink, &state.alert_sink, &state.db, session_id, 15)
                 .await
                 .unwrap()
                 .expect("Must emit notification ID");
@@ -765,7 +765,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
 async fn compaction_slice_100_turns_against_a_remote_ollama_server() {
     tokio::time::timeout(std::time::Duration::from_secs(600), async {
         let _guard = TempPathsGuard::new();
-        let (app, state) = get_test_app_and_state().await;
+        let (_app, state) = get_test_app_and_state().await;
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -793,7 +793,6 @@ async fn compaction_slice_100_turns_against_a_remote_ollama_server() {
 
         let cancel = CancellationToken::new();
         let summary = CompactionCoordinator::run_compaction_slice(
-            &app,
             &state,
             session_id,
             "manual",

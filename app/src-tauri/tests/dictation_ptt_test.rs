@@ -53,12 +53,16 @@ use vox_lib::{
     },
 };
 
+/// Retained shell handle: only the `ptt_ipc_dictation_seam` subtest drives
+/// the shell `#[tauri::command]` wrappers in `ipc::pipeline`, which receive
+/// `AppHandle` + a `tauri::State` guard that can only be obtained from a
+/// managed mock app. Every core-bound call in this file takes `&state`.
 type MockApp = AppHandle<tauri::test::MockRuntime>;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
 struct Rig {
-    app: MockApp,
+    shell_app: MockApp,
     state: Arc<AppState>,
     stt_rx: mpsc::Receiver<SttCommand>,
     event_tx: mpsc::Sender<VoxEvent>,
@@ -82,7 +86,8 @@ impl Rig {
 
     async fn new_with_backend(vad_backend: vox_lib::services::vad::VadBackend) -> Self {
         let paths = common::paths::TempPathsGuard::new();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_ports, state) = common::harness::get_test_app_and_state().await;
+        let shell_app = common::harness::get_test_shell_app(&state);
 
         let vad_config = VadActorConfig {
             initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
@@ -111,7 +116,7 @@ impl Rig {
             event_tx.clone(),
         );
         common::harness::attach_mock_engine_with_llm_vad_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_cmd_tx.clone(),
@@ -120,10 +125,10 @@ impl Rig {
 
         *state.event_tx.lock() = Some(event_tx.clone());
         let router_join =
-            vox_lib::pipeline::router::spawn_router(app.clone(), event_rx).expect("router");
+            vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
-            app,
+            shell_app,
             state,
             stt_rx,
             event_tx,
@@ -148,7 +153,7 @@ impl Rig {
             .owner
             .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         self.state.pipeline.set_state(InteractionState::Ready);
-        transition_dictation(InteractionState::Ready, &self.app, &self.state);
+        transition_dictation(InteractionState::Ready, &self.state);
         self.state.pipeline.update_ingestion_gate();
     }
 
@@ -165,7 +170,7 @@ impl Rig {
             .owner
             .store(InteractionOwner::Dictation as u32, Ordering::Relaxed);
         self.state.pipeline.set_state(InteractionState::Ready);
-        transition_dictation(InteractionState::Ready, &self.app, &self.state);
+        transition_dictation(InteractionState::Ready, &self.state);
         self.state.pipeline.update_ingestion_gate();
     }
 
@@ -260,11 +265,11 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Modular: speech → one Final(Assistant), Thinking.
     {
         rig.assistant_mode(PipelineMode::Modular);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         assert_eq!(rig.state.pipeline.state(), InteractionState::Listening);
 
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
-        ptt_stop(&rig.app, &rig.state).await.expect("ptt_stop");
+        ptt_stop(&rig.state).await.expect("ptt_stop");
 
         assert_eq!(
             rig.state.pipeline.state(),
@@ -283,10 +288,10 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Modular: silence → Ready, no Final.
     {
         rig.assistant_mode(PipelineMode::Modular);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         common::audio::stream_silence_frames(&mut rig.producer, 30);
         common::audio::wait_for_buffer_drain(&rig.producer, 5);
-        ptt_stop(&rig.app, &rig.state).await.expect("ptt_stop");
+        ptt_stop(&rig.state).await.expect("ptt_stop");
 
         assert_eq!(
             rig.state.pipeline.state(),
@@ -300,14 +305,14 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Modular: cancel → Ready, token cancelled, no Final.
     {
         rig.assistant_mode(PipelineMode::Modular);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         let token = rig.state.pipeline.turn_cancel_token();
         common::audio::stream_test_clip_prefix(
             common::ASSET_SUPERTONIC_01_EN_FILENAME,
             4000,
             &mut rig.producer,
         );
-        ptt_cancel(&rig.app, &rig.state).expect("ptt_cancel");
+        ptt_cancel(&rig.state).expect("ptt_cancel");
 
         assert_eq!(rig.state.pipeline.state(), InteractionState::Ready);
         assert!(token.is_cancelled(), "cancel must cancel the turn token");
@@ -318,9 +323,9 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Realtime: speech → Thinking, zero local STT.
     {
         rig.assistant_mode(PipelineMode::Realtime);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
-        ptt_stop(&rig.app, &rig.state).await.expect("ptt_stop");
+        ptt_stop(&rig.state).await.expect("ptt_stop");
 
         assert_eq!(
             rig.state.pipeline.state(),
@@ -335,10 +340,10 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Realtime: silence → Ready, zero local STT.
     {
         rig.assistant_mode(PipelineMode::Realtime);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         common::audio::stream_silence_frames(&mut rig.producer, 30);
         common::audio::wait_for_buffer_drain(&rig.producer, 5);
-        ptt_stop(&rig.app, &rig.state).await.expect("ptt_stop");
+        ptt_stop(&rig.state).await.expect("ptt_stop");
 
         assert_eq!(rig.state.pipeline.state(), InteractionState::Ready);
         rig.assert_no_final("realtime ghost gate");
@@ -348,14 +353,14 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant, Realtime: cancel → Ready, token cancelled, zero local STT.
     {
         rig.assistant_mode(PipelineMode::Realtime);
-        ptt_start(&rig.app, &rig.state).expect("ptt_start");
+        ptt_start(&rig.state).expect("ptt_start");
         let token = rig.state.pipeline.turn_cancel_token();
         common::audio::stream_test_clip_prefix(
             common::ASSET_SUPERTONIC_01_EN_FILENAME,
             4000,
             &mut rig.producer,
         );
-        ptt_cancel(&rig.app, &rig.state).expect("ptt_cancel");
+        ptt_cancel(&rig.state).expect("ptt_cancel");
 
         assert_eq!(rig.state.pipeline.state(), InteractionState::Ready);
         assert!(token.is_cancelled());
@@ -386,7 +391,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.assert_no_final("dictation speech: exactly one Final");
         rig.assert_llm_silent("dictation speech: no LLM dispatch");
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
     }
 
     // ---------------------------------------------------------------- S8
@@ -408,7 +413,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
             .await;
         rig.assert_no_final("dictation ghost gate");
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
     }
 
     // ---------------------------------------------------------------- S9
@@ -432,7 +437,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
             .await;
         rig.assert_no_final("dictation cancel");
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
     }
 
     // ---------------------------------------------------------------- S10
@@ -472,8 +477,8 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Dictation disabled: start is rejected without consuming a turn.
     {
         let before = rig.state.pipeline.peek_turn_id();
-        transition_dictation(InteractionState::Idle, &rig.app, &rig.state);
-        dictation_ptt::on_ptt_start(&rig.app, &rig.state);
+        transition_dictation(InteractionState::Idle, &rig.state);
+        dictation_ptt::on_ptt_start(&rig.state);
 
         assert_eq!(
             rig.state.pipeline.dictation_state(),
@@ -491,16 +496,16 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // ---------------------------------------------------------------- S12
     // Dictation: duplicate start while Listening is ignored.
     {
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
         rig.state.pipeline.update_ingestion_gate();
-        dictation_ptt::on_ptt_start(&rig.app, &rig.state);
+        dictation_ptt::on_ptt_start(&rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Listening
         );
         let turn = rig.state.pipeline.peek_turn_id();
 
-        dictation_ptt::on_ptt_start(&rig.app, &rig.state);
+        dictation_ptt::on_ptt_start(&rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Listening,
@@ -511,7 +516,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
             turn,
             "a duplicate start must not consume a second turn"
         );
-        dictation_ptt::on_ptt_cancel(&rig.app, &rig.state);
+        dictation_ptt::on_ptt_cancel(&rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready
@@ -525,7 +530,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.state.pipeline.set_state(InteractionState::Listening);
         let before = rig.state.pipeline.peek_turn_id();
 
-        dictation_ptt::on_ptt_start(&rig.app, &rig.state);
+        dictation_ptt::on_ptt_start(&rig.state);
 
         assert_eq!(
             rig.state.pipeline.dictation_state(),
@@ -545,7 +550,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant: stop without a start is ignored.
     {
         rig.assistant_mode(PipelineMode::Modular);
-        ptt_stop(&rig.app, &rig.state).await.expect("ptt_stop");
+        ptt_stop(&rig.state).await.expect("ptt_stop");
         assert_eq!(rig.state.pipeline.state(), InteractionState::Ready);
         rig.assert_no_final("assistant stop without start");
     }
@@ -554,7 +559,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Assistant: cancel without a start is ignored and leaves the turn cancel token uncancelled.
     {
         rig.assistant_mode(PipelineMode::Modular);
-        ptt_cancel(&rig.app, &rig.state).expect("ptt_cancel");
+        ptt_cancel(&rig.state).expect("ptt_cancel");
         assert_eq!(rig.state.pipeline.state(), InteractionState::Ready);
         assert!(
             !rig.state.pipeline.turn_cancel_token().is_cancelled(),
@@ -594,7 +599,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         let mut settings = rig.state.settings.write().unwrap();
         settings.dictation.silence_auto_stop_ms =
             vox_lib::core::defaults::DEFAULT_DICTATION_SILENCE_AUTO_STOP_MS;
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
     }
 
     // ---------------------------------------------------------------- S17
@@ -613,7 +618,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.wait_dictation(InteractionState::Listening, "cancel token check")
             .await;
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
     }
 
     rig.close();
@@ -670,7 +675,7 @@ async fn ptt_ipc_dictation_seam() {
 
     // 1. PTT Start and Stop via IPC commands in Dictation mode
     {
-        ipc_pipeline::ptt_start(rig.app.clone(), rig.app.state::<Arc<AppState>>())
+        ipc_pipeline::ptt_start(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
             .await
             .expect("ipc ptt_start for dictation must succeed");
 
@@ -679,7 +684,7 @@ async fn ptt_ipc_dictation_seam() {
 
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
 
-        ipc_pipeline::ptt_stop(rig.app.clone(), rig.app.state::<Arc<AppState>>())
+        ipc_pipeline::ptt_stop(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
             .await
             .expect("ipc ptt_stop for dictation must succeed");
 
@@ -692,7 +697,7 @@ async fn ptt_ipc_dictation_seam() {
         assert!(!audio.is_empty(), "audio must not be empty");
         rig.assert_no_final("ipc dictation speech: exactly one Final");
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready
@@ -701,7 +706,7 @@ async fn ptt_ipc_dictation_seam() {
 
     // 2. Second turn via IPC commands to ensure re-arm and state transition
     {
-        ipc_pipeline::ptt_start(rig.app.clone(), rig.app.state::<Arc<AppState>>())
+        ipc_pipeline::ptt_start(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
             .await
             .expect("ipc ptt_start second turn must succeed");
 
@@ -710,7 +715,7 @@ async fn ptt_ipc_dictation_seam() {
 
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
 
-        ipc_pipeline::ptt_stop(rig.app.clone(), rig.app.state::<Arc<AppState>>())
+        ipc_pipeline::ptt_stop(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
             .await
             .expect("ipc ptt_stop second turn must succeed");
 
@@ -723,7 +728,7 @@ async fn ptt_ipc_dictation_seam() {
         assert!(!audio.is_empty());
         rig.assert_no_final("ipc dictation second turn: exactly one Final");
 
-        transition_dictation(InteractionState::Ready, &rig.app, &rig.state);
+        transition_dictation(InteractionState::Ready, &rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready

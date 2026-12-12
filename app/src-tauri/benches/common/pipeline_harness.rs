@@ -11,12 +11,15 @@ use std::{
 };
 
 use ringbuf::{traits::Split, HeapRb};
-use tauri::AppHandle;
 use vox_lib::{
     config::{AudioOutputMode, VoxSettings},
     core::{
-        events::{InteractionMode, VoxEvent},
-        state::{AppState, TelemetryState, VoxEngine},
+        error::DictationError,
+        events::{
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver,
+            InteractionMode, IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+        },
+        state::{AppState, AppStatePorts, AppWindow, TelemetryState, VoxEngine},
     },
     services::{
         audio::{
@@ -112,8 +115,50 @@ pub type CapturePublishedTap = (
     std::thread::JoinHandle<()>,
 );
 
+/// Bench-local capturing `EventSink`: benchmark assertions read the
+/// `VoxEvent` channels, not IPC, so events are only counted, never routed.
+pub struct BenchEventSink {
+    pub emitted: Arc<parking_lot::Mutex<Vec<IpcEvent>>>,
+}
+
+impl EventSink for BenchEventSink {
+    fn emit(&self, event: IpcEvent) -> Result<(), String> {
+        self.emitted.lock().push(event);
+        Ok(())
+    }
+
+    fn emit_to(&self, _target: AppWindow, event: IpcEvent) -> Result<(), String> {
+        self.emitted.lock().push(event);
+        Ok(())
+    }
+
+    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct BenchAlertSink;
+
+impl AlertSink for BenchAlertSink {
+    fn deliver_transient(&self, _alert: &TransientAlert<'_>) -> DeliveryOutcome {
+        DeliveryOutcome::Shown
+    }
+}
+
+struct BenchHotkeyDriver;
+
+impl HotkeyDriver for BenchHotkeyDriver {
+    fn register(
+        &self,
+        _shortcut_str: &str,
+        _hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    ) -> Result<(), DictationError> {
+        Ok(())
+    }
+}
+
 pub type E2ePipelineSetup = (
-    AppHandle<tauri::test::MockRuntime>,
+    Arc<BenchEventSink>,
     Arc<AppState>,
     Arc<parking_lot::Mutex<ringbuf::HeapProd<f32>>>,
     CapturePublishedTap,
@@ -123,7 +168,9 @@ pub type E2ePipelineSetup = (
 
 /// Sets up production-wiring for an E2E pipeline run without CPAL hardware.
 pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
-    let app = tauri::test::mock_app().handle().clone();
+    let event_sink = Arc::new(BenchEventSink {
+        emitted: Arc::new(parking_lot::Mutex::new(Vec::new())),
+    });
     let (telemetry_tx, _telemetry_rx) = crossbeam_channel::unbounded();
     let telemetry = Arc::new(TelemetryState {
         telemetry_tx,
@@ -161,9 +208,15 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         ))
         .expect("Failed to open bench database");
     let db = Arc::new(db_conn);
-    let state = Arc::new(AppState::new(&app, None, telemetry, db));
+    let ports = AppStatePorts {
+        event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
+        alert_sink: Arc::new(BenchAlertSink) as Arc<dyn AlertSink>,
+        runtime_handle: rt_handle.clone(),
+        hotkey_driver: Arc::new(BenchHotkeyDriver) as Arc<dyn HotkeyDriver>,
+        paths_root: vox_lib::utils::paths::get().root.clone(),
+    };
+    let state = Arc::new(AppState::new(ports, None, telemetry, db));
     *state.settings.write().unwrap() = settings.clone();
-    tauri::Manager::manage(&app, state.clone());
 
     let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
     *state.event_tx.lock() = Some(event_tx.clone());
@@ -212,6 +265,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         discard_request_pb,
         turn_armed_pb,
         None,
+        rt_handle.clone(),
     ));
 
     // Headless audio sink: pumps process_output_buffer and records the 48 kHz
@@ -341,7 +395,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         })
         .expect("Failed to spawn bench-event-tee");
 
-    let router_handle = vox_lib::pipeline::router::spawn_router(app.clone(), router_rx)
+    let router_handle = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), router_rx)
         .expect("Failed to spawn router");
 
     // BENCH-ONLY tee: wrap pipeline_tx so LLM/TTS worker events (LlmFinished, Cancelled,
@@ -393,7 +447,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     vox_lib::core::engine::ensure_modular_workers_sync(&state)
         .expect("Failed to warm up modular workers");
     (
-        app,
+        event_sink,
         state,
         in_prod_arc,
         (captured_audio, audio_shutdown, playback_pump),

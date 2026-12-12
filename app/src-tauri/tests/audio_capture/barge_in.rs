@@ -52,7 +52,7 @@ impl EchoScene {
     async fn start(tts_path: &str, turn_id: u32) -> Self {
         let guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
         state
             .owner
             .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
@@ -83,7 +83,7 @@ impl EchoScene {
             DEFAULT_VAD_THRESHOLD,
         );
         let rig = common::harness::AudioSceneRig::new(
-            app.clone(),
+
             Arc::clone(&state),
             vad_cfg,
             vad_backend,

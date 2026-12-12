@@ -977,7 +977,9 @@ fn routing_table_contains_all_registered_ipc_commands() {
 
 /// PURPOSE:  Catch a Domain 6 remote command losing its dispatcher arm or reading a snake_case argument key.
 /// SCENE:    A paired controller sends each Domain 6 command to the host dispatcher.
-/// SEAM:     ipc::dispatcher::dispatch_command driven with a real MockRuntime AppHandle and AppState.
+/// SEAM:     ipc::dispatcher::dispatch_command (shell) driven with a real MockRuntime
+///           AppHandle managing a ports-built AppState. Retained shell fixture:
+///           dispatch_command resolves `tauri::State` from the handle.
 /// ASSERTS:  Each command reaches its production implementation with a concrete Ok/Err
 ///           (never "Unknown command"), and snake_case arguments are refused by naming the
 ///           camelCase key.
@@ -991,7 +993,10 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     use vox_lib::{core::error::VoxIpcError, ipc::dispatcher::dispatch_command};
 
     let _paths = common::paths::TempPathsGuard::new();
-    let (app, state) = common::harness::get_test_app_and_state().await;
+    let (_ports, state) = common::harness::get_test_app_and_state().await;
+    // Retained shell seam: `dispatch_command` takes `&AppHandle<R>` and
+    // resolves its `State` guard from it (`ipc/dispatcher.rs:19-25`).
+    let app = common::harness::get_test_shell_app(&state);
 
     // submit_user_answer: the arm runs and refuses an inactive session.
     let submit = dispatch_command(

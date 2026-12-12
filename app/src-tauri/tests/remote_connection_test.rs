@@ -20,7 +20,7 @@ use common::harness::setup_isolated_app_state;
 use tauri::{Listener, WebviewWindowBuilder};
 use tempfile::tempdir;
 use vox_lib::{
-    core::events::{emit_ipc, CallStartedPayload, IpcEvent, ToolActivityPayload},
+    core::events::{CallStartedPayload, EventSink, IpcEvent, ToolActivityPayload},
     persistence::{
         paired_devices::{
             get_paired_device, insert_paired_device, list_paired_devices,
@@ -1412,14 +1412,23 @@ async fn controller_disconnect_preserves_active_turn_identity() {
 }
 
 /// PURPOSE:  Catch `tool_activity` being dropped from the pipeline-event fanout, which both leaks live tool activity onto the host desktop during a remote session and starves the controller.
-/// SCENARIO: A Connected host manager with an attached loopback controller link; emit one `tool_activity` IPC event and one non-pipeline `sessions_changed` event on the real `emit_ipc` boundary.
+/// SCENARIO: A Connected host manager with an attached loopback controller link; emit one `tool_activity` IPC event and one non-pipeline `sessions_changed` event through the real shell `TauriEventSink` boundary (the suppress-and-forward policy lives in the adapter since Layer 1 B1).
 /// ASSERTS:  The controller receives both forwarded events in order, and the host desktop webview receives `sessions_changed` but never `tool_activity`.
 /// CLASS:    contract
 /// REQUIRES: none
 /// MUTANT:   (Wiring) remove `"tool_activity"` from `is_pipeline_event`; (Behavioral) return false from `should_suppress_and_forward` for tool activity while connected.
 #[tokio::test]
 async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop() {
-    let (_guard, app, state) = setup_isolated_app_state().await;
+    let (_guard, _ports, state) = setup_isolated_app_state().await;
+    // Retained shell seam: the suppress-and-forward policy is implemented by
+    // the shell `TauriEventSink`, which resolves state from a managed
+    // `AppHandle` and emits to real (mock) webviews. Driving the mock sink
+    // instead would bypass the policy under test.
+    let app = common::harness::get_test_shell_app(&state);
+    let sink = vox_lib::adapters::TauriEventSink::new(
+        app.clone(),
+        common::harness::test_runtime_handle(),
+    );
 
     let (host_link, controller_link) = LoopbackLink::pair();
     state
@@ -1448,8 +1457,7 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
         desktop_sessions.lock().push("sessions_changed".to_string())
     });
 
-    emit_ipc(
-        &app,
+    sink.emit(
         IpcEvent::ToolActivity(ToolActivityPayload::CallStarted(CallStartedPayload {
             turn_id: 3,
             step_index: 0,
@@ -1461,7 +1469,7 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
         })),
     )
     .expect("emit tool_activity");
-    emit_ipc(&app, IpcEvent::SessionsChanged).expect("emit sessions_changed");
+    sink.emit(IpcEvent::SessionsChanged).expect("emit sessions_changed");
 
     let first = within("recv tool_activity", controller_link.recv_control())
         .await

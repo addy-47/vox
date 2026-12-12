@@ -17,9 +17,15 @@ use ringbuf::{
     wrap::caching::Caching,
     HeapCons, HeapRb,
 };
-use tauri::{AppHandle, Listener};
 use vox_lib::{
-    core::events::{InteractionOwner, VoxEvent},
+    core::{
+        error::DictationError,
+        events::{
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
+            IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+        },
+        state::{AppStatePorts, AppWindow},
+    },
     services::{
         audio::{
             aec::{AecCommand, AecProcessor},
@@ -87,7 +93,14 @@ pub fn create_mock_playback_engine_with_handles(
         turn_metrics: None,
     };
 
-    let engine = PlaybackEngine::from_parts(producer, handles, discard_request, turn_armed, None);
+    let engine = PlaybackEngine::from_parts(
+        producer,
+        handles,
+        discard_request,
+        turn_armed,
+        None,
+        test_runtime_handle(),
+    );
 
     (Arc::new(engine), Arc::new(Mutex::new(consumer)))
 }
@@ -145,7 +158,14 @@ pub fn create_headless_playback_with_aec_tap(
         Some(reference_tap),
     );
 
-    let engine = PlaybackEngine::from_parts(producer, handles, discard_request, turn_armed, None);
+    let engine = PlaybackEngine::from_parts(
+        producer,
+        handles,
+        discard_request,
+        turn_armed,
+        None,
+        test_runtime_handle(),
+    );
 
     (Arc::new(engine), sink, ref_cons)
 }
@@ -181,15 +201,239 @@ pub fn pump_playback_sink_until_finished(
     rendered_mono
 }
 
-/// Creates a mock AppHandle for integration testing without desktop event loops.
-pub fn get_test_app_handle() -> AppHandle<tauri::test::MockRuntime> {
-    tauri::test::mock_app().handle().clone()
+// ============================================================================
+// Mock host ports (Phase 15 Layer 1 B5)
+// ============================================================================
+//
+// Core-bound production code no longer accepts a Tauri `AppHandle`: it is
+// constructed against injected ports (`EventSink`, `AlertSink`,
+// `HotkeyDriver`, a `tokio` runtime handle, and a paths root). The mocks
+// below are the test-side replacements for the deleted production
+// `MockIpcEmitter`: `MockEventSink` captures every emitted event so seam
+// assertions on the IPC boundary keep their original evidence, and
+// `value_capture` reproduces the payloads a webview listener on the Tauri
+// event bus used to receive (same `serde_json::to_value` serialization the
+// shell adapter applies).
+
+/// Capturing `EventSink` double: records broadcast and targeted events,
+/// tray-window actions, and serialized payloads for named events.
+pub struct MockEventSink {
+    pub broadcast: Arc<Mutex<Vec<IpcEvent>>>,
+    pub targeted: Arc<Mutex<Vec<(AppWindow, IpcEvent)>>>,
+    pub tray_actions: Arc<Mutex<Vec<TrayWindowAction>>>,
+    captures: Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<Vec<serde_json::Value>>>>>>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Default for MockEventSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockEventSink {
+    pub fn new() -> Self {
+        Self {
+            broadcast: Arc::new(Mutex::new(Vec::new())),
+            targeted: Arc::new(Mutex::new(Vec::new())),
+            tray_actions: Arc::new(Mutex::new(Vec::new())),
+            captures: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            notify: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    /// Fired on every recorded event; waiters re-scan the capture vectors.
+    pub fn notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.notify)
+    }
+
+    /// Registers (or returns) the live payload vector for one IPC event name.
+    /// Register before production traffic runs: earlier events are not replayed.
+    pub fn value_capture(&self, event_name: &str) -> Arc<Mutex<Vec<serde_json::Value>>> {
+        let mut captures = self.captures.lock();
+        captures
+            .entry(event_name.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(Vec::new())))
+            .clone()
+    }
+
+    pub fn broadcast_snapshot(&self) -> Vec<IpcEvent> {
+        self.broadcast.lock().clone()
+    }
+
+    pub fn targeted_snapshot(&self) -> Vec<(AppWindow, IpcEvent)> {
+        self.targeted.lock().clone()
+    }
+
+    fn record(&self, event: &IpcEvent) {
+        let value = match serde_json::to_value(event) {
+            Ok(value) if !value.is_null() => value,
+            _ => serde_json::json!({}),
+        };
+        let captures = self.captures.lock();
+        if let Some(vector) = captures.get(event.name()) {
+            vector.lock().push(value);
+        }
+        drop(captures);
+        self.notify.notify_waiters();
+    }
+}
+
+impl EventSink for MockEventSink {
+    fn emit(&self, event: IpcEvent) -> Result<(), String> {
+        self.record(&event);
+        self.broadcast.lock().push(event);
+        Ok(())
+    }
+
+    fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String> {
+        self.record(&event);
+        self.targeted.lock().push((target, event));
+        Ok(())
+    }
+
+    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String> {
+        self.tray_actions.lock().push(action);
+        Ok(())
+    }
+}
+
+/// Recording `AlertSink` double: keeps every transient alert it is handed.
+pub struct MockAlertSink {
+    pub delivered: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Default for MockAlertSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockAlertSink {
+    pub fn new() -> Self {
+        Self {
+            delivered: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl AlertSink for MockAlertSink {
+    fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome {
+        self.delivered
+            .lock()
+            .push((alert.title.to_string(), alert.message.to_string()));
+        DeliveryOutcome::Shown
+    }
+}
+
+/// Recording `HotkeyDriver` double: accepts registration without touching
+/// the OS shortcut registry, and remembers the requested shortcuts.
+pub struct MockHotkeyDriver {
+    pub registered: Arc<Mutex<Vec<String>>>,
+}
+
+impl Default for MockHotkeyDriver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockHotkeyDriver {
+    pub fn new() -> Self {
+        Self {
+            registered: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl HotkeyDriver for MockHotkeyDriver {
+    fn register(
+        &self,
+        shortcut_str: &str,
+        _hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    ) -> Result<(), DictationError> {
+        self.registered.lock().push(shortcut_str.to_string());
+        Ok(())
+    }
+}
+
+/// Shared multi-thread test runtime. The handle handed to `AppState` must
+/// stay valid for the whole test, so the runtime is leaked for the process
+/// lifetime instead of being rebuilt (and dropped) per fixture.
+pub fn test_runtime_handle() -> tokio::runtime::Handle {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to build shared test runtime")
+        })
+        .handle()
+        .clone()
+}
+
+/// The mock host ports handed to `AppState::new` by every core-bound fixture.
+pub struct TestPorts {
+    pub event_sink: Arc<MockEventSink>,
+    pub alert_sink: Arc<MockAlertSink>,
+    pub hotkey_driver: Arc<MockHotkeyDriver>,
+    pub runtime_handle: tokio::runtime::Handle,
+}
+
+impl TestPorts {
+    pub fn new() -> Self {
+        Self {
+            event_sink: Arc::new(MockEventSink::new()),
+            alert_sink: Arc::new(MockAlertSink::new()),
+            hotkey_driver: Arc::new(MockHotkeyDriver::new()),
+            runtime_handle: test_runtime_handle(),
+        }
+    }
+
+    /// Builds the production `AppStatePorts` value from these test doubles.
+    pub fn to_app_state_ports(&self, paths_root: std::path::PathBuf) -> AppStatePorts {
+        AppStatePorts {
+            event_sink: Arc::clone(&self.event_sink) as Arc<dyn EventSink>,
+            alert_sink: Arc::clone(&self.alert_sink) as Arc<dyn AlertSink>,
+            runtime_handle: self.runtime_handle.clone(),
+            hotkey_driver: Arc::clone(&self.hotkey_driver) as Arc<dyn HotkeyDriver>,
+            paths_root,
+        }
+    }
+}
+
+impl Default for TestPorts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Mock-ports factory for core-bound fixtures: fresh capturing/recording
+/// doubles on the shared test runtime. Replaces the deleted
+/// `get_test_app_handle()` MockRuntime fixture.
+pub fn make_test_ports() -> TestPorts {
+    TestPorts::new()
+}
+
+/// Retained shell seam: a real mock Tauri app managing `state`, for the few
+/// tests whose entry point is a shell `#[tauri::command]` wrapper or the
+/// IPC dispatcher. Those wrappers receive `tauri::State` guards, which
+/// cannot be fabricated from an `Arc<AppState>` (no public constructor);
+/// the only way to obtain one is `Manager::state` on a managed app.
+/// Core-bound fixtures must use `make_test_ports()` instead.
+pub fn get_test_shell_app(
+    state: &Arc<vox_lib::core::state::AppState>,
+) -> tauri::AppHandle<tauri::test::MockRuntime> {
+    use tauri::Manager;
+    let app = tauri::test::mock_app();
+    let handle = app.handle().clone();
+    handle.manage(Arc::clone(state));
+    handle
 }
 
 /// Spawns the production STT worker with local Nemotron model.
-pub fn setup_stt_worker<R: tauri::Runtime + 'static>(
-    _app: &AppHandle<R>,
-) -> (
+pub fn setup_stt_worker() -> (
     Sender<SttCommand>,
     Receiver<VoxEvent>,
     Arc<AtomicBool>,
@@ -481,28 +725,28 @@ pub fn setup_pipeline_channels() -> PipelineTestChannels {
     }
 }
 
-/// Isolated app-state setup: fresh `TempPathsGuard` + `paths::init` + test
-/// `AppHandle`/`AppState`. The guard is returned first so it stays alive for
-/// the whole test scope: `let (_guard, app, state) = setup_isolated_app_state().await;`
+/// Isolated app-state setup: fresh `TempPathsGuard` + `paths::init` + mock
+/// host ports + `AppState`. The guard is returned first so it stays alive for
+/// the whole test scope: `let (_guard, ports, state) = setup_isolated_app_state().await;`
 pub async fn setup_isolated_app_state() -> (
     super::paths::TempPathsGuard,
-    AppHandle<tauri::test::MockRuntime>,
+    TestPorts,
     Arc<vox_lib::core::state::AppState>,
 ) {
     let guard = super::paths::TempPathsGuard::new();
-    let (app, state) = get_test_app_and_state().await;
-    (guard, app, state)
+    let (ports, state) = get_test_app_and_state().await;
+    (guard, ports, state)
 }
 
 /// Synchronous variant for plain `#[test]` functions.
 pub fn setup_isolated_app_state_sync() -> (
     super::paths::TempPathsGuard,
-    AppHandle<tauri::test::MockRuntime>,
+    TestPorts,
     Arc<vox_lib::core::state::AppState>,
 ) {
     let guard = super::paths::TempPathsGuard::new();
-    let (app, state) = get_test_app_and_state_sync();
-    (guard, app, state)
+    let (ports, state) = get_test_app_and_state_sync();
+    (guard, ports, state)
 }
 
 /// Polls `dictation_state()` until it equals `expected` or `timeout` elapses.
@@ -592,7 +836,7 @@ pub async fn assert_flag_remains_false(
 /// Synchronous wrapper around `get_test_app_and_state` for plain `#[test]` functions.
 /// Builds a throwaway current-thread runtime for setup only; test bodies stay runtime-free.
 pub fn get_test_app_and_state_sync() -> (
-    AppHandle<tauri::test::MockRuntime>,
+    TestPorts,
     Arc<vox_lib::core::state::AppState>,
 ) {
     tokio::runtime::Builder::new_current_thread()
@@ -636,22 +880,26 @@ async fn open_test_db() -> Arc<vox_lib::persistence::VoxDb> {
     Arc::new(db_conn)
 }
 
-/// Constructs an AppHandle and managed AppState pair tailored for testing environments.
+/// Constructs mock host ports and an `AppState` tailored for testing
+/// environments. The ports carry the capturing `MockEventSink` that seam
+/// assertions read; the returned `TestPorts` must stay alive for the test
+/// scope so its doubles remain reachable (the state also holds clones).
 pub async fn get_test_app_and_state() -> (
-    AppHandle<tauri::test::MockRuntime>,
+    TestPorts,
     Arc<vox_lib::core::state::AppState>,
 ) {
-    use tauri::Manager;
-
-    let app = get_test_app_handle();
+    let ports = make_test_ports();
     let telemetry = make_test_telemetry();
 
     let db = open_test_db().await;
+    let paths_root = vox_lib::utils::paths::get().root.clone();
     let state = Arc::new(vox_lib::core::state::AppState::new(
-        &app, None, telemetry, db,
+        ports.to_app_state_ports(paths_root),
+        None,
+        telemetry,
+        db,
     ));
-    app.manage(state.clone());
-    (app, state)
+    (ports, state)
 }
 
 fn assign_mock_engine(
@@ -670,8 +918,7 @@ fn assign_mock_engine(
 }
 
 /// Attaches a mock VoxEngine with a specified VAD command sender to the managed AppState.
-pub fn attach_mock_engine_with_vad_to_state<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub fn attach_mock_engine_with_vad_to_state(
     state: &vox_lib::core::state::AppState,
     stt_tx: mpsc::Sender<SttCommand>,
     vad_tx: mpsc::Sender<VadCommand>,
@@ -705,29 +952,26 @@ pub fn attach_mock_engine_with_vad_to_state<R: tauri::Runtime>(
 }
 
 /// Attaches a mock VoxEngine to the managed AppState for testing full production pipeline flows.
-pub fn attach_mock_engine_to_state<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub fn attach_mock_engine_to_state(
     state: &vox_lib::core::state::AppState,
     stt_tx: mpsc::Sender<SttCommand>,
 ) {
     let (vad_tx, _) = mpsc::channel();
-    attach_mock_engine_with_vad_to_state(app, state, stt_tx, vad_tx);
+    attach_mock_engine_with_vad_to_state(state, stt_tx, vad_tx);
 }
 
 /// Attaches a mock VoxEngine with VAD, STT, and LLM capture channels for verifying LLM-zero invariants.
-pub fn attach_mock_engine_with_llm_vad_to_state<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub fn attach_mock_engine_with_llm_vad_to_state(
     state: &vox_lib::core::state::AppState,
     stt_tx: mpsc::Sender<SttCommand>,
     vad_tx: mpsc::Sender<VadCommand>,
     llm_tx: Option<mpsc::Sender<vox_lib::services::llm::LlmCommand>>,
 ) {
-    attach_mock_engine_with_llm_tts_to_state(_app, state, stt_tx, vad_tx, llm_tx, None);
+    attach_mock_engine_with_llm_tts_to_state(state, stt_tx, vad_tx, llm_tx, None);
 }
 
 /// Attaches a mock VoxEngine with VAD, STT, LLM, and TTS capture channels for pipeline orchestration tests.
-pub fn attach_mock_engine_with_llm_tts_to_state<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub fn attach_mock_engine_with_llm_tts_to_state(
     state: &vox_lib::core::state::AppState,
     stt_tx: mpsc::Sender<SttCommand>,
     vad_tx: mpsc::Sender<VadCommand>,
@@ -763,8 +1007,7 @@ pub fn attach_mock_engine_with_llm_tts_to_state<R: tauri::Runtime>(
 }
 
 /// Attaches a mock VoxEngine with VAD, STT, LLM, TTS, and pipeline event capture channels.
-pub fn attach_mock_engine_with_pipeline_tx_to_state<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub fn attach_mock_engine_with_pipeline_tx_to_state(
     state: &vox_lib::core::state::AppState,
     stt_tx: mpsc::Sender<SttCommand>,
     vad_tx: mpsc::Sender<VadCommand>,
@@ -802,8 +1045,7 @@ pub fn attach_mock_engine_with_pipeline_tx_to_state<R: tauri::Runtime>(
 /// Attaches an engine with pre-populated dummy LLM and TTS channels so that
 /// `ensure_modular_workers_sync` sees `needs_llm == false` and `needs_tts == false`,
 /// allowing pure lifecycle testing without model weight I/O contention.
-pub fn attach_lifecycle_mock_engine<R: tauri::Runtime>(
-    _app: &tauri::AppHandle<R>,
+pub fn attach_lifecycle_mock_engine(
     state: &vox_lib::core::state::AppState,
     vad_tx: mpsc::Sender<VadCommand>,
 ) -> (
@@ -1022,7 +1264,6 @@ impl Drop for AudioSceneRig {
 
 impl AudioSceneRig {
     pub fn new(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
@@ -1055,7 +1296,7 @@ impl AudioSceneRig {
             Some(wired.vad_handle),
         );
 
-        let router_join = vox_lib::pipeline::router::spawn_router(app.clone(), vox_event_rx)
+        let router_join = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
             .expect("Failed to spawn router thread");
 
         Self {
@@ -1088,26 +1329,23 @@ pub struct E2eVoiceRig {
 impl E2eVoiceRig {
     /// Builds the rig with Kokoro synthesis enabled (full fidelity scenes).
     pub fn new(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
     ) -> Self {
-        Self::new_with_kokoro(app, state, vad_config, vad_backend, true)
+        Self::new_with_kokoro(state, vad_config, vad_backend, true)
     }
 
     /// Real LLM provider supplied by the caller (e.g. SidecarLlmProvider with Qwen).
     /// Kokoro synthesis runs so clause dispatch and playback are exercised with
     /// the provider's real output.
     pub fn new_with_external_llm(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
         llm_provider: Arc<dyn vox_lib::services::llm::LlmProvider>,
     ) -> Self {
         Self::new_with_kokoro_override(
-            app,
             state,
             vad_config,
             vad_backend,
@@ -1121,26 +1359,23 @@ impl E2eVoiceRig {
     /// `PlaybackStarted` never fires, so `Thinking` persists deterministically.
     /// Used by the mid-thought continuation scene.
     pub fn new_without_kokoro(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
     ) -> Self {
-        Self::new_with_kokoro(app, state, vad_config, vad_backend, false)
+        Self::new_with_kokoro(state, vad_config, vad_backend, false)
     }
 
     fn new_with_kokoro(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
         with_kokoro: bool,
     ) -> Self {
-        Self::new_with_kokoro_override(app, state, vad_config, vad_backend, with_kokoro, None)
+        Self::new_with_kokoro_override(state, vad_config, vad_backend, with_kokoro, None)
     }
 
     fn new_with_kokoro_override(
-        app: AppHandle<tauri::test::MockRuntime>,
         state: Arc<vox_lib::core::state::AppState>,
         vad_config: VadActorConfig,
         vad_backend: VadBackend,
@@ -1239,7 +1474,7 @@ impl E2eVoiceRig {
             Some(wired.vad_handle),
         );
 
-        let router_join = vox_lib::pipeline::router::spawn_router(app.clone(), vox_event_rx)
+        let router_join = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
             .expect("Failed to spawn router thread");
 
         Self {
@@ -1556,7 +1791,16 @@ pub fn run_scripted_worker(llm_rx: mpsc::Receiver<LlmCommand>, scripted: Arc<Scr
 }
 
 pub struct HarnessRig {
-    pub app: AppHandle<tauri::test::MockRuntime>,
+    /// Capturing event sink injected into the rig's `AppState`. Seam tests
+    /// read captured IPC payloads from here (the core-bound replacement for
+    /// the former MockRuntime app handle).
+    pub sink: Arc<MockEventSink>,
+    /// Retained shell handle managing the same state, for the few harness
+    /// subtests whose entry point is a shell `#[tauri::command]` wrapper
+    /// (`ipc::pipeline`/`ipc::persistence`): those receive a `tauri::State`
+    /// guard unobtainable from `Arc<AppState>`. Core-bound rig traffic uses
+    /// `state`/`sink` only.
+    pub shell_app: tauri::AppHandle<tauri::test::MockRuntime>,
     pub state: Arc<vox_lib::core::state::AppState>,
     pub scripted_llm: Arc<ScriptedLlmWorker>,
     pub llm_tx: mpsc::Sender<LlmCommand>,
@@ -1584,7 +1828,8 @@ impl HarnessRig {
     pub async fn new() -> Self {
         let paths = super::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = get_test_app_and_state().await;
+        let (ports, state) = get_test_app_and_state().await;
+        let sink = Arc::clone(&ports.event_sink);
 
         let session_id = 10001i64;
         let now = 1700000000000i64;
@@ -1668,20 +1913,12 @@ impl HarnessRig {
         let recorded_events = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let event_notify = Arc::new(tokio::sync::Notify::new());
 
-        // Capture sink installed before any production emit. `emit_ipc` broadcasts via
-        // `app.emit`, which reaches `AppHandle::listen` registrations (Tauri 2 event bus).
-        let recorded_ipc_events = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let ipc_event_notify = Arc::new(tokio::sync::Notify::new());
-        {
-            let ipc_events = Arc::clone(&recorded_ipc_events);
-            let ipc_notify = Arc::clone(&ipc_event_notify);
-            app.listen("notification_created", move |event| {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-                    ipc_events.lock().push(value);
-                    ipc_notify.notify_waiters();
-                }
-            });
-        }
+        // Capture sink installed before any production emit. Core emits
+        // `notification_created` through the injected `EventSink`; the mock
+        // sink records the same serialized payload a webview listener on
+        // the Tauri event bus received.
+        let recorded_ipc_events = sink.value_capture("notification_created");
+        let ipc_event_notify = sink.notify();
 
         let rec_clone = Arc::clone(&recorded_events);
         let notify_clone = Arc::clone(&event_notify);
@@ -1702,11 +1939,10 @@ impl HarnessRig {
             })
             .expect("spawn test-event-tap");
 
-        let router_join = vox_lib::pipeline::spawn_router(app.clone(), router_rx)
+        let router_join = vox_lib::pipeline::spawn_router(Arc::clone(&state), router_rx)
             .expect("spawn production router");
 
         attach_mock_engine_with_pipeline_tx_to_state(
-            &app,
             &state,
             stt_tx,
             vad_tx,
@@ -1744,7 +1980,8 @@ impl HarnessRig {
             .expect("spawn scripted llm worker");
 
         Self {
-            app,
+            sink,
+            shell_app: get_test_shell_app(&state),
             state,
             scripted_llm,
             llm_tx,
@@ -1787,7 +2024,7 @@ impl HarnessRig {
             pipeline_tx: Some(self.pipeline_tx.clone()),
             accumulator: Arc::clone(&self.state.pipeline_accumulator),
             pending_synthesis_jobs: Arc::clone(&self.state.pipeline.pending_tts_jobs),
-            emitter: Arc::new(self.app.clone()),
+            emitter: Arc::clone(&self.sink) as Arc<dyn EventSink>,
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&self.state),
             app_state: Arc::clone(&self.state),
         }

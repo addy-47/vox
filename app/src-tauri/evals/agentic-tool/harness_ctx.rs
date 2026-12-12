@@ -1,5 +1,5 @@
 //! ============================================================================
-//! evals/agentic-tool/harness_ctx.rs — Isolated AppState, Tauri handle and LLM worker wiring
+//! evals/agentic-tool/harness_ctx.rs — Isolated AppState, mock host ports and LLM worker wiring
 //! ============================================================================
 //! Category     : Evaluation
 //! Component    : evals harness
@@ -20,7 +20,14 @@ use anyhow::{anyhow, Context as _, Result};
 use parking_lot::Mutex;
 use serde::Serialize;
 use vox_lib::{
-    core::{events::VoxEvent, state::AppState},
+    core::{
+        error::DictationError,
+        events::{
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver,
+            IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+        },
+        state::{AppState, AppStatePorts, AppWindow},
+    },
     harness::{chassis::Harness, TurnExecutionRequest, TurnOutcome},
     monitoring::telemetry::{TelemetryAggregator, TelemetryAggregatorHandles, TelemetryState},
     pipeline::{assistant::TurnAccumulator, RoutingContext},
@@ -28,10 +35,52 @@ use vox_lib::{
     utils::paths,
 };
 
+/// Eval-local capturing `EventSink`: eval assertions read tool outcomes and
+/// `VoxEvent`s, not IPC, so events are only recorded, never routed.
+pub struct EvalEventSink {
+    pub emitted: Arc<Mutex<Vec<IpcEvent>>>,
+}
+
+impl EventSink for EvalEventSink {
+    fn emit(&self, event: IpcEvent) -> Result<(), String> {
+        self.emitted.lock().push(event);
+        Ok(())
+    }
+
+    fn emit_to(&self, _target: AppWindow, event: IpcEvent) -> Result<(), String> {
+        self.emitted.lock().push(event);
+        Ok(())
+    }
+
+    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct EvalAlertSink;
+
+impl AlertSink for EvalAlertSink {
+    fn deliver_transient(&self, _alert: &TransientAlert<'_>) -> DeliveryOutcome {
+        DeliveryOutcome::Shown
+    }
+}
+
+struct EvalHotkeyDriver;
+
+impl HotkeyDriver for EvalHotkeyDriver {
+    fn register(
+        &self,
+        _shortcut_str: &str,
+        _hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    ) -> Result<(), DictationError> {
+        Ok(())
+    }
+}
+
 #[allow(dead_code)]
 pub struct EvalHarnessContext {
     pub state: Arc<AppState>,
-    pub tauri_app: tauri::AppHandle<tauri::test::MockRuntime>,
+    pub event_sink: Arc<EvalEventSink>,
     pub session_id: i64,
     pub run_id: String,
     pub results_dir: PathBuf,
@@ -155,14 +204,20 @@ pub async fn setup_isolated_eval_context(
         .await
         .map_err(|e| anyhow!("Failed to migrate eval db: {}", e))?;
 
-    let app = tauri::test::mock_builder()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .map_err(|e| anyhow!("Failed to build mock Tauri app: {}", e))?;
-    let tauri_app: tauri::AppHandle<tauri::test::MockRuntime> = app.handle().clone();
+    let event_sink = Arc::new(EvalEventSink {
+        emitted: Arc::new(Mutex::new(Vec::new())),
+    });
 
     let telemetry = build_telemetry_state();
+    let ports = AppStatePorts {
+        event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
+        alert_sink: Arc::new(EvalAlertSink) as Arc<dyn AlertSink>,
+        runtime_handle: vox_lib::persistence::get_tokio_handle(),
+        hotkey_driver: Arc::new(EvalHotkeyDriver) as Arc<dyn HotkeyDriver>,
+        paths_root: paths::get().root.clone(),
+    };
     let state = Arc::new(AppState::new(
-        &tauri_app,
+        ports,
         None,
         Arc::clone(&telemetry),
         Arc::clone(&db),
@@ -212,7 +267,7 @@ pub async fn setup_isolated_eval_context(
 
     Ok(EvalHarnessContext {
         state,
-        tauri_app,
+        event_sink,
         session_id: 1,
         run_id,
         results_dir,
@@ -290,7 +345,7 @@ pub fn build_turn_request(
         cancel: tokio_util::sync::CancellationToken::new(),
         stream_cancel: tokio_util::sync::CancellationToken::new(),
         routing_ctx: RoutingContext::from_app_state(&ctx.state),
-        emitter: Arc::new(ctx.tauri_app.clone()),
+        emitter: Arc::clone(&ctx.state.event_sink),
         app_state: Arc::clone(&ctx.state),
         db: Arc::clone(&ctx.db),
         accumulator: Arc::new(Mutex::new(TurnAccumulator::new())),

@@ -25,7 +25,7 @@ use std::{
 
 use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
-use tauri::{Listener, Manager};
+use tauri::Manager;
 use vox_lib::{
     config::AudioOutputMode,
     core::{
@@ -3659,7 +3659,7 @@ async fn bash_tool_auto_promotes_long_running_command_to_background_without_guar
         let running_tasks: i64 = task_rows.next().await.unwrap().unwrap().get(0).unwrap();
         assert_eq!(running_tasks, 1, "session_tasks must have 1 running row");
 
-        rig.state.tasks.kill_all(rig.session_id);
+        rig.state.tasks.kill_all(&rig.state.runtime_handle, rig.session_id);
     })
     .await
     .expect("test timed out");
@@ -3842,7 +3842,7 @@ async fn background_task_streams_stdout_and_stderr_directly_to_disk_log_without_
         );
 
         let _ = std::fs::remove_file(&flag_path);
-        rig.state.tasks.kill_all(rig.session_id);
+        rig.state.tasks.kill_all(&rig.state.runtime_handle, rig.session_id);
     })
     .await
     .expect("test timed out");
@@ -3978,7 +3978,7 @@ async fn manage_task_list_and_status_read_live_state_and_log_tail_from_disk() {
         drop(guard);
 
         let _ = std::fs::remove_file(&flag_path);
-        rig.state.tasks.kill_all(rig.session_id);
+        rig.state.tasks.kill_all(&rig.state.runtime_handle, rig.session_id);
     })
     .await
     .expect("test timed out");
@@ -4262,7 +4262,8 @@ async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_t
         assert_eq!(exit_code, Some(0), "completed task must persist exit_code 0");
 
         // Capture sink installed in Rig::new before any event is sent: this is the
-        // production `app.emit("notification_created", …)` boundary, not a test double.
+        // production `EventSink::emit(NotificationCreated)` boundary, recorded
+        // by the rig's capturing MockEventSink.
         let notification = rig
             .wait_for_ipc_event(
                 |v| {
@@ -4741,7 +4742,6 @@ async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disenga
 
         // Start idle monitor with 60ms timeout
         vox_lib::pipeline::lifecycle::spawn_idle_monitor_with_timeouts(
-            rig.app.clone(),
             Arc::clone(&rig.state),
             Duration::from_millis(100),
             Duration::from_millis(60),
@@ -4986,7 +4986,8 @@ async fn supervised_task_natural_exit_emits_task_finished_with_completed_status_
             "BashTool must pass the canonical call id through to session_tasks"
         );
 
-        // Notification is emitted on the real app.emit boundary, not a test double.
+        // Notification is emitted through the production EventSink boundary
+        // and recorded by the rig's capturing MockEventSink.
         let notification = rig
             .wait_for_ipc_event(
                 |v| {
@@ -5329,28 +5330,21 @@ fn assert_only_crlf(content: &[u8]) {
     }
 }
 
-/// Captures `tool_activity` IPC payloads emitted to the main webview label.
+/// Captures `tool_activity` IPC payloads at the production `EventSink`
+/// boundary. Production emits through the injected sink (here the rig's
+/// capturing `MockEventSink`), never through a Tauri webview event bus, so
+/// the capture registers on the sink before the scenario runs traffic and
+/// receives the same serialized payload the shell adapter would emit.
 fn capture_tool_activity(
-    app: &tauri::AppHandle<tauri::test::MockRuntime>,
+    sink: &Arc<common::harness::MockEventSink>,
 ) -> (
-    tauri::WebviewWindow<tauri::test::MockRuntime>,
     Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
     Arc<tokio::sync::Notify>,
 ) {
-    let webview = tauri::WebviewWindowBuilder::new(app, "main", Default::default())
-        .build()
-        .expect("mock main webview");
-    let events = Arc::new(parking_lot::Mutex::new(Vec::new()));
-    let notify = Arc::new(tokio::sync::Notify::new());
-    let events_clone = Arc::clone(&events);
-    let notify_clone = Arc::clone(&notify);
-    webview.listen("tool_activity", move |event| {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-            events_clone.lock().push(value);
-            notify_clone.notify_waiters();
-        }
-    });
-    (webview, events, notify)
+    (
+        sink.value_capture("tool_activity"),
+        sink.notify(),
+    )
 }
 
 /// Waits for a captured `tool_activity` payload matching `predicate`.
@@ -6347,23 +6341,17 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             })
             .expect("spawn the VAD command tap thread");
         common::harness::attach_mock_engine_with_llm_vad_to_state(
-            &rig.app,
+
             &rig.state,
             stt_tx,
             vad_tap_tx,
             Some(rig.llm_tx.clone()),
         );
 
-        let webview = tauri::WebviewWindowBuilder::new(&rig.app, "main", Default::default())
-            .build()
-            .expect("mock main webview");
-        let draft_ipc = Arc::new(parking_lot::Mutex::new(Vec::<serde_json::Value>::new()));
-        let draft_ipc_clone = Arc::clone(&draft_ipc);
-        webview.listen("transcript_final", move |event| {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-                draft_ipc_clone.lock().push(value);
-            }
-        });
+        // Production emits the draft `transcript_final` through the injected
+        // EventSink; capture it at that boundary (the former main-webview
+        // listener could only observe the same payload via the Tauri bus).
+        let draft_ipc = rig.sink.value_capture("transcript_final");
 
         rig.scripted_llm.push_step(|tx| {
             let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
@@ -6546,7 +6534,7 @@ async fn test_d6_08_ask_user_double_submit_and_stop_turn_teardown() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let rig = Rig::new().await;
         *rig.state.event_tx.lock() = Some(rig.pipeline_tx.clone());
-        let (_webview, activity, activity_notify) = capture_tool_activity(&rig.app);
+        let (activity, activity_notify) = capture_tool_activity(&rig.sink);
         {
             let mut guard = rig.state.harness.lock();
             guard
@@ -6593,7 +6581,7 @@ async fn test_d6_08_ask_user_double_submit_and_stop_turn_teardown() {
             selected: vec!["A".to_string()],
             custom_text: None,
         };
-        let state = rig.app.state::<Arc<vox_lib::core::state::AppState>>();
+        let state = rig.shell_app.state::<Arc<vox_lib::core::state::AppState>>();
         let first = submit_user_answer(
             rig.session_id,
             turn_id,
@@ -6721,7 +6709,7 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
         rig.state.pipeline.turn_id.store(9001, Ordering::Relaxed);
         let dir = tempfile::tempdir().expect("tempdir");
         let written = dir.path().join("realtime.txt");
-        let (_webview, activity, activity_notify) = capture_tool_activity(&rig.app);
+        let (activity, activity_notify) = capture_tool_activity(&rig.sink);
 
         let responses = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let provider = MockRealtimeProvider {
@@ -6737,7 +6725,8 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
                 InteractionMode::Passive,
                 engine,
                 rig.pipeline_tx.clone(),
-                rig.app.clone(),
+                Arc::clone(&rig.state),
+                Arc::clone(&rig.sink) as Arc<dyn vox_lib::core::events::EventSink>,
             )
             .expect("realtime actor must start");
 
@@ -6968,7 +6957,9 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             "wiping the cache must not touch Vox Brain artifacts"
         );
 
-        let state = rig.app.state::<Arc<vox_lib::core::state::AppState>>();
+        // Shell command wrappers take `tauri::State` guards: obtain via the
+        // rig's retained managed shell app (see HarnessRig::shell_app).
+        let state = rig.shell_app.state::<Arc<vox_lib::core::state::AppState>>();
         let resumed = continue_session(session_id, state.clone())
             .await
             .expect("continue_session must hydrate the session");

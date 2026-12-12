@@ -42,7 +42,7 @@ use vox_lib::{
 /// Builds the modular harness rig shared by the deterministic tests and the real-model
 /// test: scripted or real LLM worker, router consuming the pipeline channel.
 struct SeamRig {
-    app: tauri::AppHandle<tauri::test::MockRuntime>,
+    ports: common::harness::TestPorts,
     state: Arc<vox_lib::core::state::AppState>,
     pipeline_tx: mpsc::Sender<VoxEvent>,
     tts_rx: mpsc::Receiver<TtsCommand>,
@@ -57,7 +57,7 @@ impl SeamRig {
     async fn new(provider: Arc<dyn vox_lib::services::llm::LlmProvider>) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (ports, state) = common::harness::get_test_app_and_state().await;
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -78,10 +78,10 @@ impl SeamRig {
         let (llm_tx, llm_rx) = mpsc::channel::<LlmCommand>();
         let (pipeline_tx, pipeline_rx) = mpsc::channel::<VoxEvent>();
 
-        let router_join = spawn_router(app.clone(), pipeline_rx).expect("router thread");
+        let router_join = spawn_router(Arc::clone(&state), pipeline_rx).expect("router thread");
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-            &app,
+
             &state,
             stt_tx,
             vad_tx,
@@ -119,7 +119,7 @@ impl SeamRig {
             .expect("spawn test-llm-worker");
 
         Self {
-            app,
+            ports,
             state,
             pipeline_tx,
             tts_rx,
@@ -162,7 +162,8 @@ impl SeamRig {
             pipeline_tx: Some(self.pipeline_tx.clone()),
             accumulator: Arc::clone(&self.state.pipeline_accumulator),
             pending_synthesis_jobs: Arc::clone(&self.state.pipeline.pending_tts_jobs),
-            emitter: Arc::new(self.app.clone()),
+            emitter: Arc::clone(&self.ports.event_sink)
+                as Arc<dyn vox_lib::core::events::EventSink>,
             routing_ctx: self.routing_ctx(),
             app_state: Arc::clone(&self.state),
         }

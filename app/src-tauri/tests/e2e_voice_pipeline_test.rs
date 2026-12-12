@@ -102,7 +102,7 @@ fn spawn_persistence_worker_for_state(state: &AppState) {
 /// (AEC -> VAD -> Router -> STT -> scripted LLM -> Kokoro TTS -> playback).
 struct SceneFixture {
     _guard: common::paths::TempPathsGuard,
-    app: tauri::AppHandle<tauri::test::MockRuntime>,
+    ports: common::harness::TestPorts,
     state: Arc<AppState>,
     rig: common::harness::E2eVoiceRig,
 }
@@ -110,7 +110,7 @@ struct SceneFixture {
 impl SceneFixture {
     async fn new(session_id: i64, with_kokoro: bool) -> Self {
         let _ = env_logger::try_init();
-        let (guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -135,14 +135,14 @@ impl SceneFixture {
         );
         let rig = if with_kokoro {
             common::harness::E2eVoiceRig::new(
-                app.clone(),
+
                 Arc::clone(&state),
                 scene_vad_config(),
                 vad_backend,
             )
         } else {
             common::harness::E2eVoiceRig::new_without_kokoro(
-                app.clone(),
+
                 Arc::clone(&state),
                 scene_vad_config(),
                 vad_backend,
@@ -151,7 +151,7 @@ impl SceneFixture {
 
         Self {
             _guard: guard,
-            app,
+            ports,
             state,
             rig,
         }
@@ -177,7 +177,7 @@ async fn full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn(
         let fixture = SceneFixture::new(SESSION_FULL, true).await;
         let SceneFixture {
             _guard,
-            app: _app,
+            ports: _ports,
             state,
             mut rig,
         } = fixture;
@@ -256,7 +256,7 @@ async fn true_acoustic_barge_in_during_speaking_cancels_and_completes() {
         let fixture = SceneFixture::new(SESSION_BARGE, true).await;
         let SceneFixture {
             _guard,
-            app: _app,
+            ports: _ports,
             state,
             mut rig,
         } = fixture;
@@ -371,7 +371,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
     tokio::time::timeout(test_timeout, async {
         // Real Qwen GGUF generation via the production sidecar path.
         let _ = env_logger::try_init();
-        let (_guard2, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_guard2, ports, state) = common::harness::setup_isolated_app_state().await;
         {
             let mut settings = state.settings.write().unwrap();
             settings.interaction.mode = InteractionMode::Passive;
@@ -401,16 +401,16 @@ async fn mid_thought_continuation_combines_both_bursts() {
         );
         let vad_cfg = scene_vad_config();
         let rig = common::harness::E2eVoiceRig::new_with_external_llm(
-            app.clone(),
+
             Arc::clone(&state),
             vad_cfg,
             vad_backend,
             provider,
         );
-        let fixture = SceneFixture { _guard: _guard2, app, state, rig };
+        let fixture = SceneFixture { _guard: _guard2, ports, state, rig };
         let SceneFixture {
             _guard,
-            app: _app,
+            ports: _ports,
             state,
             mut rig,
         } = fixture;
@@ -528,7 +528,7 @@ async fn sub_300ms_cough_recovers_to_ready_without_deadlock() {
         let fixture = SceneFixture::new(SESSION_COUGH, true).await;
         let SceneFixture {
             _guard,
-            app: _app,
+            ports: _ports,
             state,
             mut rig,
         } = fixture;

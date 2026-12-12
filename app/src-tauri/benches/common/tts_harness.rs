@@ -99,6 +99,7 @@ pub fn benchmark_tts_provider(
         Arc::clone(&discard_request),
         Arc::clone(&turn_armed),
         None,
+        vox_lib::persistence::get_tokio_handle(),
     ));
 
     let mem_after_init = get_process_memory_mb();

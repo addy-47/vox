@@ -1319,8 +1319,10 @@ async fn azure_speech_key_treated_as_secret_and_masked_in_logs() {
         }
 
         let _guard = TempPathsGuard::new();
-        let (app, state) = common::harness::get_test_app_and_state().await;
-        let mutating_app = app.clone();
+        let (_ports, state) = common::harness::get_test_app_and_state().await;
+        // Retained shell seam: `ipc::settings::update_setting` takes an
+        // `AppHandle` and resolves `State` from it.
+        let mutating_app = common::harness::get_test_shell_app(&state);
 
         common::log_capture::install();
         let _ = common::log_capture::take();

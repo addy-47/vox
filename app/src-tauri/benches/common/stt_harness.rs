@@ -10,7 +10,6 @@ use ringbuf::{
     traits::{Observer, Producer, Split},
     HeapRb,
 };
-use tauri::AppHandle;
 use vox_lib::{
     config::AudioOutputMode,
     core::events::{InteractionMode, VoxEvent},
@@ -39,11 +38,6 @@ pub struct BenchmarkClip {
     pub expected_text: String,
     pub audio_samples: Vec<f32>,
     pub duration_s: f32,
-}
-
-/// Creates a mock AppHandle for benchmark runs.
-pub fn get_test_app_handle() -> AppHandle<tauri::test::MockRuntime> {
-    tauri::test::mock_app().handle().clone()
 }
 
 /// Executes streaming benchmark on an STT provider across a list of audio clips.

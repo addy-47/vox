@@ -31,7 +31,6 @@ use std::{
     time::Duration,
 };
 
-use tauri::AppHandle;
 use vox_lib::{
     core::{
         error::DictationError,
@@ -41,8 +40,6 @@ use vox_lib::{
     pipeline::dictation::{transition_dictation, DictationOutputMode},
     services::dictation::output_router::route_transcript,
 };
-
-type MockApp = AppHandle<tauri::test::MockRuntime>;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -58,7 +55,6 @@ fn headless() -> bool {
 }
 
 struct Rig {
-    app: MockApp,
     state: Arc<AppState>,
     event_tx: mpsc::Sender<VoxEvent>,
     router_join: Option<JoinHandle<()>>,
@@ -68,15 +64,14 @@ struct Rig {
 impl Rig {
     async fn new() -> Self {
         let paths = common::paths::TempPathsGuard::new();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_ports, state) = common::harness::get_test_app_and_state().await;
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         *state.event_tx.lock() = Some(event_tx.clone());
         let router_join =
-            vox_lib::pipeline::router::spawn_router(app.clone(), event_rx).expect("router");
+            vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
-            app,
             state,
             event_tx,
             router_join: Some(router_join),
@@ -97,7 +92,7 @@ impl Rig {
 
     /// Puts the dictation track into Thinking so the transcript has a turn to land on.
     fn thinking(&self) {
-        transition_dictation(InteractionState::Thinking, &self.app, &self.state);
+        transition_dictation(InteractionState::Thinking, &self.state);
     }
 
     /// Sends a TranscriptFinal through the production router and waits for the
@@ -289,12 +284,11 @@ async fn blank_transcript_is_not_stored() {
 async fn transcript_is_dropped_while_dictation_is_disabled() {
     let rig = Rig::new().await;
     rig.set_output_mode(DictationOutputMode::Tray);
-    transition_dictation(InteractionState::Idle, &rig.app, &rig.state);
+    transition_dictation(InteractionState::Idle, &rig.state);
 
     vox_lib::pipeline::dictation::transcript::on_transcript_final(
         rig.state.pipeline.peek_turn_id(),
         "must not be stored".to_string(),
-        &rig.app,
         &rig.state,
     );
 
@@ -421,7 +415,9 @@ async fn every_transcript_gets_its_own_history_entry() {
 async fn output_router_returns_ok_for_tray_mode() {
     let rig = Rig::new().await;
     let result = route_transcript(
-        &rig.app,
+        &rig.state.settings,
+        &rig.state.event_sink,
+        &rig.state.alert_sink,
         "tray text",
         DictationOutputMode::Tray,
         &rig.state.db,
@@ -446,7 +442,9 @@ async fn output_router_returns_ok_for_tray_mode() {
 async fn output_router_reports_a_typed_error_without_a_display() {
     let rig = Rig::new().await;
     let result = route_transcript(
-        &rig.app,
+        &rig.state.settings,
+        &rig.state.event_sink,
+        &rig.state.alert_sink,
         "clipboard text",
         DictationOutputMode::Clipboard,
         &rig.state.db,

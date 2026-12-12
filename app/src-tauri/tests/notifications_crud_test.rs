@@ -524,7 +524,7 @@ fn interactive_action_routes_to_toast_only_when_urgent() {
 #[tokio::test]
 async fn transient_notification_writes_no_database_row() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let (_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_guard, _app, state) = common::harness::setup_isolated_app_state().await;
         let conn = state.db.connect().expect("Failed to connect to test db");
 
         let transient_params = NotificationParams {
@@ -540,7 +540,7 @@ async fn transient_notification_writes_no_database_row() {
             duration_ms: Some(3000),
         };
 
-        let result = notify(&app, &state.db, transient_params)
+        let result = notify(&state.event_sink, &state.alert_sink, &state.db, transient_params)
             .await
             .expect("notify must succeed for transient action");
 
@@ -587,7 +587,7 @@ async fn transient_notification_writes_no_database_row() {
 #[tokio::test]
 async fn group_key_rollup_updates_existing_notification_in_place() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let (_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_guard, _app, state) = common::harness::setup_isolated_app_state().await;
         let conn = state.db.connect().expect("Failed to connect to test db");
 
         let group_key = "session_compaction:18401";
@@ -605,7 +605,7 @@ async fn group_key_rollup_updates_existing_notification_in_place() {
             duration_ms: None,
         };
 
-        let id_1 = notify(&app, &state.db, params_1)
+        let id_1 = notify(&state.event_sink, &state.alert_sink, &state.db, params_1)
             .await
             .expect("Initial notify must succeed")
             .expect("Must return notification ID for interactive action");
@@ -634,7 +634,7 @@ async fn group_key_rollup_updates_existing_notification_in_place() {
             duration_ms: None,
         };
 
-        let id_2 = notify(&app, &state.db, params_2)
+        let id_2 = notify(&state.event_sink, &state.alert_sink, &state.db, params_2)
             .await
             .expect("Second notify must succeed")
             .expect("Must return notification ID");
@@ -837,7 +837,7 @@ async fn failed_compaction_run_records_its_error_message() {
 #[tokio::test]
 async fn retry_action_execution_resolves_the_card_in_place() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let (_guard, app, state) = common::harness::setup_isolated_app_state().await;
+        let (_guard, _app, state) = common::harness::setup_isolated_app_state().await;
         let conn = state.db.connect().expect("Failed to connect to test db");
 
         let notif_id = "notif_retry_18501";
@@ -869,7 +869,7 @@ async fn retry_action_execution_resolves_the_card_in_place() {
             .expect("Notification must exist");
         assert!(before.metadata.contains("\"resolution\": \"pending\""));
 
-        execute_notification_action(&app, &state, notif_id)
+        execute_notification_action(&state, notif_id)
             .await
             .expect("execute_notification_action must succeed");
 

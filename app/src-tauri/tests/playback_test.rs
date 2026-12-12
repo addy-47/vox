@@ -49,7 +49,7 @@ async fn playback_gates_thinking_to_speaking_and_speaking_to_ready() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 901;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
@@ -62,7 +62,7 @@ async fn playback_gates_thinking_to_speaking_and_speaking_to_ready() {
             common::harness::create_headless_playback_with_aec_tap(&state, event_tx.clone());
 
         // Spawn central production router pump
-        let router_handle = spawn_router(app.clone(), event_rx)
+        let router_handle = spawn_router(Arc::clone(&state), event_rx)
             .expect("Failed to spawn router thread");
 
         // 1. Ingest 6,000 samples (24kHz upsamples 2x to 12,000 48kHz samples in playback buffer)
@@ -215,7 +215,7 @@ async fn playback_finished_is_deferred_while_a_job_is_pending() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 903;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
@@ -230,7 +230,7 @@ async fn playback_finished_is_deferred_while_a_job_is_pending() {
             common::harness::create_headless_playback_with_aec_tap(&state, event_tx.clone());
 
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         // 1. Real sink callback deferral:
         // When buffer is empty and pending_jobs > 0, sink records underrun and suppresses PlaybackFinished.
@@ -428,7 +428,7 @@ async fn stage1_ptt_pauses_generation_without_ending_the_turn() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
         state
             .owner
             .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
@@ -467,7 +467,7 @@ async fn stage1_ptt_pauses_generation_without_ending_the_turn() {
 
         let (stt_tx, _) = mpsc::channel();
         let (vad_tx, _) = mpsc::channel();
-        common::harness::attach_mock_engine_with_vad_to_state(&app, &state, stt_tx, vad_tx);
+        common::harness::attach_mock_engine_with_vad_to_state(&state, stt_tx, vad_tx);
 
         // Replace attached engine's playback_engine with our tracked instance
         if let Ok(mut guard) = state.engine.try_lock() {
@@ -487,7 +487,7 @@ async fn stage1_ptt_pauses_generation_without_ending_the_turn() {
 
         // Spawn central production router
         let router_handle =
-            spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
 
         // 2. Real Production Entry Seam: PttStart arrives while in Speaking
         event_tx
@@ -579,7 +579,7 @@ async fn duplex_quiescence_playback_finished_before_llm_finished_returns_thinkin
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 905;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
@@ -587,7 +587,7 @@ async fn duplex_quiescence_playback_finished_before_llm_finished_returns_thinkin
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
-        let router_handle = spawn_router(app.clone(), event_rx).expect("spawn router");
+        let router_handle = spawn_router(Arc::clone(&state), event_rx).expect("spawn router");
 
         // Send PlaybackFinished while llm_done == false (LlmFinished has NOT been emitted)
         event_tx
@@ -634,7 +634,7 @@ async fn hardware_cancel_flag_rearmed_after_barge_in_produces_audible_chunks() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_1 = 906;
         state.pipeline.turn_id.store(turn_1, Ordering::Relaxed);
@@ -644,7 +644,7 @@ async fn hardware_cancel_flag_rearmed_after_barge_in_produces_audible_chunks() {
         let (playback_engine, _sink_ctx, _ref_cons) =
             common::harness::create_headless_playback_with_aec_tap(&state, event_tx.clone());
 
-        let router_handle = spawn_router(app.clone(), event_rx).expect("spawn router");
+        let router_handle = spawn_router(Arc::clone(&state), event_rx).expect("spawn router");
 
         // Real barge-in: cancel_active_turn latches the hardware cancel flag.
         // PlaybackEngine::cancel() deliberately must NOT set this flag.
@@ -692,7 +692,7 @@ async fn llm_finished_with_drained_audio_closes_quiescence_latch() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
-        let (app, state) = common::harness::get_test_app_and_state().await;
+        let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 907;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
@@ -700,7 +700,7 @@ async fn llm_finished_with_drained_audio_closes_quiescence_latch() {
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
-        let router_handle = spawn_router(app.clone(), event_rx).expect("spawn router");
+        let router_handle = spawn_router(Arc::clone(&state), event_rx).expect("spawn router");
 
         // The cognitive loop finishes with no synthesis work outstanding. The router
         // must evaluate the quiescence law itself; the test injects no exit event.
