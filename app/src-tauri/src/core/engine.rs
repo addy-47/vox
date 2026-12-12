@@ -143,7 +143,7 @@ async fn create_vad_instance<R: tauri::Runtime + 'static>(
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let db_clone = state.db.clone();
-        tauri::async_runtime::spawn(async move {
+        state.runtime_handle.clone().spawn(async move {
             let _ = notify(
                 &notify_event_sink,
                 &notify_alert_sink,
@@ -193,7 +193,7 @@ fn create_playback_engine(
         turn_metrics: Some(Arc::clone(&state.turn_metrics)),
     };
 
-    let pe = PlaybackEngine::new(engine_handles, telemetry_handles, reference_tap)
+    let pe = PlaybackEngine::new(engine_handles, telemetry_handles, reference_tap, state.runtime_handle.clone())
         .map_err(|e| format!("[Core::Engine] Playback engine init failed: {}", e))?;
 
     // Remote session: route TTS downlink to the phone speaker.
@@ -616,7 +616,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
         }
     }
 
-    ensure_memory_embedder(&settings);
+    ensure_memory_embedder(&settings, &state.runtime_handle);
 
     {
         let lock = state.engine.lock().await;
@@ -644,9 +644,9 @@ impl Drop for WarmUpClaim<'_> {
     }
 }
 
-pub fn ensure_memory_embedder(settings: &VoxSettings) {
+pub fn ensure_memory_embedder(settings: &VoxSettings, runtime_handle: &tokio::runtime::Handle) {
     if settings.memory.context_retrieval_enabled && !is_embedder_loaded() {
-        tauri::async_runtime::spawn_blocking(|| {
+        runtime_handle.spawn_blocking(|| {
             if let Err(e) = ensure_embedder_loaded(true) {
                 log::warn!("[Core::Engine] Failed to pre-warm memory embedder: {}", e);
             } else {

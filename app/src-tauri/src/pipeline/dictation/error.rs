@@ -60,7 +60,7 @@ pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state
         _ => Action::Transient,
     };
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let params = NotificationParams {
             category: NotificationCategory::Dictation,
             severity,

@@ -150,7 +150,7 @@ pub fn on_error<R: tauri::Runtime + 'static>(
     let group_key = format!("pipeline_error:{}", err.source);
     let impact = err.impact;
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         if let Err(e) = notify(
             &notify_event_sink,
             &notify_alert_sink,

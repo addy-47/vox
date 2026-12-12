@@ -310,11 +310,14 @@ pub async fn setup_remote_server<R: tauri::Runtime>(
     remote_server::start_remote_setup(
         app,
         Arc::clone(&state.event_sink),
-        connection_string,
-        ssh_port,
-        identity_key_path,
-        remote_path,
-        server_port,
+        state.runtime_handle.clone(),
+        remote_server::RemoteSetupConfig {
+            connection_string,
+            ssh_port,
+            identity_key_path,
+            remote_path,
+            server_port,
+        },
     )
     .map_err(VoxIpcError::Network)
 }

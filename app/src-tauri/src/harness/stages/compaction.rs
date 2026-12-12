@@ -5,7 +5,6 @@ use std::{
 
 use anyhow::Result;
 use parking_lot::Mutex;
-use tauri::async_runtime::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use turso::Connection;
 
@@ -50,7 +49,7 @@ pub struct CompactionStage {
 struct CompactionTask {
     session_id: i64,
     cancel: CancellationToken,
-    handle: JoinHandle<()>,
+    handle: tokio::task::JoinHandle<()>,
 }
 
 /// Session-scoped reactive quiet watcher arming a 20-second debounce timer during soft context warning.
@@ -254,7 +253,7 @@ impl QuietCompactionWatcher {
         let state_clone = Arc::clone(&state);
         let harness_clone = Arc::clone(&harness_lock);
 
-        let handle = tauri::async_runtime::spawn(async move {
+        let handle = state.runtime_handle.clone().spawn(async move {
             let deadline =
                 tokio::time::Instant::now() + Duration::from_secs(QUIET_COMPACTION_DEBOUNCE_SECS);
             let mut debounce_timer = Box::pin(tokio::time::sleep_until(deadline));
@@ -338,7 +337,7 @@ async fn execute_soft_compaction(
 
     let compactor_cancel = cancel.clone();
     let mut state_rx = state.pipeline.state_rx.clone();
-    let monitor_handle = tauri::async_runtime::spawn(async move {
+    let monitor_handle = state.runtime_handle.clone().spawn(async move {
         while state_rx.changed().await.is_ok() {
             let current = *state_rx.borrow();
             if current != InteractionState::Ready && current != InteractionState::Paused {

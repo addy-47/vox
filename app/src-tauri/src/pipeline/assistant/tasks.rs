@@ -34,7 +34,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
     let db = Arc::clone(&state.db);
     let tid = task_id.clone();
     let stat = status.clone();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         if let Ok(conn) = db.connect() {
             let _ = record_task_finished(&conn, &tid, session_id, &stat).await;
         }
@@ -46,7 +46,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
     let notify_db = Arc::clone(&state.db);
     let notify_task_id = task_id.clone();
     let notify_status = status.clone();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let title = format!("Task {}", notify_status.as_str());
         let message = format!(
             "Background task {} finished with status {}",
@@ -172,7 +172,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
 
             transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 if should_coalesce {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
@@ -355,7 +355,7 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
 
     transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let still_valid = state_arc.pipeline.state() == InteractionState::Thinking
             && state_arc.pipeline.peek_turn_id() == new_turn_id
             && !state_arc.pipeline.is_turn_cancelled();

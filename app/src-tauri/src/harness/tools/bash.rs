@@ -85,6 +85,7 @@ impl ToolDefinition for BashTool {
                 .app_state
                 .tasks
                 .spawn_supervised_task(
+                    &ctx.app_state.runtime_handle,
                     ctx.session_id,
                     Some(ctx.call_id.clone()),
                     command.clone(),

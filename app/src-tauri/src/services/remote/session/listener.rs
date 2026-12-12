@@ -56,7 +56,7 @@ use crate::{
 /// Spawns the background host listener loop accepting incoming controller connections.
 pub fn spawn_host_listener<R: Runtime>(app_handle: AppHandle<R>, state: Arc<AppState>) {
     spawn_mdns_advertiser(Arc::clone(&state));
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         run_host_listener_loop(app_handle, state).await;
     });
 }
@@ -70,7 +70,7 @@ pub fn spawn_host_listener<R: Runtime>(app_handle: AppHandle<R>, state: Arc<AppS
 /// Spec §6.1 mDNS fallback: controllers browse `_vox._tcp.local`, match the
 /// discovered `device_id` against `paired_devices`, and refresh stored hints.
 fn spawn_mdns_advertiser(state: Arc<AppState>) {
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let device_id = match KeyStore::default_path() {
             Ok(store) => match store.load_or_create() {
                 Ok(key) => derive_device_id(key.public_key()).as_str().to_string(),

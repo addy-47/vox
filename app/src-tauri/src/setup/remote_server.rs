@@ -289,15 +289,28 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
     }
 }
 
+/// Connection and path parameters for one remote server bootstrap run.
+pub struct RemoteSetupConfig {
+    pub connection_string: String,
+    pub ssh_port: Option<u16>,
+    pub identity_key_path: Option<String>,
+    pub remote_path: String,
+    pub server_port: u16,
+}
+
 pub fn start_remote_setup<R: tauri::Runtime + 'static>(
     app: tauri::AppHandle<R>,
     event_sink: std::sync::Arc<dyn EventSink>,
-    connection_string: String,
-    ssh_port: Option<u16>,
-    identity_key_path: Option<String>,
-    remote_path: String,
-    server_port: u16,
+    runtime_handle: tokio::runtime::Handle,
+    config: RemoteSetupConfig,
 ) -> Result<(), String> {
+    let RemoteSetupConfig {
+        connection_string,
+        ssh_port,
+        identity_key_path,
+        remote_path,
+        server_port,
+    } = config;
     if REMOTE_SETUP_RUNNING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -320,7 +333,7 @@ pub fn start_remote_setup<R: tauri::Runtime + 'static>(
         }
     };
 
-    tauri::async_runtime::spawn(run_remote_ssh_task(
+    runtime_handle.spawn(run_remote_ssh_task(
         event_sink,
         script_path,
         connection_string,

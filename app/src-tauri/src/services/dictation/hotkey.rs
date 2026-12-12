@@ -102,6 +102,7 @@ pub fn register_global_hotkey<R: tauri::Runtime>(
 pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
     app: &AppHandle<R>,
     shortcut_str: &str,
+    runtime_handle: tokio::runtime::Handle,
 ) -> Result<(), DictationError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyAction>();
     let app_handle = app.clone();
@@ -109,10 +110,10 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
     #[cfg(target_os = "linux")]
     {
         *HOTKEY_SENDER.write() = Some(tx.clone());
-        init_linux_wayland_hotkey_daemon(shortcut_str);
+        init_linux_wayland_hotkey_daemon(shortcut_str, &runtime_handle);
     }
 
-    tauri::async_runtime::spawn(async move {
+    runtime_handle.clone().spawn(async move {
         let mut last_trigger_instant: Option<std::time::Instant> = None;
         let mut listening_start_instant: Option<std::time::Instant> = None;
         while let Some(action) = rx.recv().await {
@@ -183,7 +184,7 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
                         let notify_event_sink = Arc::clone(&state.event_sink);
                         let notify_alert_sink = Arc::clone(&state.alert_sink);
                         let notify_db = state.db.clone();
-                        tauri::async_runtime::spawn(async move {
+                        runtime_handle.spawn(async move {
                             lifecycle::dictation_listening(
                                 &notify_app,
                                 &notify_event_sink,
@@ -263,7 +264,7 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
 }
 
 #[cfg(target_os = "linux")]
-fn init_linux_wayland_hotkey_daemon(shortcut_str: &str) {
+fn init_linux_wayland_hotkey_daemon(shortcut_str: &str, runtime_handle: &tokio::runtime::Handle) {
     let p = crate::utils::paths::get();
     let socket_path = p.socket.clone();
     let trigger_path = p.trigger_script.clone();
@@ -282,7 +283,7 @@ fn init_linux_wayland_hotkey_daemon(shortcut_str: &str) {
         .is_ok()
     {
         let sock_path_clone = socket_path;
-        tauri::async_runtime::spawn(async move {
+        runtime_handle.spawn(async move {
             run_unix_socket_listener(sock_path_clone).await;
         });
     }

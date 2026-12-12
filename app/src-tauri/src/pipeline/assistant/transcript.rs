@@ -44,7 +44,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     let harness_arc = Arc::clone(&state.harness);
     let provider_arc = Arc::clone(&state.llm_provider);
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let (tts_tx, llm_tx, pipeline_tx) = {
             let guard = app_state.engine.lock().await;
             guard
@@ -231,7 +231,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                 let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
                 let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
                 let db = state.db.clone();
-                tauri::async_runtime::spawn(async move {
+                state.runtime_handle.clone().spawn(async move {
                     let params = NotificationParams {
                         category: NotificationCategory::Pipeline,
                         severity: Severity::Info,
@@ -443,7 +443,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
             let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let db = state.db.clone();
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 let params = NotificationParams {
                     category: NotificationCategory::Pipeline,
                     severity: Severity::Info,

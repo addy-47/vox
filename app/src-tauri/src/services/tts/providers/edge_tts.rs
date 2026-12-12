@@ -581,12 +581,17 @@ mod tests {
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             turn_metrics: None,
         };
+        let _runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime");
         let playback = Arc::new(PlaybackEngine::from_parts(
             producer,
             playback_handles,
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             None,
+            _runtime.handle().clone(),
         ));
         let ctx = SynthesisContext {
             turn_id: 1,

@@ -280,7 +280,7 @@ pub fn start_consolidation_scheduler<R: tauri::Runtime + 'static>(
     let app_clone = app.clone();
     let state_clone = Arc::clone(&state);
 
-    let handle = tauri::async_runtime::spawn(async move {
+    let handle = state.runtime_handle.clone().spawn(async move {
         loop {
             let (cadence, time_str) = match state_clone.settings.read() {
                 Ok(s) => (

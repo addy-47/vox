@@ -55,11 +55,12 @@ pub struct ModelManager {
     app_emitter: Option<ModelStatusEmitter>,
     client: Client,
     pub cancel_flag: Arc<AtomicBool>,
+    runtime_handle: tokio::runtime::Handle,
 }
 
 impl ModelManager {
-    pub fn new(event_sink: Arc<dyn EventSink>) -> Self {
-        Self::with_emitter(Some(event_sink), None)
+    pub fn new(event_sink: Arc<dyn EventSink>, runtime_handle: tokio::runtime::Handle) -> Self {
+        Self::with_emitter(Some(event_sink), None, runtime_handle)
     }
 
     /// Builds a manager with an explicit status sink.
@@ -72,6 +73,7 @@ impl ModelManager {
     pub fn with_emitter(
         event_sink: Option<Arc<dyn EventSink>>,
         emitter: Option<ModelStatusEmitter>,
+        runtime_handle: tokio::runtime::Handle,
     ) -> Self {
         let app_emitter: Option<ModelStatusEmitter> = emitter.or_else(|| {
             event_sink.map(|sink| {
@@ -93,6 +95,7 @@ impl ModelManager {
             app_emitter,
             client,
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            runtime_handle,
         }
     }
 
@@ -253,7 +256,7 @@ impl ModelManager {
             let archive_type_clone = archive_type.clone();
             let extract_dest_clone = extract_dest.clone();
 
-            let extract_res = tauri::async_runtime::spawn_blocking(move || {
+            let extract_res = self.runtime_handle.spawn_blocking(move || {
                 Self::do_extract(&temp_path_clone, &archive_type_clone, &extract_dest_clone)
             })
             .await;

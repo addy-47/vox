@@ -7,7 +7,6 @@ use std::sync::{
 use anyhow::Result;
 use parking_lot::Mutex;
 use ringbuf::{traits::*, HeapProd};
-use tauri::async_runtime;
 
 use super::{
     build_output_stream, resampler::upsample_2x_into, sink::PlaybackReferenceTap, AudioResampler,
@@ -38,6 +37,7 @@ pub struct PlaybackEngine {
     pub turn_metrics: Option<Arc<TurnMetricsCollector>>,
     _sink: Option<Box<dyn AudioSink>>,
     remote_sink: parking_lot::RwLock<Option<Arc<crate::services::remote::audio::NetworkAudioSink>>>,
+    runtime_handle: tokio::runtime::Handle,
 }
 
 unsafe impl Send for PlaybackEngine {}
@@ -56,6 +56,7 @@ impl PlaybackEngine {
         handles: PlaybackEngineHandles,
         telemetry: PlaybackTelemetryHandles,
         reference_tap: Option<PlaybackReferenceTap>,
+        runtime_handle: tokio::runtime::Handle,
     ) -> Result<Self> {
         let rb = ringbuf::HeapRb::<f32>::new(PLAYBACK_BUFFER_SAMPLES);
         let (producer, consumer) = rb.split();
@@ -91,6 +92,7 @@ impl PlaybackEngine {
             turn_metrics: handles.turn_metrics,
             _sink: Some(sink),
             remote_sink: parking_lot::RwLock::new(None),
+            runtime_handle,
         })
     }
 
@@ -101,6 +103,7 @@ impl PlaybackEngine {
         discard_request: Arc<AtomicBool>,
         turn_armed: Arc<AtomicBool>,
         sink: Option<Box<dyn AudioSink>>,
+        runtime_handle: tokio::runtime::Handle,
     ) -> Self {
         Self {
             producer: Mutex::new((
@@ -119,6 +122,7 @@ impl PlaybackEngine {
             turn_metrics: handles.turn_metrics,
             _sink: sink,
             remote_sink: parking_lot::RwLock::new(None),
+            runtime_handle,
         }
     }
 
@@ -178,7 +182,7 @@ impl PlaybackEngine {
                 .iter()
                 .map(|&s| (s * 32767.0).clamp(-32768.0, 32767.0) as i16)
                 .collect();
-            async_runtime::spawn(async move {
+            self.runtime_handle.spawn(async move {
                 sink.send_samples(i16_samples).await;
             });
         }
@@ -345,7 +349,7 @@ impl PlaybackEngine {
         self.turn_armed.store(false, Ordering::Relaxed);
         self.sink_occupied.store(false, Ordering::Release);
         if let Some(sink) = self.remote_sink.read().clone() {
-            async_runtime::spawn(async move {
+            self.runtime_handle.spawn(async move {
                 let _ = sink.send_flush().await;
             });
         }

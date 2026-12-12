@@ -268,7 +268,7 @@ pub async fn download_single_model(
     };
 
     let setup_running = Arc::clone(&state.setup_running);
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let p = paths::get();
         let base_url = "https://huggingface.co/addyo07/vox-models/resolve/main";
 
@@ -324,7 +324,7 @@ pub async fn start_batch_setup<R: tauri::Runtime + 'static>(
     let models_dir = paths::get().models.clone();
     let base_url = "https://huggingface.co/addyo07/vox-models/resolve/main".to_string();
 
-    tauri::async_runtime::spawn(execute_model_setup_task(
+    state.runtime_handle.clone().spawn(execute_model_setup_task(
         manager,
         target_models,
         base_url,

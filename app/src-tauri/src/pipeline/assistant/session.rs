@@ -142,7 +142,7 @@ fn start_realtime_session<R: Runtime + 'static>(
         .read()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
-    ensure_memory_embedder(&settings);
+    ensure_memory_embedder(&settings, &state.runtime_handle);
 
     *rt_guard = Some(rt_actor);
     Ok(())
@@ -621,7 +621,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
     }
 
     // Terminate all process groups for this session and reap children
-    state.tasks.kill_all(session_id);
+    state.tasks.kill_all(&state.runtime_handle, session_id);
 
     state.pipeline.cancel_active_turn();
     state.pipeline_accumulator.lock().clear();

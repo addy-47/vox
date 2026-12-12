@@ -198,6 +198,7 @@ impl BackgroundTaskManager {
     /// Spawns an isolated child process group and attaches a Tokio supervisor task.
     pub fn spawn_supervised_task(
         &self,
+        runtime_handle: &tokio::runtime::Handle,
         session_id: i64,
         tool_call_id: Option<String>,
         command: String,
@@ -270,7 +271,7 @@ impl BackgroundTaskManager {
         let task_id_clone = task_id.clone();
         let started_at = now;
 
-        tauri::async_runtime::spawn(async move {
+        runtime_handle.spawn(async move {
             let status = tokio::select! {
                 _ = cancel_token.cancelled() => {
                     kill_process_group(pid);
@@ -371,7 +372,7 @@ impl BackgroundTaskManager {
     }
 
     /// Terminates all active background tasks associated with a session.
-    pub fn kill_all(&self, session_id: i64) {
+    pub fn kill_all(&self, runtime_handle: &tokio::runtime::Handle, session_id: i64) {
         let mut to_kill = Vec::new();
         {
             let mut tasks = self.active_tasks.write();
@@ -389,7 +390,7 @@ impl BackgroundTaskManager {
             kill_process_group(task.pid);
         }
         let db = Arc::clone(&self.db);
-        tauri::async_runtime::spawn(async move {
+        runtime_handle.spawn(async move {
             if let Ok(conn) = db.connect() {
                 let _ =
                     crate::persistence::tasks::mark_session_tasks_killed(&conn, session_id).await;

@@ -769,7 +769,7 @@ pub fn run() {
 
             // ── 0.9 Model Catalog Baseline (bundled snapshot + background models.dev sync)
             load_local_baseline_cache();
-            spawn_catalog_sync();
+            spawn_catalog_sync(app_state.runtime_handle.clone());
 
             // ── 1.5 Monitoring Collector ──────────────────────────────────────────
             let state_arc = Arc::new(app_state);
@@ -853,6 +853,7 @@ pub fn run() {
                     if let Err(e) = init_dictation_hotkey_listener(
                         app.handle(),
                         &s.dictation.hotkey,
+                        state_arc.runtime_handle.clone(),
                     ) {
                         log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
                     }

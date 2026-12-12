@@ -54,7 +54,7 @@ pub async fn reconcile_uncompacted_sessions_on_boot(
         if auto_compaction {
             let app_handle = app.clone();
             let app_state = Arc::clone(state);
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = CompactionCoordinator::run_compaction_slice(
                     &app_handle,
                     &app_state,

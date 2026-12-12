@@ -123,7 +123,7 @@ pub async fn complete_setup_wizard(
     }
 
     let app_clone = app.clone();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         // `main` is constructed lazily (it is no longer declared in
         // tauri.conf.json), so completing setup is what brings it into
         // existence. `ensure_main_window` builds it at `/` when absent and

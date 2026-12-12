@@ -36,7 +36,7 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
-        tauri::async_runtime::spawn(async move {
+        state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
                 &notify_event_sink,
@@ -85,7 +85,7 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
             let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
             let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let notify_db = state.db.clone();
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 lifecycle::dictation_terminal(
                     &notify_app,
                     &notify_event_sink,
@@ -225,7 +225,7 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
-        tauri::async_runtime::spawn(async move {
+        state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
                 &notify_event_sink,
@@ -256,7 +256,7 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         lifecycle::dictation_transcribing(&notify_app, &notify_event_sink, &notify_alert_sink, &notify_db).await;
     });
 
@@ -331,7 +331,7 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         lifecycle::dictation_terminal(
             &notify_app,
             &notify_event_sink,

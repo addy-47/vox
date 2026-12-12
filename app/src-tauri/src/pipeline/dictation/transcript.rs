@@ -37,7 +37,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
-        tauri::async_runtime::spawn(async move {
+        state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
                 &notify_event_sink,
@@ -65,7 +65,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
-        tauri::async_runtime::spawn(async move {
+        state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
                 &notify_event_sink,
@@ -123,7 +123,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
     let db_handle = state.db.clone();
     let text_clone = processed_text.clone();
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         log::info!(
             "[Dictation::Trace] Spawning output router task for mode: {:?}",
             output_mode

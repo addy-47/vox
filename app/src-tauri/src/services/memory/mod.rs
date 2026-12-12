@@ -1,5 +1,5 @@
 pub struct MemoryAppState {
-    pub scheduler_handle: parking_lot::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    pub scheduler_handle: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Default for MemoryAppState {

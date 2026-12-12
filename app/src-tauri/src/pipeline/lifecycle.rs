@@ -29,7 +29,7 @@ pub fn spawn_idle_monitor_with_timeouts<R: tauri::Runtime>(
     ready_timeout: Duration,
     paused_timeout: Duration,
 ) {
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let mut state_rx = state.pipeline.subscribe_state();
         loop {
             let current = *state_rx.borrow_and_update();

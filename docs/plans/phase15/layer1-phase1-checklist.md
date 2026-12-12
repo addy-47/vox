@@ -312,31 +312,63 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 ## B2 — Spawn seam (Backend · RED→GREEN, lib+bins green at end)
 
 - Depends on: B1.
-- Core-bound files (PRELIMINARY core-bound per B0; shell `lib.rs`/`tray.rs`/windows untouched):
-  - `src/config/dispatch.rs` — 7 sites → `runtime_handle.spawn/spawn_blocking`
-  - `src/pipeline/dictation/ptt.rs` — 5 sites → `runtime_handle.spawn`
-  - `src/pipeline/dictation/transcript.rs` — 3 sites → `runtime_handle.spawn`
-  - `src/pipeline/assistant/transcript.rs` — 3 sites → `runtime_handle.spawn`
-  - `src/pipeline/assistant/tasks.rs` — 4 sites → `runtime_handle.spawn`
-  - `src/pipeline/assistant/error.rs`, `src/pipeline/dictation/error.rs`, `src/pipeline/lifecycle.rs` — 1 site each → `runtime_handle.spawn`
-  - `src/core/state.rs` — 1 site → `runtime_handle.spawn`
-  - `src/core/engine.rs` — 2 sites → `runtime_handle.spawn/spawn_blocking`
-  - `src/monitoring/telemetry.rs` — 2 sites → `runtime_handle.spawn` (full signature change in B4)
-  - `src/setup/model_manager.rs` — `spawn_blocking` → handle
-  - `src/setup/manager_ops.rs` — 2 sites → handle
-  - `src/setup/remote_server.rs` — 1 site → handle
-  - `src/setup/mod.rs` — 1 site → handle
-  - `src/ipc/setup.rs` — core-logic sites → handle (wrapper signature stays, B4 classification)
-  - `src/services/dictation/hotkey.rs` — 3 sites → handle
-  - `src/services/memory/scheduler.rs`, `src/services/memory/compaction/mod.rs`, `src/services/memory/mod.rs`, `src/services/memory/ingestion/sweep.rs` — sites → handle
-  - `src/services/notifications/transient.rs`, `src/services/notifications/actions.rs` — sites → handle
-  - `src/services/remote/session/listener.rs` — 2 sites → handle
-  - `src/services/tasks/manager.rs` — 2 sites → handle
-  - `src/services/audio/playback.rs` — 1 site → handle
-  - `src/harness/stages/compaction.rs` — 3 sites → handle (explicit `Handle` param if no state access)
-  - `src/services/llm/catalog/sync.rs` — 1 site → handle
-- Any remaining core-bound site without state access: + explicit `Handle` parameter (listed in B0 manifest).
-- Done: `rg 'tauri::async_runtime'` = 0 in all B0 core-bound files; 67 sites reconcile (core + shell counts).
+- Status: DONE (see commit). Every `tauri::async_runtime::{spawn,spawn_blocking}`
+  site in B0 core-bound files now spawns via an explicit
+  `tokio::runtime::Handle`. No `Handle::try_current()` fallback, no global
+  handle shim anywhere. Shell sites untouched: `lib.rs` (14 hits incl. the
+  boot `handle()` read), `tray.rs` (1), `adapters/tauri_alert_sink.rs` (1,
+  Android dismissal — shell adapter).
+- Conversion pattern where `state` is in scope: `state.runtime_handle.clone().spawn[_blocking](...)`
+  (owned temp handle; semantics identical — same runtime, same ordering).
+- Signature changes (explicit Handle threading, recorded per plan):
+  - `core/engine.rs::ensure_memory_embedder(settings, runtime_handle: &Handle)`
+    — callers: `config/dispatch.rs`, `core/engine.rs` warmup, `pipeline/assistant/session.rs` (all pass `&state.runtime_handle`).
+  - `services/llm/catalog/sync.rs::spawn_catalog_sync(runtime_handle: Handle)`
+    — caller: `lib.rs` boot passes `app_state.runtime_handle.clone()`.
+  - `services/dictation/hotkey.rs::init_dictation_hotkey_listener(app, shortcut_str, runtime_handle: Handle)`
+    and `init_linux_wayland_hotkey_daemon(shortcut_str, &Handle)` (linux cfg)
+    — callers: `lib.rs` boot passes `state_arc.runtime_handle.clone()`;
+    `config/dispatch.rs` hotkey-change re-registration passes
+    `state.runtime_handle.clone()`. The `#[cfg(not(desktop))]` stub in
+    `services/dictation/mod.rs` gains the same (underscore) parameter.
+  - `services/tasks/manager.rs::spawn_supervised_task(&self, runtime_handle: &Handle, …)`,
+    `kill_all(&self, runtime_handle: &Handle, …)`
+    — callers: `harness/tools/bash.rs`, `harness/tools/manage_task.rs`, `pipeline/assistant/session.rs` (pass `&…app_state/state.runtime_handle`).
+  - `setup/remote_server.rs::start_remote_setup(app, event_sink, runtime_handle: Handle, config: RemoteSetupConfig)`
+    — the five setup parameters are bundled into `RemoteSetupConfig`
+    (backend guide argument bundling; the added handle would otherwise
+    exceed clippy's argument limit). Caller: `ipc/catalog.rs` passes
+    `state.runtime_handle.clone()` and builds the config.
+- Stored-handle fields (boot plumbing, not per-call threading):
+  - `setup/model_manager.rs`: `ModelManager` gains `runtime_handle` field;
+    `new(event_sink, Handle)` / `with_emitter(event_sink, emitter, Handle)`;
+    `core/state.rs` passes `runtime_handle.clone()`. Extraction uses
+    `self.runtime_handle.spawn_blocking`.
+  - `services/audio/playback.rs`: `PlaybackEngine` gains `runtime_handle`
+    field (hot-path ingest/cancel spawn through `self`); `new(…, Handle)`
+    (sole caller `core/engine.rs` passes `state.runtime_handle.clone()`) and
+    `from_parts(…, Handle)` (sole caller is the `#[cfg(test)]` module in
+    `services/tts/providers/edge_tts.rs`, updated with a dedicated test
+    runtime handle).
+- JoinHandle types (zero-grep completeness): `core/state.rs::save_debounce`,
+  `services/memory/mod.rs::scheduler_handle` → `tokio::task::JoinHandle<()>`;
+  dead `tauri::async_runtime::JoinHandle` import in
+  `harness/stages/compaction.rs` deleted (locals are inferred).
+- `harness/stages/compaction.rs`: preliminary checklist feared a Handle
+  param; both spawn sites already had `state` in scope — no signature change.
+- `ipc/setup.rs::complete_setup_wizard` converted via its `State` param per
+  plan §5 B2 bullet, although B0 classified `ipc/*` wrappers as shell.
+- Reconciliation (baseline `rg tauri::async_runtime app/src-tauri/src` = 68):
+  core converted = 50 spawn/blocking sites (48 full-path + 2 alias
+  `async_runtime::spawn` in `services/audio/playback.rs`) + 4 type/import
+  lines (2 JoinHandle types + 2 imports) + `ipc/setup.rs` 1 (shell-classified
+  in B0, converted per plan) → remaining shell = 16
+  (`lib.rs` 14, `tray.rs` 1, `adapters/tauri_alert_sink.rs` 1).
+  Check: 50 + 4 + 1 + 16 = 71 line-changes against 68 baseline lines
+  because the 2 alias spawns were not baseline line hits (only their
+  `use tauri::async_runtime;` import was). Post-B2 `rg` = 16, all shell.
+- Done: `rg 'tauri::async_runtime'` = 0 in all B0 core-bound files (verified
+  post-gate); single clippy sweep clean; counts reconcile above.
 
 ## B3 — HotkeyDriver port (Backend · RED→GREEN, desktop + Android green at end)
 

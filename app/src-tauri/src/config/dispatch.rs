@@ -62,7 +62,7 @@ pub fn request_engine_restart<R: tauri::Runtime>(
     let app = app.clone();
     let state = Arc::clone(state);
     let reason = reason.to_string();
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         log::info!("[Settings] Engine restart scheduled ({})", reason);
         loop {
             tokio::time::sleep(Duration::from_millis(RESTART_COALESCE_MS)).await;
@@ -163,7 +163,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
 
             if state.pipeline.state() == InteractionState::Idle {
                 let state_clone = app.state::<Arc<AppState>>().inner().clone();
-                tauri::async_runtime::spawn(async move {
+                state.runtime_handle.clone().spawn(async move {
                     if let Err(e) = stop_audio_engine(&state_clone).await {
                         log::warn!("[Settings::Mutation] Failed to stop audio engine: {}", e);
                     }
@@ -177,7 +177,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
             }
             let app_clone = app.clone();
             let state_clone = app.state::<Arc<AppState>>().inner().clone();
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = start_audio_engine(&app_clone, &state_clone).await {
                     log::error!("[Settings] Failed to launch engine for dictation: {}", e);
                 }
@@ -225,7 +225,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
                 "[Dictation::Trace] Settings mutation: re-registering global dictation hotkey: '{}'",
                 new_shortcut
             );
-            if let Err(e) = init_dictation_hotkey_listener(app, new_shortcut) {
+            if let Err(e) = init_dictation_hotkey_listener(app, new_shortcut, state.runtime_handle.clone()) {
                 log::warn!(
                     "[Dictation::Trace] Failed to re-register dictation hotkey: {:?}",
                     e
@@ -253,14 +253,14 @@ async fn handle_interaction_side_effects<R: tauri::Runtime>(
             && interaction_mode == InteractionMode::PTT
         {
             let app_clone = app.clone();
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = stop_engine(app_clone).await {
                     log::warn!("[Settings::Mutation] Failed to stop engine: {}", e);
                 }
             });
         } else if interaction_mode == InteractionMode::Passive {
             let app_clone = app.clone();
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = launch_engine(app_clone).await {
                     log::warn!("[Settings::Mutation] Failed to launch engine: {}", e);
                 }
@@ -311,10 +311,10 @@ async fn handle_memory_side_effects<R: tauri::Runtime>(
                     .read()
                     .unwrap_or_else(|p| p.into_inner())
                     .clone();
-                ensure_memory_embedder(&settings);
+                ensure_memory_embedder(&settings, &state.runtime_handle);
             }
         } else {
-            tauri::async_runtime::spawn_blocking(|| {
+            state.runtime_handle.clone().spawn_blocking(|| {
                 unload_memory_pipeline_onnx_models();
                 log::info!("[Settings] Memory embedder evicted on retrieval disable");
             });
@@ -553,7 +553,7 @@ pub async fn schedule_debounced_save(state: Arc<AppState>) {
         .unwrap_or_else(|p| p.into_inner())
         .clone();
 
-    let handle = tauri::async_runtime::spawn(async move {
+    let handle = state.runtime_handle.clone().spawn(async move {
         tokio::time::sleep(Duration::from_millis(SETTINGS_SAVE_DEBOUNCE_MS)).await;
 
         // Use spawn_blocking to avoid stalling the async executor with synchronous I/O

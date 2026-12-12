@@ -156,10 +156,9 @@ pub fn get_baseline_spec(model_id: &str) -> Option<ModelSpec> {
 }
 
 /// Spawns a background non-blocking task to synchronize the catalog from models.dev using ETag caching.
-/// Uses the Tauri async runtime: this is called from the synchronous setup closure,
-/// where no Tokio runtime context exists for a bare `tokio::spawn`.
-pub fn spawn_catalog_sync() {
-    tauri::async_runtime::spawn(async move {
+/// The caller (shell boot) supplies its runtime handle explicitly.
+pub fn spawn_catalog_sync(runtime_handle: tokio::runtime::Handle) {
+    runtime_handle.spawn(async move {
         if let Err(e) = sync_from_models_dev().await {
             log::debug!(
                 "[Catalog::Sync] Background sync skipped or unavailable: {}",

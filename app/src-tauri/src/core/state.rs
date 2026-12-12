@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, MenuItem};
 #[cfg(desktop)]
 use tauri::Wry;
-use tauri::async_runtime::JoinHandle;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 use tracing_appender::non_blocking::WorkerGuard;
 
@@ -186,7 +185,7 @@ pub struct AppState {
     #[cfg(not(desktop))]
     pub restart_menu_item: ParkingMutex<Option<()>>,
     pub pipeline: PipelineAtomics,
-    pub save_debounce: TokioMutex<Option<JoinHandle<()>>>,
+    pub save_debounce: TokioMutex<Option<tokio::task::JoinHandle<()>>>,
     pub _log_guard: Option<WorkerGuard>,
     pub telemetry: Arc<TelemetryState>,
     pub dictation_last_transcript: ParkingMutex<Option<String>>,
@@ -243,7 +242,7 @@ impl AppState {
             .is_private_mode
             .store(settings.memory.private_mode, Ordering::Relaxed);
 
-        let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink)));
+        let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink), runtime_handle.clone()));
         let manifest = Arc::new(TokioRwLock::new(None));
 
         let trust_store = Arc::new(TrustStore::new());

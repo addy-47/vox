@@ -43,7 +43,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
             let app_state = Arc::clone(state);
             let db = state.db.clone();
 
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 match CompactionCoordinator::run_compaction_slice(
                     &app_handle,
                     &app_state,
@@ -115,7 +115,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
             let app_state = Arc::clone(state);
             let db = state.db.clone();
 
-            tauri::async_runtime::spawn(async move {
+            state.runtime_handle.clone().spawn(async move {
                 match run_consolidation_once(&app_handle, &app_state).await {
                     Ok(()) => {
                         log::info!("[Notifications::Action] Consolidation completed successfully");

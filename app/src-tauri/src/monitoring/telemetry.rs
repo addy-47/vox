@@ -205,7 +205,7 @@ pub fn spawn_system_monitor(app: AppHandle) {
         .ok()
         .map(ResourceScopeSampler::new);
 
-    tauri::async_runtime::spawn(async move {
+    state_arc.runtime_handle.clone().spawn(async move {
         log::info!("[Monitoring::SystemMonitor] System monitor task started");
         let mut sys = new_resource_system();
 
@@ -282,7 +282,7 @@ pub fn spawn_system_monitor(app: AppHandle) {
 pub fn spawn_telemetry_emitter(app: AppHandle) {
     let state = app.state::<Arc<AppState>>().inner().clone();
 
-    tauri::async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         loop {
             tokio::time::sleep(TELEMETRY_EMITTER_INTERVAL).await;
 
