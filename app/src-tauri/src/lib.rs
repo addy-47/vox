@@ -143,10 +143,11 @@ fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
 fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::tray::TrayIconBuilder;
 
-    use crate::tray::{build_main_tray_menu, sync_live_menu_item};
+    use crate::tray::{build_main_tray_menu, sync_live_menu_item, sync_restart_menu_item};
 
-    let (tray_menu, live_i) = build_main_tray_menu(app.handle())?;
+    let (tray_menu, live_i, restart_i) = build_main_tray_menu(app.handle())?;
     sync_live_menu_item(app.handle(), &live_i);
+    sync_restart_menu_item(app.handle(), &restart_i);
 
     let mut tray_builder = TrayIconBuilder::with_id("vox-tray").menu(&tray_menu);
     if let Some(icon) = app.default_window_icon() {

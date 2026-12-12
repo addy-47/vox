@@ -5,7 +5,10 @@ mod desktop {
     #[cfg(target_os = "linux")]
     use gtk::prelude::WidgetExt;
     use tauri::{
-        menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem},
+        menu::{
+            CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItem, MenuItemBuilder,
+            PredefinedMenuItem,
+        },
         AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     };
 
@@ -75,12 +78,16 @@ mod desktop {
         }
     }
 
-    /// Builds the main tray menu. The "Restart Vox" item is included **only** when a
-    /// renderer crash has been detected (`main_window_destroyed`), so the action is
-    /// not offered under normal operation.
+    /// Builds the main tray menu exactly once, at startup.
+    ///
+    /// The "Restart Vox" item is always pre-built and is enabled only when a
+    /// renderer crash has been detected (`main_window_destroyed`). On Linux
+    /// (`libappindicator`), replacing a menu already attached to the tray icon
+    /// can leave the menu empty, so later updates mutate this item in place
+    /// instead of rebuilding the menu.
     pub fn build_main_tray_menu(
         app: &AppHandle<tauri::Wry>,
-    ) -> tauri::Result<(Menu<tauri::Wry>, CheckMenuItem<tauri::Wry>)> {
+    ) -> tauri::Result<(Menu<tauri::Wry>, CheckMenuItem<tauri::Wry>, MenuItem<tauri::Wry>)> {
         let state = app.state::<Arc<AppState>>();
         let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
 
@@ -92,19 +99,18 @@ mod desktop {
         tray_menu.append(&launch_i)?;
         tray_menu.append(&live_i)?;
 
-        if crash_detected {
-            tray_menu.append(&PredefinedMenuItem::separator(app)?)?;
-            let restart_i = MenuItemBuilder::new("Restart Vox")
-                .id("restart")
-                .build(app)?;
-            tray_menu.append(&restart_i)?;
-        }
+        tray_menu.append(&PredefinedMenuItem::separator(app)?)?;
+        let restart_i = MenuItemBuilder::new("Restart Vox")
+            .id("restart")
+            .enabled(crash_detected)
+            .build(app)?;
+        tray_menu.append(&restart_i)?;
 
         tray_menu.append(&PredefinedMenuItem::separator(app)?)?;
         let quit_i = MenuItemBuilder::new("Quit").id("quit").build(app)?;
         tray_menu.append(&quit_i)?;
 
-        Ok((tray_menu, live_i))
+        Ok((tray_menu, live_i, restart_i))
     }
 
     /// Syncs the "Vox Live" check item against current dictation settings and stores
@@ -137,22 +143,35 @@ mod desktop {
         }
     }
 
-    /// Rebuilds the main tray menu (honoring the crash flag) and re-applies it to the
-    /// live tray icon. Used after a renderer crash and after a window rebuild resets it.
-    pub fn refresh_tray_menu(app: &AppHandle<tauri::Wry>) {
-        let (tray_menu, live_i) = match build_main_tray_menu(app) {
-            Ok(m) => m,
-            Err(e) => {
-                log::warn!("[Tray] Failed to rebuild tray menu: {}", e);
-                return;
-            }
-        };
-        sync_live_menu_item(app, &live_i);
-        if let Some(tray) = app.tray_by_id("vox-tray") {
-            if let Err(e) = tray.set_menu(Some(tray_menu)) {
-                log::warn!("[Tray] Failed to update tray menu: {}", e);
-            }
+    /// Stores the pre-built "Restart Vox" handle in `AppState` and syncs its
+    /// enabled state against the crash flag. The lock is dropped before the
+    /// menu item method runs, because that call may dispatch to the GTK main
+    /// thread (see `update_tray_menu_state`).
+    pub fn sync_restart_menu_item(app: &AppHandle<tauri::Wry>, restart_i: &MenuItem<tauri::Wry>) {
+        let state = app.state::<Arc<AppState>>();
+        {
+            let mut menu_item_lock = state.restart_menu_item.lock();
+            *menu_item_lock = Some(restart_i.clone());
         }
+
+        let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
+        if let Err(e) = restart_i.set_enabled(crash_detected) {
+            log::debug!("[Tray] Failed to set restart menu item enabled: {}", e);
+        }
+    }
+
+    /// Updates the live tray menu items in place from `AppState`.
+    ///
+    /// Never replaces the attached menu: on Linux (`libappindicator`) the menu
+    /// attached at startup must stay attached for the process lifetime. Also
+    /// never holds a `hud_menu_item` / `restart_menu_item` lock across
+    /// `set_enabled` / `set_checked`: those calls may dispatch synchronously
+    /// to the GTK main thread, which can deadlock (AB-BA) against the
+    /// `WindowEvent::Destroyed` handler that calls this function. Handles are
+    /// therefore cloned out of the lock and the guard is dropped first.
+    pub fn refresh_tray_menu(app: &AppHandle<tauri::Wry>) {
+        let state = app.state::<Arc<AppState>>();
+        update_tray_menu_state(state.inner());
     }
 
     /// Positions the tray window at the top-right of the screen.
@@ -239,7 +258,13 @@ mod desktop {
     #[inline]
     pub fn setup_linux_virtual_layer<R: tauri::Runtime>(_app: &AppHandle<R>, _label: &str) {}
 
-    /// Syncs the live tray check item state when dictation settings change.
+    /// Syncs the live tray check item and the "Restart Vox" item state.
+    ///
+    /// Handles are cloned out from under their locks before any menu item
+    /// method is called. Holding `hud_menu_item` across `set_enabled` /
+    /// `set_checked` deadlocks (AB-BA) against the GTK main thread, which
+    /// dispatches those calls while its `WindowEvent::Destroyed` path takes
+    /// the same lock via this function.
     pub fn update_tray_menu_state(state: &AppState) {
         let (enabled, is_tray_mode) = state
             .settings
@@ -252,18 +277,36 @@ mod desktop {
             })
             .unwrap_or((false, false));
         let is_clickable = enabled && is_tray_mode;
-        let menu_item_lock = state.hud_menu_item.lock();
-        if let Some(ref live_i) = *menu_item_lock {
+        let hud_visible = state.hud_visible.load(Ordering::Relaxed);
+        let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
+
+        let live_item = {
+            let menu_item_lock = state.hud_menu_item.lock();
+            menu_item_lock.clone()
+        };
+        let restart_item = {
+            let menu_item_lock = state.restart_menu_item.lock();
+            menu_item_lock.clone()
+        };
+
+        if let Some(live_i) = live_item {
             if let Err(e) = live_i.set_enabled(is_clickable) {
                 log::warn!(
                     "[Settings::Mutation] Failed to set menu item enabled: {}",
                     e
                 );
             }
-            let hud_visible = state.hud_visible.load(Ordering::Relaxed);
             if let Err(e) = live_i.set_checked(hud_visible && is_clickable) {
                 log::warn!(
                     "[Settings::Mutation] Failed to set menu item checked: {}",
+                    e
+                );
+            }
+        }
+        if let Some(restart_i) = restart_item {
+            if let Err(e) = restart_i.set_enabled(crash_detected) {
+                log::warn!(
+                    "[Settings::Mutation] Failed to set restart menu item enabled: {}",
                     e
                 );
             }

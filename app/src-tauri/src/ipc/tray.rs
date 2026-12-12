@@ -68,8 +68,15 @@ mod desktop {
             }
         }
 
-        let item_lock = state.hud_menu_item.lock();
-        if let Some(item) = &*item_lock {
+        // Clone the handle out and drop the lock before `set_checked`: that
+        // call may dispatch synchronously to the GTK main thread, and holding
+        // `hud_menu_item` across it deadlocks (AB-BA) against the
+        // `WindowEvent::Destroyed` path on the GTK thread.
+        let item = {
+            let item_lock = state.hud_menu_item.lock();
+            item_lock.clone()
+        };
+        if let Some(item) = item {
             if let Err(e) = item.set_checked(new_state) {
                 log::warn!("[Tray] Failed to set menu item checked state: {}", e);
             }
@@ -110,8 +117,13 @@ mod desktop {
             }
         }
 
-        let item_lock = state.hud_menu_item.lock();
-        if let Some(item) = &*item_lock {
+        // Clone the handle out and drop the lock before `set_checked` (see
+        // `toggle_tray_visibility_internal` for the AB-BA deadlock rationale).
+        let item = {
+            let item_lock = state.hud_menu_item.lock();
+            item_lock.clone()
+        };
+        if let Some(item) = item {
             if let Err(e) = item.set_checked(false) {
                 log::warn!("[Tray] Failed to uncheck menu item: {}", e);
             }
@@ -133,7 +145,11 @@ mod desktop {
         {
             if enabled {
                 if let Ok(gtk_window) = target_window.gtk_window() {
-                    gtk_window.input_shape_combine_region(None);
+                    // GTK3 semantics: `None` clears the input shape and the
+                    // window captures pointer events over its full extent.
+                    // An empty region is required for true click-through.
+                    let empty_region = cairo::Region::create();
+                    gtk_window.input_shape_combine_region(Some(&empty_region));
                 }
             } else if window == "tray" {
                 setup_linux_virtual_layer(&app, "tray");
