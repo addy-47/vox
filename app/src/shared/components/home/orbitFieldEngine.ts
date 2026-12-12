@@ -114,54 +114,53 @@ const VERTEX_HEAD = `
 attribute vec3 aPos;
 attribute float aAlpha;
 uniform vec2 uResolution;
-uniform vec2 uOrbCenter;
-uniform float uOrbRadius;
 varying float vAlpha;
-bool occluded(vec3 p) {
-  return distance(p.xy, uOrbCenter) < uOrbRadius && p.z < 0.0;
-}
-vec4 project(vec3 p, out float alpha) {
-  bool occ = occluded(p);
-  alpha = occ ? 0.0 : aAlpha;
-  vec2 clip = vec2((p.x / uResolution.x) * 2.0 - 1.0, 1.0 - (p.y / uResolution.y) * 2.0);
-  return occ ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(clip, 0.0, 1.0);
-}
+varying vec3 vPos;
 `;
 
 const LINE_VERTEX = VERTEX_HEAD + `
 void main() {
-  float alpha;
-  gl_Position = project(aPos, alpha);
-  vAlpha = alpha;
+  vPos = aPos;
+  vAlpha = aAlpha;
+  vec2 clip = vec2((aPos.x / uResolution.x) * 2.0 - 1.0, 1.0 - (aPos.y / uResolution.y) * 2.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
 }
 `;
 
 const POINT_VERTEX = VERTEX_HEAD + `
 attribute float aSize;
 uniform float uDpr;
-varying float vAlpha;
 void main() {
-  float alpha;
-  gl_Position = project(aPos, alpha);
+  vPos = aPos;
+  vAlpha = aAlpha;
+  vec2 clip = vec2((aPos.x / uResolution.x) * 2.0 - 1.0, 1.0 - (aPos.y / uResolution.y) * 2.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
   gl_PointSize = aSize * uDpr;
-  vAlpha = alpha;
 }
 `;
 
-const LINE_FRAGMENT = `
+const FRAGMENT_HEAD = `
 precision mediump float;
 uniform vec3 uColor;
+uniform vec2 uOrbCenter;
+uniform float uOrbRadius;
 varying float vAlpha;
+varying vec3 vPos;
+void discardOccluded() {
+  if (distance(vPos.xy, uOrbCenter) < uOrbRadius && vPos.z < 0.0) discard;
+}
+`;
+
+const LINE_FRAGMENT = FRAGMENT_HEAD + `
 void main() {
+  discardOccluded();
   gl_FragColor = vec4(uColor, vAlpha);
 }
 `;
 
-const POINT_FRAGMENT = `
-precision mediump float;
-uniform vec3 uColor;
-varying float vAlpha;
+const POINT_FRAGMENT = FRAGMENT_HEAD + `
 void main() {
+  discardOccluded();
   vec2 uv = gl_PointCoord - vec2(0.5);
   float falloff = smoothstep(0.5, 0.0, length(uv));
   gl_FragColor = vec4(uColor, vAlpha * falloff);
@@ -209,6 +208,20 @@ export class OrbitFieldEngine {
   private pointProgram: WebGLProgram;
   private lineBuffer: WebGLBuffer;
   private pointBuffer: WebGLBuffer;
+  private linePosLoc: number;
+  private lineAlphaLoc: number;
+  private lineResLoc: WebGLUniformLocation | null;
+  private lineOrbCenterLoc: WebGLUniformLocation | null;
+  private lineOrbRadiusLoc: WebGLUniformLocation | null;
+  private lineColorLoc: WebGLUniformLocation | null;
+  private pointPosLoc: number;
+  private pointAlphaLoc: number;
+  private pointSizeLoc: number;
+  private pointResLoc: WebGLUniformLocation | null;
+  private pointOrbCenterLoc: WebGLUniformLocation | null;
+  private pointOrbRadiusLoc: WebGLUniformLocation | null;
+  private pointColorLoc: WebGLUniformLocation | null;
+  private pointDprLoc: WebGLUniformLocation | null;
   private lineData = new Float32Array(MAX_LINE_VERTS * 4);
   private pointData = new Float32Array(MAX_POINT_VERTS * 5);
   private cur: FieldPreset = { ...FIELD_PRESETS.thinking, intensity: 0 };
@@ -241,6 +254,20 @@ export class OrbitFieldEngine {
     gl.bufferData(gl.ARRAY_BUFFER, this.lineData.byteLength, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.pointData.byteLength, gl.DYNAMIC_DRAW);
+    this.linePosLoc = gl.getAttribLocation(this.lineProgram, 'aPos');
+    this.lineAlphaLoc = gl.getAttribLocation(this.lineProgram, 'aAlpha');
+    this.lineResLoc = gl.getUniformLocation(this.lineProgram, 'uResolution');
+    this.lineOrbCenterLoc = gl.getUniformLocation(this.lineProgram, 'uOrbCenter');
+    this.lineOrbRadiusLoc = gl.getUniformLocation(this.lineProgram, 'uOrbRadius');
+    this.lineColorLoc = gl.getUniformLocation(this.lineProgram, 'uColor');
+    this.pointPosLoc = gl.getAttribLocation(this.pointProgram, 'aPos');
+    this.pointAlphaLoc = gl.getAttribLocation(this.pointProgram, 'aAlpha');
+    this.pointSizeLoc = gl.getAttribLocation(this.pointProgram, 'aSize');
+    this.pointResLoc = gl.getUniformLocation(this.pointProgram, 'uResolution');
+    this.pointOrbCenterLoc = gl.getUniformLocation(this.pointProgram, 'uOrbCenter');
+    this.pointOrbRadiusLoc = gl.getUniformLocation(this.pointProgram, 'uOrbRadius');
+    this.pointColorLoc = gl.getUniformLocation(this.pointProgram, 'uColor');
+    this.pointDprLoc = gl.getUniformLocation(this.pointProgram, 'uDpr');
     gl.enable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
   }
@@ -283,7 +310,14 @@ export class OrbitFieldEngine {
     const gl = this.gl;
     const k = 1 - Math.exp(-dt * 2.2);
     const c = this.cur, g = this.tgt;
-    (Object.keys(c) as (keyof FieldPreset)[]).forEach((key) => { c[key] += (g[key] - c[key]) * k; });
+    c.intensity += (g.intensity - c.intensity) * k;
+    c.speed += (g.speed - c.speed) * k;
+    c.orbits += (g.orbits - c.orbits) * k;
+    c.nodes += (g.nodes - c.nodes) * k;
+    c.trail += (g.trail - c.trail) * k;
+    c.flow += (g.flow - c.flow) * k;
+    c.scale += (g.scale - c.scale) * k;
+    c.orbScale += (g.orbScale - c.orbScale) * k;
     if (this.isIdle()) {
       if (!this.cleared) { gl.clear(gl.COLOR_BUFFER_BIT); this.cleared = true; }
       return;
@@ -440,48 +474,42 @@ export class OrbitFieldEngine {
     const [r, g, b] = this.accent;
     const color: [number, number, number] = [r / 255, g / 255, b / 255];
 
-    const setupShared = (program: WebGLProgram) => {
-      gl.uniform2f(gl.getUniformLocation(program, 'uResolution'), this.bw, this.bh);
-      gl.uniform2f(gl.getUniformLocation(program, 'uOrbCenter'), this.cx, this.cy);
-      gl.uniform1f(gl.getUniformLocation(program, 'uOrbRadius'), orbRadius);
-      gl.uniform3f(gl.getUniformLocation(program, 'uColor'), color[0], color[1], color[2]);
-    };
-
     if (lineCount > 0) {
       gl.useProgram(this.lineProgram);
-      setupShared(this.lineProgram);
+      gl.uniform2f(this.lineResLoc, this.bw, this.bh);
+      gl.uniform2f(this.lineOrbCenterLoc, this.cx, this.cy);
+      gl.uniform1f(this.lineOrbRadiusLoc, orbRadius);
+      gl.uniform3f(this.lineColorLoc, color[0], color[1], color[2]);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.lineData.subarray(0, lineCount * 4));
-      const posLoc = gl.getAttribLocation(this.lineProgram, 'aPos');
-      const alphaLoc = gl.getAttribLocation(this.lineProgram, 'aAlpha');
-      gl.enableVertexAttribArray(posLoc);
-      gl.enableVertexAttribArray(alphaLoc);
-      gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, 16, 0);
-      gl.vertexAttribPointer(alphaLoc, 1, gl.FLOAT, false, 16, 12);
+      gl.enableVertexAttribArray(this.linePosLoc);
+      gl.enableVertexAttribArray(this.lineAlphaLoc);
+      gl.vertexAttribPointer(this.linePosLoc, 3, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(this.lineAlphaLoc, 1, gl.FLOAT, false, 16, 12);
       gl.drawArrays(gl.LINES, 0, lineCount);
-      gl.disableVertexAttribArray(posLoc);
-      gl.disableVertexAttribArray(alphaLoc);
+      gl.disableVertexAttribArray(this.linePosLoc);
+      gl.disableVertexAttribArray(this.lineAlphaLoc);
     }
 
     if (pointCount > 0) {
       gl.useProgram(this.pointProgram);
-      setupShared(this.pointProgram);
-      gl.uniform1f(gl.getUniformLocation(this.pointProgram, 'uDpr'), this.dpr);
+      gl.uniform2f(this.pointResLoc, this.bw, this.bh);
+      gl.uniform2f(this.pointOrbCenterLoc, this.cx, this.cy);
+      gl.uniform1f(this.pointOrbRadiusLoc, orbRadius);
+      gl.uniform3f(this.pointColorLoc, color[0], color[1], color[2]);
+      gl.uniform1f(this.pointDprLoc, this.dpr);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.pointData.subarray(0, pointCount * 5));
-      const posLoc = gl.getAttribLocation(this.pointProgram, 'aPos');
-      const alphaLoc = gl.getAttribLocation(this.pointProgram, 'aAlpha');
-      const sizeLoc = gl.getAttribLocation(this.pointProgram, 'aSize');
-      gl.enableVertexAttribArray(posLoc);
-      gl.enableVertexAttribArray(alphaLoc);
-      gl.enableVertexAttribArray(sizeLoc);
-      gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, 20, 0);
-      gl.vertexAttribPointer(alphaLoc, 1, gl.FLOAT, false, 20, 12);
-      gl.vertexAttribPointer(sizeLoc, 1, gl.FLOAT, false, 20, 16);
+      gl.enableVertexAttribArray(this.pointPosLoc);
+      gl.enableVertexAttribArray(this.pointAlphaLoc);
+      gl.enableVertexAttribArray(this.pointSizeLoc);
+      gl.vertexAttribPointer(this.pointPosLoc, 3, gl.FLOAT, false, 20, 0);
+      gl.vertexAttribPointer(this.pointAlphaLoc, 1, gl.FLOAT, false, 20, 12);
+      gl.vertexAttribPointer(this.pointSizeLoc, 1, gl.FLOAT, false, 20, 16);
       gl.drawArrays(gl.POINTS, 0, pointCount);
-      gl.disableVertexAttribArray(posLoc);
-      gl.disableVertexAttribArray(alphaLoc);
-      gl.disableVertexAttribArray(sizeLoc);
+      gl.disableVertexAttribArray(this.pointPosLoc);
+      gl.disableVertexAttribArray(this.pointAlphaLoc);
+      gl.disableVertexAttribArray(this.pointSizeLoc);
     }
   }
 
