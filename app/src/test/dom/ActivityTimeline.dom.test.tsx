@@ -139,11 +139,12 @@ describe("ActivityTimeline live group rendering", () => {
     const userBubble = screen.getByText("show me the tool run").closest(".rounded-xl");
     const assistantBubble = screen.getByText("here is the summary").closest(".rounded-xl");
     expect(userBubble).not.toBeNull();
-    expect(assistantBubble).not.toBeNull();
+    // Assistant prose is frameless: no rounded card surface at all.
+    expect(assistantBubble).toBeNull();
     expect(userBubble?.className).toContain("border");
-    expect(userBubble?.className).toContain("bg-[rgb(var(--card))]");
-    expect(assistantBubble?.className).not.toContain("border");
-    expect(assistantBubble?.className).not.toContain("bg-[rgb(var(--card))]");
+    expect(userBubble?.className).toContain("bg-[rgba(var(--accent),0.10)]");
+    expect(userBubble?.className).toContain("border-[rgba(var(--accent),0.22)]");
+    expect(userBubble?.className).not.toContain("shadow-md");
   });
 
   it("test_d6_19_hydrated_edit_file_renders_persisted_diff_without_args", async () => {

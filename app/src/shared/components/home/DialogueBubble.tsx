@@ -45,20 +45,18 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
   }, [content, isExpanded, isOverflowing]);
 
   return (
-    <Message from={role} className={cn("w-full max-w-[280px]", className)}>
+    <Message from={role} className={cn("w-fit max-w-full", className)}>
       <MessageContent
         from={role}
         className={cn(
-          "w-full break-words text-left font-medium text-[13px] leading-relaxed select-text p-3 rounded-xl",
-          isUser
-            ? "text-[rgb(var(--foreground-muted))] font-normal bg-[rgb(var(--card))]/80 border border-[rgba(var(--border),0.15)] shadow-md"
-            : "text-[rgb(var(--foreground))] bg-transparent p-0 shadow-none"
+          "max-w-full break-words text-left font-medium text-[13px] leading-relaxed select-text",
+          isUser ? "font-normal" : "text-[rgb(var(--foreground))] bg-transparent"
         )}
       >
         <span
           className={cn(
             "text-[11px] font-mono tracking-widest uppercase block mb-1 font-bold",
-            isUser ? "text-[rgb(var(--foreground-muted))]/80" : "text-[rgb(var(--accent))]/80"
+            isUser ? "text-[rgb(var(--foreground))]/70" : "text-[rgb(var(--accent))]/80"
           )}
         >
           {displayBadge}
