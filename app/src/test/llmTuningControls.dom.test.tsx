@@ -33,6 +33,7 @@ describe("LlmTuningControls with an unprobed model", () => {
     expect(() => render(<LlmTuningControls />)).not.toThrow();
     expect(screen.getByRole("button", { name: /response length/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /context window/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /reasoning/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /creativity/i })).toBeTruthy();
   });
 

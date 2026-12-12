@@ -86,8 +86,9 @@ export interface LlmCloudProviderContract {
 
 export interface NumericDefaultsContract {
   temperature: number;
-  max_output_tokens: number;
-  max_tokens: number;
+  /** Null means automatic maximum (provider-managed). */
+  max_output_tokens: number | null;
+  max_tokens: number | null;
   speed: number;
 }
 
