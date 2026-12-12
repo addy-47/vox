@@ -110,3 +110,9 @@
   - **D7:** `run/*.sock` stale-socket sweep separated from `ensure_dirs`/`migrate_legacy_layout` into `VoxPaths::sweep_stale_sockets()`, called only on Exclusive boot after `InstanceLock`; `Client` never touches `run/*.sock` (RULE-ARCH-10). Traced current sites: legacy sock removal in `paths.rs:290-292`, bind-site removal `hotkey.rs:268`.
   - **D8:** In E6, `spawn_remote_host_listener` + remote gateway wiring move into `VoiceHost` boot in `vox-core`; shell keeps only controller-side `set_on_remote_event`. Core gateway type replaces `adapters/remote_gateway.rs` (deleted).
 - **Stop condition restated:** Stop at Layer 1 HITL gate after Phase 3. No Layer 2A work before that sign-off.
+
+## 2026-12-12 — E1 Complete (f34d1e2); E1b Test Compile Fix Launched
+
+- **E1 gates pass:** lint-arch SUCCESS; desktop clippy clean (39.5s); Android `--lib` clippy clean (37.9s) at `f34d1e2` (`refactor(core): remove ambient runtime handle and fix telemetry demand gate`, 17 files). Evidence: `TOKIO_HANDLE` = 0 in `src/`; demand gate = `hud_visible || main_visible || wizard_visible` (shell-maintained atomics; `main_window_destroyed` kept only for tray crash detection); m3/m4/m5 closed; toast leak closed via `AlertSink` replaceable methods. Mock exception in `tests/common/harness.rs` was signature-only.
+- **Known breakage (outside E1 whitelist):** `tests/session_lifecycle_test.rs` sets deleted `TOKIO_HANDLE` at 3 sites (1272, 1391, 1500) — all-targets gates in E2+ would fail on this. Not carried forward.
+- **E1b launched:** Test Engineer replaces the 3 global-set sites with explicit handle threading to `spawn_persistence_worker` signatures; no assertion changes. Gate: `session_lifecycle_test` whole-binary once + all-targets `--no-run` compile clean. Prescribed subject: `test(phase15): thread runtime handle through session lifecycle fixtures`. E2 starts only after E1b lands.
