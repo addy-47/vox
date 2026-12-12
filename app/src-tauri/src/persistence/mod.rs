@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::Arc,
     time::Duration,
 };
 
@@ -180,25 +180,6 @@ pub fn decode_f32_blob(bytes: &[u8]) -> Vec<f32> {
         .iter()
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
-}
-
-/// Global static cell to hold the main Tokio runtime handle.
-pub static TOKIO_HANDLE: once_cell::sync::OnceCell<tokio::runtime::Handle> =
-    once_cell::sync::OnceCell::new();
-
-/// Returns the active Tokio runtime handle, falling back to a lightweight local runtime if not initialized.
-pub fn get_tokio_handle() -> tokio::runtime::Handle {
-    TOKIO_HANDLE.get().cloned().unwrap_or_else(|| {
-        tokio::runtime::Handle::try_current().unwrap_or_else(|_| {
-            static FALLBACK_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("[Persistence::Db] Failed to create fallback tokio runtime")
-            });
-            FALLBACK_RT.handle().clone()
-        })
-    })
 }
 
 /// Thread-safe database engine wrapper for Turso.

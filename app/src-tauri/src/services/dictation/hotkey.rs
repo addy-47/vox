@@ -142,7 +142,7 @@ pub fn init_dictation_hotkey_listener(
                             .map(|s| s.dictation.output_mode == DictationOutputMode::Tray)
                             .unwrap_or(false);
                         if is_tray {
-                            let _ = state
+                            state
                                 .event_sink
                                 .tray_window_action(TrayWindowAction::ShowAndNotify);
                         }

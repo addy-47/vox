@@ -18,7 +18,7 @@ use crate::{
         state::{AppState, InteractionOwner, InteractionState},
     },
     monitoring::TelemetryEvent,
-    persistence::{get_tokio_handle, worker::spawn_persistence_worker, PersistenceEvent},
+    persistence::{worker::spawn_persistence_worker, PersistenceEvent},
     pipeline::{
         assistant::session::resolve_llm_execution_params, dictation::DictationInteractionMode,
         router::spawn_router, target_window,
@@ -89,6 +89,7 @@ fn ensure_persistence_worker(state: &AppState) {
     if persist_lock.is_none() {
         log::info!("[Core::Engine] Spawning persistence worker");
         let tx = spawn_persistence_worker(
+            state.runtime_handle.clone(),
             Arc::clone(&state.db),
             Arc::clone(&state.telemetry.is_db_healthy),
             Arc::clone(&state.telemetry.latest_persistence_rate),
@@ -371,6 +372,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
 
     let partial_owner = Arc::clone(&state.owner);
     let partial_sink = Arc::clone(&state.event_sink);
+    let partial_alert_sink = Arc::clone(&state.alert_sink);
     let partial_emitter = Some(Arc::new(move |turn_id: u32, text: String| {
         let owner: InteractionOwner = partial_owner.load(Ordering::Relaxed).into();
 
@@ -395,7 +397,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
             );
         }
         if owner == InteractionOwner::Dictation {
-            dictation_live_update(&text);
+            dictation_live_update(&text, &partial_alert_sink);
         }
     }) as Arc<dyn Fn(u32, String) + Send + Sync>);
 
@@ -500,14 +502,9 @@ pub async fn stop_audio_engine(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-/// Synchronous wrapper for stop_audio_engine executed via the global Tokio runtime handle.
+/// Synchronous wrapper for stop_audio_engine on the stored runtime handle.
 pub fn stop_audio_engine_sync(state: &AppState) -> Result<(), String> {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        tokio::task::block_in_place(|| handle.block_on(stop_audio_engine(state)))
-    } else {
-        let handle = get_tokio_handle();
-        handle.block_on(stop_audio_engine(state))
-    }
+    state.runtime_handle.block_on(stop_audio_engine(state))
 }
 
 /// Initializes and warms up the LLM and TTS actor threads asynchronously if not already loaded.
@@ -650,6 +647,5 @@ pub fn ensure_memory_embedder(settings: &VoxSettings, runtime_handle: &tokio::ru
 }
 
 pub fn ensure_modular_workers_sync(state: &AppState) -> Result<(), String> {
-    let handle = get_tokio_handle();
-    handle.block_on(ensure_modular_workers(state))
+    state.runtime_handle.block_on(ensure_modular_workers(state))
 }

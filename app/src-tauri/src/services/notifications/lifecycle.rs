@@ -16,7 +16,6 @@ use crate::{
     persistence::VoxDb,
     pipeline::dictation::DictationOutputMode,
     services::dictation::DICTATION_PARTIAL_UPDATE_THROTTLE_MS,
-    toast::{show_replaceable_toast, update_replaceable_toast},
 };
 
 /// Resident server-side notification ID backing the active dictation lifecycle card (0 = none).
@@ -74,7 +73,7 @@ pub async fn dictation_listening(
 
     let title = "Dictation";
     let message = format!("Listening... Speak clearly{}", auto_stop_text);
-    let server_id = show_replaceable_toast(title, &message, Severity::Info, LIFECYCLE_RESIDENT_MS);
+    let server_id = alert_sink.show_replaceable(title, &message, Severity::Info, LIFECYCLE_RESIDENT_MS);
     if server_id == 0 {
         notify_transient(
             settings,
@@ -97,7 +96,7 @@ pub async fn dictation_listening(
 
 /// Refreshes the lifecycle card with throttled live partial text.
 /// Synchronous and database-free, so OS worker threads may call it directly.
-pub fn dictation_live_update(partial_text: &str) {
+pub fn dictation_live_update(partial_text: &str, alert_sink: &Arc<dyn AlertSink>) {
     let server_id = LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed);
     if server_id == 0 || partial_text.trim().is_empty() {
         return;
@@ -111,7 +110,7 @@ pub fn dictation_live_update(partial_text: &str) {
     LIFECYCLE_LAST_UPDATE_MS.store(now, Ordering::Relaxed);
     let snippet = truncate_partial(partial_text);
     let body = format!("\"{}\"", snippet);
-    update_replaceable_toast(
+    alert_sink.update_replaceable(
         server_id,
         "Listening...",
         &body,
@@ -174,7 +173,7 @@ async fn replace_or_notify(
         notify_transient(settings, event_sink, alert_sink, db, card).await;
         return;
     }
-    update_replaceable_toast(
+    alert_sink.update_replaceable(
         active,
         card.title,
         card.message,

@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Runtime};
 
-use crate::core::events::{AlertSink, DeliveryOutcome, TransientAlert};
+use crate::core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert};
 use crate::services::notifications::transient::PermissionStatus;
 
 /// Tauri shell implementation of the core `AlertSink` host port.
@@ -31,6 +31,27 @@ impl<R: Runtime> AlertSink for TauriAlertSink<R> {
         {
             deliver_android(&self.app, alert)
         }
+    }
+
+    fn show_replaceable(
+        &self,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
+    ) -> u32 {
+        crate::toast::show_replaceable_toast(title, message, severity, duration_ms)
+    }
+
+    fn update_replaceable(
+        &self,
+        server_id: u32,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
+    ) {
+        crate::toast::update_replaceable_toast(server_id, title, message, severity, duration_ms);
     }
 }
 

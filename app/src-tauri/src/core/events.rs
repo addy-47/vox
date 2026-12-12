@@ -621,10 +621,11 @@ pub enum TrayWindowAction {
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: IpcEvent) -> Result<(), String>;
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
-    /// Performs a tray-window action on the host. Implementations dispatch
-    /// window work asynchronously (RULE-ARCH-07) and never block the caller
-    /// on window construction; failures are logged in the implementation.
-    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String>;
+    /// Performs a tray-window action on the host. Fire-and-forget:
+    /// implementations dispatch window work asynchronously
+    /// (RULE-ARCH-07), never block the caller on window construction,
+    /// and log failures internally.
+    fn tray_window_action(&self, action: TrayWindowAction);
 }
 
 /// Actions triggered by the global dictation shortcut.
@@ -653,4 +654,24 @@ pub trait HotkeyDriver: Send + Sync {
 /// mock). Implementations live in the shell (`adapters/`).
 pub trait AlertSink: Send + Sync {
     fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome;
+
+    /// Shows a replaceable lifecycle card and returns its server-assigned
+    /// ID (0 where the platform cannot report one; updates then no-op).
+    fn show_replaceable(
+        &self,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
+    ) -> u32;
+
+    /// Replaces the lifecycle card carrying `server_id` in place.
+    fn update_replaceable(
+        &self,
+        server_id: u32,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
+    );
 }

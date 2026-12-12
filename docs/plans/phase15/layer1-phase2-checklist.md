@@ -6,6 +6,22 @@
 ## E1 — Reviewer entry fixes, in-place (GREEN at end)
 
 - Depends on: Phase 1 review PASS (`d56e4d6ae`).
+- Status: DONE (see commit). M1 visibility atomics maintained at shell
+  show/hide call sites (Tauri emits no Show/Hide window events; the
+  `on_window_event` handler clears them on Destroyed) plus the
+  `window_main` creation-path seed; demand gate reads
+  `hud_visible || main_visible || wizard_visible` only. m1: `TOKIO_HANDLE`
+  deleted, `spawn_persistence_worker` takes an explicit handle, engine
+  sync wrappers use `state.runtime_handle`. m3: ToggleTray emits directly
+  (spawn arms deleted). m5: `tray_window_action` returns `()`.
+  Toast leak: `AlertSink::{show_replaceable,update_replaceable}` implemented
+  via shell `toast.rs`; lifecycle routes through the sink (including
+  `dictation_live_update`, now sink-parameterized).
+  Named exception exercised: `tests/common/harness.rs` mock signatures
+  adapted only (`MockEventSink::tray_window_action -> ()`, `MockAlertSink`
+  replaceable methods). Known follow-up outside whitelist:
+  `tests/session_lifecycle_test.rs` still sets the deleted `TOKIO_HANDLE`
+  (3 sites) — Test Engineer (Phase 3) removes.
 - `app/src-tauri/src/core/state.rs`
   - `AppState` +`main_visible: Arc<AtomicBool>`, +`wizard_visible: Arc<AtomicBool>` (shell-maintained; init false)
 - `app/src-tauri/src/lib.rs`

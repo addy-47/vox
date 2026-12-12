@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     core::error::PersistenceError,
-    persistence::{get_tokio_handle, VoxDb},
+    persistence::VoxDb,
     utils::paths::{brain_dir, tasks_dir, tool_outputs_dir},
 };
 
@@ -29,6 +29,7 @@ pub const MAX_TASKS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Spawns the persistence worker on a dedicated OS thread holding an isolated database connection.
 pub fn spawn_persistence_worker(
+    runtime_handle: tokio::runtime::Handle,
     vox_db: Arc<VoxDb>,
     is_db_healthy: Arc<AtomicBool>,
     persistence_rate: Arc<AtomicU32>,
@@ -39,7 +40,7 @@ pub fn spawn_persistence_worker(
     Builder::new()
         .name("vox-persistence".to_string())
         .spawn(move || {
-            let rt_handle = get_tokio_handle();
+            let rt_handle = runtime_handle;
             let conn = match vox_db.connect() {
                 Ok(c) => c,
                 Err(e) => {

@@ -28,6 +28,9 @@ pub fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         if let Err(e) = existing.show() {
             log::debug!("[MainWindow] Failed to show: {}", e);
         }
+        if let Some(state) = app.try_state::<Arc<AppState>>() {
+            state.main_visible.store(true, Ordering::Relaxed);
+        }
         if let Err(e) = existing.set_focus() {
             log::debug!("[MainWindow] Failed to focus: {}", e);
         }
@@ -72,6 +75,7 @@ pub fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 
     let state = app.state::<Arc<AppState>>();
     state.main_window_destroyed.store(false, Ordering::Relaxed);
+    state.main_visible.store(true, Ordering::Relaxed);
     refresh_tray_menu(app);
 
     if let Err(e) = window.show() {

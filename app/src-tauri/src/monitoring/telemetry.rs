@@ -409,10 +409,9 @@ fn get_current_audio_levels(state: &AppState) -> (f32, f32, f32, f32) {
 /// Reports whether any `system_stats` consumer can currently be visible:
 /// the tray HUD shown, or a main/wizard window visible.
 fn monitoring_demand_active(state: &AppState) -> bool {
-    // Shell-maintained atomics stand in for window visibility queries
-    // (shell window queries): errs toward emitting, the safe direction.
     state.hud_visible.load(Ordering::Relaxed)
-        || !state.main_window_destroyed.load(Ordering::Relaxed)
+        || state.main_visible.load(Ordering::Relaxed)
+        || state.wizard_visible.load(Ordering::Relaxed)
 }
 
 /// Resolves the frontend window that owns the current interaction.

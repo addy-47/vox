@@ -296,9 +296,8 @@ impl EventSink for MockEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String> {
+    fn tray_window_action(&self, action: TrayWindowAction) {
         self.tray_actions.lock().push(action);
-        Ok(())
     }
 }
 
@@ -322,6 +321,26 @@ impl MockAlertSink {
 }
 
 impl AlertSink for MockAlertSink {
+    fn show_replaceable(
+        &self,
+        _title: &str,
+        _message: &str,
+        _severity: vox_lib::core::events::Severity,
+        _duration_ms: u64,
+    ) -> u32 {
+        0
+    }
+
+    fn update_replaceable(
+        &self,
+        _server_id: u32,
+        _title: &str,
+        _message: &str,
+        _severity: vox_lib::core::events::Severity,
+        _duration_ms: u64,
+    ) {
+    }
+
     fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome {
         self.delivered
             .lock()

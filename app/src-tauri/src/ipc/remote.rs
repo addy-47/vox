@@ -13,7 +13,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::State;
 
 use crate::{
     core::{
@@ -129,7 +129,6 @@ pub async fn pair_device(
     public_key: String,
     device_id: String,
     state: State<'_, Arc<AppState>>,
-    _app_handle: tauri::AppHandle,
 ) -> Result<(), VoxIpcError> {
     let (manager, db) = (Arc::clone(&state.remote_manager), Arc::clone(&state.db));
     let event_sink = Arc::clone(&state.event_sink);
@@ -286,6 +285,6 @@ pub async fn get_command_routing() -> Result<HashMap<String, CommandClass>, VoxI
 }
 
 /// Spawns the background listener for incoming controller connections on desktop.
-pub fn spawn_remote_host_listener<R: Runtime>(_app_handle: AppHandle<R>, state: Arc<AppState>) {
+pub fn spawn_remote_host_listener(state: Arc<AppState>) {
     crate::services::remote::session::spawn_host_listener(state);
 }

@@ -155,7 +155,7 @@ async fn handle_dictation_side_effects(
             .unwrap_or(false);
 
         if !enabled {
-            let _ = state.event_sink.tray_window_action(TrayWindowAction::Destroy);
+            state.event_sink.tray_window_action(TrayWindowAction::Destroy);
 
             if state.pipeline.state() == InteractionState::Idle {
                 let state_clone = Arc::clone(state);
@@ -167,7 +167,7 @@ async fn handle_dictation_side_effects(
             }
         } else {
             if is_tray_mode {
-                let _ = state.event_sink.tray_window_action(TrayWindowAction::Ensure);
+                state.event_sink.tray_window_action(TrayWindowAction::Ensure);
             }
             let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
@@ -186,9 +186,9 @@ async fn handle_dictation_side_effects(
         update_tray_menu_state(state);
 
         if enabled && is_tray_mode {
-            let _ = state.event_sink.tray_window_action(TrayWindowAction::Ensure);
+            state.event_sink.tray_window_action(TrayWindowAction::Ensure);
         } else if !is_tray_mode {
-            let _ = state.event_sink.tray_window_action(TrayWindowAction::Destroy);
+            state.event_sink.tray_window_action(TrayWindowAction::Destroy);
         }
     } else if key == "interaction_mode" {
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();

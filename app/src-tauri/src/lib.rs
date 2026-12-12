@@ -103,7 +103,7 @@ use crate::{
             TelemetryAggregatorHandles,
         },
     },
-    persistence::{worker::spawn_persistence_worker, PersistenceEvent, TOKIO_HANDLE},
+    persistence::{worker::spawn_persistence_worker, PersistenceEvent},
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     services::{
         dictation::init_dictation_hotkey_listener,
@@ -565,15 +565,6 @@ pub fn run() {
             // "Launch" action).
             log::info!("[Vox] Bootstrap: deferring 'main' webview construction until setup completes.");
 
-            // Capture the Tokio runtime handle early
-            tauri::async_runtime::spawn(async {
-                if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    if TOKIO_HANDLE.set(handle).is_err() {
-                        log::debug!("[Persistence] Tokio handle already initialized.");
-                    }
-                }
-            });
-
             // ── 0. Paths Singleton & Migration (must be first) ──────────────────────
             // MUST precede every thread spawn below. Any thread touching
             // paths::get() races this init and panics; on Android that panic lands
@@ -711,7 +702,7 @@ pub fn run() {
             });
 
             // ── 0.7 Database & Persistence Worker ──────────────────────────────────
-            let rt_handle = persistence::get_tokio_handle();
+            let rt_handle = tauri::async_runtime::handle().inner().clone();
             let vox_db = match rt_handle.block_on(persistence::VoxDb::open(&paths::get().db)) {
                 Ok(db) => db,
                 Err(e) => {
@@ -733,6 +724,7 @@ pub fn run() {
             let db = Arc::new(vox_db);
 
             let persist_tx = spawn_persistence_worker(
+                rt_handle.clone(),
                 Arc::clone(&db),
                 Arc::clone(&telemetry_state.is_db_healthy),
                 Arc::clone(&telemetry_state.latest_persistence_rate),
@@ -813,7 +805,7 @@ pub fn run() {
             if is_daily_cadence {
                 spawn_consolidation_scheduler(Arc::clone(&state_arc));
             }
-            ipc::remote::spawn_remote_host_listener(app.handle().clone(), Arc::clone(&state_arc));
+            ipc::remote::spawn_remote_host_listener(Arc::clone(&state_arc));
             {
                 use crate::adapters::remote_gateway::RealCommandGateway;
                 let gw = Arc::new(RealCommandGateway {
@@ -1011,6 +1003,11 @@ pub fn run() {
                                 log::warn!("[BOOTSTRAP] Fallback wizard reveal failed: {}", e);
                             } else {
                                 log::warn!("[BOOTSTRAP] Wizard revealed by fallback; frontend reveal did not fire.");
+                                if let Some(state) =
+                                    fallback_win.app_handle().try_state::<Arc<AppState>>()
+                                {
+                                    state.wizard_visible.store(true, Ordering::Relaxed);
+                                }
                             }
                         });
                     }
@@ -1036,6 +1033,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Tauri emits no Show/Hide window events; visibility atomics
+            // are maintained at the shell show/hide call sites, and the
+            // Destroyed event clears them here.
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(state) = window.app_handle().try_state::<Arc<AppState>>() {
+                    match window.label() {
+                        "main" => state.main_visible.store(false, Ordering::Relaxed),
+                        "wizard" => state.wizard_visible.store(false, Ordering::Relaxed),
+                        _ => {}
+                    }
+                }
+            }
+
             if window.label() == "tray" {
                 if let tauri::WindowEvent::Resized(size) = event {
                     if size.width > 0 && size.height > 0 {
@@ -1051,6 +1061,9 @@ pub fn run() {
                     log::info!("[Window] Close requested for main, hiding instead of closing window.");
                     if let Err(e) = window.hide() {
                         log::warn!("[Window] Failed to hide main window on close request: {}", e);
+                    }
+                    if let Some(state) = window.app_handle().try_state::<Arc<AppState>>() {
+                        state.main_visible.store(false, Ordering::Relaxed);
                     }
                     api.prevent_close();
 

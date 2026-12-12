@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Manager, State};
 
@@ -209,6 +209,9 @@ pub async fn reveal_wizard<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), V
     if let Some(wizard_win) = app.get_webview_window("wizard") {
         if let Err(e) = wizard_win.show() {
             log::warn!("[Setup] Failed to show wizard window: {}", e);
+        }
+        if let Some(state) = app.try_state::<Arc<AppState>>() {
+            state.wizard_visible.store(true, Ordering::Relaxed);
         }
         if let Err(e) = wizard_win.set_focus() {
             log::warn!("[Setup] Failed to focus wizard window: {}", e);

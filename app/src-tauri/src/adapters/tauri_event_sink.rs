@@ -36,28 +36,14 @@ impl<R: Runtime> TauriEventSink<R> {
 
 impl<R: Runtime> EventSink for TauriEventSink<R> {
     fn emit(&self, event: IpcEvent) -> Result<(), String> {
-        if matches!(event, IpcEvent::ToggleTray) {
-            let app = self.app.clone();
-            self.runtime_handle.spawn(async move {
-                let _ = dispatch_broadcast(&app, IpcEvent::ToggleTray);
-            });
-            return Ok(());
-        }
         dispatch_broadcast(&self.app, event).map_err(|e| e.to_string())
     }
 
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String> {
-        if matches!(event, IpcEvent::ToggleTray) {
-            let app = self.app.clone();
-            self.runtime_handle.spawn(async move {
-                let _ = dispatch_targeted(&app, target, IpcEvent::ToggleTray);
-            });
-            return Ok(());
-        }
         dispatch_targeted(&self.app, target, event).map_err(|e| e.to_string())
     }
 
-    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String> {
+    fn tray_window_action(&self, action: TrayWindowAction) {
         let app = self.app.clone();
         self.runtime_handle.spawn(async move {
             match action {
@@ -92,7 +78,6 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                 }
             }
         });
-        Ok(())
     }
 }
 
