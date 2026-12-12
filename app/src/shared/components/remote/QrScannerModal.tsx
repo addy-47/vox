@@ -19,6 +19,7 @@ import { OrbitalLoader } from "@/shared/components/common";
 import { REMOTE_CONTROL_COPY } from "@/data/settingsCopy";
 import type { RemoteFailureKind } from "@/services/remoteService";
 import { cn } from "@/shared/lib/utils";
+import { isRealMobileDevice } from "@/layout/breakpoints";
 
 interface ScannedQrPayload {
   hint_addr?: string;
@@ -277,8 +278,8 @@ export const QrScannerModal = memo(
     );
 
     const processQrCode = useCallback(
-      (raw: string) => {
-        if (!raw || connectingRef.current || scannedSuccessRef.current) return;
+      (raw: string): boolean => {
+        if (!raw || connectingRef.current || scannedSuccessRef.current) return false;
         try {
           const parsed = JSON.parse(raw) as Partial<ScannedQrPayload>;
           if (
@@ -296,19 +297,52 @@ export const QrScannerModal = memo(
               token: parsed.token,
               publicKey: parsed.public_key,
             });
+            return true;
           }
         } catch {
           // Non-JSON barcode or unrelated QR code, ignore
         }
+        return false;
       },
       [handlePair]
     );
+
+    // Mobile pairing prefers the native ML Kit scanner activity over the
+    // WebView camera. Returns true only when a valid pairing payload was
+    // consumed; every other outcome (denied, cancelled, unrelated code,
+    // plugin unavailable) falls back to the in-WebView scanner below.
+    const startNativeScan = useCallback(async (): Promise<boolean> => {
+      const gen = cameraGenRef.current;
+      try {
+        const plugin = await import("@tauri-apps/plugin-barcode-scanner");
+        let permission = await plugin.checkPermissions();
+        if (permission === "denied" || permission === "prompt") {
+          permission = await plugin.requestPermissions();
+        }
+        if (permission !== "granted") return false;
+        const scanned = await plugin.scan({ formats: [plugin.Format.QRCode] });
+        if (gen !== cameraGenRef.current) return true;
+        return Boolean(scanned.content) && processQrCode(scanned.content);
+      } catch (err) {
+        console.warn("[QrScannerModal] native scan unavailable, using web camera:", err);
+        return false;
+      }
+    }, [processQrCode]);
 
     const startCamera = useCallback(async () => {
       stopCamera();
       const gen = cameraGenRef.current;
       setCameraLoading(true);
       setCameraError(null);
+
+      if (isRealMobileDevice()) {
+        const handled = await startNativeScan();
+        if (handled) {
+          setCameraLoading(false);
+          return;
+        }
+        if (gen !== cameraGenRef.current) return;
+      }
 
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -362,7 +396,7 @@ export const QrScannerModal = memo(
         setCameraError(msg);
         setCameraLoading(false);
       }
-    }, [stopCamera]);
+    }, [stopCamera, startNativeScan]);
 
     const toggleTorch = async () => {
       const track = streamRef.current?.getVideoTracks()[0];

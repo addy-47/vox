@@ -42,7 +42,8 @@
   - **Credential entry**: a `Configure` action per cloud engine that opens a key/region form; no provider concept in the grid, only per-engine credentials.
   - **Failure surfacing**: a synthesis failure for a cloud engine must name the missing credential and link to the form.
 
-## 6. Remote Control mDNS Subsystem & Dynamic IP Resolution (Ticket 4 Part B)
+## 6. Remote Control mDNS Subsystem & Dynamic IP Resolution (Ticket 4 Part B) — CLOSED 2026-12-12
+- **Closure evidence**: Implemented per `remote-control-spec.md` §6.1 — host advertisement in `app/src-tauri/src/services/remote/discovery/advertiser.rs` (TXT `device_id`/`accepts`/`paired_peer`), listener poll loop in `session/listener.rs`, controller browse fallback in `discovery/browser.rs` invoked from `session/dialer.rs` after stored hints fail, Android `MulticastLockGuard`, and `Observed` hint persistence in `discovery/hints.rs`. The persistent-resolver-daemon requirement exceeded the spec's on-demand fallback design; spec is SSOT. Not migrated to Phase 15.
 - **Problem**: Spec §6.1 mandates mDNS service advertisement (`_vox._tcp.local`) for automatic host discovery and dynamic IP address resolution. When a paired desktop host changes local IP address (e.g. DHCP lease renewal), the controller currently fails to reconnect unless the address is manually overridden.
 - **Requirements**:
   - **Service Advertisement (`_vox._tcp.local`)**: Desktop host registers and maintains mDNS service publication carrying TXT records for `paired_peer` (device ID) and port.

@@ -2,6 +2,20 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
 import { QrScannerModal } from "@/shared/components/remote/QrScannerModal";
 import { useRemoteStore } from "@/store/remoteStore";
+import * as breakpoints from "@/layout/breakpoints";
+
+const nativeScanner = vi.hoisted(() => ({
+  checkPermissions: vi.fn(),
+  requestPermissions: vi.fn(),
+  scan: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-barcode-scanner", () => ({
+  Format: { QRCode: "QR_CODE" },
+  checkPermissions: nativeScanner.checkPermissions,
+  requestPermissions: nativeScanner.requestPermissions,
+  scan: nativeScanner.scan,
+}));
 
 describe("QrScannerModal DOM suite", () => {
   let mockPairDevice: ReturnType<typeof vi.fn>;
@@ -15,6 +29,21 @@ describe("QrScannerModal DOM suite", () => {
     mockPairDevice = vi.fn().mockImplementation(() => new Promise(() => {})); // pending promise
     mockConnectHost = vi.fn().mockImplementation(() => new Promise(() => {})); // pending promise
     detectedPayload = null;
+
+    vi.clearAllMocks();
+    nativeScanner.checkPermissions.mockResolvedValue("granted");
+    nativeScanner.requestPermissions.mockResolvedValue("granted");
+    nativeScanner.scan.mockResolvedValue({
+      content: JSON.stringify({
+        hint_addr: "192.168.1.100",
+        hint_port: 7700,
+        token: "tok_native_789",
+        device_id: "host_native_1",
+        public_key: "ffeeddccbbaa9988",
+      }),
+      format: "QR_CODE",
+      bounds: null,
+    });
 
     useRemoteStore.setState({
       linkState: "Unpaired",
@@ -304,6 +333,73 @@ describe("QrScannerModal DOM suite", () => {
         "Manual connection requires an existing pairing. Scan the desktop QR code to pair for the first time."
       )
     ).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // SCENE:   Mobile controller pairs by scanning the desktop QR with the native scanner.
+  // SEAM:    QrScannerModal open on a real mobile device -> native scan() -> pairDevice store call.
+  // ASSERTS: pairDevice receives the native payload fields; the WebView camera is never started.
+  // MUTANT:  Delete the processQrCode(scanned.content) call in startNativeScan.
+  it("pairs via the native scanner on mobile without starting the web camera", async () => {
+    vi.spyOn(breakpoints, "isRealMobileDevice").mockReturnValue(true);
+    const onClose = vi.fn();
+    render(<QrScannerModal open={true} onClose={onClose} />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    expect(nativeScanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"] });
+    expect(mockPairDevice).toHaveBeenCalledWith({
+      address: "192.168.1.100:7700",
+      deviceId: "host_native_1",
+      token: "tok_native_789",
+      publicKey: "ffeeddccbbaa9988",
+    });
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(screen.getByText("Establishing Connection...")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // SCENE:   Mobile user denies camera permission in the native prompt.
+  // SEAM:    QrScannerModal open on mobile -> permission denied -> web camera fallback.
+  // ASSERTS: scan() is never invoked after denial; the web camera path starts instead.
+  // MUTANT:  Remove the permission !== "granted" guard before scan().
+  it("falls back to the web camera when native camera permission is denied", async () => {
+    vi.spyOn(breakpoints, "isRealMobileDevice").mockReturnValue(true);
+    nativeScanner.checkPermissions.mockResolvedValue("prompt");
+    nativeScanner.requestPermissions.mockResolvedValue("denied");
+    const onClose = vi.fn();
+    render(<QrScannerModal open={true} onClose={onClose} />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    expect(nativeScanner.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(nativeScanner.scan).not.toHaveBeenCalled();
+    expect(mockPairDevice).not.toHaveBeenCalled();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("video")).toBeTruthy();
+  });
+
+  // SCENE:   Mobile user backs out of the native scanner activity (scan rejects).
+  // SEAM:    QrScannerModal open on mobile -> scan() rejects -> web camera fallback.
+  // ASSERTS: No pairing is attempted; the in-WebView scanner view is offered instead.
+  // MUTANT:  Let the scan() rejection escape startNativeScan instead of returning false.
+  it("falls back to the web camera when the native scan is cancelled", async () => {
+    vi.spyOn(breakpoints, "isRealMobileDevice").mockReturnValue(true);
+    nativeScanner.scan.mockRejectedValue(new Error("scan cancelled"));
+    const onClose = vi.fn();
+    render(<QrScannerModal open={true} onClose={onClose} />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    expect(mockPairDevice).not.toHaveBeenCalled();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("video")).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
 });

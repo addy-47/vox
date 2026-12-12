@@ -20,7 +20,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 | `app/src-tauri/scripts/verify-targets.sh` | **The compile gate.** Always use this — never bare `cargo check` on a cross target. |
 | `.agents/rules/` | Read the relevant rule file before acting in any named role. `android-style-guide.md` is mandatory for any change touching `cpal`, tray/menu, dictation, `utils/paths.rs`, model loading, `Cargo.toml` target tables, or any `cfg(`. |
 | `docs/specs/` | Authoritative behavioral contracts — SSOT. Never contradict. |
-| `docs/plans/phase14/` | Active phase. Plans and `work_log.md` live here. |
+| `docs/plans/phase15/` | Active phase. Plans and `work_log.md` live here. |
 | `temp/.env` / `temp/server.txt` | API keys and remote GPU server creds. Not versioned. |
 | `~/.vox/data/db/vox.db` | Local Turso DB. Inspect via `tursodb ~/.vox/data/db/vox.db "<SQL>"`. |
 
@@ -121,14 +121,13 @@ All authoritative specifications live in [`docs/specs/`](file:///home/addy/proje
 
 ## 6. Current Phase & Work Log
 
-> 📖 **Phase 14 (active):** All completed work and previous agent activity are recorded in [`docs/plans/phase14/work_log.md`](file:///home/addy/projects/apps/vox/docs/plans/phase14/work_log.md).
+> 📖 **Phase 15 (active):** Implement the `vox-core` / headless CLI architecture (`docs/specs/architecture-spec.md`, `docs/specs/cli-spec.md`), and fully test, debug, optimize, and evaluate Harness v2. All completed work and previous agent activity are recorded in [`docs/plans/phase15/work_log.md`](file:///home/addy/projects/apps/vox/docs/plans/phase15/work_log.md).
 > Read `work_log.md` to understand recent milestones, established architectural patterns, and verified seam implementations.
 
 ---
 
 ## 7. Backlog
 
-See **[Phase 14 Backlog](file:///home/addy/projects/apps/vox/docs/plans/phase14/backlog.md)** for Cloud TTS quota management, Azure speech integration, and setup guide modal overhaul details.
-- **Backend Ticket**: [Native Barcode Scanner Plugin](file:///home/addy/projects/apps/vox/.scratch/ticket_tauri_barcode_scanner.md) (`tauri-plugin-barcode-scanner`) for Android/iOS ML Kit camera integration.
+See **[Phase 15 Backlog](file:///home/addy/projects/apps/vox/docs/plans/phase15/backlog.md)** for Cloud TTS quota management, Azure speech integration, setup guide modal overhaul, remote Chatterbox provisioning, and cloud credentials in the Speech card (migrated unclosed from Phase 14).
 
 ---

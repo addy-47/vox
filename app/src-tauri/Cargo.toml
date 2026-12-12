@@ -32,6 +32,16 @@ tauri-plugin-fs = "2"
 # 2.4.0 requires tauri ^2.10 and is fully Android-capable.
 tauri-plugin-notification = "=2.4.0"
 tauri-plugin-global-shortcut = "2"
+# Native ML Kit QR scanning for the mobile pairing flow. The dependency is
+# unconditional because tauri-build only registers plugin permissions for
+# crates linked on the CURRENT target — a mobile-scoped dep makes the desktop
+# build reject `barcode-scanner:*` permissions as unknown. Registration in
+# lib.rs is cfg(mobile) only: the crate exposes no desktop `init`. JS
+# invocation stays gated to real mobile devices (`isRealMobileDevice` in
+# QrScannerModal). Pinned EXACTLY like the notification plugin: 2.5.x requires
+# tauri ^2.12, which would drag the whole app off tauri 2.11. 2.4.6 requires
+# tauri ^2.10.
+tauri-plugin-barcode-scanner = "=2.4.6"
 
 # ─── 2. Audio Capture, Playback & DSP ───────────────────────────────────────
 cpal = "0.15"                  # Cross-platform audio I/O (ALSA, Pulse, CoreAudio, WASAPI)

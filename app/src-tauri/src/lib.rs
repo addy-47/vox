@@ -139,6 +139,23 @@ fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
     builder
 }
 
+#[cfg(mobile)]
+fn setup_mobile_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.plugin(tauri_plugin_barcode_scanner::init())
+}
+
+#[cfg(not(mobile))]
+fn setup_mobile_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
+}
+
+// The barcode-scanner crate exposes no desktop API, so the registration above
+// is mobile-only. This reference keeps the unconditional dependency (required
+// for tauri-build permission registration on every target) from tripping the
+// unused-dependency lint on desktop builds.
+#[cfg(not(mobile))]
+use tauri_plugin_barcode_scanner as _;
+
 #[cfg(desktop)]
 fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::tray::TrayIconBuilder;
@@ -531,7 +548,7 @@ pub fn run() {
     }
 
     let builder = tauri::Builder::default();
-    setup_desktop_plugins(builder)
+    setup_desktop_plugins(setup_mobile_plugins(builder))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())

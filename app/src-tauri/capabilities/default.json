@@ -20,6 +20,10 @@
     "dialog:allow-ask",
     "fs:default",
     "process:default",
-    "notification:default"
+    "notification:default",
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel",
+    "barcode-scanner:allow-check-permissions",
+    "barcode-scanner:allow-request-permissions"
   ]
 }
