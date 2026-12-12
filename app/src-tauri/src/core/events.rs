@@ -1,14 +1,13 @@
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 pub use crate::core::state::InteractionOwner;
 use crate::{
     core::{
         error::PipelineError,
-        state::{AppState, AppWindow},
+        state::AppWindow,
     },
     persistence::PersonalMemoryRecord,
-    services::remote::session::{PairingStateDto, RemoteLinkState, RemoteStateDto},
+    services::remote::session::{PairingStateDto, RemoteStateDto},
     setup::model_manager::ModelSetupStatus,
 };
 
@@ -577,124 +576,45 @@ pub fn is_pipeline_event(name: &str) -> bool {
     )
 }
 
-fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
-    match event {
-        IpcEvent::StateChanged(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TranscriptPartial(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TranscriptFinal(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::LlmToken(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ModelProgress(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::Telemetry(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SystemStats(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TurnMetrics(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SettingsUpdated => Some(serde_json::json!({})),
-        IpcEvent::EngineRestartState(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::NotificationCreated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::NotificationUpdated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::PersonalMemoryUpdated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SessionsChanged => Some(serde_json::json!({})),
-        IpcEvent::MemoryIngestionUpdated => Some(serde_json::json!({})),
-        IpcEvent::RemoteStateChanged(_) => None,
-        IpcEvent::RemotePairingStateChanged(_) => None,
-        IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ToggleTray => None,
-    }
+
+/// An ephemeral, non-persisted alert.
+///
+/// `Action::Transient` decides whether the user gets an alert; this payload
+/// decides what the host `AlertSink` renders. Keeping them separate lets a
+/// platform change the surface without notification routing changing.
+#[derive(Debug, Clone, Copy)]
+pub struct TransientAlert<'a> {
+    pub title: &'a str,
+    pub message: &'a str,
+    pub severity: Severity,
+    pub duration_ms: Option<u64>,
 }
 
-fn should_suppress_and_forward<R: Runtime>(app: &AppHandle<R>, event: &IpcEvent) -> bool {
-    if let Some(state) = app.try_state::<std::sync::Arc<AppState>>() {
-        if state.remote_manager.state() == RemoteLinkState::Connected {
-            if let Some(val) = event_to_value(event) {
-                state.remote_manager.forward_event(event.name(), val);
-            }
-            if is_pipeline_event(event.name()) {
-                return true;
-            }
-        }
-    }
-    false
+/// Result of handing a [`TransientAlert`] to the platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryOutcome {
+    /// The platform accepted the alert for display.
+    Shown,
+    /// Delivery failed; the caller elevates to persistent storage rather
+    /// than swallowing the alert.
+    Failed,
 }
 
-/// Emits a canonical IPC event broadcast to all webview windows.
-pub fn emit_ipc<R: Runtime>(app: &AppHandle<R>, event: IpcEvent) -> Result<(), tauri::Error> {
-    if should_suppress_and_forward(app, &event) {
-        return Ok(());
-    }
-    let name = event.name();
-    match event {
-        IpcEvent::StateChanged(payload) => app.emit(name, payload),
-        IpcEvent::TranscriptPartial(payload) => app.emit(name, payload),
-        IpcEvent::TranscriptFinal(payload) => app.emit(name, payload),
-        IpcEvent::LlmToken(payload) => app.emit(name, payload),
-        IpcEvent::ModelProgress(payload) => app.emit(name, payload),
-        IpcEvent::Telemetry(payload) => app.emit(name, payload),
-        IpcEvent::SystemStats(payload) => app.emit(name, payload),
-        IpcEvent::TurnMetrics(payload) => app.emit(name, payload),
-        IpcEvent::SettingsUpdated => app.emit(name, ()),
-        IpcEvent::EngineRestartState(payload) => app.emit(name, payload),
-        IpcEvent::ToggleTray => app.emit(name, ()),
-        IpcEvent::NotificationCreated(payload) => app.emit(name, payload),
-        IpcEvent::NotificationUpdated(payload) => app.emit(name, payload),
-        IpcEvent::PersonalMemoryUpdated(payload) => app.emit(name, payload),
-        IpcEvent::SessionsChanged => app.emit(name, ()),
-        IpcEvent::MemoryIngestionUpdated => app.emit(name, ()),
-        IpcEvent::RemoteStateChanged(payload) => app.emit(name, payload),
-        IpcEvent::RemotePairingStateChanged(payload) => app.emit(name, payload),
-        IpcEvent::ToolActivity(payload) => app.emit(name, payload),
-    }
+/// Host port for delivering canonical IPC events to the hosting surface
+/// (Tauri webviews, CLI console, or a test mock). Implementations live
+/// in the shell (`adapters/`).
+///
+/// `emit` broadcasts to every host window (today's `emit_ipc`); `emit_to`
+/// targets one logical window (today's `emit_ipc_to` / trait method).
+/// Implementations MUST NOT block the caller (RULE-ARCH-07).
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: IpcEvent) -> Result<(), String>;
+    fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
 }
 
-/// Emits a canonical IPC event targeted to a specific webview window (e.g. AppWindow::Main or AppWindow::Tray).
-pub fn emit_ipc_to<R: Runtime>(
-    app: &AppHandle<R>,
-    target: AppWindow,
-    event: IpcEvent,
-) -> Result<(), tauri::Error> {
-    if should_suppress_and_forward(app, &event) {
-        return Ok(());
-    }
-    let name = event.name();
-    let target_str = target.as_str();
-    match event {
-        IpcEvent::StateChanged(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::TranscriptPartial(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::TranscriptFinal(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::LlmToken(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::ModelProgress(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::Telemetry(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::SystemStats(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::TurnMetrics(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::SettingsUpdated => app.emit_to(target_str, name, ()),
-        IpcEvent::EngineRestartState(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::ToggleTray => app.emit_to(target_str, name, ()),
-        IpcEvent::NotificationCreated(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::NotificationUpdated(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::PersonalMemoryUpdated(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::SessionsChanged => app.emit_to(target_str, name, ()),
-        IpcEvent::MemoryIngestionUpdated => app.emit_to(target_str, name, ()),
-        IpcEvent::RemoteStateChanged(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::RemotePairingStateChanged(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::ToolActivity(payload) => app.emit_to(target_str, name, payload),
-    }
-}
-
-/// Abstract sink for dispatching IPC events to specific windows, remote clients, or CLI consoles.
-pub trait IpcEmitter: Send + Sync {
-    fn emit_ipc(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
-}
-
-impl<R: Runtime> IpcEmitter for AppHandle<R> {
-    fn emit_ipc(&self, target: AppWindow, event: IpcEvent) -> Result<(), String> {
-        emit_ipc_to(self, target, event).map_err(|e| e.to_string())
-    }
-}
-
-/// No-op IPC emitter for headless pipeline execution, CLI sessions, and integration testing.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct MockIpcEmitter;
-
-impl IpcEmitter for MockIpcEmitter {
-    fn emit_ipc(&self, _target: AppWindow, _event: IpcEvent) -> Result<(), String> {
-        Ok(())
-    }
+/// Host port for delivering ephemeral user alerts (desktop native
+/// notifications, Android notification channels, CLI stderr, or a test
+/// mock). Implementations live in the shell (`adapters/`).
+pub trait AlertSink: Send + Sync {
+    fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome;
 }

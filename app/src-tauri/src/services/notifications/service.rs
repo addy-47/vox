@@ -1,14 +1,13 @@
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::AppHandle;
 use turso::Connection;
 
 use super::{
-    deliver_transient, resolve_channel_for_category, Action, DeliveryChannel, NotificationParams,
-    TransientAlert,
+    resolve_channel_for_category, Action, DeliveryChannel, NotificationParams, TransientAlert,
 };
 use crate::{
-    core::events::{emit_ipc, IpcEvent},
+    core::events::{AlertSink, EventSink, IpcEvent},
     persistence::{
         notifications::{
             create_notification, find_active_interactive_by_group, update_interactive_notification,
@@ -20,8 +19,9 @@ use crate::{
 
 /// Universal front door for all user alerting across the Vox application.
 /// Resolves the delivery channel via the deterministic 3D routing engine and dispatches accordingly.
-pub async fn notify<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub async fn notify(
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     params: NotificationParams<'_>,
 ) -> anyhow::Result<Option<String>> {
@@ -33,12 +33,12 @@ pub async fn notify<R: tauri::Runtime>(
     );
 
     if channel == DeliveryChannel::ToastOnly || channel == DeliveryChannel::ToastAndNotification {
-        let outcome = dispatch_toast(app, &params);
+        let outcome = dispatch_toast(alert_sink, &params);
         if outcome == crate::services::notifications::DeliveryOutcome::Failed
             && channel == DeliveryChannel::ToastOnly
         {
             let conn = db.connect()?;
-            return elevate_toast_to_drawer(app, &conn, &params).await;
+            return elevate_toast_to_drawer(event_sink, &conn, &params).await;
         }
     }
 
@@ -46,14 +46,14 @@ pub async fn notify<R: tauri::Runtime>(
         || channel == DeliveryChannel::ToastAndNotification
     {
         let conn = db.connect()?;
-        return dispatch_drawer(app, &conn, &params).await;
+        return dispatch_drawer(event_sink, &conn, &params).await;
     }
 
     Ok(None)
 }
 
-fn dispatch_toast<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+fn dispatch_toast(
+    alert_sink: &Arc<dyn AlertSink>,
     params: &NotificationParams<'_>,
 ) -> super::DeliveryOutcome {
     let alert = TransientAlert {
@@ -62,11 +62,11 @@ fn dispatch_toast<R: tauri::Runtime>(
         severity: params.severity,
         duration_ms: params.duration_ms,
     };
-    deliver_transient(app, &alert)
+    alert_sink.deliver_transient(&alert)
 }
 
-async fn elevate_toast_to_drawer<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn elevate_toast_to_drawer(
+    event_sink: &Arc<dyn EventSink>,
     db: &Connection,
     params: &NotificationParams<'_>,
 ) -> anyhow::Result<Option<String>> {
@@ -95,14 +95,14 @@ async fn elevate_toast_to_drawer<R: tauri::Runtime>(
     };
 
     if let Ok(record) = create_notification(db, &new_notif).await {
-        let _ = emit_ipc(app, IpcEvent::NotificationCreated(record));
+        let _ = event_sink.emit(IpcEvent::NotificationCreated(record));
         return Ok(Some(id));
     }
     Ok(None)
 }
 
-async fn dispatch_drawer<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn dispatch_drawer(
+    event_sink: &Arc<dyn EventSink>,
     db: &Connection,
     params: &NotificationParams<'_>,
 ) -> anyhow::Result<Option<String>> {
@@ -113,17 +113,17 @@ async fn dispatch_drawer<R: tauri::Runtime>(
 
     if matches!(params.action, Action::Interactive(_)) {
         if let Some(updated_id) =
-            try_update_interactive_in_place(app, db, params, &group_key).await?
+            try_update_interactive_in_place(event_sink, db, params, &group_key).await?
         {
             return Ok(Some(updated_id));
         }
     }
 
-    insert_new_drawer_notification(app, db, params, group_key).await
+    insert_new_drawer_notification(event_sink, db, params, group_key).await
 }
 
-async fn try_update_interactive_in_place<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn try_update_interactive_in_place(
+    event_sink: &Arc<dyn EventSink>,
     db: &Connection,
     params: &NotificationParams<'_>,
     group_key: &str,
@@ -148,14 +148,14 @@ async fn try_update_interactive_in_place<R: tauri::Runtime>(
             updated_at: current_timestamp_ms(),
         };
 
-        let _ = emit_ipc(app, IpcEvent::NotificationUpdated(updated_record));
+        let _ = event_sink.emit(IpcEvent::NotificationUpdated(updated_record));
         return Ok(Some(existing.id));
     }
     Ok(None)
 }
 
-async fn insert_new_drawer_notification<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn insert_new_drawer_notification(
+    event_sink: &Arc<dyn EventSink>,
     db: &Connection,
     params: &NotificationParams<'_>,
     group_key: String,
@@ -188,7 +188,7 @@ async fn insert_new_drawer_notification<R: tauri::Runtime>(
     };
 
     let record = create_notification(db, &new_notif).await?;
-    let _ = emit_ipc(app, IpcEvent::NotificationCreated(record.clone()));
+    let _ = event_sink.emit(IpcEvent::NotificationCreated(record.clone()));
     Ok(Some(record.id))
 }
 

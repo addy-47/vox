@@ -8,7 +8,7 @@ use turso::Connection;
 use crate::{
     core::{
         defaults::DEFAULT_LLM_CONTEXT_WINDOW,
-        events::{emit_ipc, IpcEvent, Severity},
+        events::{AlertSink, EventSink, IpcEvent, Severity},
         state::{AppState, InteractionState},
     },
     harness::{ChatMessage, PromptTag, Role},
@@ -218,7 +218,7 @@ impl CompactionCoordinator {
                         record_err
                     );
                 }
-                emit_session_compaction_failure_receipt(app, &state.db, session_id, &err_str).await;
+                emit_session_compaction_failure_receipt(app, &state.event_sink, &state.alert_sink, &state.db, session_id, &err_str).await;
                 return Err(e);
             }
         };
@@ -233,10 +233,10 @@ impl CompactionCoordinator {
         )
         .await?;
 
-        emit_session_compaction_success_receipt(app, &state.db, &conn, session_id, facts_count)
+        emit_session_compaction_success_receipt(app, &state.event_sink, &state.alert_sink, &state.db, &conn, session_id, facts_count)
             .await;
 
-        let _ = emit_ipc(app, IpcEvent::SessionsChanged);
+        let _ = state.event_sink.emit(IpcEvent::SessionsChanged);
 
         log::info!(
             "[CompactionCoordinator] Successfully compacted session {} (enqueued {} facts)",
@@ -255,7 +255,9 @@ impl CompactionCoordinator {
 
     /// Emits a new notification alerting the user that a session has uncompacted turns.
     pub async fn notify_uncompacted_session<R: tauri::Runtime>(
-        app: &AppHandle<R>,
+        _app: &AppHandle<R>,
+        event_sink: &Arc<dyn EventSink>,
+        alert_sink: &Arc<dyn AlertSink>,
         db: &VoxDb,
         session_id: i64,
         uncompacted_turns: u32,
@@ -300,7 +302,7 @@ impl CompactionCoordinator {
             duration_ms: None,
         };
 
-        notify(app, db, params).await
+        notify(event_sink, alert_sink, db, params).await
     }
 }
 
@@ -365,7 +367,9 @@ fn resolve_llm_provider(
 
 /// Resolves any interactive card in-place and always creates a receipt notification on compaction success.
 async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     conn: &Connection,
     session_id: i64,
@@ -395,7 +399,7 @@ async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
         if let Ok(Some(updated)) =
             resolve_notification_in_place(conn, &existing.id, "resolved", Some(&message)).await
         {
-            let _ = emit_ipc(app, IpcEvent::NotificationUpdated(updated));
+            let _ = event_sink.emit(IpcEvent::NotificationUpdated(updated));
         }
     }
 
@@ -415,7 +419,7 @@ async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
         duration_ms: None,
     };
 
-    if let Err(e) = notify(app, db, params).await {
+    if let Err(e) = notify(event_sink, alert_sink, db, params).await {
         log::warn!(
             "[CompactionCoordinator] Failed to emit success receipt: {}",
             e
@@ -425,7 +429,9 @@ async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
 
 /// Resolves any interactive card in-place and always creates a receipt notification on compaction failure.
 async fn emit_session_compaction_failure_receipt<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     session_id: i64,
     err_str: &str,
@@ -452,7 +458,7 @@ async fn emit_session_compaction_failure_receipt<R: tauri::Runtime>(
             if let Ok(Some(updated)) =
                 resolve_notification_in_place(&conn, &existing.id, "failed", Some(&message)).await
             {
-                let _ = emit_ipc(app, IpcEvent::NotificationUpdated(updated));
+                let _ = event_sink.emit(IpcEvent::NotificationUpdated(updated));
             }
         }
     }
@@ -472,7 +478,7 @@ async fn emit_session_compaction_failure_receipt<R: tauri::Runtime>(
         duration_ms: None,
     };
 
-    if let Err(e) = notify(app, db, params).await {
+    if let Err(e) = notify(event_sink, alert_sink, db, params).await {
         log::warn!(
             "[CompactionCoordinator] Failed to emit failure receipt: {}",
             e

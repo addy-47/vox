@@ -11,7 +11,7 @@ use tokio::{
 };
 
 use crate::{
-    core::events::{emit_ipc, IpcEvent},
+    core::events::{EventSink, IpcEvent},
     setup::model_manager::{ModelSetupStatus, SetupStep},
 };
 
@@ -74,8 +74,7 @@ pub fn parse_setup_progress(line: &str) -> Option<(SetupStep, f32)> {
     }
 }
 
-pub async fn run_remote_ssh_task<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
     script_path: PathBuf,
     connection_string: String,
     ssh_port: Option<u16>,
@@ -110,9 +109,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
         Err(e) => {
             let err_msg = format!("Failed to spawn ssh command: {}", e);
             log::error!("{}", err_msg);
-            if let Err(emit_err) = emit_ipc(
-                &app,
-                IpcEvent::ModelProgress(ModelSetupStatus {
+            if let Err(emit_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                     model_id: "chatterbox_remote_server".to_string(),
                     step: SetupStep::Failed,
                     progress: 0.0,
@@ -135,9 +132,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
         Err(e) => {
             let err_msg = format!("Failed to read setup script: {}", e);
             log::error!("{}", err_msg);
-            if let Err(ipc_err) = emit_ipc(
-                &app,
-                IpcEvent::ModelProgress(ModelSetupStatus {
+            if let Err(ipc_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                     model_id: "chatterbox_remote_server".to_string(),
                     step: SetupStep::Failed,
                     progress: 0.0,
@@ -156,16 +151,14 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
     };
 
     if let Some(mut stdin) = child.stdin.take() {
-        let app_clone = app.clone();
+        let sink_clone = std::sync::Arc::clone(&event_sink);
         tokio::task::spawn(async move {
             if let Err(e) = stdin.write_all(&script_content).await {
                 log::error!(
                     "[SetupRemote] Failed to write script content into stdin: {}",
                     e
                 );
-                if let Err(ipc_err) = emit_ipc(
-                    &app_clone,
-                    IpcEvent::ModelProgress(ModelSetupStatus {
+                if let Err(ipc_err) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                         model_id: "chatterbox_remote_server".to_string(),
                         step: SetupStep::Failed,
                         progress: 0.0,
@@ -185,7 +178,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
 
     let stdout_loop = {
         let stdout = child.stdout.take();
-        let app_clone = app.clone();
+        let sink_clone = std::sync::Arc::clone(&event_sink);
         async move {
             if let Some(out) = stdout {
                 let mut reader = BufReader::new(out).lines();
@@ -194,9 +187,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
                     let Some((step, progress)) = parse_setup_progress(&line) else {
                         continue;
                     };
-                    if let Err(e) = emit_ipc(
-                        &app_clone,
-                        IpcEvent::ModelProgress(ModelSetupStatus {
+                    if let Err(e) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                             model_id: "chatterbox_remote_server".to_string(),
                             step,
                             progress,
@@ -217,7 +208,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
 
     let stderr_loop = {
         let stderr = child.stderr.take();
-        let app_clone = app.clone();
+        let sink_clone = std::sync::Arc::clone(&event_sink);
         async move {
             if let Some(err) = stderr {
                 let mut reader = BufReader::new(err).lines();
@@ -226,9 +217,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
                     let Some((step, progress)) = parse_setup_progress(&line) else {
                         continue;
                     };
-                    if let Err(e) = emit_ipc(
-                        &app_clone,
-                        IpcEvent::ModelProgress(ModelSetupStatus {
+                    if let Err(e) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                             model_id: "chatterbox_remote_server".to_string(),
                             step,
                             progress,
@@ -252,9 +241,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
     match child.wait().await {
         Ok(status) if status.success() => {
             log::info!("[SetupRemote] Setup completed successfully.");
-            if let Err(e) = emit_ipc(
-                &app,
-                IpcEvent::ModelProgress(ModelSetupStatus {
+            if let Err(e) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                     model_id: "chatterbox_remote_server".to_string(),
                     step: SetupStep::Completed,
                     progress: 100.0,
@@ -269,9 +256,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
         Ok(status) => {
             let err_msg = format!("SSH command exited with code: {:?}", status.code());
             log::error!("[SetupRemote] {}", err_msg);
-            if let Err(e) = emit_ipc(
-                &app,
-                IpcEvent::ModelProgress(ModelSetupStatus {
+            if let Err(e) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                     model_id: "chatterbox_remote_server".to_string(),
                     step: SetupStep::Failed,
                     progress: 0.0,
@@ -286,9 +271,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
         Err(e) => {
             let err_msg = format!("Failed to wait for SSH child: {}", e);
             log::error!("[SetupRemote] {}", err_msg);
-            if let Err(emit_err) = emit_ipc(
-                &app,
-                IpcEvent::ModelProgress(ModelSetupStatus {
+            if let Err(emit_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
                     model_id: "chatterbox_remote_server".to_string(),
                     step: SetupStep::Failed,
                     progress: 0.0,
@@ -308,6 +291,7 @@ pub async fn run_remote_ssh_task<R: tauri::Runtime>(
 
 pub fn start_remote_setup<R: tauri::Runtime + 'static>(
     app: tauri::AppHandle<R>,
+    event_sink: std::sync::Arc<dyn EventSink>,
     connection_string: String,
     ssh_port: Option<u16>,
     identity_key_path: Option<String>,
@@ -337,7 +321,7 @@ pub fn start_remote_setup<R: tauri::Runtime + 'static>(
     };
 
     tauri::async_runtime::spawn(run_remote_ssh_task(
-        app,
+        event_sink,
         script_path,
         connection_string,
         ssh_port,

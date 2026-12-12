@@ -64,7 +64,7 @@ pub fn transition(
     new_state: InteractionState,
     activity: Option<&ActivityEnvelope>,
     ctx: &RoutingContext,
-    emitter: &dyn crate::core::events::IpcEmitter,
+    emitter: &Arc<dyn crate::core::events::EventSink>,
     state: &AppState,
 ) {
     let activity = match (new_state, activity) {
@@ -137,7 +137,7 @@ pub fn transition(
         activity: activity.clone(),
     };
 
-    if let Err(e) = emitter.emit_ipc(target, IpcEvent::StateChanged(payload)) {
+    if let Err(e) = emitter.emit_to(target, IpcEvent::StateChanged(payload)) {
         log::warn!(
             "[Pipeline] Failed to emit state_changed to {}: {}",
             target,
@@ -152,7 +152,7 @@ pub fn transition_harness_phase(
     new_state: InteractionState,
     activity: Option<&ActivityEnvelope>,
     ctx: &RoutingContext,
-    emitter: &dyn crate::core::events::IpcEmitter,
+    emitter: &Arc<dyn crate::core::events::EventSink>,
     state: &AppState,
 ) {
     if turn_id != state.pipeline.peek_turn_id()

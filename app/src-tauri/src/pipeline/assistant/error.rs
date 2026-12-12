@@ -17,7 +17,7 @@ use crate::{
 /// Handles pipeline subsystem errors according to the 2D Error Classification Matrix.
 pub fn on_error<R: tauri::Runtime + 'static>(
     err: PipelineError,
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
@@ -51,7 +51,7 @@ pub fn on_error<R: tauri::Runtime + 'static>(
             }
             state.pipeline.cancel_active_turn();
             state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
-            transition(InteractionState::Ready, None, ctx, app, state);
+            transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
         }
         PipelineImpact::SessionHalted => {
             if let Ok(guard) = state.engine.try_lock() {
@@ -61,7 +61,7 @@ pub fn on_error<R: tauri::Runtime + 'static>(
             }
             state.pipeline.cancel_active_turn();
             state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
-            transition(InteractionState::Error, None, ctx, app, state);
+            transition(InteractionState::Error, None, ctx, &state.event_sink, state);
         }
     }
 
@@ -143,7 +143,8 @@ pub fn on_error<R: tauri::Runtime + 'static>(
         format!("Voice Notice: {}", err.source)
     };
 
-    let app_handle = app.clone();
+    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db = std::sync::Arc::clone(&state.db);
     let message = err.message.clone();
     let group_key = format!("pipeline_error:{}", err.source);
@@ -151,7 +152,8 @@ pub fn on_error<R: tauri::Runtime + 'static>(
 
     tauri::async_runtime::spawn(async move {
         if let Err(e) = notify(
-            &app_handle,
+            &notify_event_sink,
+            &notify_alert_sink,
             &db,
             NotificationParams {
                 group_key: Some(&group_key),
@@ -179,7 +181,7 @@ pub fn on_error<R: tauri::Runtime + 'static>(
 /// Handles turn cancellation by clearing accumulator state, resetting synthesis jobs, and returning to Ready.
 pub fn on_cancelled<R: tauri::Runtime>(
     turn_id: u32,
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
@@ -207,5 +209,5 @@ pub fn on_cancelled<R: tauri::Runtime>(
         }
     }
 
-    transition(InteractionState::Ready, None, ctx, app, state);
+    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
 }

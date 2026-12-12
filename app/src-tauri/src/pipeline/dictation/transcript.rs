@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::{
     core::{
-        events::{emit_ipc_to, IpcEvent, Severity, TranscriptPayload},
+        events::{IpcEvent, Severity, TranscriptPayload},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
     pipeline::dictation::{transition_dictation, DictationOutputMode},
@@ -33,10 +33,15 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             turn_id
         );
         let notify_app = app.clone();
+
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         tauri::async_runtime::spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
+                &notify_event_sink,
+                &notify_alert_sink,
                 &notify_db,
                 LifecycleCard {
                     title: "Dictation Disabled",
@@ -56,10 +61,15 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             turn_id
         );
         let notify_app = app.clone();
+
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         tauri::async_runtime::spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
+                &notify_event_sink,
+                &notify_alert_sink,
                 &notify_db,
                 LifecycleCard {
                     title: "No Speech Detected",
@@ -108,6 +118,8 @@ pub fn on_transcript_final<R: tauri::Runtime>(
     append_to_cache_history(&processed_text);
 
     let app_handle = app.clone();
+    let event_sink = std::sync::Arc::clone(&state.event_sink);
+    let alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db_handle = state.db.clone();
     let text_clone = processed_text.clone();
 
@@ -116,7 +128,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             "[Dictation::Trace] Spawning output router task for mode: {:?}",
             output_mode
         );
-        if let Err(e) = route_transcript(&app_handle, &text_clone, output_mode, &db_handle).await {
+        if let Err(e) = route_transcript(&app_handle, &event_sink, &alert_sink, &text_clone, output_mode, &db_handle).await {
             log::warn!("[Dictation::Trace] Output routing failed: {}", e);
         }
     });
@@ -133,9 +145,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         app.get_webview_window(AppWindow::Main.as_str()).is_some(),
         processed_text.chars().count()
     );
-    if let Err(e) = emit_ipc_to(
-        app,
-        AppWindow::Tray,
+    if let Err(e) = state.event_sink.emit_to(AppWindow::Tray,
         IpcEvent::TranscriptFinal(TranscriptPayload {
             turn_id,
             text: processed_text,

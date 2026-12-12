@@ -16,7 +16,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::{
     core::{
-        events::{emit_ipc, IpcEvent},
+        events::{IpcEvent},
         state::{AppState, InteractionState, PendingPairingState},
     },
     persistence::{
@@ -744,9 +744,7 @@ async fn settle_pairing_coordinator<R: Runtime>(
                 }))
                 .await;
 
-            let _ = emit_ipc(
-                &app_handle,
-                IpcEvent::RemotePairingStateChanged(
+            let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
                     PairingState::Denied {
                         reason: "Rejected or timed out".into(),
                     }
@@ -824,9 +822,7 @@ async fn handle_inbound_pairing<R: Runtime>(
             .unwrap_or_default()
             .as_millis() as i64;
 
-    let _ = emit_ipc(
-        &app_handle,
-        IpcEvent::RemotePairingStateChanged(
+    let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
             PairingState::AwaitingApproval {
                 device_id: claimed_req.device_id.clone(),
                 display_name: claimed_req.display_name.clone(),
@@ -864,7 +860,7 @@ async fn complete_pairing<R: Runtime>(
     pubkey_bytes: Vec<u8>,
     _host_id: DeviceId,
     state: Arc<AppState>,
-    app_handle: AppHandle<R>,
+    _app_handle: AppHandle<R>,
 ) {
     let hints = if let Some(addr) = ws_link.peer_addr() {
         vec![serde_json::json!({ "addr": addr.to_string() })]
@@ -906,9 +902,7 @@ async fn complete_pairing<R: Runtime>(
     state.remote_manager.set_state(RemoteLinkState::Paired);
 
     // Emit PairingState::Approved (spec §5.5)
-    let _ = emit_ipc(
-        &app_handle,
-        IpcEvent::RemotePairingStateChanged(
+    let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
             PairingState::Approved {
                 device_id: claimed_req.device_id.clone(),
             }

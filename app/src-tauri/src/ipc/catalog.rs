@@ -300,6 +300,7 @@ pub async fn get_model_capabilities_cache() -> Result<CapabilityCacheRead, VoxIp
 #[tauri::command]
 pub async fn setup_remote_server<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    state: State<'_, Arc<AppState>>,
     connection_string: String,
     ssh_port: Option<u16>,
     identity_key_path: Option<String>,
@@ -308,6 +309,7 @@ pub async fn setup_remote_server<R: tauri::Runtime>(
 ) -> Result<(), VoxIpcError> {
     remote_server::start_remote_setup(
         app,
+        Arc::clone(&state.event_sink),
         connection_string,
         ssh_port,
         identity_key_path,

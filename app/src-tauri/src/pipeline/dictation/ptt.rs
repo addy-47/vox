@@ -32,10 +32,15 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
             assistant_state
         );
         let notify_app = app.clone();
+
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         tauri::async_runtime::spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
+                &notify_event_sink,
+                &notify_alert_sink,
                 &notify_db,
                 LifecycleCard {
                     title: "Dictation",
@@ -76,10 +81,15 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
         InteractionState::Thinking => {
             log::debug!("[Dictation] Already Thinking (transcribing previous speech); ignoring overlapping PttStart");
             let notify_app = app.clone();
+
+            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let notify_db = state.db.clone();
             tauri::async_runtime::spawn(async move {
                 lifecycle::dictation_terminal(
                     &notify_app,
+                    &notify_event_sink,
+                    &notify_alert_sink,
                     &notify_db,
                     LifecycleCard {
                         title: "Dictation",
@@ -211,10 +221,15 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
             turn_id
         );
         let notify_app = app.clone();
+
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         tauri::async_runtime::spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_app,
+                &notify_event_sink,
+                &notify_alert_sink,
                 &notify_db,
                 LifecycleCard {
                     title: "No Speech Detected",
@@ -236,9 +251,13 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
     );
 
     let notify_app = app.clone();
+
+
+    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
     tauri::async_runtime::spawn(async move {
-        lifecycle::dictation_transcribing(&notify_app, &notify_db).await;
+        lifecycle::dictation_transcribing(&notify_app, &notify_event_sink, &notify_alert_sink, &notify_db).await;
     });
 
     transition_dictation(InteractionState::Thinking, app, state);
@@ -308,10 +327,15 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
 
     transition_dictation(InteractionState::Ready, app, state);
     let notify_app = app.clone();
+
+    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
     tauri::async_runtime::spawn(async move {
         lifecycle::dictation_terminal(
             &notify_app,
+            &notify_event_sink,
+            &notify_alert_sink,
             &notify_db,
             LifecycleCard {
                 title: "Dictation",

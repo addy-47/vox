@@ -2,6 +2,7 @@
 
 extern crate symphonia_core;
 
+pub mod adapters;
 pub mod config;
 pub mod core;
 pub mod harness;
@@ -32,7 +33,7 @@ use std::{
     time::Duration,
 };
 
-use tauri::{ipc::InvokeBody, Manager, State};
+use tauri::{ipc::InvokeBody, Emitter, Manager, State};
 
 #[cfg(desktop)]
 use crate::ipc::tray::toggle_tray_visibility_internal;
@@ -739,8 +740,18 @@ pub fn run() {
             );
 
             // ── 1. App State ────────────────────────────────────────────────────────
+            let runtime_handle = tauri::async_runtime::handle().inner().clone();
+            let event_sink: Arc<dyn crate::core::events::EventSink> = Arc::new(
+                crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone()),
+            );
+            let alert_sink: Arc<dyn crate::core::events::AlertSink> =
+                Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone()));
+
             let mut app_state = AppState::new(
-                app.handle(),
+                event_sink,
+                alert_sink,
+                runtime_handle,
+                crate::utils::paths::get().root,
                 Some(log_guard),
                 Arc::clone(&telemetry_state),
                 db,
@@ -763,6 +774,14 @@ pub fn run() {
             // ── 1.5 Monitoring Collector ──────────────────────────────────────────
             let state_arc = Arc::new(app_state);
             app.manage(state_arc.clone());
+            {
+                let app_handle_for_remote_events = app.handle().clone();
+                state_arc.remote_manager.set_on_remote_event(Arc::new(
+                    move |event_name: &str, payload: serde_json::Value| {
+                        let _ = app_handle_for_remote_events.emit(event_name, payload);
+                    },
+                ));
+            }
 
             spawn_monitoring_collector(Arc::clone(&state_arc));
             spawn_system_monitor(app.handle().clone());

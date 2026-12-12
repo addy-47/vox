@@ -8,4 +8,5 @@ pub mod state;
 
 pub use engine::VoxEngine;
 pub use error::VoxError;
+pub use events::{AlertSink, EventSink};
 pub use metrics::TurnMetricsCollector;

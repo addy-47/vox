@@ -13,7 +13,7 @@ use crate::{
     core::{
         error::{PipelineError, PipelineImpact},
         events::{
-            ActivityEnvelope, ActivityKind, InteractionOwner, IpcEmitter, IpcEvent, PipelineMode,
+            ActivityEnvelope, ActivityKind, InteractionOwner, EventSink, IpcEvent, PipelineMode,
             VoxEvent, ACTIVITY_COMPACTION,
         },
         state::{AppState, AppWindow, InteractionState},
@@ -150,7 +150,7 @@ pub fn step1_intake(
         InteractionState::Thinking,
         None,
         &req.routing_ctx,
-        &*req.emitter,
+        &req.emitter,
         &req.app_state,
     );
 
@@ -223,7 +223,7 @@ pub struct NonTerminalContext<'a> {
     pub query: &'a str,
     pub turn_id: u32,
     pub routing_ctx: &'a RoutingContext,
-    pub emitter: &'a Arc<dyn IpcEmitter>,
+    pub emitter: &'a Arc<dyn EventSink>,
     pub app_state: &'a Arc<AppState>,
     pub tts_tx: Option<&'a stages::speech::TtsSender>,
     pub pending_synthesis_jobs: &'a Arc<AtomicU32>,
@@ -243,7 +243,7 @@ pub fn enter_non_terminal_phase(phase: &NonTerminalPhase, ctx: &NonTerminalConte
         InteractionState::Working,
         Some(&activity),
         ctx.routing_ctx,
-        &**ctx.emitter,
+        ctx.emitter,
         ctx.app_state,
     );
 
@@ -829,7 +829,7 @@ pub async fn step6_await_and_drain_inbox(
             InteractionState::Thinking,
             None,
             &ctx.req.routing_ctx,
-            &*ctx.req.emitter,
+            &ctx.req.emitter,
             &ctx.req.app_state,
         );
 
@@ -840,11 +840,11 @@ pub async fn step6_await_and_drain_inbox(
 }
 
 fn make_sessions_changed_callback(
-    emitter: &Arc<dyn IpcEmitter>,
+    emitter: &Arc<dyn EventSink>,
 ) -> Option<Arc<dyn Fn() + Send + Sync>> {
     let emitter_clone = Arc::clone(emitter);
     Some(Arc::new(move || {
-        if let Err(e) = emitter_clone.emit_ipc(AppWindow::Main, IpcEvent::SessionsChanged) {
+        if let Err(e) = emitter_clone.emit_to(AppWindow::Main, IpcEvent::SessionsChanged) {
             log::warn!("[Harness::Tools] Failed to emit SessionsChanged IPC: {}", e);
         } else {
             log::info!("[Harness::Tools] Emitted SessionsChanged IPC");

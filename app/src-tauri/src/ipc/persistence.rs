@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 use crate::{
     core::{
         error::VoxIpcError,
-        events::{emit_ipc, ArtifactDocument, IpcEvent, SessionArtifactSummary},
+        events::{ArtifactDocument, IpcEvent, SessionArtifactSummary},
         state::AppState,
     },
     persistence::{
@@ -115,7 +115,7 @@ pub async fn search_history(
 /// Updates session metadata fields (title, is_pinned, and/or project_id).
 #[tauri::command]
 pub async fn update_session<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     session_id: i64,
     title: Option<String>,
     is_pinned: Option<bool>,
@@ -139,7 +139,7 @@ pub async fn update_session<R: tauri::Runtime>(
     .await
     .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SessionsChanged) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SessionsChanged) {
         log::warn!("[IPC::History] Failed to emit SessionsChanged: {}", e);
     }
 
@@ -149,7 +149,7 @@ pub async fn update_session<R: tauri::Runtime>(
 /// Deletes a session. If hard is true, executes permanent purge; otherwise soft delete.
 #[tauri::command]
 pub async fn delete_session<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     session_id: i64,
     hard: Option<bool>,
     state: State<'_, Arc<AppState>>,
@@ -163,7 +163,7 @@ pub async fn delete_session<R: tauri::Runtime>(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SessionsChanged) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SessionsChanged) {
         log::warn!("[IPC::History] Failed to emit SessionsChanged: {}", e);
     }
 

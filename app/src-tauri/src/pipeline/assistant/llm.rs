@@ -4,7 +4,7 @@ use tauri::AppHandle;
 
 use crate::{
     core::{
-        events::{emit_ipc, IpcEvent, PipelineMode},
+        events::{IpcEvent, PipelineMode},
         state::{AppState, InteractionState},
     },
     persistence::PersistenceEvent,
@@ -128,17 +128,10 @@ fn evaluate_synthesis_latch<R: tauri::Runtime>(
 
     if state.turn_metrics.playback_start_ms.load(Ordering::Relaxed) == 0 {
         let payload = state.turn_metrics.build_payload(turn_id);
-        if let Some(app_handle) = app {
-            let _ = emit_ipc(app_handle, IpcEvent::TurnMetrics(payload));
-        }
+        let _ = state.event_sink.emit(IpcEvent::TurnMetrics(payload));
     }
 
-    let noop = crate::core::events::MockIpcEmitter;
-    let emitter: &dyn crate::core::events::IpcEmitter = match app {
-        Some(app_handle) => app_handle,
-        None => &noop,
-    };
-    transition(InteractionState::Ready, None, ctx, emitter, state);
+    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
     log::info!(
         "[Pipeline::Llm] LlmFinished latch resolved (audio drained) -> Ready (turn {})",
         turn_id

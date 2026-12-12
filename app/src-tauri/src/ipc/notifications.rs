@@ -3,15 +3,19 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use crate::{
-    core::{error::VoxIpcError, events::Severity, state::AppState},
+    core::{
+        error::VoxIpcError,
+        events::{AlertSink, Severity},
+        state::AppState,
+    },
     persistence::notifications::{
         dismiss_notifications as db_dismiss_notifications,
         fetch_active_notifications as db_fetch_active, mark_notifications_read as db_mark_read,
         NotificationFilter, NotificationRecord,
     },
     services::notifications::{
-        deliver_transient, execute_notification_action as svc_execute_action,
-        transient::{self, DeliveryOutcome, PermissionStatus, TransientAlert},
+        execute_notification_action as svc_execute_action, DeliveryOutcome,
+        PermissionStatus, TransientAlert,
     },
 };
 
@@ -20,7 +24,7 @@ use crate::{
 pub fn notification_permission_state<R: tauri::Runtime>(
     app: AppHandle<R>,
 ) -> Result<PermissionStatus, VoxIpcError> {
-    Ok(transient::permission_status(&app))
+    Ok(crate::adapters::tauri_alert_sink::permission_status(&app))
 }
 
 /// Prompts for notification permission, resolving to the resulting state.
@@ -28,7 +32,7 @@ pub fn notification_permission_state<R: tauri::Runtime>(
 pub fn request_notification_permission<R: tauri::Runtime>(
     app: AppHandle<R>,
 ) -> Result<PermissionStatus, VoxIpcError> {
-    Ok(transient::request_permission(&app))
+    Ok(crate::adapters::tauri_alert_sink::request_permission(&app))
 }
 
 /// Fires one synthetic `Action::Transient` alert at the real platform surface.
@@ -90,7 +94,7 @@ pub fn debug_fire_transient<R: tauri::Runtime>(
         duration_ms: None,
     };
 
-    let outcome = deliver_transient(&app, &alert);
+    let outcome = crate::adapters::TauriAlertSink::new(app.clone()).deliver_transient(&alert);
     log::info!(
         "[Notification::Probe] severity={} outcome={:?}",
         severity.as_str(),

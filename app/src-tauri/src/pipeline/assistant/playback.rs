@@ -4,7 +4,7 @@ use tauri::AppHandle;
 
 use crate::{
     core::{
-        events::{emit_ipc, IpcEvent},
+        events::{IpcEvent},
         state::{AppState, InteractionState},
     },
     pipeline::{transition, RoutingContext},
@@ -13,7 +13,7 @@ use crate::{
 /// Handles onset of audio playback and transitions to Speaking (RULE-EVT-09 §1).
 pub fn on_playback_started<R: tauri::Runtime>(
     turn_id: u32,
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
@@ -43,11 +43,11 @@ pub fn on_playback_started<R: tauri::Runtime>(
         return;
     }
 
-    transition(InteractionState::Speaking, None, ctx, app, state);
+    transition(InteractionState::Speaking, None, ctx, &state.event_sink, state);
     let metrics_payload = state
         .turn_metrics
         .record_playback_started(turn_id, &state.telemetry);
-    if let Err(e) = emit_ipc(app, IpcEvent::TurnMetrics(metrics_payload)) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::TurnMetrics(metrics_payload)) {
         log::warn!(
             "[Pipeline::Playback] Failed to emit TurnMetrics IPC: {:?}",
             e
@@ -121,7 +121,7 @@ pub fn on_playback_finished<R: tauri::Runtime>(
     // A prompt just finished speaking while a question is still open: return to AwaitingInput
     // before llm_done or current_activity can pull the state elsewhere.
     if state.pipeline.pending_question.lock().is_some() {
-        transition(InteractionState::AwaitingInput, None, ctx, app, state);
+        transition(InteractionState::AwaitingInput, None, ctx, &state.event_sink, state);
         state.turn_metrics.record_playback_finished(turn_id);
         log::info!(
             "[Pipeline::Playback] Playback finished ({:?} -> AwaitingInput, turn {})",
@@ -138,7 +138,7 @@ pub fn on_playback_finished<R: tauri::Runtime>(
     } else {
         InteractionState::Thinking
     };
-    transition(target, None, ctx, app, state);
+    transition(target, None, ctx, &state.event_sink, state);
     if target == InteractionState::Ready {
         super::tasks::check_and_dispatch_inbox_tasks(app, state, ctx);
     }

@@ -5,7 +5,7 @@ use tauri::AppHandle;
 use super::{INACTIVITY_PAUSED_TIMEOUT, INACTIVITY_READY_TIMEOUT};
 use crate::{
     core::{
-        events::{emit_ipc_to, IpcEvent, StateChangedPayload, VoxEvent},
+        events::{IpcEvent, StateChangedPayload, VoxEvent},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
     services::{llm::actor::cool_down_llm, memory::trim_heap, tts::actor::cool_down_tts},
@@ -24,7 +24,7 @@ pub fn spawn_idle_monitor<R: tauri::Runtime>(app: AppHandle<R>, state: Arc<AppSt
 
 /// Spawns an idle observer for the assistant pipeline with configurable inactivity timeouts.
 pub fn spawn_idle_monitor_with_timeouts<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     state: Arc<AppState>,
     ready_timeout: Duration,
     paused_timeout: Duration,
@@ -85,9 +85,7 @@ pub fn spawn_idle_monitor_with_timeouts<R: tauri::Runtime>(
                                 turn_id,
                                 activity: None,
                             };
-                            if let Err(e) = emit_ipc_to(
-                                &app,
-                                AppWindow::Main,
+                            if let Err(e) = state.event_sink.emit_to(AppWindow::Main,
                                 IpcEvent::StateChanged(payload),
                             ) {
                                 log::warn!("[Pipeline] Failed to emit Sleeping state_changed: {}", e);

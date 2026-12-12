@@ -11,7 +11,7 @@ use crate::{
     core::{
         error::PipelineError,
         events::{
-            emit_ipc_to, CallFinishedPayload, CallStartedPayload, InteractionMode, IpcEvent,
+            CallFinishedPayload, CallStartedPayload, EventSink, InteractionMode, IpcEvent,
             LlmTokenPayload, PipelineMode, ToolActivityPayload, TranscriptPayload, VoxEvent,
         },
         state::{AppState, AppWindow, InteractionOwner},
@@ -67,6 +67,7 @@ impl RealtimeActor {
         playback_engine: Arc<PlaybackEngine>,
         event_tx: Sender<VoxEvent>,
         app: tauri::AppHandle<R>,
+        event_sink: Arc<dyn EventSink>,
     ) -> Result<()> {
         log::info!("[RealtimeActor] Starting realtime voice actor...");
 
@@ -90,7 +91,8 @@ impl RealtimeActor {
         let tool_registry = Arc::new(ToolRegistry::with_default_tools());
         let state_arc: Option<Arc<AppState>> =
             app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
-        let sessions_callback = make_sessions_changed_callback(&app);
+        let sessions_callback = make_sessions_changed_callback(&event_sink);
+        let event_sink_loop = Arc::clone(&event_sink);
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
                 match event {
@@ -115,9 +117,7 @@ impl RealtimeActor {
                     }
                     RealtimeProviderEvent::TranscriptPartial { turn_id, text } => {
                         let target = target_window(InteractionOwner::Assistant);
-                        if let Err(e) = emit_ipc_to(
-                            &app,
-                            target,
+                        if let Err(e) = event_sink_loop.emit_to(target,
                             IpcEvent::TranscriptPartial(TranscriptPayload {
                                 turn_id,
                                 text,
@@ -144,9 +144,7 @@ impl RealtimeActor {
                     }
                     RealtimeProviderEvent::LlmToken { turn_id, token } => {
                         let target = target_window(InteractionOwner::Assistant);
-                        if let Err(e) = emit_ipc_to(
-                            &app,
-                            target,
+                        if let Err(e) = event_sink_loop.emit_to(target,
                             IpcEvent::LlmToken(LlmTokenPayload { turn_id, token }),
                         ) {
                             log::trace!("[RealtimeActor] Failed to emit LlmToken IPC: {}", e);
@@ -179,7 +177,6 @@ impl RealtimeActor {
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
                         let cb_clone = sessions_callback.clone();
-                        let app_clone = app.clone();
                         tokio::spawn(async move {
                             log::info!(
                                 "[RealtimeActor] Processing inbound ToolCall: name={} id={}",
@@ -207,7 +204,7 @@ impl RealtimeActor {
                             let cancel_clone = app_state.pipeline.turn_cancel_token();
 
                             emit_activity(
-                                &app_clone,
+                                &app_state.event_sink,
                                 ToolActivityPayload::CallStarted(CallStartedPayload {
                                     turn_id,
                                     step_index: 0,
@@ -227,7 +224,7 @@ impl RealtimeActor {
                                 cb_clone,
                             )
                             .with_step(step_id.clone(), 0)
-                            .with_emitter(Arc::new(app_clone.clone()));
+                            .with_emitter(Arc::clone(&app_state.event_sink));
                             let call = CanonicalToolCall {
                                 id: id.clone(),
                                 name: name.clone(),
@@ -286,7 +283,7 @@ impl RealtimeActor {
                             }
 
                             emit_activity(
-                                &app_clone,
+                                &app_state.event_sink,
                                 ToolActivityPayload::CallFinished(CallFinishedPayload {
                                     turn_id,
                                     step_index: 0,
@@ -401,18 +398,21 @@ impl RealtimeActor {
 }
 
 /// Emits a tool_activity payload to the main window from the realtime actor.
-fn emit_activity<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: ToolActivityPayload) {
-    if let Err(e) = emit_ipc_to(app, AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+fn emit_activity(
+    event_sink: &Arc<dyn EventSink>,
+    payload: ToolActivityPayload,
+) {
+    if let Err(e) = event_sink.emit_to(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
     }
 }
 
-fn make_sessions_changed_callback<R: tauri::Runtime + 'static>(
-    app: &tauri::AppHandle<R>,
+fn make_sessions_changed_callback(
+    event_sink: &Arc<dyn EventSink>,
 ) -> Option<Arc<dyn Fn() + Send + Sync>> {
-    let app_clone = app.clone();
+    let sink_clone = Arc::clone(event_sink);
     Some(Arc::new(move || {
-        if let Err(e) = emit_ipc_to(&app_clone, AppWindow::Main, IpcEvent::SessionsChanged) {
+        if let Err(e) = sink_clone.emit_to(AppWindow::Main, IpcEvent::SessionsChanged) {
             log::warn!(
                 "[RealtimeActor::Tools] Failed to emit SessionsChanged IPC: {}",
                 e

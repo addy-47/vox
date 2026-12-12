@@ -12,7 +12,7 @@ use crate::{
     },
     core::{
         error::VoxIpcError,
-        events::{emit_ipc, IpcEvent},
+        events::{IpcEvent},
         state::AppState,
     },
     services::tts::auth::redact_secret,
@@ -141,7 +141,7 @@ pub async fn update_setting<R: tauri::Runtime>(
             .await
             .map_err(VoxIpcError::InvalidArgument)?;
 
-        if let Err(e) = emit_ipc(&app, IpcEvent::SettingsUpdated) {
+        if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
             log::warn!("[Settings] Failed to emit settings-updated: {}", e);
         }
 
@@ -212,7 +212,7 @@ pub async fn update_setting<R: tauri::Runtime>(
     );
     log::info!("[Settings] Updated: {}", message);
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SettingsUpdated) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!(
             "[Settings::Mutation] Failed to emit settings-updated: {}",
             e
@@ -296,7 +296,7 @@ pub async fn set_appearance<R: tauri::Runtime>(
 
     schedule_debounced_save(state.inner().clone()).await;
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SettingsUpdated) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!("[Settings] Failed to emit settings-updated: {}", e);
     }
 
@@ -362,7 +362,7 @@ pub async fn apply_settings_patch<R: tauri::Runtime>(
         "hot"
     };
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SettingsUpdated) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!("[Settings::Patch] Failed to emit settings-updated: {}", e);
     }
 
@@ -416,7 +416,7 @@ pub async fn reset_settings<R: tauri::Runtime>(
     )
     .await;
 
-    if let Err(e) = emit_ipc(&app, IpcEvent::SettingsUpdated) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!(
             "[Settings::Mutation] Failed to emit settings-updated: {}",
             e

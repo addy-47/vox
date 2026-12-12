@@ -118,6 +118,7 @@ fn start_realtime_session<R: Runtime + 'static>(
             playback_engine,
             pipeline_tx,
             app.clone(),
+            Arc::clone(&state.event_sink),
         )
         .map_err(|e| format!("[Pipeline::Session] Realtime actor start failed: {}", e))?;
 
@@ -172,6 +173,7 @@ fn resume_realtime<R: Runtime + 'static>(
                 playback_engine,
                 pipeline_tx,
                 app.clone(),
+                Arc::clone(&state.event_sink),
             )
             .map_err(|e| format!("Realtime actor restart failed: {}", e))?;
 
@@ -260,9 +262,10 @@ pub fn on_session_start<R: Runtime + 'static>(
 
     if let Err(e) = start_res {
         log::error!("[Pipeline::Session] Session start failed: {}", e);
-        transition(InteractionState::Error, None, &session_ctx, app, state);
+        transition(InteractionState::Error, None, &session_ctx, &state.event_sink, state);
 
-        let app_handle = app.clone();
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let db = state.db.clone();
         let error_msg = format!("Session start failed: {}. Please check settings.", e);
 
@@ -281,7 +284,7 @@ pub fn on_session_start<R: Runtime + 'static>(
                 metadata: None,
                 duration_ms: None,
             };
-            if let Err(notify_err) = services::notifications::notify(&app_handle, &db, params).await
+            if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await
             {
                 log::warn!(
                     "[Pipeline::Session] Failed to dispatch start failure notification: {}",
@@ -384,7 +387,7 @@ pub fn on_session_start<R: Runtime + 'static>(
     }
 
     state.pipeline_accumulator.lock().clear();
-    transition(InteractionState::Ready, None, &session_ctx, app, state);
+    transition(InteractionState::Ready, None, &session_ctx, &state.event_sink, state);
     log::info!(
         "[Pipeline::Session] Session started (ID: {}, mode: {:?})",
         conv_id,
@@ -459,7 +462,7 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
         owner: InteractionOwner::Assistant,
         ..ctx.clone()
     };
-    transition(InteractionState::Paused, None, &assistant_ctx, app, state);
+    transition(InteractionState::Paused, None, &assistant_ctx, &state.event_sink, state);
     log::info!("[Pipeline::Session] Session paused");
 }
 
@@ -516,9 +519,10 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
 
     if let Err(e) = resume_res {
         log::error!("[Pipeline::Session] Resumption failed: {}", e);
-        transition(InteractionState::Error, None, &assistant_ctx, app, state);
+        transition(InteractionState::Error, None, &assistant_ctx, &state.event_sink, state);
 
-        let app_handle = app.clone();
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let db = state.db.clone();
         let error_msg = format!(
             "Resumption failed: {}. Please check settings or start a new session.",
@@ -540,7 +544,7 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
                 metadata: None,
                 duration_ms: None,
             };
-            if let Err(notify_err) = services::notifications::notify(&app_handle, &db, params).await
+            if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await
             {
                 log::warn!(
                     "[Pipeline::Session] Failed to dispatch resume failure notification: {}",
@@ -551,7 +555,7 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
         return;
     }
 
-    transition(InteractionState::Ready, None, &assistant_ctx, app, state);
+    transition(InteractionState::Ready, None, &assistant_ctx, &state.event_sink, state);
     log::info!("[Pipeline::Session] Session resumed -> Ready");
 }
 
@@ -594,7 +598,7 @@ pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &Rout
         }
     }
 
-    transition(InteractionState::Ready, None, ctx, app, state);
+    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
     log::info!("[Pipeline::Session] Turn stopped -> Ready");
 }
 
@@ -708,7 +712,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
         trim_heap("session_end_dictation_standby");
     }
 
-    transition(InteractionState::Idle, None, ctx, app, state);
+    transition(InteractionState::Idle, None, ctx, &state.event_sink, state);
     log::info!("[Pipeline::Session] Session ended -> Idle");
 
     // Check compaction for the completed session
@@ -750,6 +754,8 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
                     let app_state: &Arc<AppState> = state_handle.inner();
                     if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
                         &app_handle,
+                        &app_state.event_sink,
+                        &app_state.alert_sink,
                         &db,
                         session_id,
                         uncompacted_count,
@@ -778,6 +784,8 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
                     }
                 } else if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
                     &app_handle,
+                    &app_handle.state::<Arc<AppState>>().inner().event_sink,
+                    &app_handle.state::<Arc<AppState>>().inner().alert_sink,
                     &db,
                     session_id,
                     uncompacted_count,
@@ -1078,11 +1086,12 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
 
 /// Dispatches a warning notification when tool calling is unavailable on the active model.
 fn emit_tool_unsupported_notification<R: Runtime + 'static>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     model: &str,
 ) {
-    let app_handle = app.clone();
+    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db = state.db.clone();
     let model_name = model.to_string();
 
@@ -1105,7 +1114,7 @@ fn emit_tool_unsupported_notification<R: Runtime + 'static>(
             metadata: None,
             duration_ms: Some(5000),
         };
-        if let Err(notify_err) = services::notifications::notify(&app_handle, &db, params).await {
+        if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await {
             log::warn!(
                 "[Pipeline::Session] Failed to dispatch tool unsupported notification: {}",
                 notify_err

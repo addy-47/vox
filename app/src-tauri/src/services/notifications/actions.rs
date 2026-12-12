@@ -6,7 +6,7 @@ use tauri::AppHandle;
 use super::ActionPayload;
 use crate::{
     core::{
-        events::{emit_ipc, IpcEvent},
+        events::IpcEvent,
         state::AppState,
     },
     persistence::notifications::{fetch_notification_by_id, resolve_notification_in_place},
@@ -95,7 +95,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
                             .await
                             {
                                 if let Err(e) =
-                                    emit_ipc(&app_handle, IpcEvent::NotificationUpdated(updated))
+                                    app_state.event_sink.emit(IpcEvent::NotificationUpdated(updated))
                                 {
                                     log::error!(
                                         "[Notifications::Action] Failed to emit notification update: {}",
@@ -130,7 +130,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
                             .await
                             {
                                 if let Err(e) =
-                                    emit_ipc(&app_handle, IpcEvent::NotificationUpdated(updated))
+                                    app_state.event_sink.emit(IpcEvent::NotificationUpdated(updated))
                                 {
                                     log::error!(
                                         "[Notifications::Action] Failed to emit notification update: {}",
@@ -153,7 +153,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
                             .await
                             {
                                 if let Err(e) =
-                                    emit_ipc(&app_handle, IpcEvent::NotificationUpdated(updated))
+                                    app_state.event_sink.emit(IpcEvent::NotificationUpdated(updated))
                                 {
                                     log::error!(
                                         "[Notifications::Action] Failed to emit notification update: {}",
@@ -179,7 +179,7 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
             if let Ok(Some(updated)) =
                 resolve_notification_in_place(&conn, id, "resolved", Some(&msg)).await
             {
-                if let Err(e) = emit_ipc(app, IpcEvent::NotificationUpdated(updated)) {
+                if let Err(e) = state.event_sink.emit(IpcEvent::NotificationUpdated(updated)) {
                     log::error!(
                         "[Notifications::Action] Failed to emit notification update: {}",
                         e

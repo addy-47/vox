@@ -18,7 +18,7 @@ use tauri::{AppHandle, Runtime, State};
 use crate::{
     core::{
         error::VoxIpcError,
-        events::{emit_ipc, IpcEvent},
+        events::{IpcEvent},
         state::AppState,
     },
     persistence::paired_devices::PairedDevice,
@@ -129,14 +129,13 @@ pub async fn pair_device(
     public_key: String,
     device_id: String,
     state: State<'_, Arc<AppState>>,
-    app_handle: tauri::AppHandle,
+    _app_handle: tauri::AppHandle,
 ) -> Result<(), VoxIpcError> {
     let (manager, db) = (Arc::clone(&state.remote_manager), Arc::clone(&state.db));
-    let app = app_handle.clone();
+    let event_sink = Arc::clone(&state.event_sink);
+    let event_sink_prompting = Arc::clone(&event_sink);
     let on_prompting = Box::new(move || {
-        let _ = emit_ipc(
-            &app,
-            IpcEvent::RemotePairingStateChanged(PairingStateDto {
+        let _ = event_sink_prompting.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
                 state: "AwaitingApproval".to_string(),
                 device_id: None,
                 display_name: None,
@@ -145,7 +144,6 @@ pub async fn pair_device(
             }),
         );
     });
-    let app_done = app_handle.clone();
     let dev_id_clone = device_id.clone();
     tokio::spawn(async move {
         match manager
@@ -165,9 +163,7 @@ pub async fn pair_device(
                     .peer_identity()
                     .map(|p| p.display_name)
                     .unwrap_or_else(|| "Vox Host".to_string());
-                let _ = emit_ipc(
-                    &app_done,
-                    IpcEvent::RemotePairingStateChanged(PairingStateDto {
+                let _ = event_sink.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
                         state: "Approved".to_string(),
                         device_id: Some(dev_id_clone),
                         display_name: Some(display_name),
@@ -178,9 +174,7 @@ pub async fn pair_device(
             }
             Err(e) => {
                 log::error!("[Remote] pair_device failed: {e}");
-                let _ = emit_ipc(
-                    &app_done,
-                    IpcEvent::RemotePairingStateChanged(PairingStateDto {
+                let _ = event_sink.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
                         state: "Denied".to_string(),
                         device_id: None,
                         display_name: None,

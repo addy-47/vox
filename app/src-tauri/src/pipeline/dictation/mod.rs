@@ -12,14 +12,14 @@ pub use config::*;
 use tauri::AppHandle;
 
 use crate::core::{
-    events::{emit_ipc_to, IpcEvent, StateChangedPayload, VoxEvent},
+    events::{IpcEvent, StateChangedPayload, VoxEvent},
     state::{AppState, AppWindow, InteractionOwner, InteractionState},
 };
 
 /// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Tray.
 pub fn transition_dictation<R: tauri::Runtime>(
     new_state: InteractionState,
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
 ) {
     if state.pipeline.dictation_state() == new_state {
@@ -45,7 +45,7 @@ pub fn transition_dictation<R: tauri::Runtime>(
         turn_id,
         activity: None,
     };
-    if let Err(e) = emit_ipc_to(app, AppWindow::Tray, IpcEvent::StateChanged(payload)) {
+    if let Err(e) = state.event_sink.emit_to(AppWindow::Tray, IpcEvent::StateChanged(payload)) {
         log::warn!("[Dictation] Failed to emit state_changed: {}", e);
     }
 }

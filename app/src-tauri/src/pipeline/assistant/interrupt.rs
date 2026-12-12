@@ -10,7 +10,7 @@ use crate::{
 
 /// Executes Stage 1 of the two-stage interruption protocol (RULE-EVT-08 §1).
 pub fn on_interrupt<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) -> u32 {
@@ -72,7 +72,7 @@ pub fn on_interrupt<R: tauri::Runtime>(
         }
     }
 
-    transition(InteractionState::Listening, None, ctx, app, state);
+    transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
     log::info!(
         "[Pipeline::Interrupt] Stage 1 acoustic pause from {:?}: turn {}, utterance {}",
         prior_state,

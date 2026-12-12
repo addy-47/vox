@@ -15,7 +15,7 @@ use crate::{
     core::{
         defaults::DEFAULT_TTS_SPEED,
         error::PipelineImpact,
-        events::{emit_ipc_to, InteractionMode, IpcEvent, Severity, TranscriptPayload, VoxEvent},
+        events::{InteractionMode, IpcEvent, Severity, TranscriptPayload, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
     monitoring::TelemetryEvent,
@@ -127,7 +127,7 @@ fn create_stt_instance(state: &AppState) -> Result<Box<dyn SttProvider>, String>
 
 /// Resolves and instantiates the active VAD backend engine.
 async fn create_vad_instance<R: tauri::Runtime + 'static>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
 ) -> Result<VadBackend, String> {
     let settings = state
@@ -140,11 +140,13 @@ async fn create_vad_instance<R: tauri::Runtime + 'static>(
 
     if let (Some(_from), Some(reason)) = (init_output.fallback_from, init_output.fallback_reason) {
         log::warn!("[Core::Engine] VAD fallback active: {:?}", reason);
-        let app_clone = app.clone();
+        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let db_clone = state.db.clone();
         tauri::async_runtime::spawn(async move {
             let _ = notify(
-                &app_clone,
+                &notify_event_sink,
+                &notify_alert_sink,
                 &db_clone,
                 NotificationParams {
                     impact: Some(PipelineImpact::Degraded),
@@ -387,9 +389,7 @@ pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
             target,
             text.chars().count()
         );
-        if let Err(e) = emit_ipc_to(
-            &app_handle,
-            target,
+        if let Err(e) = app_state_ref.event_sink.emit_to(target,
             IpcEvent::TranscriptPartial(TranscriptPayload {
                 turn_id,
                 text: text.clone(),

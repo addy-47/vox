@@ -6,7 +6,7 @@ use crate::{
     core::{
         defaults::DEFAULT_LLM_CONTEXT_WINDOW,
         error::VoxIpcError,
-        events::{emit_ipc, IpcEvent, Severity},
+        events::{AlertSink, EventSink, IpcEvent, Severity},
         state::AppState,
     },
     persistence::{
@@ -52,7 +52,7 @@ pub async fn get_personal_memory(
 /// Saves direct manual edits to the rendered Markdown document.
 #[tauri::command]
 pub async fn save_personal_memory<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     content: String,
     expected_version: u64,
     project_id: Option<String>,
@@ -71,14 +71,14 @@ pub async fn save_personal_memory<R: tauri::Runtime>(
     .await
     .map_err(map_memory_save_error)?;
 
-    emit_memory_updated(&app, record.clone());
+    emit_memory_updated(&state.event_sink, record.clone());
     Ok(record)
 }
 
 /// Integrates active personal observations into the semantic model, or stages comment-directed edits.
 #[tauri::command]
 pub async fn consolidate_personal_memory<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     comments: Option<Vec<String>>,
     project_id: Option<String>,
     forced: Option<bool>,
@@ -118,13 +118,13 @@ pub async fn consolidate_personal_memory<R: tauri::Runtime>(
         Ok(outcome) => outcome,
         Err(e) => {
             log::error!("[IPC::Memory] consolidate_personal_memory failed: {}", e);
-            notify_consolidation_failure(&app, &state.db, &e.to_string()).await;
+            notify_consolidation_failure(&state.event_sink, &state.alert_sink, &state.db, &e.to_string()).await;
             return Err(VoxIpcError::Engine(e.to_string()));
         }
     };
 
     if let ConsolidateOutcome::Completed { record } = &outcome {
-        if let Err(e) = emit_ipc(&app, IpcEvent::PersonalMemoryUpdated(record.clone())) {
+        if let Err(e) = state.event_sink.emit(IpcEvent::PersonalMemoryUpdated(record.clone())) {
             log::warn!("[IPC::Memory] Failed to emit PersonalMemoryUpdated: {}", e);
         }
     }
@@ -132,8 +132,9 @@ pub async fn consolidate_personal_memory<R: tauri::Runtime>(
 }
 
 /// Fires a Transient toast for a consolidation failure; toast delivery itself never fails the IPC error.
-async fn notify_consolidation_failure<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn notify_consolidation_failure(
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     reason: &str,
 ) {
@@ -141,7 +142,8 @@ async fn notify_consolidation_failure<R: tauri::Runtime>(
     let trimmed: String = one_line.chars().take(180).collect();
     let message = format!("Memory integration failed: {}", trimmed);
     if let Err(e) = notify(
-        app,
+        event_sink,
+        alert_sink,
         db,
         NotificationParams {
             group_key: Some("memory_integration:failure"),
@@ -183,7 +185,7 @@ pub async fn get_personal_memory_versions(
 /// Restores a historical version as the active Personal Memory, deactivating previous versions.
 #[tauri::command]
 pub async fn set_active_personal_memory_version<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     version: i64,
     project_id: Option<String>,
     state: State<'_, Arc<AppState>>,
@@ -196,7 +198,7 @@ pub async fn set_active_personal_memory_version<R: tauri::Runtime>(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    emit_memory_updated(&app, record.clone());
+    emit_memory_updated(&state.event_sink, record.clone());
     Ok(record)
 }
 
@@ -288,7 +290,7 @@ pub struct ResolveRevisionsRequest {
 /// Resolves a batch of pending personal memory revisions in a single atomic transaction.
 #[tauri::command]
 pub async fn resolve_memory_revisions<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     request: ResolveRevisionsRequest,
     state: State<'_, Arc<AppState>>,
 ) -> Result<PersonalMemoryRecord, VoxIpcError> {
@@ -305,14 +307,14 @@ pub async fn resolve_memory_revisions<R: tauri::Runtime>(
     .await
     .map_err(map_revision_error)?;
 
-    emit_memory_updated(&app, record.clone());
+    emit_memory_updated(&state.event_sink, record.clone());
     Ok(record)
 }
 
 /// Regenerates the semantic Personal Memory into a fresh, fully reorganized structure.
 #[tauri::command]
 pub async fn regenerate_personal_memory<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     project_id: Option<String>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<PersonalMemoryRecord, VoxIpcError> {
@@ -340,13 +342,16 @@ pub async fn regenerate_personal_memory<R: tauri::Runtime>(
     .await
     .map_err(|e| VoxIpcError::Engine(e.to_string()))?;
 
-    emit_memory_updated(&app, record.clone());
+    emit_memory_updated(&state.event_sink, record.clone());
     Ok(record)
 }
 
 /// Emits the `personal_memory_updated` event.
-fn emit_memory_updated<R: tauri::Runtime>(app: &AppHandle<R>, record: PersonalMemoryRecord) {
-    if let Err(e) = emit_ipc(app, IpcEvent::PersonalMemoryUpdated(record)) {
+fn emit_memory_updated(
+    event_sink: &Arc<dyn EventSink>,
+    record: PersonalMemoryRecord,
+) {
+    if let Err(e) = event_sink.emit(IpcEvent::PersonalMemoryUpdated(record)) {
         log::warn!("[IPC::Memory] Failed to emit PersonalMemoryUpdated: {}", e);
     }
 }

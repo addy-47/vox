@@ -10,7 +10,10 @@ use tauri::AppHandle;
 
 use super::{notify, Action, NotificationCategory, NotificationParams};
 use crate::{
-    core::{events::Severity, state::AppState},
+    core::{
+        events::{AlertSink, EventSink, Severity},
+        state::AppState,
+    },
     persistence::VoxDb,
     pipeline::dictation::DictationOutputMode,
     services::dictation::DICTATION_PARTIAL_UPDATE_THROTTLE_MS,
@@ -49,7 +52,12 @@ fn is_tray_mode<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 /// Starts the persistent dictation lifecycle card in Listening state.
-pub async fn dictation_listening<R: tauri::Runtime>(app: &AppHandle<R>, db: &VoxDb) {
+pub async fn dictation_listening<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
+    db: &VoxDb,
+) {
     if is_tray_mode(app) {
         return;
     }
@@ -79,7 +87,8 @@ pub async fn dictation_listening<R: tauri::Runtime>(app: &AppHandle<R>, db: &Vox
     let server_id = show_replaceable_toast(title, &message, Severity::Info, LIFECYCLE_RESIDENT_MS);
     if server_id == 0 {
         notify_transient(
-            app,
+            event_sink,
+            alert_sink,
             db,
             LifecycleCard {
                 title,
@@ -121,12 +130,18 @@ pub fn dictation_live_update(partial_text: &str) {
 }
 
 /// Replaces the lifecycle card with the Transcribing state.
-pub async fn dictation_transcribing<R: tauri::Runtime>(app: &AppHandle<R>, db: &VoxDb) {
+pub async fn dictation_transcribing<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
+    db: &VoxDb,
+) {
     if is_tray_mode(app) {
         return;
     }
     replace_or_notify(
-        app,
+        event_sink,
+        alert_sink,
         db,
         LifecycleCard {
             title: "Dictation",
@@ -141,6 +156,8 @@ pub async fn dictation_transcribing<R: tauri::Runtime>(app: &AppHandle<R>, db: &
 /// Replaces the lifecycle card with a terminal state and releases it.
 pub async fn dictation_terminal<R: tauri::Runtime>(
     app: &AppHandle<R>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     card: LifecycleCard<'_>,
 ) {
@@ -148,19 +165,20 @@ pub async fn dictation_terminal<R: tauri::Runtime>(
         LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
         return;
     }
-    replace_or_notify(app, db, card).await;
+    replace_or_notify(event_sink, alert_sink, db, card).await;
     LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
 }
 
 /// Replaces the resident lifecycle card, falling back to the front door when no card exists.
-async fn replace_or_notify<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn replace_or_notify(
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     card: LifecycleCard<'_>,
 ) {
     let active = LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed);
     if active == 0 {
-        notify_transient(app, db, card).await;
+        notify_transient(event_sink, alert_sink, db, card).await;
         return;
     }
     update_replaceable_toast(
@@ -174,8 +192,9 @@ async fn replace_or_notify<R: tauri::Runtime>(
 
 /// Routes a dictation Transient card through the universal front door.
 /// Transient impact always resolves to ToastOnly with drawer elevation on dispatch failure.
-async fn notify_transient<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn notify_transient(
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     card: LifecycleCard<'_>,
 ) {
@@ -191,7 +210,7 @@ async fn notify_transient<R: tauri::Runtime>(
         metadata: None,
         duration_ms: Some(card.duration_ms),
     };
-    if let Err(e) = notify(app, db, params).await {
+    if let Err(e) = notify(event_sink, alert_sink, db, params).await {
         log::warn!(
             "[Notification::Lifecycle] Front-door dispatch failed: {}",
             e

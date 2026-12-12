@@ -103,6 +103,8 @@ pub async fn reconcile_uncompacted_sessions_on_boot(
                     update_interactive_notification(&conn, &existing.id, &new_msg, &new_meta).await;
             } else if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
                 app,
+                &state.event_sink,
+                &state.alert_sink,
                 &state.db,
                 item.session_id,
                 uncompacted_turns,

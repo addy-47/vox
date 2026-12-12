@@ -16,7 +16,7 @@ use tauri::Runtime;
 use crate::{
     core::{
         events::{
-            emit_ipc_to, IpcEvent, PendingQuestion, QuestionItem, QuestionPromptedPayload,
+            IpcEvent, PendingQuestion, QuestionItem, QuestionPromptedPayload,
             QuestionResolvedPayload, QuestionResponder, ToolActivityPayload, UserAnswerResolution,
             UserQuestionAnswer, VoxEvent,
         },
@@ -272,7 +272,7 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
 
 /// Stores the pending question's responder, enters `AwaitingInput`, and emits the prompt.
 fn on_question_prompted<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+    _app: &tauri::AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
     turn_id: u32,
@@ -295,8 +295,7 @@ fn on_question_prompted<R: Runtime>(
     *state.pipeline.pending_question.lock() = Some(pending);
     state.pipeline.pending_question_notify.notify_waiters();
 
-    emit_activity(
-        app,
+    emit_activity(&state.event_sink,
         ctx,
         ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
             turn_id,
@@ -306,7 +305,7 @@ fn on_question_prompted<R: Runtime>(
     );
 
     dispatch_prompt_tts(state, turn_id, &questions);
-    transition(InteractionState::AwaitingInput, None, ctx, app, state);
+    transition(InteractionState::AwaitingInput, None, ctx, &state.event_sink, state);
 }
 
 /// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
@@ -339,7 +338,7 @@ fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[QuestionItem
 
 /// Resolves the pending question exactly once (first responder wins).
 fn on_user_answer_submitted<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+    _app: &tauri::AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
     turn_id: u32,
@@ -393,8 +392,7 @@ fn on_user_answer_submitted<R: Runtime>(
     }
 
     let status = if skipped { "skipped" } else { "answered" };
-    emit_activity(
-        app,
+    emit_activity(&state.event_sink,
         ctx,
         ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
             turn_id,
@@ -405,7 +403,7 @@ fn on_user_answer_submitted<R: Runtime>(
     );
 
     if accepts && current != InteractionState::Working {
-        transition(InteractionState::Working, None, ctx, app, state);
+        transition(InteractionState::Working, None, ctx, &state.event_sink, state);
     }
 
     let resolution = if skipped {
@@ -418,15 +416,14 @@ fn on_user_answer_submitted<R: Runtime>(
 
 /// Dismisses any pending question, emitting a dismissed resolution.
 pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+    _app: &tauri::AppHandle<R>,
     ctx: &RoutingContext,
     state: &AppState,
 ) {
     let pending = state.pipeline.pending_question.lock().take();
     state.pipeline.pending_question_notify.notify_waiters();
     if let Some(pending) = pending {
-        emit_activity(
-            app,
+        emit_activity(&state.event_sink,
             ctx,
             ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
                 turn_id: pending.turn_id,
@@ -440,13 +437,12 @@ pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
 }
 
 /// Emits a tool_activity payload to the main window.
-fn emit_activity<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+fn emit_activity(
+    event_sink: &std::sync::Arc<dyn crate::core::events::EventSink>,
     ctx: &RoutingContext,
     payload: ToolActivityPayload,
 ) {
-    if let Err(e) = emit_ipc_to(
-        app,
+    if let Err(e) = event_sink.emit_to(
         target_window(ctx.owner),
         IpcEvent::ToolActivity(payload),
     ) {

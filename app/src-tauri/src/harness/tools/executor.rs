@@ -323,7 +323,7 @@ fn emit_activity(ctx: &ToolExecutionContext, payload: ToolActivityPayload) {
     let Some(emitter) = &ctx.emitter else {
         return;
     };
-    if let Err(error) = emitter.emit_ipc(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+    if let Err(error) = emitter.emit_to(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[ToolExecutor] Failed to emit tool_activity: {}", error);
     }
 }

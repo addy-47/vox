@@ -41,7 +41,8 @@ pub fn on_task_finished<R: Runtime + 'static>(
     });
 
     // 2. Route through the universal alert front door: OS toast + group-keyed drawer card.
-    let notify_app = app.clone();
+    let notify_event_sink = Arc::clone(&state.event_sink);
+    let notify_alert_sink = Arc::clone(&state.alert_sink);
     let notify_db = Arc::clone(&state.db);
     let notify_task_id = task_id.clone();
     let notify_status = status.clone();
@@ -54,7 +55,8 @@ pub fn on_task_finished<R: Runtime + 'static>(
         );
         let group_key = format!("task:{}", notify_task_id);
         if let Err(e) = notify(
-            &notify_app,
+            &notify_event_sink,
+            &notify_alert_sink,
             &notify_db,
             NotificationParams {
                 group_key: Some(&group_key),
@@ -168,7 +170,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
                 .set_user_transcript(query.clone());
             state.turn_metrics.record_transcript_final();
 
-            transition(InteractionState::Thinking, None, ctx, app, state);
+            transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
             tauri::async_runtime::spawn(async move {
                 if should_coalesce {
@@ -351,7 +353,7 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
         .set_user_transcript(combined_query.clone());
     state.turn_metrics.record_transcript_final();
 
-    transition(InteractionState::Thinking, None, ctx, app, state);
+    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     tauri::async_runtime::spawn(async move {
         let still_valid = state_arc.pipeline.state() == InteractionState::Thinking

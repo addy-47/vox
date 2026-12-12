@@ -5,7 +5,7 @@ use tauri::{AppHandle, Manager};
 use crate::{
     core::{
         error::PipelineImpact,
-        events::{emit_ipc_to, IpcEvent, PipelineMode, Severity, TranscriptPayload},
+        events::{IpcEvent, PipelineMode, Severity, TranscriptPayload},
         state::{AppState, InteractionState},
     },
     harness::{Harness, Role, TurnExecutionRequest, TurnOutcome},
@@ -29,7 +29,6 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     let stream_cancel = state.pipeline.stream_cancel_token();
     let pending_jobs = Arc::clone(&state.pipeline.pending_tts_jobs);
     let accumulator = Arc::clone(&state.pipeline_accumulator);
-    let app_clone = app.clone();
     let ctx_clone = ctx.clone();
     let ctx_owner = ctx.owner;
 
@@ -73,7 +72,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
             pipeline_tx,
             accumulator,
             pending_synthesis_jobs: pending_jobs,
-            emitter: Arc::new(app_clone.clone()),
+            emitter: Arc::clone(&app_state.event_sink),
             routing_ctx: ctx_clone.clone(),
             app_state: Arc::clone(&app_state),
         };
@@ -109,7 +108,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
                         InteractionState::Ready,
                         None,
                         &ctx_clone,
-                        &app_clone,
+                        &app_state.event_sink,
                         &app_state,
                     );
                 }
@@ -126,7 +125,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
                             InteractionState::Ready,
                             None,
                             &ctx_clone,
-                            &app_clone,
+                            &app_state.event_sink,
                             &app_state,
                         );
                     }
@@ -143,7 +142,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
                         InteractionState::Ready,
                         None,
                         &ctx_clone,
-                        &app_clone,
+                        &app_state.event_sink,
                         &app_state,
                     );
                 }
@@ -181,9 +180,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             text: text.clone(),
             owner: Some(ctx.owner),
         };
-        let _ = emit_ipc_to(
-            app,
-            target_window(ctx.owner),
+        let _ = state.event_sink.emit_to(target_window(ctx.owner),
             IpcEvent::TranscriptFinal(payload),
         );
         log::info!(
@@ -220,18 +217,19 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                 state.pipeline.rearm_hardware_cancel_flag();
 
                 if state.pipeline.is_llm_done() {
-                    transition(InteractionState::Ready, None, ctx, app, state);
+                    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
                 } else if state.pipeline.current_activity().is_some() {
-                    transition(InteractionState::Working, None, ctx, app, state);
+                    transition(InteractionState::Working, None, ctx, &state.event_sink, state);
                 } else {
                     state.pipeline.rearm_stream_cancel_token();
-                    transition(InteractionState::Thinking, None, ctx, app, state);
+                    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
                 }
                 log::info!(
                     "[Pipeline::Transcript] False barge-in on turn {} released speech hold",
                     turn_id
                 );
-                let app_handle = app.clone();
+                let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+                let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
                 let db = state.db.clone();
                 tauri::async_runtime::spawn(async move {
                     let params = NotificationParams {
@@ -246,7 +244,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                         metadata: None,
                         duration_ms: None,
                     };
-                    let _ = services::notifications::notify(&app_handle, &db, params).await;
+                    let _ = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await;
                 });
                 return;
             }
@@ -285,12 +283,10 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                 text: query.clone(),
                 owner: Some(ctx.owner),
             };
-            let _ = emit_ipc_to(
-                app,
-                target_window(ctx.owner),
+            let _ = state.event_sink.emit_to(target_window(ctx.owner),
                 IpcEvent::TranscriptFinal(payload),
             );
-            transition(InteractionState::Thinking, None, ctx, app, state);
+            transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
             spawn_harness_turn_task(turn_id, query, app, state, ctx);
             return;
         }
@@ -376,12 +372,10 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             text: query.clone(),
             owner: Some(ctx.owner),
         };
-        let _ = emit_ipc_to(
-            app,
-            target_window(ctx.owner),
+        let _ = state.event_sink.emit_to(target_window(ctx.owner),
             IpcEvent::TranscriptFinal(payload),
         );
-        transition(InteractionState::Thinking, None, ctx, app, state);
+        transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
         spawn_harness_turn_task(new_turn_id, query, app, state, ctx);
         return;
     }
@@ -445,8 +439,9 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             );
             acc.clear();
             drop(acc);
-            transition(InteractionState::Ready, None, ctx, app, state);
-            let app_handle = app.clone();
+            transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
+            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let db = state.db.clone();
             tauri::async_runtime::spawn(async move {
                 let params = NotificationParams {
@@ -461,7 +456,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                     metadata: None,
                     duration_ms: None,
                 };
-                let _ = services::notifications::notify(&app_handle, &db, params).await;
+                let _ = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await;
             });
             return;
         }
@@ -485,7 +480,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         );
         state.pipeline_accumulator.lock().clear();
         if turn_id == state.pipeline.peek_turn_id() {
-            transition(InteractionState::Ready, None, ctx, app, state);
+            transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
         }
         return;
     }
@@ -505,12 +500,10 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         text: query.clone(),
         owner: Some(ctx.owner),
     };
-    let _ = emit_ipc_to(
-        app,
-        target_window(ctx.owner),
+    let _ = state.event_sink.emit_to(target_window(ctx.owner),
         IpcEvent::TranscriptFinal(payload),
     );
-    transition(InteractionState::Thinking, None, ctx, app, state);
+    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     match ctx.pipeline_mode {
         PipelineMode::Modular => spawn_harness_turn_task(turn_id, query, app, state, ctx),

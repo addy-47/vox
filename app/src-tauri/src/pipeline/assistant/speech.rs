@@ -64,7 +64,7 @@ pub fn on_speech_start<R: tauri::Runtime>(
             }
         }
 
-        transition(InteractionState::Listening, None, ctx, app, state);
+        transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
         state.turn_metrics.start_turn(new_turn_id);
         new_turn_id
     } else {
@@ -80,7 +80,7 @@ pub fn on_speech_start<R: tauri::Runtime>(
 
 /// Handles user speech completion boundary for passive domains, transitioning to Thinking.
 pub fn on_speech_end<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
@@ -103,7 +103,7 @@ pub fn on_speech_end<R: tauri::Runtime>(
     }
 
     state.turn_metrics.record_speech_end();
-    transition(InteractionState::Thinking, None, ctx, app, state);
+    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     log::info!(
         "[Pipeline::Speech] Speech end processed (turn: {})",

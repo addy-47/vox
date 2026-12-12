@@ -1,5 +1,6 @@
 use std::{
     fmt::{Display, Formatter, Result},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::Sender,
@@ -14,14 +15,14 @@ use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, MenuItem};
 #[cfg(desktop)]
 use tauri::Wry;
-use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, Runtime};
+use tauri::async_runtime::JoinHandle;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::{
     config::VoxSettings,
     core::{
-        events::{emit_ipc, IpcEvent, PipelineMode, VoxEvent},
+        events::{AlertSink, EventSink, IpcEvent, PipelineMode, VoxEvent},
         metrics::TurnMetricsCollector,
     },
     harness::{
@@ -170,7 +171,7 @@ impl From<InteractionState> for u32 {
 }
 
 pub struct AppState {
-    pub engine: TokioMutex<Option<VoxEngine>>,
+    pub engine: Arc<TokioMutex<Option<VoxEngine>>>,
     pub realtime_engine: TokioMutex<Option<RealtimeActor>>,
     pub owner: Arc<AtomicU32>,
     pub hud_visible: Arc<AtomicBool>,
@@ -221,11 +222,18 @@ pub struct AppState {
     pub trust_store: Arc<TrustStore>,
     pub tasks: Arc<BackgroundTaskManager>,
     pub file_locks: Arc<FileLockRegistry>,
+    pub event_sink: Arc<dyn EventSink>,
+    pub alert_sink: Arc<dyn AlertSink>,
+    pub runtime_handle: tokio::runtime::Handle,
+    pub paths_root: PathBuf,
 }
 
 impl AppState {
-    pub fn new<R: Runtime>(
-        app_handle: &AppHandle<R>,
+    pub fn new(
+        event_sink: Arc<dyn EventSink>,
+        alert_sink: Arc<dyn AlertSink>,
+        runtime_handle: tokio::runtime::Handle,
+        paths_root: PathBuf,
         log_guard: Option<WorkerGuard>,
         telemetry: Arc<TelemetryState>,
         db: Arc<VoxDb>,
@@ -235,10 +243,15 @@ impl AppState {
             .is_private_mode
             .store(settings.memory.private_mode, Ordering::Relaxed);
 
-        let model_manager = Arc::new(ModelManager::new(Some(app_handle.clone())));
+        let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink)));
         let manifest = Arc::new(TokioRwLock::new(None));
 
         let trust_store = Arc::new(TrustStore::new());
+        // The engine slot and the manager's audio-link slot are pre-built
+        // shared Arcs: the state-change callback captures clones of both
+        // before the manager exists in shared form, so no AppHandle
+        // re-resolution is needed (B0-P4 two-step wiring).
+        let engine: Arc<TokioMutex<Option<VoxEngine>>> = Arc::new(TokioMutex::new(None));
         let remote_manager = {
             let session_role = if cfg!(desktop) {
                 SessionRole::Host
@@ -246,54 +259,48 @@ impl AppState {
                 SessionRole::Controller
             };
 
-            let app_handle_for_remote = app_handle.clone();
-            let on_state_change: StateChangeCallback = Arc::new(move |state, peer| {
-                let dto = state.to_dto(
-                    peer.map(|p| p.device_id.as_str()),
-                    peer.map(|p| p.display_name.as_str()),
-                );
-                let _ = emit_ipc(&app_handle_for_remote, IpcEvent::RemoteStateChanged(dto));
+            let mut manager = RemoteSessionManager::new(session_role);
+            manager.set_db(Arc::clone(&db));
+            let audio_link_slot = manager.audio_link_slot();
+            {
+                let event_sink_cb = Arc::clone(&event_sink);
+                let handle_cb = runtime_handle.clone();
+                let engine_cb = Arc::clone(&engine);
+                let on_state_change: StateChangeCallback = Arc::new(move |state, peer| {
+                    let dto = state.to_dto(
+                        peer.map(|p| p.device_id.as_str()),
+                        peer.map(|p| p.display_name.as_str()),
+                    );
+                    let _ = event_sink_cb.emit(IpcEvent::RemoteStateChanged(dto));
 
-                // Hot-swap audio capture and sink on remote connect/disconnect (US-RC-02).
-                let new_state = state.clone();
-                let app = app_handle_for_remote.clone();
-                tauri::async_runtime::spawn(async move {
-                    let Some(st_state) = app.try_state::<Arc<AppState>>() else {
-                        return;
-                    };
-                    let st = st_state.inner().clone();
-                    let mut lock = st.engine.lock().await;
-                    if let Some(ref mut engine) = *lock {
-                        if new_state == RemoteLinkState::Connected {
-                            let sink = Arc::new(NetworkAudioSink::new(
-                                st.remote_manager.audio_link_slot(),
-                                Arc::new(std::sync::atomic::AtomicU64::new(1)),
-                            ));
-                            engine.playback_engine.set_remote_sink(Some(sink));
-                            let _ = engine.audio_stream.pause();
-                        } else if new_state == RemoteLinkState::Paired
-                            || new_state == RemoteLinkState::Unpaired
-                        {
-                            engine.playback_engine.set_remote_sink(None);
-                            let _ = engine.audio_stream.start();
+                    // Hot-swap audio capture and sink on remote connect/disconnect (US-RC-02).
+                    let new_state = state.clone();
+                    let engine_cb_spawn = Arc::clone(&engine_cb);
+                    let audio_link_slot_spawn = Arc::clone(&audio_link_slot);
+                    handle_cb.spawn(async move {
+                        let mut lock = engine_cb_spawn.lock().await;
+                        if let Some(ref mut engine) = *lock {
+                            if new_state == RemoteLinkState::Connected {
+                                let sink = Arc::new(NetworkAudioSink::new(
+                                    audio_link_slot_spawn,
+                                    Arc::new(std::sync::atomic::AtomicU64::new(1)),
+                                ));
+                                engine.playback_engine.set_remote_sink(Some(sink));
+                                let _ = engine.audio_stream.pause();
+                            } else if new_state == RemoteLinkState::Paired
+                                || new_state == RemoteLinkState::Unpaired
+                            {
+                                engine.playback_engine.set_remote_sink(None);
+                                let _ = engine.audio_stream.start();
+                            }
                         }
-                    }
+                    });
                 });
-            });
+                manager.on_state_change = Some(on_state_change);
+            }
 
-            let manager = Arc::new(RemoteSessionManager::with_callback(
-                session_role,
-                Arc::clone(&db),
-                on_state_change,
-            ));
+            let manager = Arc::new(manager);
             manager.set_trust_store(Arc::clone(&trust_store));
-
-            let app_handle_for_remote_events = app_handle.clone();
-            manager.set_on_remote_event(Arc::new(
-                move |event_name: &str, payload: serde_json::Value| {
-                    let _ = app_handle_for_remote_events.emit(event_name, payload);
-                },
-            ));
 
             if session_role == SessionRole::Host && !settings.remote.accepts_controllers {
                 manager.set_state(RemoteLinkState::Disabled);
@@ -303,7 +310,7 @@ impl AppState {
         };
 
         Self {
-            engine: TokioMutex::new(None),
+            engine,
             realtime_engine: TokioMutex::new(None),
             owner: Arc::new(AtomicU32::new(InteractionOwner::Dictation as u32)),
             hud_visible: Arc::new(AtomicBool::new(true)),
@@ -373,6 +380,10 @@ impl AppState {
             trust_store,
             tasks: Arc::new(BackgroundTaskManager::new(db.clone(), None)),
             file_locks: Arc::new(FileLockRegistry::new()),
+            event_sink,
+            alert_sink,
+            runtime_handle,
+            paths_root,
         }
     }
 

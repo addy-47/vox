@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     core::{
-        events::{ActivityCallStatus, IpcEmitter, PipelineMode},
+        events::{ActivityCallStatus, EventSink, PipelineMode},
         state::AppState,
     },
     services::llm::CanonicalToolDefinition,
@@ -84,7 +84,7 @@ pub struct ToolExecutionContext {
     pub max_observation_tokens: Option<usize>,
     pub auto_promote_timeout: std::time::Duration,
     pub foreground_hard_timeout: std::time::Duration,
-    pub emitter: Option<Arc<dyn IpcEmitter>>,
+    pub emitter: Option<Arc<dyn EventSink>>,
 }
 
 impl ToolExecutionContext {
@@ -137,7 +137,7 @@ impl ToolExecutionContext {
     }
 
     /// Attaches an IPC emitter for live activity-timeline events.
-    pub fn with_emitter(mut self, emitter: Arc<dyn IpcEmitter>) -> Self {
+    pub fn with_emitter(mut self, emitter: Arc<dyn EventSink>) -> Self {
         self.emitter = Some(emitter);
         self
     }

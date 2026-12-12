@@ -2,7 +2,7 @@ use tauri::AppHandle;
 
 use crate::{
     core::{
-        events::{emit_ipc_to, IpcEvent, PipelineMode, TranscriptPayload},
+        events::{IpcEvent, PipelineMode, TranscriptPayload},
         state::{AppState, InteractionState},
     },
     pipeline::{target_window, transition, RoutingContext},
@@ -122,15 +122,13 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
         text: query.clone(),
         owner: Some(ctx.owner),
     };
-    if let Err(e) = emit_ipc_to(
-        app,
-        target_window(ctx.owner),
+    if let Err(e) = state.event_sink.emit_to(target_window(ctx.owner),
         IpcEvent::TranscriptFinal(payload),
     ) {
         log::warn!("[Pipeline::Text] Failed to emit TranscriptFinal IPC: {}", e);
     }
 
-    transition(InteractionState::Thinking, None, ctx, app, state);
+    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     match ctx.pipeline_mode {
         PipelineMode::Modular => {

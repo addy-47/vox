@@ -180,9 +180,17 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
                         log::info!("[Dictation] Toggle hotkey -> Starting dictation");
                         listening_start_instant = Some(now);
                         let notify_app = app_handle.clone();
+                        let notify_event_sink = Arc::clone(&state.event_sink);
+                        let notify_alert_sink = Arc::clone(&state.alert_sink);
                         let notify_db = state.db.clone();
                         tauri::async_runtime::spawn(async move {
-                            lifecycle::dictation_listening(&notify_app, &notify_db).await;
+                            lifecycle::dictation_listening(
+                                &notify_app,
+                                &notify_event_sink,
+                                &notify_alert_sink,
+                                &notify_db,
+                            )
+                            .await;
                         });
                         HotkeyAction::Press
                     }

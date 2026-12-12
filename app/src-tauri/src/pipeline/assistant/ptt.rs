@@ -79,7 +79,7 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
             }
         }
 
-        transition(InteractionState::Listening, None, ctx, app, state);
+        transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
         new_turn_id
     };
 
@@ -148,13 +148,13 @@ fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
     turn_id: u32,
     audio: Vec<f32>,
     stt_tx: &mpsc::Sender<SttCommand>,
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
-    transition(InteractionState::Thinking, None, ctx, app, state);
+    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
     if !dispatch_ptt_final(turn_id, audio, stt_tx, state, ctx) {
-        transition(InteractionState::Ready, None, ctx, app, state);
+        transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
     }
 }
 
@@ -188,7 +188,7 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
             Err(_) => {
                 log::warn!("[Pipeline::Ptt] Engine lock contended on PTT stop; discarding hold");
                 if !awaiting {
-                    transition(InteractionState::Ready, None, ctx, app, state);
+                    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
                 }
                 return;
             }
@@ -199,7 +199,7 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
     if let Err(e) = vad_tx.send(VadCommand::StopWindowValidation { response_tx }) {
         log::warn!("[Pipeline::Ptt] Failed to stop window validation: {}", e);
         if !awaiting {
-            transition(InteractionState::Ready, None, ctx, app, state);
+            transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
         }
         return;
     }
@@ -219,7 +219,7 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
             turn_id
         );
         if !awaiting {
-            transition(InteractionState::Ready, None, ctx, app, state);
+            transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
         }
         return;
     }
@@ -251,7 +251,7 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
 
 /// Cancels an in-progress Push-To-Talk recording without speech dispatch and restores Ready state.
 pub fn on_ptt_cancel<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
@@ -294,7 +294,7 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(
             harness.inbox().release_speech_hold();
         }
         state.pipeline_accumulator.lock().clear();
-        transition(InteractionState::Working, None, ctx, app, state);
+        transition(InteractionState::Working, None, ctx, &state.event_sink, state);
         log::info!(
             "[Pipeline::Ptt] PTT cancelled during speech-held turn {}; released hold -> Working",
             state.pipeline.peek_turn_id()
@@ -318,7 +318,7 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(
         }
     }
 
-    transition(InteractionState::Ready, None, ctx, app, state);
+    transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
     log::info!(
         "[Pipeline::Ptt] PTT recording cancelled (turn: {})",
         state.pipeline.peek_turn_id()

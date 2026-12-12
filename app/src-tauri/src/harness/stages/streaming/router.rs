@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 
 use crate::{
     core::{
-        events::{IpcEmitter, IpcEvent, LlmTokenPayload, VoxEvent},
+        events::{EventSink, IpcEvent, LlmTokenPayload, VoxEvent},
         metrics::TurnMetricsCollector,
         state::{AppState, InteractionOwner},
     },
@@ -63,7 +63,7 @@ pub struct StreamRoutingHandles {
     pub cancel: Arc<AtomicBool>,
     pub app_state: Arc<AppState>,
     pub event_tx: Sender<VoxEvent>,
-    pub emitter: Arc<dyn IpcEmitter>,
+    pub emitter: Arc<dyn EventSink>,
     pub turn_metrics: Arc<TurnMetricsCollector>,
 }
 
@@ -424,7 +424,7 @@ impl StreamRoutingStage {
             turn_id: handles.turn_id,
             token: token.to_string(),
         });
-        if let Err(e) = handles.emitter.emit_ipc(target, payload) {
+        if let Err(e) = handles.emitter.emit_to(target, payload) {
             log::trace!("[Harness::Stream] Failed to emit LlmToken IPC: {}", e);
         }
     }

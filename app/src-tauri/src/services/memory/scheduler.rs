@@ -6,7 +6,7 @@ use tauri::AppHandle;
 use crate::{
     core::{
         defaults::DEFAULT_LLM_CONTEXT_WINDOW,
-        events::{emit_ipc, IpcEvent, Severity},
+        events::{IpcEvent, Severity},
         state::{AppState, InteractionState},
     },
     persistence::{
@@ -60,7 +60,7 @@ fn resolve_provider(state: &Arc<AppState>) -> Option<Arc<dyn LlmProvider>> {
 
 /// Runs one consolidation pass and mirrors the IPC post-steps (prompt refresh + event).
 pub async fn run_consolidation_once<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &Arc<AppState>,
 ) -> Result<()> {
     let current = state.pipeline.state();
@@ -100,7 +100,7 @@ pub async fn run_consolidation_once<R: tauri::Runtime>(
         return Ok(());
     };
 
-    if let Err(e) = emit_ipc(app, IpcEvent::PersonalMemoryUpdated(record)) {
+    if let Err(e) = state.event_sink.emit(IpcEvent::PersonalMemoryUpdated(record)) {
         log::warn!(
             "[Memory::Scheduler] Failed to emit PersonalMemoryUpdated: {}",
             e
@@ -117,7 +117,8 @@ pub async fn run_consolidation_once<R: tauri::Runtime>(
 
     // Emit silent audit receipt
     if let Err(e) = notify(
-        app,
+        &state.event_sink,
+        &state.alert_sink,
         &state.db,
         NotificationParams {
             group_key: Some("memory_consolidation:daily"),
@@ -150,7 +151,7 @@ fn is_deferral(err: &anyhow::Error) -> bool {
 
 /// Boot check for daily runs missed while the app was down. Never runs silently.
 pub async fn check_missed_consolidation_on_boot<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+    _app: &AppHandle<R>,
     state: &Arc<AppState>,
 ) {
     let (cadence, time_str) = state
@@ -207,7 +208,7 @@ pub async fn check_missed_consolidation_on_boot<R: tauri::Runtime>(
         duration_ms: None,
     };
 
-    if let Err(e) = notify(app, &state.db, params).await {
+    if let Err(e) = notify(&state.event_sink, &state.alert_sink, &state.db, params).await {
         log::warn!(
             "[Memory::Scheduler] Failed to emit missed consolidation notification: {}",
             e
@@ -343,7 +344,7 @@ pub fn start_consolidation_scheduler<R: tauri::Runtime + 'static>(
                         metadata: None,
                         duration_ms: None,
                     };
-                    if let Err(notif_err) = notify(&app_clone, &state_clone.db, params).await {
+                    if let Err(notif_err) = notify(&state_clone.event_sink, &state_clone.alert_sink, &state_clone.db, params).await {
                         log::warn!(
                             "[Memory::Scheduler] Failed to emit consolidation failure notification: {}",
                             notif_err

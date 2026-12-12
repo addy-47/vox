@@ -15,7 +15,7 @@ mod desktop {
     use crate::{
         core::{
             error::VoxIpcError,
-            events::{emit_ipc, IpcEvent, VoxEvent},
+            events::{IpcEvent, VoxEvent},
             state::{AppState, InteractionOwner, InteractionState},
         },
         pipeline::dictation::DictationOutputMode,
@@ -55,7 +55,7 @@ mod desktop {
                     log::warn!("[Tray] Failed to show tray window: {}", e);
                 }
                 position_tray_window(&window).await;
-                if let Err(e) = emit_ipc(&app, IpcEvent::ToggleTray) {
+                if let Err(e) = state.event_sink.emit(IpcEvent::ToggleTray) {
                     log::warn!("[Tray] Failed to emit toggle_tray: {}", e);
                 }
             }
@@ -63,7 +63,7 @@ mod desktop {
             if let Err(e) = window.hide() {
                 log::warn!("[Tray] Failed to hide tray window: {}", e);
             }
-            if let Err(e) = emit_ipc(&app, IpcEvent::ToggleTray) {
+            if let Err(e) = state.event_sink.emit(IpcEvent::ToggleTray) {
                 log::warn!("[Tray] Failed to emit toggle_tray: {}", e);
             }
         }

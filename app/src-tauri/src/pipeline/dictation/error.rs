@@ -41,7 +41,8 @@ pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state
         }
     }
 
-    let app_handle = app.clone();
+    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db = state.db.clone();
     let message = err.message.clone();
     let impact = err.impact;
@@ -72,7 +73,7 @@ pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state
             metadata: None,
             duration_ms: None,
         };
-        if let Err(e) = services::notifications::notify(&app_handle, &db, params).await {
+        if let Err(e) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await {
             log::warn!("[Dictation::Error] Failed to dispatch notification: {}", e);
         }
     });

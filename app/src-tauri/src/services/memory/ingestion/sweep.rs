@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::{drain_ingestion_queue_with_progress, INGESTION_THROTTLE_DURATION};
 use crate::{
     core::{
-        events::{emit_ipc, IpcEvent},
+        events::{IpcEvent},
         state::AppState,
     },
     persistence::has_unfinished_items,
@@ -19,7 +19,7 @@ use crate::{
 /// Spawns an asynchronous background task to drain pending and failed ingestion items.
 pub fn spawn_ingestion_sweep<R: Runtime>(
     state: Arc<AppState>,
-    app: Option<AppHandle<R>>,
+    _app: Option<AppHandle<R>>,
     cancel_token: Option<CancellationToken>,
 ) {
     let is_enabled = state
@@ -61,18 +61,16 @@ pub fn spawn_ingestion_sweep<R: Runtime>(
                 );
 
                 let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10)));
-                let app_progress = app.clone();
+                let progress_sink = Arc::clone(&state_arc.event_sink);
                 let progress_cb = move || {
                     let mut last = last_emit.lock();
                     if last.elapsed() >= INGESTION_THROTTLE_DURATION {
                         *last = Instant::now();
-                        if let Some(ref a) = app_progress {
-                            if let Err(e) = emit_ipc(a, IpcEvent::MemoryIngestionUpdated) {
-                                log::warn!(
-                                    "[Memory::Ingestion] Failed to emit progress event: {}",
-                                    e
-                                );
-                            }
+                        if let Err(e) = progress_sink.emit(IpcEvent::MemoryIngestionUpdated) {
+                            log::warn!(
+                                "[Memory::Ingestion] Failed to emit progress event: {}",
+                                e
+                            );
                         }
                     }
                 };
@@ -84,10 +82,8 @@ pub fn spawn_ingestion_sweep<R: Runtime>(
                     log::warn!("[Memory::Ingestion] Ingestion sweep error: {}", e);
                 }
 
-                if let Some(ref a) = app {
-                    if let Err(e) = emit_ipc(a, IpcEvent::MemoryIngestionUpdated) {
-                        log::warn!("[Memory::Ingestion] Failed to emit completion event: {}", e);
-                    }
+                if let Err(e) = state_arc.event_sink.emit(IpcEvent::MemoryIngestionUpdated) {
+                    log::warn!("[Memory::Ingestion] Failed to emit completion event: {}", e);
                 }
             }
             Ok(false) => {

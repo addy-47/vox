@@ -9,7 +9,7 @@ use crate::{
     config::types::ActiveSelection,
     core::{
         engine::{ensure_memory_embedder, start_audio_engine, stop_audio_engine},
-        events::{emit_ipc, EngineRestartStatePayload, InteractionMode, IpcEvent},
+        events::{EngineRestartStatePayload, InteractionMode, IpcEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
     ipc::pipeline::{launch_engine, restart_engine_inner, stop_engine},
@@ -39,9 +39,7 @@ pub fn request_engine_restart<R: tauri::Runtime>(
     state: &Arc<AppState>,
     reason: &str,
 ) -> bool {
-    let _ = emit_ipc(
-        app,
-        IpcEvent::EngineRestartState(EngineRestartStatePayload {
+    let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
             restarting: true,
             target: Some("engine".to_string()),
         }),
@@ -85,9 +83,7 @@ pub fn request_engine_restart<R: tauri::Runtime>(
             }
 
             state.restart_in_flight.store(true, Ordering::Release);
-            let _ = emit_ipc(
-                &app,
-                IpcEvent::EngineRestartState(EngineRestartStatePayload {
+            let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
                     restarting: true,
                     target: Some("engine".to_string()),
                 }),
@@ -100,9 +96,7 @@ pub fn request_engine_restart<R: tauri::Runtime>(
                 Err(e) => log::error!("[Settings] Engine restart failed: {}", e),
             }
         }
-        let _ = emit_ipc(
-            &app,
-            IpcEvent::EngineRestartState(EngineRestartStatePayload {
+        let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
                 restarting: false,
                 target: None,
             }),

@@ -79,7 +79,7 @@ pub struct TurnExecutionRequest {
     pub cancel: CancellationToken,
     pub stream_cancel: CancellationToken,
     pub routing_ctx: RoutingContext,
-    pub emitter: Arc<dyn crate::core::events::IpcEmitter>,
+    pub emitter: Arc<dyn crate::core::events::EventSink>,
     pub app_state: Arc<AppState>,
     pub db: Arc<VoxDb>,
     pub accumulator: Arc<Mutex<TurnAccumulator>>,

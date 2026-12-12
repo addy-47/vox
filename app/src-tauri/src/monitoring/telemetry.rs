@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::{
     core::{
-        events::{emit_ipc, emit_ipc_to, IpcEvent, SystemStatsPayload, TelemetryData},
+        events::{EventSink, IpcEvent, SystemStatsPayload, TelemetryData},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
     monitoring::{
@@ -257,7 +257,7 @@ pub fn spawn_system_monitor(app: AppHandle) {
             );
 
             emit_system_stats(
-                &app,
+                &state_arc.event_sink,
                 &sys,
                 system_cpu,
                 system_ram_pct,
@@ -308,9 +308,7 @@ pub fn spawn_telemetry_emitter(app: AppHandle) {
             }
             let target = get_target_window(&state);
 
-            if let Err(e) = emit_ipc_to(
-                &app,
-                target,
+            if let Err(e) = state.event_sink.emit_to(target,
                 IpcEvent::Telemetry(TelemetryData {
                     energy,
                     vad_prob,
@@ -361,7 +359,7 @@ fn update_shared_metrics(
 
 /// Emits the collected system stats to the frontend via IPC.
 fn emit_system_stats(
-    app: &AppHandle,
+    event_sink: &Arc<dyn EventSink>,
     sys: &System,
     system_cpu: f32,
     system_ram_pct: f32,
@@ -379,7 +377,7 @@ fn emit_system_stats(
         cpu_count: sys.cpus().len(),
     };
 
-    if let Err(e) = emit_ipc(app, IpcEvent::SystemStats(payload)) {
+    if let Err(e) = event_sink.emit(IpcEvent::SystemStats(payload)) {
         log::warn!(
             "[Monitoring::SystemMonitor] Failed to emit system_stats: {}",
             e

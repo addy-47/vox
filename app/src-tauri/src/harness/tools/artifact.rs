@@ -284,7 +284,7 @@ fn emit_artifact_ready(ctx: &ToolExecutionContext, summary: &SessionArtifactSumm
         call_id: ctx.call_id.clone(),
         artifact: summary.clone(),
     });
-    if let Err(e) = emitter.emit_ipc(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+    if let Err(e) = emitter.emit_to(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[ArtifactTool] Failed to emit ArtifactReady: {}", e);
     }
 }

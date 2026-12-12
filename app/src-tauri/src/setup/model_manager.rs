@@ -13,13 +13,12 @@ use futures_util::StreamExt;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
 
 use super::{
     MODEL_CONNECT_TIMEOUT_SECS, MODEL_DOWNLOAD_IDLE_TIMEOUT_SECS, PROGRESS_EMIT_INTERVAL_MS,
 };
 use crate::{
-    core::events::{emit_ipc, IpcEvent},
+    core::events::{EventSink, IpcEvent},
     setup::manifest::{ModelEntry, VerifiedMarker},
     utils::disk,
 };
@@ -59,24 +58,25 @@ pub struct ModelManager {
 }
 
 impl ModelManager {
-    pub fn new<R: tauri::Runtime>(app: Option<AppHandle<R>>) -> Self {
-        Self::with_emitter(app, None)
+    pub fn new(event_sink: Arc<dyn EventSink>) -> Self {
+        Self::with_emitter(Some(event_sink), None)
     }
 
     /// Builds a manager with an explicit status sink.
     ///
-    /// `new` wires progress to Tauri IPC only, which makes emissions
-    /// unobservable without a live `AppHandle`. This constructor is the egress
+    /// `new` wires progress to the injected `EventSink` only (broadcast,
+    /// as today's `emit_ipc`), which makes emissions observable in
+    /// headless tests through a mock sink. This constructor is the egress
     /// seam that lets a headless test subscribe to the same
     /// `ModelSetupStatus` stream the wizard sees.
-    pub fn with_emitter<R: tauri::Runtime>(
-        app: Option<AppHandle<R>>,
+    pub fn with_emitter(
+        event_sink: Option<Arc<dyn EventSink>>,
         emitter: Option<ModelStatusEmitter>,
     ) -> Self {
         let app_emitter: Option<ModelStatusEmitter> = emitter.or_else(|| {
-            app.map(|handle| {
+            event_sink.map(|sink| {
                 Arc::new(move |payload: ModelSetupStatus| {
-                    if let Err(e) = emit_ipc(&handle, IpcEvent::ModelProgress(payload)) {
+                    if let Err(e) = sink.emit(IpcEvent::ModelProgress(payload)) {
                         log::warn!("[ModelManager] Failed to emit model_progress: {}", e);
                     }
                 }) as ModelStatusEmitter
