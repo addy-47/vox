@@ -13,7 +13,7 @@ use crate::{
     config::VoxSettings,
     core::{
         defaults::{
-            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_MAX_OUTPUT_TOKENS, DEFAULT_LLM_TEMPERATURE,
+            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW,
         },
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
@@ -39,9 +39,10 @@ use crate::{
         llm::{
             actor::{cool_down_llm, LlmCommand},
             catalog::{
-                probe_capabilities, ModelCapabilities, CAP_KIND_CLOUD, CAP_KIND_EMBEDDED,
-                CAP_KIND_SERVER,
+                get_baseline_spec, lookup_preset, probe_capabilities, ModelCapabilities,
+                CAP_KIND_CLOUD, CAP_KIND_EMBEDDED, CAP_KIND_SERVER,
             },
+            LlmRuntimeTarget,
             Support,
         },
         memory::{
@@ -345,10 +346,8 @@ pub fn on_session_start<R: Runtime + 'static>(
                 .ok()
                 .and_then(|g| g.as_ref().and_then(|e| e.llm_tx.clone()));
             if let Some(llm_tx) = llm_tx_opt {
-                let llm_params = tokio_handle.block_on(resolve_llm_execution_params(
-                    &state.db,
-                    settings.llm.active_model(),
-                ));
+                let llm_params =
+                    tokio_handle.block_on(resolve_llm_execution_params(&state.db, &settings));
 
                 let supports_tools = resolve_model_tool_support(app, state, &settings);
                 let mut harness = Harness::new_modular(
@@ -806,42 +805,107 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
     });
 }
 
-/// Resolves dynamic execution parameters from the models table for the given model ID.
-pub(crate) async fn resolve_llm_execution_params(db: &VoxDb, model_id: &str) -> LlmExecutionParams {
-    let conn = match db.connect() {
-        Ok(c) => c,
+/// Capability-cache provider-kind label for the active settings category.
+fn capability_kind(settings: &VoxSettings) -> &'static str {
+    match settings.llm.active.category.as_str() {
+        "server" => CAP_KIND_SERVER,
+        "cloud" => CAP_KIND_CLOUD,
+        _ => CAP_KIND_EMBEDDED,
+    }
+}
+
+/// Reads one model's probed capabilities from the on-disk capability cache.
+fn read_cached_capabilities(kind: &str, model_id: &str) -> Option<ModelCapabilities> {
+    let cache_file = get().cache.join("model_capabilities.json");
+    let content = fs::read_to_string(&cache_file).ok()?;
+    let map = from_str::<HashMap<String, ModelCapabilities>>(&content).ok()?;
+    map.get(&format!("{}:{}", kind, model_id)).cloned()
+}
+
+/// Resolves interactive execution parameters.
+///
+/// Explicit per-model user configuration stored in the models table wins
+/// when present. Anything the user has not configured falls back to the
+/// automatic maxima: context window capabilities cache → baseline catalog →
+/// provider preset metadata → the 8192 floor; output tokens capabilities
+/// cache → baseline catalog → `None` (provider-managed). Reasoning defaults
+/// to enabled and can be turned off per model. Background compaction keeps
+/// its own disabled policy (RULE-MEM-06).
+pub(crate) async fn resolve_llm_execution_params(
+    db: &VoxDb,
+    settings: &VoxSettings,
+) -> LlmExecutionParams {
+    let model_id = settings.llm.active_model();
+
+    let user_params = match db.connect() {
+        Ok(conn) => get_model_parameters(&conn, model_id).await.unwrap_or_default(),
         Err(e) => {
             log::warn!(
                 "[Pipeline::Session] Failed to connect to db for model params: {}",
                 e
             );
-            return LlmExecutionParams::default();
+            serde_json::json!({})
         }
     };
+    let user_context = user_params
+        .get("context_window")
+        .and_then(|v| v.as_u64())
+        .filter(|v| *v > 0)
+        .map(|v| v as u32);
+    let user_max_output = user_params
+        .get("max_output_tokens")
+        .and_then(|v| v.as_u64())
+        .filter(|v| *v > 0)
+        .map(|v| v as u32);
+    let temperature = user_params
+        .get("temperature")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .unwrap_or(DEFAULT_LLM_TEMPERATURE);
+    let reasoning_enabled = user_params
+        .get("reasoning_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
-    let raw = get_model_parameters(&conn, model_id)
-        .await
-        .unwrap_or_default();
+    let cached = read_cached_capabilities(capability_kind(settings), model_id);
+    let baseline = get_baseline_spec(model_id);
+    let preset_context = match settings
+        .llm
+        .runtime_target(Some(&settings.providers.llm))
+    {
+        LlmRuntimeTarget::Server { provider_id, .. }
+        | LlmRuntimeTarget::Cloud { provider_id, .. } => provider_id
+            .as_deref()
+            .and_then(lookup_preset)
+            .and_then(|preset| preset.context_window),
+        LlmRuntimeTarget::Embedded | LlmRuntimeTarget::Unresolved { .. } => None,
+    };
+
+    let context_window = user_context
+        .or_else(|| cached.as_ref().and_then(|caps| caps.context_window))
+        .or_else(|| baseline.as_ref().and_then(|spec| spec.context_window))
+        .or(preset_context)
+        .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+        .max(MIN_LLM_CONTEXT_WINDOW) as usize;
+    let max_output_tokens = user_max_output
+        .or_else(|| cached.as_ref().and_then(|caps| caps.max_output_tokens))
+        .or_else(|| baseline.as_ref().and_then(|spec| spec.max_output_tokens))
+        .filter(|v| *v > 0)
+        .map(|v| v as usize);
+
+    log::info!(
+        "[Pipeline::Session] Resolved params model={} context_window={} max_output_tokens={:?} temperature={} reasoning_enabled={}",
+        model_id,
+        context_window,
+        max_output_tokens,
+        temperature,
+        reasoning_enabled
+    );
     LlmExecutionParams {
-        context_window: raw
-            .get("context_window")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW as usize),
-        max_output_tokens: raw
-            .get("max_output_tokens")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(DEFAULT_LLM_MAX_OUTPUT_TOKENS as usize),
-        temperature: raw
-            .get("temperature")
-            .and_then(|v| v.as_f64())
-            .map(|v| v as f32)
-            .unwrap_or(DEFAULT_LLM_TEMPERATURE),
-        reasoning_enabled: raw
-            .get("reasoning_enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        context_window,
+        max_output_tokens,
+        temperature,
+        reasoning_enabled,
     }
 }
 
@@ -852,43 +916,32 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
     settings: &VoxSettings,
 ) -> bool {
     let active_model = settings.llm.active_model();
-    let provider_kind = match settings.llm.active.category.as_str() {
-        "server" => CAP_KIND_SERVER,
-        "cloud" => CAP_KIND_CLOUD,
-        _ => CAP_KIND_EMBEDDED,
-    };
+    let provider_kind = capability_kind(settings);
     let key = format!("{}:{}", provider_kind, active_model);
 
-    let cache_file = get().cache.join("model_capabilities.json");
-    if cache_file.exists() {
-        if let Ok(content) = fs::read_to_string(&cache_file) {
-            if let Ok(map) = from_str::<HashMap<String, ModelCapabilities>>(&content) {
-                if let Some(caps) = map.get(&key) {
-                    match caps.supports_tools {
-                        Support::Supported => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {}: tools supported",
-                                key
-                            );
-                            return true;
-                        }
-                        Support::Unsupported => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {}: tools unsupported",
-                                key
-                            );
-                            emit_tool_unsupported_notification(app, state, active_model);
-                            return false;
-                        }
-                        Support::Unknown => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {} is unknown; leaving tools enabled",
-                                key
-                            );
-                            return true;
-                        }
-                    }
-                }
+    if let Some(caps) = read_cached_capabilities(provider_kind, active_model) {
+        match caps.supports_tools {
+            Support::Supported => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {}: tools supported",
+                    key
+                );
+                return true;
+            }
+            Support::Unsupported => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {}: tools unsupported",
+                    key
+                );
+                emit_tool_unsupported_notification(app, state, active_model);
+                return false;
+            }
+            Support::Unknown => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {} is unknown; leaving tools enabled",
+                    key
+                );
+                return true;
             }
         }
     }

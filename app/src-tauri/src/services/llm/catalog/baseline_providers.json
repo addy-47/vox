@@ -762,6 +762,10 @@
       "path": "think",
       "value": false
     },
+    "reasoning_on": {
+      "path": "think",
+      "value": true
+    },
     "tool_choice": null,
     "stream_usage": false,
     "response_envelope": "native",

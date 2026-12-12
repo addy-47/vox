@@ -242,7 +242,7 @@ pub fn build_modular_harness(
         None,
         &settings,
         vox_lib::harness::LlmExecutionParams {
-            max_output_tokens: 2000,
+            max_output_tokens: Some(2000),
             ..Default::default()
         },
         ctx.llm_tx.clone(),

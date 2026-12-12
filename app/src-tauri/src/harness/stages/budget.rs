@@ -21,10 +21,16 @@ pub struct ContextBudgetStage {
 }
 
 impl ContextBudgetStage {
+    /// Reserved output headroom is bounded to a quarter of the context window
+    /// so an auto-max `max_output_tokens` equal to the full window can never
+    /// starve input history (`usable_budget` collapsing to 1).
     pub fn new(max_context_tokens: usize, reserved_generation_tokens: usize) -> Self {
+        let bounded = reserved_generation_tokens
+            .min(max_context_tokens / 4)
+            .max(1);
         Self {
             max_context_tokens,
-            reserved_generation_tokens,
+            reserved_generation_tokens: bounded,
         }
     }
 

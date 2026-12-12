@@ -12,10 +12,7 @@ use super::{
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{
-            DEFAULT_LLM_COMPACTION_TEMPERATURE, DEFAULT_LLM_MAX_OUTPUT_TOKENS,
-            DEFAULT_LLM_TEMPERATURE,
-        },
+        defaults::{DEFAULT_LLM_COMPACTION_TEMPERATURE, DEFAULT_LLM_TEMPERATURE},
         error::{PipelineError, PipelineImpact},
     },
     harness::{ChatMessage, LlmExecutionParams, Role},
@@ -39,7 +36,8 @@ pub enum LlmResponse {
 #[derive(Debug, Clone)]
 pub struct GenerationDefaults {
     pub temperature: f32,
-    pub max_output_tokens: u32,
+    /// `None` means provider-managed output length (auto-max); never a low cap.
+    pub max_output_tokens: Option<u32>,
     pub output: OutputConstraint,
     pub reasoning: ReasoningMode,
     pub seed: Option<u64>,
@@ -77,22 +75,21 @@ pub enum LlmCommand {
 impl GenerationPolicy {
     /// Constructs default generation policy with an optional compaction token ceiling.
     pub fn new(compaction_max_tokens: Option<u32>) -> Self {
-        let compaction_tokens = compaction_max_tokens.unwrap_or(DEFAULT_LLM_MAX_OUTPUT_TOKENS);
-        let reasoning = ReasoningMode::Disabled;
-
         Self {
+            // Interactive turns: provider-managed (auto-max) output, reasoning on.
             conversation: GenerationDefaults {
                 temperature: DEFAULT_LLM_TEMPERATURE,
-                max_output_tokens: DEFAULT_LLM_MAX_OUTPUT_TOKENS,
+                max_output_tokens: None,
                 output: OutputConstraint::Text,
-                reasoning,
+                reasoning: ReasoningMode::Enabled,
                 seed: None,
             },
+            // Background compaction: autonomous budget, reasoning always off.
             compaction: GenerationDefaults {
                 temperature: DEFAULT_LLM_COMPACTION_TEMPERATURE,
-                max_output_tokens: compaction_tokens,
+                max_output_tokens: compaction_max_tokens,
                 output: OutputConstraint::JsonObject,
-                reasoning,
+                reasoning: ReasoningMode::Disabled,
                 seed: None,
             },
         }
@@ -115,7 +112,7 @@ impl GenerationPolicy {
             input,
             options: GenerationOptions {
                 temperature: Some(defaults.temperature),
-                max_output_tokens: Some(defaults.max_output_tokens),
+                max_output_tokens: defaults.max_output_tokens,
                 reasoning: defaults.reasoning,
                 seed: defaults.seed,
                 ..Default::default()

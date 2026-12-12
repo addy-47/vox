@@ -10,9 +10,7 @@ use super::{execute_turn, PipelineDomain, TurnExecutionRequest, TurnOutcome};
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{
-            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_MAX_OUTPUT_TOKENS, DEFAULT_LLM_TEMPERATURE,
-        },
+        defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE},
         events::PipelineMode,
         state::AppState,
     },
@@ -70,11 +68,15 @@ pub struct Harness {
     pub foreground_hard_timeout: Duration,
 }
 
-/// Dynamic per-model execution parameters resolved from database models table.
+/// Dynamic per-model execution parameters for interactive agent turns.
+///
+/// Defaults are the provider-advertised maxima (`max_output_tokens: None`
+/// when provider-managed) with reasoning enabled. Explicit per-model user
+/// configuration, when present, overrides those defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct LlmExecutionParams {
     pub context_window: usize,
-    pub max_output_tokens: usize,
+    pub max_output_tokens: Option<usize>,
     pub temperature: f32,
     pub reasoning_enabled: bool,
 }
@@ -83,9 +85,9 @@ impl Default for LlmExecutionParams {
     fn default() -> Self {
         Self {
             context_window: DEFAULT_LLM_CONTEXT_WINDOW as usize,
-            max_output_tokens: DEFAULT_LLM_MAX_OUTPUT_TOKENS as usize,
+            max_output_tokens: None,
             temperature: DEFAULT_LLM_TEMPERATURE,
-            reasoning_enabled: false,
+            reasoning_enabled: true,
         }
     }
 }
@@ -109,11 +111,18 @@ impl Harness {
         let assembled_prompt = prompt_stage.assemble();
 
         let history_stage = ConversationHistoryStage::with_system_prompt(assembled_prompt);
-        let budget_stage = ContextBudgetStage::new(ctx_window, params.max_output_tokens);
+        let budget_stage = ContextBudgetStage::new(
+            ctx_window,
+            params.max_output_tokens.unwrap_or(0),
+        );
         let compaction_stage = CompactionStage::new(settings.memory.auto_compaction);
+        // Interactive turns run at the resolved context/output ceilings with
+        // reasoning enabled by default; explicit user configuration in
+        // `params` still wins when set (RULE-HARN-04A).
         let generation_options = GenerationOptions {
             temperature: Some(params.temperature),
-            max_output_tokens: Some(params.max_output_tokens as u32),
+            max_output_tokens: params.max_output_tokens.map(|v| v as u32),
+            context_window: Some(ctx_window as u32),
             reasoning: ReasoningMode::from_enabled(params.reasoning_enabled),
             ..Default::default()
         };

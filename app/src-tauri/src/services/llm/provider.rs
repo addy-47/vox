@@ -17,7 +17,8 @@ pub enum GenerationPurpose {
     StructuredExtraction,
 }
 
-/// Reasoning effort switch for generation requests. Voice-native default is off.
+/// Reasoning effort switch for generation requests. The type default is
+/// Disabled; interactive turns enable it unless the user opted out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningMode {

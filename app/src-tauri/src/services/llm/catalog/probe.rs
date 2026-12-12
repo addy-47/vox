@@ -172,6 +172,8 @@ pub async fn list_models(
             model,
             api_key,
             provider_name,
+            provider_id,
+            protocol,
             ..
         } => {
             list_remote_models(
@@ -179,6 +181,8 @@ pub async fn list_models(
                 &model,
                 api_key.as_deref(),
                 provider_name.as_deref(),
+                provider_id.as_deref(),
+                protocol.as_deref(),
                 CAP_KIND_SERVER,
             )
             .await
@@ -188,6 +192,8 @@ pub async fn list_models(
             model,
             api_key,
             provider_name,
+            provider_id,
+            protocol,
             ..
         } => {
             list_remote_models(
@@ -195,6 +201,8 @@ pub async fn list_models(
                 &model,
                 api_key.as_deref(),
                 provider_name.as_deref(),
+                provider_id.as_deref(),
+                protocol.as_deref(),
                 CAP_KIND_CLOUD,
             )
             .await
@@ -213,6 +221,8 @@ async fn list_remote_models(
     model: &str,
     api_key: Option<&str>,
     provider_name: Option<&str>,
+    provider_id: Option<&str>,
+    protocol: Option<&str>,
     kind: &str,
 ) -> Result<Vec<LlmModelInfo>, String> {
     let started = std::time::Instant::now();
@@ -224,7 +234,7 @@ async fn list_remote_models(
         return fetch_gemini_live_models(api_key, kind).await;
     }
 
-    let conn_cfg = ConnectionConfig::new(base_url, model, api_key, provider_name);
+    let conn_cfg = ConnectionConfig::from_protocol(base_url, model, api_key, provider_id, protocol);
     let transport_kind = conn_cfg.transport;
     let transport = RemoteTransport::new(conn_cfg);
     match transport.list_models().await {
@@ -831,22 +841,25 @@ impl CapabilityProbeEngine {
                 base_url,
                 model,
                 api_key,
-                provider_name,
+                provider_id,
+                protocol,
                 ..
             }
             | LlmRuntimeTarget::Cloud {
                 base_url,
                 model,
                 api_key,
-                provider_name,
+                provider_id,
+                protocol,
                 ..
             } => {
                 let model_id = target_model.unwrap_or(model);
-                let conn_cfg = ConnectionConfig::new(
+                let conn_cfg = ConnectionConfig::from_protocol(
                     base_url,
                     model_id,
                     api_key.as_deref(),
-                    provider_name.as_deref(),
+                    provider_id.as_deref(),
+                    protocol.as_deref(),
                 );
                 let client = Client::builder()
                     .timeout(Duration::from_secs(DEFAULT_PROBE_TIMEOUT_SECS))
@@ -1047,6 +1060,12 @@ impl CapabilityProbeEngine {
             meta.max_output_tokens = base.max_output_tokens;
             meta.family = base.family.clone();
             meta.provenance = base.provenance;
+            // Declared catalog support is an explicit advertisement; a baseline
+            // `false` stays Unknown here so it can never permanently disable
+            // tools on catalog data alone (RULE-PROV-08).
+            if base.supports_tools {
+                meta.supports_tools = Support::Supported;
+            }
         }
 
         match config.transport {
@@ -1079,8 +1098,27 @@ impl CapabilityProbeEngine {
             }
         }
 
-        // A server-declared tool capability upgrades ignorance, never an empirical verdict.
-        if supports_tools == Support::Unknown && meta.supports_tools == Support::Supported {
+        // An explicit server/catalog tool advertisement overrides an empirical
+        // probe miss: a model that completed one prompt without emitting the
+        // probe tool must not be permanently recorded as tool-incapable when
+        // the server itself declares tool support (RULE-PROV-08/09).
+        if supports_tools != Support::Supported && meta.supports_tools == Support::Supported {
+            log::info!(
+                "[Catalog::Probe] model={} declared tool support overrides empirical probe verdict {:?}",
+                config.model,
+                supports_tools
+            );
+            record_check(
+                &mut checks,
+                "tool_calls_declared",
+                "Declared tool support",
+                ProbeOutcome::Measured,
+                Some(
+                    "server/catalog declares tool support; empirical miss overridden"
+                        .to_string(),
+                ),
+                Instant::now(),
+            );
             supports_tools = Support::Supported;
         }
 
@@ -1543,21 +1581,23 @@ impl CapabilityProbeEngine {
             duration_ms: Some(started.elapsed().as_millis() as u32),
         };
 
-        let (base_url, model, api_key, provider_name) = match config {
+        let (base_url, model, api_key, provider_id, protocol) = match config {
             LlmRuntimeTarget::Server {
                 base_url,
                 model,
                 api_key,
-                provider_name,
+                provider_id,
+                protocol,
                 ..
             }
             | LlmRuntimeTarget::Cloud {
                 base_url,
                 model,
                 api_key,
-                provider_name,
+                provider_id,
+                protocol,
                 ..
-            } => (base_url, model, api_key, provider_name),
+            } => (base_url, model, api_key, provider_id, protocol),
             LlmRuntimeTarget::Embedded => {
                 return (
                     None,
@@ -1581,11 +1621,12 @@ impl CapabilityProbeEngine {
             }
         };
 
-        let conn_cfg = ConnectionConfig::new(
+        let conn_cfg = ConnectionConfig::from_protocol(
             base_url,
             target_model_id.unwrap_or(model),
             api_key.as_deref(),
-            provider_name.as_deref(),
+            provider_id.as_deref(),
+            protocol.as_deref(),
         );
         let client = match Client::builder()
             .timeout(Duration::from_secs(DEFAULT_VALIDATION_TIMEOUT_SECS))
@@ -2153,6 +2194,7 @@ mod tests {
             model: "test-model".to_string(),
             api_key: None,
             provider_name: None,
+            provider_id: None,
             protocol: None,
         };
         let (validated, check) = run_probed(CapabilityProbeEngine::validate_token_cap(
@@ -2173,6 +2215,7 @@ mod tests {
             model: "test-model".to_string(),
             api_key: None,
             provider_name: None,
+            provider_id: None,
             protocol: None,
         };
         let (validated, check) = run_probed(CapabilityProbeEngine::validate_token_cap(

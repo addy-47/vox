@@ -223,9 +223,9 @@ async fn critical_threshold_plays_the_compaction_filler() {
             &settings,
             vox_lib::harness::LlmExecutionParams {
                 context_window: 8192,
-                max_output_tokens: 512,
-                temperature: 0.7,
+                max_output_tokens: Some(512),
                 reasoning_enabled: false,
+                temperature: 0.7,
             },
             rig.llm_tx.clone(),
             true,
@@ -2113,9 +2113,9 @@ async fn mid_loop_critical_budget_triggers_compaction_while_preserving_active_tu
                 &settings,
                 vox_lib::harness::LlmExecutionParams {
                     context_window: 8192,
-                    max_output_tokens: 512,
-                    temperature: 0.7,
+                    max_output_tokens: Some(512),
                     reasoning_enabled: false,
+                    temperature: 0.7,
                 },
                 rig.llm_tx.clone(),
                 true,

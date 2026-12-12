@@ -21,6 +21,8 @@ struct OllamaMessage {
 
 #[derive(Serialize)]
 struct OllamaOutboundToolCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     function: OllamaFunctionCallOutbound,
 }
 
@@ -85,6 +87,18 @@ pub fn build_request_body(
     config: &ConnectionConfig,
     request: &GenerationRequest,
 ) -> serde_json::Value {
+    // Tool results in Ollama history carry the producing tool's name, resolved
+    // from the preceding assistant message that issued the call id.
+    let mut tool_names_by_call_id: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for m in &request.input.messages {
+        if let Some(calls) = &m.tool_calls {
+            for c in calls {
+                tool_names_by_call_id.insert(c.id.clone(), c.name.clone());
+            }
+        }
+    }
+
     let messages: Vec<OllamaMessage> = request
         .input
         .messages
@@ -94,6 +108,7 @@ pub fn build_request_body(
                 calls
                     .iter()
                     .map(|c| OllamaOutboundToolCall {
+                        id: Some(c.id.clone()).filter(|id| !id.is_empty()),
                         function: OllamaFunctionCallOutbound {
                             name: c.name.clone(),
                             arguments: c.arguments.clone(),
@@ -102,11 +117,19 @@ pub fn build_request_body(
                     .collect()
             });
 
+            let tool_name = if m.role == crate::harness::Role::Tool {
+                m.tool_call_id
+                    .as_ref()
+                    .and_then(|id| tool_names_by_call_id.get(id).cloned())
+            } else {
+                None
+            };
+
             OllamaMessage {
                 role: m.role.to_string(),
                 content: m.content.clone(),
                 tool_calls: outbound_calls,
-                tool_name: None,
+                tool_name,
             }
         })
         .collect();
@@ -155,6 +178,12 @@ pub fn build_request_body(
             };
             body.insert(off.path.to_string(), value);
         }
+    } else if let Some(on) = &config.policy.reasoning_on {
+        let value = match on.value {
+            WireValue::Bool(flag) => serde_json::json!(flag),
+            WireValue::Str(level) => serde_json::json!(level),
+        };
+        body.insert(on.path.to_string(), value);
     }
 
     if let Some(ref tools) = request.tools {

@@ -96,6 +96,10 @@ pub enum LlmRuntimeTarget {
         model: String,
         #[serde(default)]
         provider_name: Option<String>,
+        /// Declarative preset/server id (e.g. `ollama`), never a display name.
+        /// `provider_name` carries the human-readable label for UI/logging.
+        #[serde(default)]
+        provider_id: Option<String>,
         #[serde(default)]
         protocol: Option<String>,
         #[serde(default)]
@@ -108,6 +112,9 @@ pub enum LlmRuntimeTarget {
         model: String,
         #[serde(default)]
         provider_name: Option<String>,
+        /// Declarative preset id from the wire manifest (RULE-PROV-01).
+        #[serde(default)]
+        provider_id: Option<String>,
         #[serde(default)]
         protocol: Option<String>,
         #[serde(default)]
@@ -194,6 +201,7 @@ impl LlmSettings {
                         base_url: srv.url.clone(),
                         model,
                         provider_name: Some(srv.name.clone()),
+                        provider_id: Some(srv.id.clone()),
                         protocol: Some(srv.protocol.clone()),
                         api_key: srv.api_key.clone(),
                     }
@@ -207,6 +215,7 @@ impl LlmSettings {
                         base_url: DEFAULT_LLM_SERVER_BASE_URL.to_string(),
                         model: DEFAULT_LLM_SERVER_MODEL.to_string(),
                         provider_name: Some(DEFAULT_LLM_SERVER_PROVIDER_NAME.to_string()),
+                        provider_id: Some("ollama".to_string()),
                         protocol: Some("ollama".to_string()),
                         api_key: None,
                     }
@@ -225,6 +234,7 @@ impl LlmSettings {
                         base_url: p.base_url.to_string(),
                         model: self.active.model.clone(),
                         provider_name: Some(provider_id.to_string()),
+                        provider_id: Some(provider_id.to_string()),
                         protocol: Some("openai".to_string()),
                         api_key,
                     },

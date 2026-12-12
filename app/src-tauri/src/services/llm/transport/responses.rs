@@ -4,7 +4,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::{config::ConnectionConfig, sse::SseDecoder};
 use crate::{
@@ -13,12 +13,6 @@ use crate::{
         CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode,
     },
 };
-
-#[derive(Serialize)]
-struct ResponsesInputItem {
-    role: String,
-    content: String,
-}
 
 #[derive(Deserialize)]
 struct ResponsesEvent {
@@ -231,11 +225,34 @@ pub fn build_request_body(
     for msg in &request.input.messages {
         if msg.role == Role::System {
             system_instructions = Some(msg.content.clone());
-        } else {
-            input_items.push(ResponsesInputItem {
-                role: msg.role.to_string(),
-                content: msg.content.clone(),
-            });
+            continue;
+        }
+        // Tool history must round-trip as envelope-native items: assistant
+        // tool calls become `function_call` items and tool results become
+        // `function_call_output` items keyed by the originating call id.
+        if msg.role == Role::Tool {
+            input_items.push(serde_json::json!({
+                "type": "function_call_output",
+                "call_id": msg.tool_call_id.clone().unwrap_or_default(),
+                "output": msg.content,
+            }));
+            continue;
+        }
+        if !msg.content.is_empty() || msg.tool_calls.is_none() {
+            input_items.push(serde_json::json!({
+                "role": msg.role.to_string(),
+                "content": msg.content,
+            }));
+        }
+        if let Some(calls) = &msg.tool_calls {
+            for call in calls {
+                input_items.push(serde_json::json!({
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "arguments": call.arguments.to_string(),
+                }));
+            }
         }
     }
 

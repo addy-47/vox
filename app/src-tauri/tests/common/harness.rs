@@ -1725,9 +1725,9 @@ impl HarnessRig {
                 &settings,
                 vox_lib::harness::LlmExecutionParams {
                     context_window: 8192,
-                    max_output_tokens: 512,
-                    temperature: 0.7,
+                    max_output_tokens: Some(512),
                     reasoning_enabled: true,
+                    temperature: 0.7,
                 },
                 llm_tx.clone(),
                 true,

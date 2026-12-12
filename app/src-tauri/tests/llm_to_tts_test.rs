@@ -101,9 +101,9 @@ impl SeamRig {
                 &settings,
                 vox_lib::harness::LlmExecutionParams {
                     context_window: 8192,
-                    max_output_tokens: 300,
-                    temperature: 0.7,
+                    max_output_tokens: Some(300),
                     reasoning_enabled: false,
+                    temperature: 0.7,
                 },
                 llm_tx.clone(),
                 false,
