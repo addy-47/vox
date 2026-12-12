@@ -73,3 +73,18 @@ Priority: optional
 Description: Vox - A modern desktop voice inference engine built for edge devices.
  (none)
 
+Package: vox
+Version: 0.8.92
+Architecture: amd64
+Maintainer: addy-47
+Installed-Size: 86275
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/main/Vox_0.8.92_amd64.deb
+Size: 38766898
+MD5sum: 253602f6612e68f49a1d0f2f9bd7f1f9
+SHA1: 6fab92b281370f76868f172a05cc7031dd7008b4
+SHA256: b9eca0c31029b423d1032284e463509c2a002693b67a534ae8100dbc1a1e8b05
+Priority: optional
+Description: Vox - A modern desktop voice inference engine built for edge devices.
+ (none)
+
