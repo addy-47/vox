@@ -521,3 +521,13 @@
 - `pnpm lint:arch`: passed with zero violations.
 - `pnpm eslint src/shared/components/settings/appearance/ src/shared/theme/oklchColor.ts`: 0 errors, 0 warnings.
 - `pnpm build`: clean compilation and production build.
+
+## 2026-12-12 — v0.8.92 CI/CD ship prep (squash-merged to dev: 70144abf)
+
+- Deleted all `*dev*` tags (local + remote). Temp branch `temp/v0.8.92-ci` used for CI iteration, squash-merged into `dev`, then deleted with its tags.
+- Turso `0.8.2` → `0.9.0-pre.9`: 0.8.x fails on rustc 1.100.1 (allocator API). DB file compat 0.8.3 → 0.9.0-pre.9 verified locally. Toolchain pinned `1.100.1` (`rust-toolchain.toml` + all workflows).
+- New workflows: `release-android.yml` (debug APK, pinned NDK 29 only on disk) and `release-sidecars.yml` (`sidecars-v<ver>` release + gh-pages manifest with real SHA256; dev tags = artifacts only). Removed `quality.yml` (never ran: wrong branch, missing deps, pre-existing lint debt).
+- Sidecar runtime: hash-staleness check in `download.rs` before using installed binary.
+- Fixes: case-only filename pair (`routeNavigationContext.ts` → `navigationContext.ts`) breaking macOS/Windows TS builds; rustc-1.100 clippy (`as_chunks`, `try_update`, range loops → iterators); `vox-tts-clone` Accelerate/advapi32 links; `vox-llm` unix-socket cfg-gate; Windows ORT pre-stage via absolute `ORT_LIB_LOCATION` + `choco upgrade llvm` (>=22 for bindgen/MSVC STL).
+- Verified green at least once each: Linux, macOS, Android, Windows app; Sidecars on all 3 OS. Final all-tag run cancelled by user decision before completion.
+- Pending user steps: merge `dev` → `master`, push `sidecars-v0.8.92` tag from dev (publishes sidecar release + manifest), tag `v0.8.92` on master.
