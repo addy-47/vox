@@ -6,8 +6,8 @@ name: Build and Release Sidecars
 # The app downloads sidecars from that manifest at runtime
 # (app/src-tauri/src/services/sidecar/download.rs).
 #
-# Trigger with a tag matching the app version, e.g. sidecars-v0.8.92,
-# pushed alongside the app release tag v0.8.92 from the same commit.
+# Trigger with a tag matching the app version, e.g. sidecars-v0.8.93,
+# pushed alongside the app release tag v0.8.93 from the same commit.
 # workflow_dispatch builds artifacts only (no release, no manifest deploy).
 
 on:

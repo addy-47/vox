@@ -12,7 +12,7 @@ related_docs:
 
 # Vox — Backend Architecture
 
-> **App version 0.8.92** (`tauri.conf.json`, `Cargo.toml`)
+> **App version 0.8.93** (`tauri.conf.json`, `Cargo.toml`)
 
 > **A realtime, event-driven native audio processing system** built in Rust with C++ inference backends (ONNX Runtime, llama.cpp). Runs entirely on-device with sub-200ms perceived pipeline latency on 8GB RAM systems. Handler event-driven: a central non-blocking router (`vox-router`, `pipeline/router.rs`) dispatches each `VoxEvent` to a flat set of handler functions (`pipeline/assistant/*` + `pipeline/dictation/mod.rs`) instead of a domain-partitioned or monolithic loop.
 
@@ -190,12 +190,12 @@ Every AI domain uses a **trait-based provider system** — the pipeline dispatch
 
 ### 4.1 VAD — Voice Activity Detection
 
-| Backend                 | Type                          | Latency | Threshold | Notes                                       |
-| ----------------------- | ----------------------------- | ------: | --------- | ------------------------------------------- |
-| **SileroVad** (default) | ONNX via sherpa-onnx          |    ~1ms | 0.5       | Requires `silero_vad.onnx`; falls back to Earshot if absent |
-| **Earshot** (fallback)  | Rust-native, embedded weights |    ~1ms | 0.5       | Pure-Rust fallback, zero ONNX overhead |
-| **TenVAD** (legacy)     | ONNX via sherpa-onnx          |   ~15ms | 0.45      | Requires `ten_vad.onnx` model file          |
-| **Smart Turn v3**       | ONNX INT8 (acoustic EOU)     |    —    | —         | Turn-taking classifier layered on VAD; Tier 1A graceful fallback |
+| Backend                 | Type                          | Latency | Threshold | Notes                                                            |
+| ----------------------- | ----------------------------- | ------: | --------- | ---------------------------------------------------------------- |
+| **SileroVad** (default) | ONNX via sherpa-onnx          |    ~1ms | 0.5       | Requires `silero_vad.onnx`; falls back to Earshot if absent      |
+| **Earshot** (fallback)  | Rust-native, embedded weights |    ~1ms | 0.5       | Pure-Rust fallback, zero ONNX overhead                           |
+| **TenVAD** (legacy)     | ONNX via sherpa-onnx          |   ~15ms | 0.45      | Requires `ten_vad.onnx` model file                               |
+| **Smart Turn v3**       | ONNX INT8 (acoustic EOU)      |       — | —         | Turn-taking classifier layered on VAD; Tier 1A graceful fallback |
 
 Runtime selection via `VadBackendOption` in `services/vad/config.rs:VadSettings`; actor is `services/vad/actor.rs` (high-priority OS thread, emits `VoxEvent::SpeechStart/SpeechEnd`).
 
@@ -235,16 +235,16 @@ Selection is `LlmActiveProvider::{Embedded, Server, Cloud}` (`services/llm/confi
 
 ### 4.4 TTS — Text-to-Speech
 
-| Provider                     | Type                                      |  Params |    Memory    | Output       | Feature                                                    |
-| ---------------------------- | ----------------------------------------- | ------: | :----------: | ------------ | ---------------------------------------------------------- |
-| **Supertonic 3** (default)   | ONNX INT8, sherpa-onnx                    |     99M |   ~144 MB    | 24kHz f32    | 31 languages, 10 local voices (offline)                    |
-| **Kokoro** (local)           | ONNX, sherpa-onnx                         |     82M |   ~120 MB    | 24kHz f32    | Multi-lang, 50+ voices                                     |
-| **Zipvoice** (local)         | ONNX, sherpa-onnx                         |     —   |     —        | 24kHz f32    | Lightweight local TTS                                      |
-| **Edge TTS**                 | Pure Rust WebSocket (`tokio-tungstenite`) |  Remote |   **0 MB**   | 24kHz f32    | Microsoft Bing ReadAloud (may 403)                          |
-| **Chatterbox** (local clone) | GGML, chatterbox-rs                       | 340M Q4 |   ~1.1 GB    | 24kHz native | Voice cloning from 5s reference                            |
-| **Chatterbox Remote**        | reqwest blocking HTTP                     |    340M | 0 MB (local) | 24kHz        | Offloads to remote CUDA GPU                                |
-| **Google Cloud TTS** (cloud) | HTTP                                      |  Cloud  | 0 MB (local) | 24kHz        | Cloud synthesis                                            |
-| **Azure Speech** (cloud)     | HTTP                                      |  Cloud  | 0 MB (local) | 24kHz        | Cloud synthesis                                            |
+| Provider                     | Type                                      |  Params |    Memory    | Output       | Feature                                 |
+| ---------------------------- | ----------------------------------------- | ------: | :----------: | ------------ | --------------------------------------- |
+| **Supertonic 3** (default)   | ONNX INT8, sherpa-onnx                    |     99M |   ~144 MB    | 24kHz f32    | 31 languages, 10 local voices (offline) |
+| **Kokoro** (local)           | ONNX, sherpa-onnx                         |     82M |   ~120 MB    | 24kHz f32    | Multi-lang, 50+ voices                  |
+| **Zipvoice** (local)         | ONNX, sherpa-onnx                         |       — |      —       | 24kHz f32    | Lightweight local TTS                   |
+| **Edge TTS**                 | Pure Rust WebSocket (`tokio-tungstenite`) |  Remote |   **0 MB**   | 24kHz f32    | Microsoft Bing ReadAloud (may 403)      |
+| **Chatterbox** (local clone) | GGML, chatterbox-rs                       | 340M Q4 |   ~1.1 GB    | 24kHz native | Voice cloning from 5s reference         |
+| **Chatterbox Remote**        | reqwest blocking HTTP                     |    340M | 0 MB (local) | 24kHz        | Offloads to remote CUDA GPU             |
+| **Google Cloud TTS** (cloud) | HTTP                                      |   Cloud | 0 MB (local) | 24kHz        | Cloud synthesis                         |
+| **Azure Speech** (cloud)     | HTTP                                      |   Cloud | 0 MB (local) | 24kHz        | Cloud synthesis                         |
 
 Selection is `TtsActiveProvider::{Supertonic,Kokoro,Zipvoice,EdgeTts,Chatterbox,ChatterboxRemote,GoogleTts,AzureTts}` (`services/tts/config.rs:TtsSettings`). Speed and voice are `WorkerCommand` hot-reloadable; threads is `Restart`.
 
@@ -470,7 +470,7 @@ Events: `remote_state_changed`, `remote_pairing_state_changed` (IpcEvent). IPC d
 
 ## 13. Monitoring & Telemetry
 
-App version **0.8.92** (`tauri.conf.json`, `Cargo.toml`).
+App version **0.8.93** (`tauri.conf.json`, `Cargo.toml`).
 
 - **TelemetryAggregator**: Dedicated OS thread, `crossbeam_channel::bounded(4096)`, collects audio energy, VAD probability, system health; fan-out to atomics in `AppStateTelemetryHandles`.
 - **SystemMonitor**: Spawns every 5s (`SYSTEM_STATS_INTERVAL`), reads `/proc/stat` + `/proc/meminfo`, filters Linux thread sub-tasks to prevent RSS double-counting (`monitoring/system_monitor.rs`).
