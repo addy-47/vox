@@ -151,8 +151,8 @@ impl TtsProvider for CloudTtsSidecarProvider {
 
                     let count = byte_buf.len() / 2;
                     if count > 0 {
-                        for c in byte_buf[..count * 2].chunks_exact(2) {
-                            let s16 = i16::from_le_bytes([c[0], c[1]]);
+                        for c in byte_buf[..count * 2].as_chunks::<2>().0.iter() {
+                            let s16 = i16::from_le_bytes(*c);
                             pending.push(s16 as f32 / 32768.0);
                         }
                         byte_buf.drain(..count * 2);
@@ -283,8 +283,8 @@ pub async fn google_synthesize_to_wav(
 
     let pcm_bytes = resp.bytes().await?;
     let mut samples = Vec::with_capacity(pcm_bytes.len() / 2);
-    for chunk in pcm_bytes.chunks_exact(2) {
-        let s16 = i16::from_le_bytes([chunk[0], chunk[1]]);
+    for chunk in pcm_bytes.as_chunks::<2>().0.iter() {
+        let s16 = i16::from_le_bytes(*chunk);
         samples.push(s16 as f32 / 32768.0);
     }
 
@@ -330,8 +330,8 @@ pub async fn azure_synthesize_to_wav(
 
     let pcm_bytes = resp.bytes().await?;
     let mut samples = Vec::with_capacity(pcm_bytes.len() / 2);
-    for chunk in pcm_bytes.chunks_exact(2) {
-        let s16 = i16::from_le_bytes([chunk[0], chunk[1]]);
+    for chunk in pcm_bytes.as_chunks::<2>().0.iter() {
+        let s16 = i16::from_le_bytes(*chunk);
         samples.push(s16 as f32 / 32768.0);
     }
 

@@ -246,15 +246,22 @@ async fn main() -> Result<()> {
         .with_state(state);
 
     if let Some(sock_path) = args.socket {
-        if sock_path.exists() {
-            let _ = std::fs::remove_file(&sock_path);
+        #[cfg(unix)]
+        {
+            if sock_path.exists() {
+                let _ = std::fs::remove_file(&sock_path);
+            }
+            if let Some(parent) = sock_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let listener = tokio::net::UnixListener::bind(&sock_path)?;
+            println!("VOX_SIDECAR_READY socket={}", sock_path.display());
+            axum::serve(listener, app).await?;
         }
-        if let Some(parent) = sock_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        #[cfg(not(unix))]
+        {
+            anyhow::bail!("Unix domain sockets not supported on this platform");
         }
-        let listener = tokio::net::UnixListener::bind(&sock_path)?;
-        println!("VOX_SIDECAR_READY socket={}", sock_path.display());
-        axum::serve(listener, app).await?;
     } else {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], args.port));
         let listener = tokio::net::TcpListener::bind(addr).await?;

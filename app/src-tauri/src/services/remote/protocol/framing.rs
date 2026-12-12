@@ -163,8 +163,8 @@ pub fn decode_audio_frame(bytes: &[u8]) -> Result<AudioFrame, ProtocolError> {
         epoch: read_u64_be(bytes, CODEC_BYTES + SEQUENCE_BYTES),
         sample_offset: read_u64_be(bytes, CODEC_BYTES + SEQUENCE_BYTES + EPOCH_BYTES),
         samples: sample_bytes
-            .chunks_exact(PCM16_SAMPLE_BYTES)
-            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+            .as_chunks::<PCM16_SAMPLE_BYTES>().0.iter()
+            .map(|chunk| i16::from_le_bytes(*chunk))
             .collect(),
     })
 }

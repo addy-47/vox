@@ -662,7 +662,7 @@ mod tests {
         rig.step_amp(0.06, true);
 
         let (streamed, _) = stream_and_final(rig.commands());
-        let chunks: Vec<&[f32]> = streamed.chunks_exact(256).collect();
+        let chunks: Vec<&[f32]> = streamed.as_chunks::<256>().0.iter().map(|c| &c[..]).collect();
         assert_eq!(chunks.len(), 2, "one pre-roll chunk and one onset chunk");
         assert!(
             chunks[0].iter().all(|&s| (s - 0.05).abs() < 1e-6),

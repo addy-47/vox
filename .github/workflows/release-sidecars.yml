@@ -1,0 +1,241 @@
+name: Build and Release Sidecars
+
+# Publishes vox-llm / vox-tts-clone / vox-tts-cloud binaries to a
+# `sidecars-v<version>` GitHub Release and generates
+# manifests/sidecars_manifest.json (real SHA256 + sizes) on gh-pages.
+# The app downloads sidecars from that manifest at runtime
+# (app/src-tauri/src/services/sidecar/download.rs).
+#
+# Trigger with a tag matching the app version, e.g. sidecars-v0.8.92,
+# pushed alongside the app release tag v0.8.92 from the same commit.
+# workflow_dispatch builds artifacts only (no release, no manifest deploy).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'sidecars-v*'
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  build:
+    name: build-${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-latest
+            platform: linux-x86_64
+            exe_ext: ''
+          - label: macos-aarch64
+            os: macos-latest
+            platform: macos-aarch64
+            exe_ext: ''
+          - label: windows-x86_64
+            os: windows-latest
+            platform: windows-x86_64
+            exe_ext: '.exe'
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install System Dependencies (Linux)
+        if: matrix.label == 'linux-x86_64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libc++-dev \
+            libc++abi-dev \
+            clang \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: sidecars-${{ matrix.label }}
+
+      - name: Install LLVM (Windows bindgen/MSVC STL)
+        if: matrix.label == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          choco upgrade llvm -y --no-progress
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      - name: Build Sidecars (Linux)
+        if: matrix.label == 'linux-x86_64'
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_C_COMPILER: clang
+          CMAKE_CXX_COMPILER: clang++
+          CXXFLAGS: "-stdlib=libc++"
+          LDFLAGS: "-lc++"
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+          CARGO_PROFILE_RELEASE_PANIC: "abort"
+        run: cargo build --release -p vox-llm -p vox-tts-clone -p vox-tts-cloud
+
+      - name: Build Sidecars (macOS)
+        if: matrix.label == 'macos-aarch64'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          CMAKE_OSX_DEPLOYMENT_TARGET: "11.0"
+          CFLAGS: "-mmacosx-version-min=11.0"
+          CXXFLAGS: "-mmacosx-version-min=11.0 -D_LIBCPP_DISABLE_AVAILABILITY"
+          CMAKE_TOOLCHAIN_FILE: "${{ github.workspace }}/.github/cmake/macos-toolchain.cmake"
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+          CARGO_PROFILE_RELEASE_PANIC: "abort"
+        run: cargo build --release -p vox-llm -p vox-tts-clone -p vox-tts-cloud
+
+      - name: Build Sidecars (Windows)
+        if: matrix.label == 'windows-x86_64'
+        shell: bash
+        env:
+          CMAKE_TOOLCHAIN_FILE: "${{ github.workspace }}/.github/cmake/windows-toolchain.cmake"
+          CXXFLAGS: "-std:c++17 -EHsc"
+          CFLAGS: "-std:c11"
+          RUSTFLAGS: "-C link-arg=/FORCE:MULTIPLE"
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+          CARGO_PROFILE_RELEASE_PANIC: "abort"
+        run: cargo build --release -p vox-llm -p vox-tts-clone -p vox-tts-cloud
+
+      - name: Package Sidecars (tar.gz)
+        if: matrix.label != 'windows-x86_64'
+        run: |
+          mkdir -p dist
+          for bin in vox-llm vox-tts-clone vox-tts-cloud; do
+            tar -czf "dist/${bin}-${{ matrix.platform }}.tar.gz" -C app/src-tauri/target/release "$bin"
+          done
+          ls -lh dist
+
+      - name: Package Sidecars (zip)
+        if: matrix.label == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          foreach ($bin in @('vox-llm', 'vox-tts-clone', 'vox-tts-cloud')) {
+            Compress-Archive -Path "app/src-tauri/target/release/$bin.exe" -DestinationPath "dist/$bin-${{ matrix.platform }}.zip"
+          }
+          Get-ChildItem dist
+
+      - name: Upload Sidecar Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidecars-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload Sidecars to GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/sidecars-v') && !contains(github.ref_name, '-') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist/*
+          draft: false
+          prerelease: false
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  manifest:
+    name: publish-manifest
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ startsWith(github.ref, 'refs/tags/sidecars-v') && !contains(github.ref_name, '-') }}
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Sidecar Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Generate Sidecar Manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+
+          tag = "${{ github.ref_name }}"
+          version = tag.removeprefix("sidecars-v")
+          platforms = ["linux-x86_64", "macos-aarch64", "windows-x86_64"]
+
+          sidecars = {}
+          for path in sorted(pathlib.Path("artifacts").rglob("*")):
+              if not path.is_file():
+                  continue
+              name = path.name
+              for platform in platforms:
+                  marker = f"-{platform}."
+                  if marker in name:
+                      sidecar = name.split(marker)[0]
+                      data = path.read_bytes()
+                      sidecars.setdefault(sidecar, {})[platform] = {
+                          "url": f"https://github.com/addy-47/vox/releases/download/{tag}/{name}",
+                          "sha256": hashlib.sha256(data).hexdigest(),
+                          "size_bytes": len(data),
+                      }
+                      break
+
+          expected = {"vox-llm", "vox-tts-clone", "vox-tts-cloud"}
+          missing = expected - sidecars.keys()
+          if missing:
+              raise SystemExit(f"Missing sidecars in artifacts: {sorted(missing)}")
+          for sidecar in expected:
+              if set(sidecars[sidecar]) != set(platforms):
+                  raise SystemExit(f"{sidecar} missing platforms: {sorted(set(platforms) - set(sidecars[sidecar]))}")
+
+          manifest = {"version": version, "sidecars": sidecars}
+          out = pathlib.Path("sidecars_manifest.json")
+          out.write_text(json.dumps(manifest, indent=2) + "\n")
+          print(out.read_text())
+          PY
+
+      - name: Checkout gh-pages Branch
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: gh-pages-repo
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy Manifest to GitHub Pages
+        run: |
+          mkdir -p gh-pages-repo/manifests
+          cp sidecars_manifest.json gh-pages-repo/manifests/sidecars_manifest.json
+          cd gh-pages-repo
+          git config user.name "GitHub Actions Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add manifests/sidecars_manifest.json
+          if git diff --staged --quiet; then
+            echo "Sidecar manifest unchanged."
+          else
+            git commit -m "Publish sidecar manifest ${{ github.ref_name }}"
+            git push origin gh-pages
+          fi

@@ -176,8 +176,8 @@ fn stream_pcm_response(
                 let num_samples = byte_buf.len() / 4;
                 if num_samples > 0 {
                     let consumed_bytes = num_samples * 4;
-                    for chunk in byte_buf[..consumed_bytes].chunks_exact(4) {
-                        let val = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    for chunk in byte_buf[..consumed_bytes].as_chunks::<4>().0.iter() {
+                        let val = f32::from_le_bytes(*chunk);
                         raw_pcm_samples.push(val);
                     }
                     byte_buf.drain(..consumed_bytes);

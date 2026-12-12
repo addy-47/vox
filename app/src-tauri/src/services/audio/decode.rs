@@ -155,62 +155,72 @@ fn append_samples_as_f32_mono(
     match decoded {
         GenericAudioBufferRef::F32(buf) => {
             let channels = buf.spec().channels().count();
-            let frames = buf.frames();
-            raw_samples.reserve(frames);
-            for f in 0..frames {
-                let mut sum = 0.0f32;
-                for c in 0..channels {
-                    sum += buf[c][f];
+            raw_samples.reserve(buf.frames());
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap();
+                    }
+                    raw_samples.push(sum / channels as f32);
                 }
-                raw_samples.push(sum / channels as f32);
             }
         }
         GenericAudioBufferRef::U8(buf) => {
             let channels = buf.spec().channels().count();
-            let frames = buf.frames();
-            raw_samples.reserve(frames);
-            for f in 0..frames {
-                let mut sum = 0.0f32;
-                for c in 0..channels {
-                    sum += (buf[c][f] as f32 / PCM_U8_SCALE) - 1.0;
+            raw_samples.reserve(buf.frames());
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = (*first_sample as f32 / PCM_U8_SCALE) - 1.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += (*it.next().unwrap() as f32 / PCM_U8_SCALE) - 1.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
                 }
-                raw_samples.push(sum / channels as f32);
             }
         }
         GenericAudioBufferRef::U16(buf) => {
             let channels = buf.spec().channels().count();
-            let frames = buf.frames();
-            raw_samples.reserve(frames);
-            for f in 0..frames {
-                let mut sum = 0.0f32;
-                for c in 0..channels {
-                    sum += (buf[c][f] as f32 / PCM_U16_SCALE) - 1.0;
+            raw_samples.reserve(buf.frames());
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = (*first_sample as f32 / PCM_U16_SCALE) - 1.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += (*it.next().unwrap() as f32 / PCM_U16_SCALE) - 1.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
                 }
-                raw_samples.push(sum / channels as f32);
             }
         }
         GenericAudioBufferRef::S16(buf) => {
             let channels = buf.spec().channels().count();
-            let frames = buf.frames();
-            raw_samples.reserve(frames);
-            for f in 0..frames {
-                let mut sum = 0.0f32;
-                for c in 0..channels {
-                    sum += buf[c][f] as f32 / PCM_S16_SCALE;
+            raw_samples.reserve(buf.frames());
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / PCM_S16_SCALE;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / PCM_S16_SCALE;
+                    }
+                    raw_samples.push(sum / channels as f32);
                 }
-                raw_samples.push(sum / channels as f32);
             }
         }
         GenericAudioBufferRef::S32(buf) => {
             let channels = buf.spec().channels().count();
-            let frames = buf.frames();
-            raw_samples.reserve(frames);
-            for f in 0..frames {
-                let mut sum = 0.0f32;
-                for c in 0..channels {
-                    sum += buf[c][f] as f32 / PCM_S32_SCALE;
+            raw_samples.reserve(buf.frames());
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / PCM_S32_SCALE;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / PCM_S32_SCALE;
+                    }
+                    raw_samples.push(sum / channels as f32);
                 }
-                raw_samples.push(sum / channels as f32);
             }
         }
         _ => return Err("Unsupported sample buffer type (24-bit or other)".to_string()),
