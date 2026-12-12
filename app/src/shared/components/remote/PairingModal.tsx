@@ -207,14 +207,12 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
   const [details, setDetails] = useState<QrDetails | null>(
     () => (hasValidCache ? cachedQrDetails : null)
   );
-  const [loading, setLoading] = useState<boolean>(() => (effectiveOpen ? !hasValidCache : false));
+  const [generationStatus, setGenerationStatus] = useState<"idle" | "done" | "error">("idle");
+  const loading = generationStatus === "idle" && effectiveOpen && !details;
   const [error, setError] = useState<string | null>(null);
 
   const generatePairing = useCallback(async () => {
     try {
-      setLoading(true);
-      setError(null);
-
       const res = await pairNewDevice();
       let hintAddr = "127.0.0.1";
       let hintPort = 7700;
@@ -236,11 +234,12 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
 
       cachedQrDetails = newDetails;
       setDetails(newDetails);
+      setError(null);
+      setGenerationStatus("done");
     } catch (e) {
       console.warn("[PairingModal] pairNewDevice error:", e);
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
+      setGenerationStatus("error");
     }
   }, [pairNewDevice]);
 
@@ -254,14 +253,14 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
       const cached = cachedQrDetails;
       const timer = setTimeout(() => {
         setDetails(cached);
-        setLoading(false);
+        setGenerationStatus("done");
       }, 0);
       return () => clearTimeout(timer);
     }
-    const timer = setTimeout(() => {
+    queueMicrotask(() => {
       void generatePairing();
-    }, 0);
-    return () => clearTimeout(timer);
+    });
+    return undefined;
   }, [effectiveOpen, generatePairing]);
 
   const wasOpenRef = useRef(false);
@@ -319,7 +318,7 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
             </p>
             <button
               type="button"
-              onClick={generatePairing}
+              onClick={() => { setGenerationStatus("idle"); void generatePairing(); }}
               className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[rgba(var(--accent),0.12)] hover:bg-[rgba(var(--accent),0.2)] text-[rgb(var(--accent))] text-xs font-semibold cursor-pointer transition-colors"
             >
               <RotateCcw size={13} />
@@ -428,7 +427,7 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
         <QrCard
           details={details}
           loading={loading}
-          onRegenerate={generatePairing}
+          onRegenerate={() => { setGenerationStatus("idle"); void generatePairing(); }}
         />
       }
     />
