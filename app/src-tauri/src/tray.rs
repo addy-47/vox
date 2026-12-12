@@ -87,7 +87,11 @@ mod desktop {
     /// instead of rebuilding the menu.
     pub fn build_main_tray_menu(
         app: &AppHandle<tauri::Wry>,
-    ) -> tauri::Result<(Menu<tauri::Wry>, CheckMenuItem<tauri::Wry>, MenuItem<tauri::Wry>)> {
+    ) -> tauri::Result<(
+        Menu<tauri::Wry>,
+        CheckMenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+    )> {
         let state = app.state::<Arc<AppState>>();
         let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
 

@@ -25,6 +25,8 @@ pub enum ReasoningMode {
     Enabled,
     #[default]
     Disabled,
+    /// Omit any reasoning wire control (used when a model rejects reasoning parameters).
+    Omit,
 }
 
 impl ReasoningMode {

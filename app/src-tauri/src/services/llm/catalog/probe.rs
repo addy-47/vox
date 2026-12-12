@@ -1113,10 +1113,7 @@ impl CapabilityProbeEngine {
                 "tool_calls_declared",
                 "Declared tool support",
                 ProbeOutcome::Measured,
-                Some(
-                    "server/catalog declares tool support; empirical miss overridden"
-                        .to_string(),
-                ),
+                Some("server/catalog declares tool support; empirical miss overridden".to_string()),
                 Instant::now(),
             );
             supports_tools = Support::Supported;

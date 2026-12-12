@@ -10,8 +10,7 @@ use super::{config::ConnectionConfig, sse::SseDecoder, think_tags::ThinkTagDemux
 use crate::{
     harness::ChatMessage,
     services::llm::{
-        catalog::{ResponseEnvelope, WireValue},
-        CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode,
+        catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint,
     },
 };
 
@@ -259,31 +258,12 @@ fn populate_sampling_options(
     if let Some(seed) = request.options.seed {
         body.insert("seed".to_string(), serde_json::json!(seed));
     }
-    if request.options.reasoning == ReasoningMode::Disabled {
-        if let Some(off) = &config.policy.reasoning_off {
-            let value = match off.value {
-                WireValue::Bool(flag) => serde_json::json!(flag),
-                WireValue::Str(level) => serde_json::json!(level),
-            };
-            super::insert_dotted(body, off.path, value);
-        } else {
-            log::warn!(
-                "[ChatCompletions] Reasoning disable requested but preset '{}' declares no reasoning-off control; provider default applies",
-                config.policy.id
-            );
-        }
-    } else if let Some(on) = &config.policy.reasoning_on {
-        let value = match on.value {
-            WireValue::Bool(flag) => serde_json::json!(flag),
-            WireValue::Str(level) => serde_json::json!(level),
-        };
-        super::insert_dotted(body, on.path, value);
-    } else {
-        log::warn!(
-            "[ChatCompletions] Reasoning enable requested but preset '{}' declares no reasoning-on control; provider default applies",
-            config.policy.id
-        );
-    }
+    super::apply_reasoning_control(
+        body,
+        &config.policy,
+        request.options.reasoning,
+        "ChatCompletions",
+    );
 }
 
 fn populate_format_constraints(

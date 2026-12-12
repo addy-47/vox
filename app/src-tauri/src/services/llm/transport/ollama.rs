@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{config::ConnectionConfig, sse::SseDecoder, think_tags::ThinkTagDemuxer};
 use crate::services::llm::{
-    catalog::{ResponseEnvelope, WireValue},
-    CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode,
+    catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint,
 };
 
 #[derive(Serialize)]
@@ -170,31 +169,12 @@ pub fn build_request_body(
     body.insert("messages".to_string(), serde_json::json!(messages));
     body.insert("stream".to_string(), serde_json::json!(true));
     body.insert("options".to_string(), serde_json::Value::Object(options));
-    if request.options.reasoning == ReasoningMode::Disabled {
-        if let Some(off) = &config.policy.reasoning_off {
-            let value = match off.value {
-                WireValue::Bool(flag) => serde_json::json!(flag),
-                WireValue::Str(level) => serde_json::json!(level),
-            };
-            body.insert(off.path.to_string(), value);
-        } else {
-            log::warn!(
-                "[OllamaTransport] Reasoning disable requested but preset '{}' declares no reasoning-off control; provider default applies",
-                config.policy.id
-            );
-        }
-    } else if let Some(on) = &config.policy.reasoning_on {
-        let value = match on.value {
-            WireValue::Bool(flag) => serde_json::json!(flag),
-            WireValue::Str(level) => serde_json::json!(level),
-        };
-        body.insert(on.path.to_string(), value);
-    } else {
-        log::warn!(
-            "[OllamaTransport] Reasoning enable requested but preset '{}' declares no reasoning-on control; provider default applies",
-            config.policy.id
-        );
-    }
+    super::apply_reasoning_control(
+        &mut body,
+        &config.policy,
+        request.options.reasoning,
+        "OllamaTransport",
+    );
 
     if let Some(ref tools) = request.tools {
         if !tools.is_empty() {

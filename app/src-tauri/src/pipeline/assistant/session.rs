@@ -12,9 +12,7 @@ use tokio::time::{sleep, timeout};
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{
-            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW,
-        },
+        defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW},
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
         events::{InteractionMode, PipelineMode, Severity},
@@ -42,8 +40,7 @@ use crate::{
                 get_baseline_spec, lookup_preset, probe_capabilities, ModelCapabilities,
                 CAP_KIND_CLOUD, CAP_KIND_EMBEDDED, CAP_KIND_SERVER,
             },
-            LlmRuntimeTarget,
-            Support,
+            LlmRuntimeTarget, Support,
         },
         memory::{
             compaction::coordinator::CompactionCoordinator, spawn_ingestion_sweep, trim_heap,
@@ -874,7 +871,9 @@ struct UserModelParams {
 
 async fn load_user_model_params(db: &VoxDb, model_id: &str) -> UserModelParams {
     let raw = match db.connect() {
-        Ok(conn) => get_model_parameters(&conn, model_id).await.unwrap_or_default(),
+        Ok(conn) => get_model_parameters(&conn, model_id)
+            .await
+            .unwrap_or_default(),
         Err(e) => {
             log::warn!(
                 "[Pipeline::Session] Failed to connect to db for model params: {}",

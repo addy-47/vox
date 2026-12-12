@@ -113,10 +113,8 @@ impl Harness {
         let history_stage = ConversationHistoryStage::with_system_prompt(assembled_prompt);
         // Provider-managed output (None) reserves the maximum bounded
         // headroom; ContextBudgetStage clamps it to window/4.
-        let budget_stage = ContextBudgetStage::new(
-            ctx_window,
-            params.max_output_tokens.unwrap_or(usize::MAX),
-        );
+        let budget_stage =
+            ContextBudgetStage::new(ctx_window, params.max_output_tokens.unwrap_or(usize::MAX));
         let compaction_stage = CompactionStage::new(settings.memory.auto_compaction);
         // Interactive turns run at the resolved context/output ceilings with
         // reasoning enabled by default; explicit user configuration in

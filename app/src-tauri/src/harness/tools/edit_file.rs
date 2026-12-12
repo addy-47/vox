@@ -286,4 +286,3 @@ fn join_lines(lines: &[usize]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-

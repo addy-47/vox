@@ -22,7 +22,7 @@ Vox connects to diverse local engines, self-hosted servers, and cloud providers 
 | **US-PROV-01** | As a user connecting a local Ollama or cloud LLM endpoint, I want requests serialized with the exact wire parameters required by that provider, so that requests never fail with 400 Bad Request errors. |
 | **US-PROV-02** | As a user launching Vox offline, I want the system to start with bundled model specifications and wire presets, so that local models function without internet access. |
 | **US-PROV-03** | As a user configuring models, I want capabilities (context limits, tool calling support) discovered with clear provenance, so that settings sliders reflect true hardware and server boundaries. |
-| **US-PROV-04** | As a user running reasoning models, I want thinking mode disabled or enabled explicitly via provider-native keys, so that internal chain-of-thought tokens do not consume the voice turn token budget. |
+| **US-PROV-04** | As a user interacting with an agentic assistant, I want reasoning enabled by default on interactive turns via provider-native keys (with internal thinking tokens strictly isolated per `RULE-PROV-06`, and explicitly switchable per model), while background compaction disables reasoning per `RULE-MEM-06`. |
 | **US-PROV-05** | As an autonomous compaction engine, I want compaction token limits derived deterministically from probed model context ceilings, so that summarization never overflows model limits. |
 | **US-PROV-06** | As a user inspecting model diagnostics, I want failed capability probes to detail exact HTTP or network error causes, so that connection problems can be diagnosed easily. |
 
@@ -31,7 +31,7 @@ Vox connects to diverse local engines, self-hosted servers, and cloud providers 
 ## 3. Behavior Rules & Lifecycle Invariants
 
 ### 3.1 Declarative Wire Contracts (Zero URL Sniffing)
-- **RULE-PROV-01 (Manifest as SSOT)**: Serialization for any provider MUST be driven exclusively by the declarative provider wire manifest. The system MUST NOT infer wire formats, endpoints, or parameter names from URL substrings (e.g. `ends_with("/v1")`), model name strings, or ad-hoc conditionals.
+- **RULE-PROV-01 (Manifest as SSOT)**: Serialization and transport selection for any provider MUST be driven exclusively by the declarative provider wire manifest (`protocol` / preset `id`). The system MUST NOT infer wire formats, endpoints, or parameter names from URL substrings (e.g. `ends_with("/v1")`), display names (e.g. `"Local Ollama"`), model name strings, or ad-hoc conditionals.
 - **RULE-PROV-02 (Single Translation Point)**: Each transport MUST expose a single request serializer accepting canonical requests and emitting provider-compliant JSON. Multiple serializers or cross-transport imports are FORBIDDEN.
 - **RULE-PROV-03 (No Dual Emission)**: Emitting multiple conflicting wire representations for a single canonical intent (e.g. sending both `think: false` and `reasoning_effort: "none"`) is STRICTLY FORBIDDEN. Exactly one wire path and value MUST be emitted per intent as defined in the manifest.
 - **RULE-PROV-04 (Restricted Passthrough)**: Non-standard parameters (e.g., `top_k`) MUST NOT be emitted at the top level of standard chat payloads. They MAY only be passed via explicitly declared provider passthrough blocks.
@@ -116,9 +116,10 @@ The declarative manifest maps canonical generation parameters to exact wire payl
 
 ## 5. Token Budget Allocation
 
-### 5.1 User Setting Ceilings
-- **Context Window Floor**: Invariant floor of 8,192 tokens. Ceiling is bounded by the probed or catalog capability ceiling.
-- **Dialogue Token Limit**: User-configured conversational `max_output_tokens` governs interactive dialogue turns only and MUST NOT constrain background compaction passes.
+### 5.1 Automatic Max Agent Allocation & Per-Model Overrides (All Providers)
+- **Context Window Auto-Max**: Interactive agent turns MUST default to the maximum available `context_window` (`capabilitiesCache` $\to$ `baseline_catalog` $\to$ `preset_meta.context_window` $\to$ `8192` floor) across all providers (Embedded, Ollama, Custom, Gemini, NVIDIA, OpenAI, Anthropic) and propagate `context_window` into provider options (e.g. Ollama `options.num_ctx`). Explicit per-model user overrides win when present, clamped to the known model ceiling.
+- **Output Token Auto-Max**: Interactive agent turns MUST default to the maximum available `max_output_tokens` (`capabilitiesCache` $\to$ `baseline_catalog` $\to$ `None` uncapped/provider-managed) across all providers. Explicit per-model user overrides (`> 0`) win when present, clamped to the known model ceiling. Sending hardcoded low caps (e.g. `120`) or literal `0` on the wire is FORBIDDEN.
+- **Reasoning Default & Safe Degradation**: Interactive agent turns MUST default to `reasoning_mode: Enabled` (switchable per model). When a provider preset declares `reasoning_on` / `reasoning_off`, the transport emits that single manifest control; if a specific model rejects a reasoning parameter with HTTP 400, bounded negotiation (§4.2) retries with the reasoning parameter omitted. Background compaction remains governed by `memory-spec.md RULE-MEM-06` and §5.2 below.
 
 ### 5.2 Compaction Token Budget
 Compaction output budgets are calculated deterministically from probed context capacity without hardcoded magic numbers:

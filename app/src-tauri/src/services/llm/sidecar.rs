@@ -10,8 +10,9 @@ use serde_json::Value;
 use crate::services::{
     llm::{
         transport::{
+            canonical_tools_json,
             chat_completions::{serialize_messages, ToolCallAccumulator},
-            canonical_tools_json, think_tags::ThinkTagDemuxer,
+            think_tags::ThinkTagDemuxer,
         },
         GenerationRequest, LlmError, LlmModelInfo, LlmProvider, LlmStreamEvent,
         ProviderCapabilities, ProviderKind, Support,

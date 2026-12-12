@@ -35,9 +35,7 @@ use vox_lib::{
     },
     services::llm::{
         actor::{GenerationPolicy, LlmCommand, LlmResponse},
-        transport::{
-            chat_completions, ollama, responses, ConnectionConfig, TransportType,
-        },
+        transport::{chat_completions, ollama, responses, ConnectionConfig, TransportType},
         CanonicalToolCall, CanonicalToolDefinition, ConversationInput, GenerationOptions,
         GenerationPurpose, GenerationRequest, LlmRuntimeTarget, LlmSettings, OutputConstraint,
         ReasoningMode,
@@ -290,6 +288,87 @@ fn chat_completions_emits_reasoning_on_and_off_controls() {
     };
     assert_eq!(build(ReasoningMode::Enabled)["reasoning_effort"], "medium");
     assert_eq!(build(ReasoningMode::Disabled)["reasoning_effort"], "none");
+    assert!(build(ReasoningMode::Omit).get("reasoning_effort").is_none());
+}
+
+/// PURPOSE:  Verified cloud presets must serialize their exact provider-native
+///           reasoning_on / reasoning_off wire controls, and omit them cleanly on Omit.
+/// SCENARIO: Build ChatCompletions request bodies across OpenRouter, DeepSeek,
+///           Alibaba DashScope, Gemini, Moonshot, and Cohere presets.
+/// ASSERTS:  Each preset emits its documented JSON path/value for Enabled and
+///           Disabled (or omits when null), and ReasoningMode::Omit emits none.
+/// CLASS:    contract
+/// REQUIRES: none
+#[test]
+fn cloud_presets_emit_verified_reasoning_controls() {
+    let build_for = |preset_id: &str, reasoning: ReasoningMode| {
+        let config =
+            ConnectionConfig::new("https://example.invalid/v1", "m", None, Some(preset_id));
+        let request = GenerationRequest {
+            input: ConversationInput {
+                messages: vec![chat_message(Role::User, "hi")],
+            },
+            options: GenerationOptions {
+                reasoning,
+                ..Default::default()
+            },
+            output: OutputConstraint::Text,
+            purpose: GenerationPurpose::Conversation,
+            tools: None,
+        };
+        chat_completions::build_request_body(&config, &request)
+    };
+
+    assert_eq!(
+        build_for("openrouter", ReasoningMode::Enabled)["reasoning"]["enabled"],
+        true
+    );
+    assert_eq!(
+        build_for("openrouter", ReasoningMode::Disabled)["reasoning"]["enabled"],
+        false
+    );
+    assert!(build_for("openrouter", ReasoningMode::Omit)
+        .get("reasoning")
+        .is_none());
+
+    assert_eq!(
+        build_for("deepseek", ReasoningMode::Enabled)["thinking"]["type"],
+        "enabled"
+    );
+    assert_eq!(
+        build_for("deepseek", ReasoningMode::Disabled)["thinking"]["type"],
+        "disabled"
+    );
+
+    assert_eq!(
+        build_for("alibaba", ReasoningMode::Enabled)["enable_thinking"],
+        true
+    );
+    assert_eq!(
+        build_for("alibaba", ReasoningMode::Disabled)["enable_thinking"],
+        false
+    );
+
+    assert_eq!(
+        build_for("gemini", ReasoningMode::Enabled)["reasoning_effort"],
+        "medium"
+    );
+    assert!(build_for("gemini", ReasoningMode::Disabled)
+        .get("reasoning_effort")
+        .is_none());
+
+    assert_eq!(
+        build_for("moonshot", ReasoningMode::Enabled)["reasoning_effort"],
+        "high"
+    );
+    assert_eq!(
+        build_for("cohere", ReasoningMode::Enabled)["thinking"]["type"],
+        "enabled"
+    );
+    assert_eq!(
+        build_for("cohere", ReasoningMode::Disabled)["thinking"]["type"],
+        "disabled"
+    );
 }
 
 /// PURPOSE:  An auto-max output reservation equal to the whole context window
@@ -417,11 +496,7 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
 /// MUTANT:   Re-add per-tool rule lines to PromptBuilderStage assemble.
 #[test]
 fn assembled_prompt_orders_environment_and_omits_tool_descriptions() {
-    let mut stage = PromptBuilderStage::new(
-        DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(),
-        8192,
-        0.15,
-    );
+    let mut stage = PromptBuilderStage::new(DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(), 8192, 0.15);
     stage.set_personal_memory(Some("The user likes tea.".to_string()));
     stage.set_session_context(Some("Earlier we discussed travel.".to_string()));
 
@@ -515,11 +590,9 @@ async fn stream_routing_coalesces_token_ipc_without_loss() {
         drop(response_tx);
 
         let stage = StreamRoutingStage::new();
-        let join = tokio::task::spawn_blocking(move || {
-            stage.route_stream(handles, response_rx)
-        })
-        .await
-        .expect("router task panicked");
+        let join = tokio::task::spawn_blocking(move || stage.route_stream(handles, response_rx))
+            .await
+            .expect("router task panicked");
 
         assert!(matches!(
             join,

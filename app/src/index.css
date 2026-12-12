@@ -875,6 +875,12 @@ input[type="range"]:active::-webkit-slider-thumb {
     -webkit-backdrop-filter: none !important;
   }
 
+  /* Opt-in exception: restore blur on the drawer sheet surface only (never on descendants) */
+  .drawer-keep-blur {
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+  }
+
 @keyframes pulse-slow {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.65; }

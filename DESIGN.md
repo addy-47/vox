@@ -410,9 +410,9 @@ Behind the central orb, a radial membrane expands and contracts with VAD probabi
 
 Rather than standard conversation logs, Vox renders a holographic dialogue stream:
 
-* User queries bubble **left**; AI voice responses align **right**.
-* No card framing — text renders directly on the ambient field.
-* The scroll zone has a vertical CSS mask gradient so older turns dissolve upward.
+* User queries render inside compact, shrink-wrapped user message bubbles (`w-fit`, right-aligned, subtle `--accent`-tinted hairline surface, readable `--foreground` text, zero drop shadows).
+* Assistant spoken responses and Agent Activity Timelines render frameless directly on the ambient field.
+* The scroll zone uses lightweight edge fade gradients so older turns dissolve upward without forcing per-frame mask repaints during streaming.
 * Words and lines float up smoothly as they stream from the STT/LLM engines.
 
 ---

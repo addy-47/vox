@@ -1469,17 +1469,21 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
     match first {
         ControlMessage::Event(ev) => {
             assert_eq!(ev.event_name, "tool_activity");
-            assert_eq!(ev.payload.get("type").and_then(|v| v.as_str()), Some("call_started"));
-            assert_eq!(ev.payload.get("callId").and_then(|v| v.as_str()), Some("call-1"));
+            assert_eq!(
+                ev.payload.get("type").and_then(|v| v.as_str()),
+                Some("call_started")
+            );
+            assert_eq!(
+                ev.payload.get("callId").and_then(|v| v.as_str()),
+                Some("call-1")
+            );
         }
         other => panic!("expected forwarded tool_activity, got {other:?}"),
     }
     let second = within("recv sessions_changed", controller_link.recv_control())
         .await
         .expect("controller must receive sessions_changed");
-    assert!(
-        matches!(second, ControlMessage::Event(ref ev) if ev.event_name == "sessions_changed")
-    );
+    assert!(matches!(second, ControlMessage::Event(ref ev) if ev.event_name == "sessions_changed"));
 
     assert_eq!(
         desktop.lock().clone(),

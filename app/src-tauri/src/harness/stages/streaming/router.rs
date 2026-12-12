@@ -201,11 +201,7 @@ impl StreamRoutingStage {
                         "[Harness::Stream] Stream cancelled (turn {})",
                         handles.turn_id
                     );
-                    self.flush_token_ipc(
-                        handles,
-                        &mut pending_token_ipc,
-                        &mut pending_token_since,
-                    );
+                    self.flush_token_ipc(handles, &mut pending_token_ipc, &mut pending_token_since);
                     if !tool_calls_batch.is_empty() {
                         self.flush_remainder(handles);
                         let preamble_text = handles.accumulator.lock().assistant_response.clone();
@@ -279,11 +275,7 @@ impl StreamRoutingStage {
                     );
                 }
                 LlmResponse::ToolCall(call) => {
-                    self.flush_token_ipc(
-                        handles,
-                        &mut pending_token_ipc,
-                        &mut pending_token_since,
-                    );
+                    self.flush_token_ipc(handles, &mut pending_token_ipc, &mut pending_token_since);
                     handles.turn_metrics.record_llm_first_token();
                     log::info!(
                         "[Harness::Stream] ToolCall '{}' ({}) batched (turn {}, total_in_batch {})",
@@ -303,11 +295,7 @@ impl StreamRoutingStage {
                         "[Harness::Stream] Stream cancelled (turn {})",
                         handles.turn_id
                     );
-                    self.flush_token_ipc(
-                        handles,
-                        &mut pending_token_ipc,
-                        &mut pending_token_since,
-                    );
+                    self.flush_token_ipc(handles, &mut pending_token_ipc, &mut pending_token_since);
                     if !tool_calls_batch.is_empty() {
                         self.flush_remainder(handles);
                         let preamble_text = handles.accumulator.lock().assistant_response.clone();
@@ -328,11 +316,7 @@ impl StreamRoutingStage {
                         handles.turn_id,
                         err
                     );
-                    self.flush_token_ipc(
-                        handles,
-                        &mut pending_token_ipc,
-                        &mut pending_token_since,
-                    );
+                    self.flush_token_ipc(handles, &mut pending_token_ipc, &mut pending_token_since);
                     if let Err(e) = handles.event_tx.send(VoxEvent::Error(err.clone())) {
                         log::warn!("[Harness::Stream] Failed to dispatch Error: {}", e);
                     }

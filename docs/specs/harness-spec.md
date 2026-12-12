@@ -102,7 +102,9 @@ flowchart TD
 
 ### 4.2 Context Budgeting & Compaction
 - **RULE-HARN-04 (Context Utilization Formula)**: Context utilization MUST be calculated as:
-  $$\text{Utilization} = \frac{\text{Tracked In-Memory Tokens}}{\text{Model Context Window} - \text{Reserved Output Tokens}}$$
+  $$\text{Utilization} = \frac{\text{Tracked In-Memory Tokens}}{\text{Model Context Window} - \text{Reserved Output Headroom}}$$
+  where `Reserved Output Headroom` is bounded (e.g. $\min(\text{max\_output\_tokens}, \lfloor\text{Model Context Window} / 4\rfloor)$) so setting `max_output_tokens` to the model maximum never starves input context budget.
+- **RULE-HARN-04A (Voice-Agent Auto-Max & Reasoning Execution)**: Interactive agent turns (`Purpose::Conversation`) MUST default to `ReasoningMode::Enabled` and automatically resolve the maximum available `context_window` (propagated to providers such as Ollama `options.num_ctx`) and maximum available `max_output_tokens` across all providers (never capping interactive turns to a low bot default or emitting `0`). Explicit per-model user overrides stored in `models.parameters` win when present, clamped to the known model ceiling (`RULE-PROV-07`). Background compaction remains governed by `memory-spec.md RULE-MEM-06`.
 - **RULE-HARN-05 (Context Classification & Actions)**:
   - **Nominal ($< 65\%$)**: Healthy context; turn proceeds directly.
   - **Soft ($65\% \le \text{Utilization} < 85\%$)**: Context elevated; arms a 20-second quiet debounce timer upon turn completion. If the user remains silent for 20 seconds, background compaction executes.
@@ -135,11 +137,12 @@ flowchart TD
 
 ### 4.3 Prompt Structure & KV-Cache Stability
 - **RULE-HARN-07 (Fixed Prefix Order)**: To maximize KV-cache reuse across turns and reduce time-to-first-token, the root system prompt (Message 0) MUST enforce a strict fixed order:
-  1. Base Persona instructions (static prefix).
-  2. `<user_identity>`: Personal memory facts (capped at 20% of context window).
-  3. `<session_context>`: Historical summary of compacted turns (if present).
-  4. Passive memory negative guard (instructions to not recite memory unprompted).
-- **RULE-HARN-08 (No Tool Instructions in Prompt Text)**: Available tools MUST be declared strictly via the structured API tools parameter, NEVER injected as raw text into the system prompt.
+  1. Base Agentic Voice Persona instructions (static prefix: helpful voice-first agentic assistant; concise spoken/text replies; detailed reports/long outputs ALWAYS saved via `artifact`; brief incremental text updates during multi-step tool work; parallel tool execution encouraged).
+  2. Lightweight runtime environment anchor (OS, architecture, working directory).
+  3. `<user_identity>`: Personal memory facts (capped at 20% of context window).
+  4. `<session_context>`: Historical summary of compacted turns (if present).
+  5. Passive memory negative guard (instructions to not recite memory unprompted).
+- **RULE-HARN-08 (No Tool Descriptions in Prompt Text)**: Available tools MUST be declared strictly via the structured API `tools` parameter with self-contained tool descriptions and parameter schemas. Tool descriptions MUST NEVER be duplicated into the system prompt; at most 1–2 concise behavioral rules (e.g., artifact reporting, parallel tool calls) MAY appear in `[Context Rules]`.
 
 ### 4.4 3-Stream Demuxing & Speech Delivery
 - **RULE-HARN-09 (3-Stream Demuxing & Thinking Isolation)**:

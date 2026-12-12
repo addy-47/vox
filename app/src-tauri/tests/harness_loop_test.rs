@@ -6259,7 +6259,11 @@ fn vad_command_label(command: &VadCommand) -> String {
 
 /// Counts how many times the PTT path sent `label` to the VAD actor.
 fn observed_vad_count(observed: &Arc<parking_lot::Mutex<Vec<String>>>, label: &str) -> usize {
-    observed.lock().iter().filter(|entry| entry.as_str() == label).count()
+    observed
+        .lock()
+        .iter()
+        .filter(|entry| entry.as_str() == label)
+        .count()
 }
 
 /// Bounded presence wait until `label` has been seen at least `min_count` times.
@@ -6293,12 +6297,7 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
     tokio::time::timeout(Duration::from_secs(30), async {
         let rig = Rig::new().await;
         *rig.state.event_tx.lock() = Some(rig.pipeline_tx.clone());
-        rig.state
-            .settings
-            .write()
-            .unwrap()
-            .interaction
-            .mode = InteractionMode::PTT;
+        rig.state.settings.write().unwrap().interaction.mode = InteractionMode::PTT;
         {
             let mut guard = rig.state.harness.lock();
             guard
@@ -6411,7 +6410,13 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             owner: InteractionOwner::Assistant,
         });
         assert_eq!(
-            wait_for_vad_command(&observed, "StartWindowValidation", 1, Duration::from_secs(2)).await,
+            wait_for_vad_command(
+                &observed,
+                "StartWindowValidation",
+                1,
+                Duration::from_secs(2)
+            )
+            .await,
             1,
             "PttStart in AwaitingInput must open a VAD window: {:?}",
             observed.lock()
@@ -6421,7 +6426,8 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             owner: InteractionOwner::Assistant,
         });
         assert_eq!(
-            wait_for_vad_command(&observed, "StopWindowValidation", 1, Duration::from_secs(2)).await,
+            wait_for_vad_command(&observed, "StopWindowValidation", 1, Duration::from_secs(2))
+                .await,
             1,
             "PttStop in AwaitingInput must validate the VAD window: {:?}",
             observed.lock()
@@ -6438,7 +6444,10 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             } => {
                 assert_eq!(owner, InteractionOwner::Assistant);
                 assert_eq!(turn_id, turn_before, "draft Final must keep the turn id");
-                assert!(!audio.is_empty(), "draft Final must carry the validated audio");
+                assert!(
+                    !audio.is_empty(),
+                    "draft Final must carry the validated audio"
+                );
             }
             _ => panic!("expected SttCommand::Final for the PTT draft"),
         }
@@ -6470,7 +6479,13 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             owner: InteractionOwner::Assistant,
         });
         assert_eq!(
-            wait_for_vad_command(&observed, "StartWindowValidation", 2, Duration::from_secs(2)).await,
+            wait_for_vad_command(
+                &observed,
+                "StartWindowValidation",
+                2,
+                Duration::from_secs(2)
+            )
+            .await,
             2,
             "second PttStart must open a second VAD window"
         );
@@ -6478,7 +6493,8 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             owner: InteractionOwner::Assistant,
         });
         assert_eq!(
-            wait_for_vad_command(&observed, "StopWindowValidation", 2, Duration::from_secs(2)).await,
+            wait_for_vad_command(&observed, "StopWindowValidation", 2, Duration::from_secs(2))
+                .await,
             2,
             "PttCancel in AwaitingInput must close the VAD window: {:?}",
             observed.lock()
@@ -6488,7 +6504,10 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             "PttCancel must not dispatch STT audio"
         );
         assert_eq!(rig.state.pipeline.state(), InteractionState::AwaitingInput);
-        assert!(!cancel.is_cancelled(), "PttCancel draft must not cancel the turn");
+        assert!(
+            !cancel.is_cancelled(),
+            "PttCancel draft must not cancel the turn"
+        );
         assert_eq!(rig.state.pipeline.peek_turn_id(), turn_before);
 
         rig.send_event(VoxEvent::UserAnswerSubmitted {
