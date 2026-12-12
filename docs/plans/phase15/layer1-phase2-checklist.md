@@ -92,7 +92,15 @@
   `lib.rs` (shell), `core/engine.rs`, `setup/manager_ops.rs` (5), `ipc/settings.rs`→(moves E6; interim shell `vox_core` Paths methods), `services/memory/scheduler.rs`, `setup/model_manager.rs` users, settings load paths in `config/`, voice/model/setup dirs (full list frozen at batch start from grep, appended here verbatim before edits)
 - `VoxSettings::load` — gains `&VoxPaths` (callers: `AppState::new` via ports)
 - `app/src-tauri/src/lib.rs` — step 0: build `HostPathsConfig` (desktop `from_env`; mobile `from_app_data_dir(app.path().app_data_dir())`), `VoxPaths::resolve`, pass `Arc<VoxPaths>`; delete singleton init calls
-- Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; verify-targets exit 0.
+- Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; lib+bins clippy clean desktop + Android. NOTE: `app/src-tauri/tests/**` still calls deleted init fns (`common/paths.rs` TempPathsGuard, `common/harness.rs`, 3 seam files) — all-targets red until E3b (named, next item), same pattern as E1b.
+
+## E3b — Test paths adaptation (Test Engineer · GREEN at end)
+
+- Depends on: E3.
+- `app/src-tauri/tests/common/paths.rs` — TempPathsGuard/resolve helpers rebuilt on owned `VoxPaths` (no singleton): guard holds resolved `Arc<VoxPaths>`; read-only helpers resolve from config/env per call
+- `app/src-tauri/tests/common/harness.rs` — ports factory passes resolved `Arc<VoxPaths>` into `AppStatePorts.paths`; `paths::get()` reads → guard/state paths
+- `app/src-tauri/tests/remote_security_test.rs`, `remote_connection_test.rs` (+ compiler-enumerated same-pattern sites) — `init_with_root` sites → resolve-and-pass
+- Done: affected seams (`settings_persistence`, `session_lifecycle`, `database_persistence_boundary`) PASS whole-binary once each; `cargo test --no-run --release` clean. No assertion changes.
 
 ## E4 — `VoxRuntime::boot` + modes + menu-to-shell (RED→GREEN)
 
