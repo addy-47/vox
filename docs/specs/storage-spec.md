@@ -106,13 +106,12 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
 │   ├── logs/           # Rolling daily operational logs
 │   └── crashes/        # Panic backtraces, minidumps, and crash logs
 │
-├── run/                # Tier 6: Ephemeral Runtime State (0700)
-│   ├── vox.sock        # Unix domain IPC trigger socket
-│   ├── vox.pid         # Single-instance process lock
-│   ├── vox-llm.sock    # Unix domain socket for local LLM sidecar
+├── run/                # Tier 6: Ephemeral Runtime State (0700; prefers $XDG_RUNTIME_DIR/vox/ on Linux)
+│   ├── vox.sock        # Framed JSON-line control socket (Windows: \\.\pipe\vox-ctl)
+│   ├── vox.pid         # Cross-platform advisory InstanceLock held by HostMode::Exclusive
+│   ├── vox-llm.sock    # Unix domain socket for local LLM sidecar (Windows: Named Pipe)
 │   ├── vox-tts-clone.sock # Unix domain socket for voice cloning sidecar
-│   ├── vox-tts-cloud.sock # Unix domain socket for cloud TTS sidecar
-│   └── bin/            # Desktop keybind integration scripts
+│   └── vox-tts-cloud.sock # Unix domain socket for cloud TTS sidecar
 │
 └── bin/                # Tier 7: Downloadable Sidecar Executables (Mode 0755, Desktop-only)
     ├── vox-llm         # Local GGUF LLM inference runner
@@ -132,7 +131,11 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
 - **RULE-STORAGE-01 (Single Path Gateway)**: All path resolution MUST occur through the centralized paths component. Subsystems MUST NOT hardcode string paths or construct paths independently.
 - **RULE-STORAGE-02 (Disposable Cache Invariant)**: The `cache/` directory MUST contain only reproducible or ephemeral assets. If `cache/` is deleted entirely while the application is stopped, Vox MUST boot cleanly, reconstitute temporary assets, and suffer zero loss of user configuration, sessions, or transcripts.
 - **RULE-STORAGE-03 (Model Decoupling)**: Model weights MUST default to `~/.vox/models/` but MUST prioritize the `VOX_MODELS_DIR` environment variable when present.
-- **RULE-STORAGE-04 (Transient Runtime Sockets)**: Unix domain sockets and process locks MUST reside in `$XDG_RUNTIME_DIR/vox/` when available on Linux, falling back to `~/.vox/run/`. These directories MUST be created with POSIX mode `0700`.
+- **RULE-STORAGE-04 (Transient Runtime Sockets & Locks Precedence)**: Unix domain sockets and `vox.pid` (`InstanceLock`) MUST resolve via the deterministic 3-tier precedence (`architecture-spec.md RULE-ARCH-08A`, `0700` dir mode on Unix):
+  1. `$VOX_RUNTIME_DIR` if set (Unix socket/lock dir; Windows `vox.pid` dir and scoped Named Pipes `\\.\pipe\vox-ctl-<hash8>`).
+  2. Else if `$VOX_HOME` is explicitly overridden: `$VOX_HOME/run/` on Unix and `\\.\pipe\vox-ctl-<hash8>` / `\\.\pipe\vox-<name>-<hash8>` (8-hex-char hash of `$VOX_HOME`) on Windows.
+  3. Else (default `$VOX_HOME`): `$XDG_RUNTIME_DIR/vox/` on Linux (falling back to `~/.vox/run/`), `~/.vox/run/` on macOS, and `\\.\pipe\vox-ctl` (with `$VOX_HOME/run/vox.pid`) on Windows.
+  `InstanceLock` uses cross-platform advisory file locking (`File::try_lock` or OS equivalent). `vox.sock` speaks the ZBC framed JSON-line protocol defined in `cli-spec.md §5`.
 - **RULE-STORAGE-05 (Secret Isolation)**: API keys and server secrets MUST reside strictly in `config/providers.jsonc`. Telemetry, diagnostics, and UI debug logs MUST NEVER record or output the contents of `providers.jsonc`. Cloud TTS credentials follow this rule: `tts.azure_tts.key` (Speech resource key) lives in `providers.jsonc` only; Google uses local ADC with no stored secret; `tts.google_tts.project_override` is a non-secret quota hint.
 - **RULE-STORAGE-09 (Voice Asset Storage & LRU Cache)**:
   - Canonical active voice identifier persists as `tts.active_voice_id` and `realtime.active_voice_id` strings in `settings.jsonc`.
@@ -140,8 +143,8 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
   - Custom cloned audio samples persist in `data/voices/{id}/source.wav`, and precomputed speaker embedding tensors persist in `data/voices/{id}/baked/speaker.safetensors`.
   - On-demand synthesized preview audio files reside in disposable cache `cache/tts/previews/{sha256(provider + voice_id + prompt)}.wav` subject to a 25 MB / 50 files LRU cache boundary.
   - Remote provider catalogs persist directly in Turso database (`voices` table), never in configuration files.
-- **RULE-STORAGE-10 (Sidecar Binary Isolation)**: All downloaded sidecar executables MUST reside in `$VOX_HOME/bin/`. They MUST have POSIX permissions `0755` on Unix. On Windows, they MUST have the `.exe` extension. Deleting `$VOX_HOME/bin/` MUST NOT corrupt any user databases, settings, or model weights.
-- **RULE-STORAGE-11 (Sidecar IPC Sockets)**: Sidecar Unix Domain Sockets MUST reside in `~/.vox/run/` with permissions `0700`. Sidecar socket files MUST be swept and unlinked on application startup and clean exit.
+- **RULE-STORAGE-15 (Sidecar Binary Isolation)**: All downloaded sidecar executables MUST reside in `$VOX_HOME/bin/`. They MUST have POSIX permissions `0755` on Unix. On Windows, they MUST have the `.exe` extension. Deleting `$VOX_HOME/bin/` MUST NOT corrupt any user databases, settings, or model weights.
+- **RULE-STORAGE-11 (Sidecar IPC Sockets & Exclusive Sweep)**: Sidecar Unix Domain Sockets MUST reside in the resolved runtime directory (`$XDG_RUNTIME_DIR/vox/` or `$VOX_HOME/run/`) with permissions `0700`. Startup stale-socket sweeps MUST execute strictly under `HostMode::Exclusive` (`architecture-spec.md RULE-ARCH-10`); `HostMode::Client` processes MUST NOT sweep or unlink runtime sockets.
 - **RULE-STORAGE-12 (Desktop-Only Sidecars)**: The `bin/` directory and sidecar sockets MUST NOT be created or accessed on Android targets. Android relies strictly on in-app native runtimes or remote network services.
 - **RULE-STORAGE-13 (Tier 4 Tool Observation Cache Lifecycle)**:
   - Scoped tool observation spillover files MUST reside exclusively in `cache/tool_outputs/<session_id>/<sanitized_call_id>.txt`, resolved through `crate::utils::paths::session_tool_outputs_dir(session_id)`. Direct string construction of `~/.vox/cache` is forbidden (`RULE-STORAGE-01`).

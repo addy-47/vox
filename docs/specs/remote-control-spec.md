@@ -87,8 +87,8 @@ flowchart LR
 
     subgraph Laptop["Host (Laptop)"]
         Pipeline["STT → LLM → TTS"]
-        Gateway["Command Gateway"]
-        Emitter["IpcEmitter"]
+        Gateway["Command Gateway (vox-core)"]
+        Emitter["CoreEventBus / EventSink"]
         DB["Turso DB"]
         DesktopUI["Desktop Frontend"]
     end
@@ -258,7 +258,7 @@ stateDiagram-v2
 - **IPC Commands & Event Contracts**:
   - **Controller Initiation**: Controller frontend calls `pair_device(address, token, hostDeviceId, hostPublicKey)`. Local backend dials host, initiates Noise handshake, sends `PairRequest`, transitions `PairingState` to `AwaitingApproval`, and emits `remote_pairing_state_changed { state: "AwaitingApproval" }`.
   - **Host Inbound Request**: Host listener receives `PairRequest`, validates token, transitions `PairingState` to `AwaitingApproval`, and emits `remote_pairing_state_changed { state: "AwaitingApproval", deviceId, displayName, expiresAtMs }` to display `<AuthorizeDeviceModal>`.
-  - **Host Decision**: Host user answers modal via `approve_pairing(decision: "Approve" | "Reject")`. On "Approve", host saves peer to `paired_devices`, transitions `PairingState` to `Approved`, sends `PairApproved` over wire, cleanly closes pairing socket, sets `RemoteLinkState` to `Paired`, emits `remote_state_changed { link: "Paired", deviceId, displayName }`, and resets `PairingState` to `Idle`.
+  - **Host Decision**: Host user answers modal via `approve_pairing(decision: "Approve" | "Reject")`. When running headlessly (`vox serve` with no GUI modal), the host MUST either resolve the pending prompt via `vox pair <approve|reject>` (forwarding through `vox.sock` → `CommandGateway`) or fail closed with `PairDenied` if no interactive approval handler is attached. On "Approve", host saves peer to `paired_devices`, transitions `PairingState` to `Approved`, sends `PairApproved` over wire, cleanly closes pairing socket, sets `RemoteLinkState` to `Paired`, emits `remote_state_changed { link: "Paired", deviceId, displayName }`, and resets `PairingState` to `Idle`.
   - **Controller Completion**: Controller receives `PairApproved`, saves host to `paired_devices`, cleanly closes pairing socket, sets `RemoteLinkState` to `Paired`, emits `remote_state_changed { link: "Paired", deviceId, displayName }`, and resets `PairingState` to `Idle`.
   - **Denial / Expiry**: If denied or timed out (30s), both peers transition `PairingState` to `Denied { reason, kind }`, emit `remote_pairing_state_changed { state: "Denied", failureReason }`, close socket, and reset to `Idle`. `RemoteLinkState` remains in its previous state (`Unpaired` or `Paired`).
 
@@ -846,7 +846,7 @@ These events describe host state that is meaningful on both surfaces.
 
 **Remote control events:**
 - `remote_state_changed`: Emitted on every transition of `RemoteLinkState` (`Disabled`, `Unpaired`, `Paired`, `Connecting`, `Connected`, `Reconnecting`, `Failed`) to **both Host and Controller**. The Host desktop UI uses `link === "Connected"` to show the "Remote session active" badge and disable local desktop write controls, and `link === "Paired"` / `link === "Unpaired"` to hide the badge and restore local controls.
-- `remote_pairing_state_changed`: Emitted on `PairingState` transitions (`Idle`, `AwaitingApproval`, `Approved`, `Denied`) to **Host desktop** (driving `<AuthorizeDeviceModal>`) and **Controller** (driving pairing progress).
+- `remote_pairing_state_changed`: Emitted via `CoreEventBus` on `PairingState` transitions (`Idle`, `AwaitingApproval`, `Approved`, `Denied`) to **Host shell** (driving `<AuthorizeDeviceModal>` in GUI, or `stderr` prompt / `vox pair` in headless `vox serve`) and **Controller** (driving pairing progress).
 
 > [!IMPORTANT]
 > When the controller disconnects, the host MUST immediately resume sending pipeline events to the desktop window. The desktop is a passive observer during remote sessions, not permanently excluded.

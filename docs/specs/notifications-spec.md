@@ -158,6 +158,10 @@ flowchart TD
   - `vox_urgent`: High importance (heads-up banner with sound) for `Severity::Warning` and `Severity::Critical`.
 - Channel importance is write-once and MUST NOT be reset or deleted on startup to preserve user preferences.
 
+### 5.3 Headless CLI & Daemon Surface
+- When `vox-core` runs under a headless shell (`vox serve` or `vox run` per `cli-spec.md`), persistent drawer records (`NotificationOnly` and `ToastAndNotification`) MUST still commit to the Turso `notifications` table so they remain visible whenever the Tauri GUI launches.
+- Transient alerts (`ToastOnly` and the toast half of `ToastAndNotification`) MUST route through the injected `AlertSink` (`architecture-spec.md RULE-ARCH-03`)—rendering via native desktop notification daemons when a desktop session is available, or falling back cleanly to `stderr` / persistent storage without failing on pure headless TTYs.
+
 ---
 
 ## 6. Architectural Decisions & Alternatives

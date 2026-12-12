@@ -9,7 +9,7 @@ description: Cross-stack architectural invariants, state machine laws, hardware 
 
 # Vox — System Architecture Invariants
 
-These invariants govern the entire Vox runtime across Rust (`app/src-tauri/`), React (`app/src/`), sidecars (`sidecars/`), and specifications (`docs/specs/`). No spec, ticket, or code change may violate them.
+These invariants govern the entire Vox runtime across the shared pure-Rust core (`crates/vox-core/`), Tauri desktop/mobile shell (`app/src-tauri/`), React UI (`app/src/`), headless CLI (`cli/vox-cli/`, `cli/vox-trigger/`), ML sidecars (`sidecars/`), and specifications (`docs/specs/`). No spec, ticket, or code change may violate them.
 
 ---
 
@@ -47,10 +47,13 @@ These invariants govern the entire Vox runtime across Rust (`app/src-tauri/`), R
    - **Single-Writer Event Router (`vox-router`):** Serializes all `InteractionState` transitions (`RULE-EVT-01`). Never perform blocking I/O or inference on the router thread.
    - **Tokio Async Tasks:** Network I/O, WebSocket Link Supervisors, background process management, Turso DB persistence workers, and Tauri IPC dispatch.
 4. **Four-Boundary Distinction:** Designs and specs must explicitly distinguish:
-   - **Boundary 1 (UI $\to$ Local Backend):** Tauri IPC Commands (`invoke` strictly inside `app/src/services/`).
-   - **Boundary 2 (Local Backend $\to$ UI):** Tauri IPC Events (`emit` / `listen` via `eventsService.ts`).
-   - **Boundary 3 (Backend $\leftrightarrow$ Peer/External):** Network Wire Protocol (Noise_XX WebSocket frames, HTTP provider payloads, sidecar stdio/IPC).
-   - **Boundary 4 (Backend $\leftrightarrow$ Durable Storage):** Turso SQLite MVCC (`paired_devices`, `sessions`, `turns`, `session_tool_calls`) and `~/.vox/` config/cache files.
+   - **Boundary 1 (Shell / Transport $\to$ `CommandGateway`):** Tauri IPC (`invoke` strictly inside `app/src/services/`, thin deserialization inside `app/src-tauri/src/ipc/`), CLI `vox.sock` RPC, Remote Control `Req`, and future HTTP/MCP adapters all delegate to `vox-core::commands::CommandGateway`.
+   - **Boundary 2 (`CoreEventBus` $\to$ Shell):** `vox-core` pushes events via `CoreEventBus` to the injected `EventSink` (`TauriEmitter` / `CliEmitter` / `MockEventSink`), `AlertSink`, and `RemoteEventForwarder`.
+   - **Boundary 3 (`vox-core` $\leftrightarrow$ Peer/External):** Network Wire Protocol (Noise_XX WebSocket frames, HTTP provider payloads, sidecar UDS/Named Pipe IPC).
+   - **Boundary 4 (`vox-core` $\leftrightarrow$ Durable Storage):** Turso SQLite MVCC (`paired_devices`, `sessions`, `turns`, `session_tool_calls`) and `$VOX_HOME` config/cache files.
+5. **Host Admission & Crate Isolation (`architecture-spec.md`):**
+   - `crates/vox-core` MUST have zero `tauri`, `gtk`, `webkit2gtk`, or `clap` dependencies, and shells MUST boot exclusively through `VoxRuntime::boot(profile, host_mode, adapters)`.
+   - `HostMode::Exclusive` acquires `vox.pid` (`InstanceLock`), runs startup stale-socket sweeps, owns `vox.sock` and audio/hotkey hardware. `HostMode::Client` connects to Turso MVCC concurrently without acquiring `vox.pid` or sweeping `run/*.sock`.
 
 ---
 
@@ -58,6 +61,8 @@ These invariants govern the entire Vox runtime across Rust (`app/src-tauri/`), R
 
 | Domain | Authoritative Spec |
 | :--- | :--- |
+| System Topology, `VoxRuntime` & Host Ports | `docs/specs/architecture-spec.md` |
+| CLI, Headless Server & `vox-trigger` | `docs/specs/cli-spec.md` |
 | Pipeline Lifecycle & Event Routing | `docs/specs/events-spec.md` |
 | LLM Agent Harness & Step Loop | `docs/specs/harness-spec.md` & `docs/specs/tools-specs/` |
 | Tauri IPC Commands & Event Payloads | `docs/specs/ipc-spec.md` |

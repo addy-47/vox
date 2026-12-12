@@ -73,17 +73,18 @@ Both cloud TTS providers that require external vendor SDKs move into `sidecars/v
 ## 4. Workspace Structure
 
 ### 4.1 Cargo Workspace Root
-A `Cargo.toml` workspace is added at the repository root. The main app and sidecars become independent workspace members. Cargo builds only the member explicitly requested (e.g., `cargo build -p Vox` compiles the main app with zero sidecar dependency resolution).
+A `Cargo.toml` workspace sits at the repository root (governed top-level by `architecture-spec.md`). The pure-Rust runtime (`crates/vox-core`), thin Tauri shell (`app/src-tauri`), CLI binaries (`cli/vox-cli`, `cli/vox-trigger`), and sidecars are independent workspace members. Cargo builds only the member explicitly requested (e.g., `cargo build -p vox-core` or `cargo build -p vox-cli` compiles with zero Tauri or sidecar dependency resolution).
 
 ```text
 vox/
 ├── Cargo.toml                          # [workspace] root
+├── crates/
+│   └── vox-core/                       # Pure-Rust runtime + sidecar supervisor (desktop-only, cfg-gated)
+├── cli/
+│   ├── vox-cli/                        # Headless CLI (`vox`)
+│   └── vox-trigger/                    # Minimal Wayland hotkey dispatcher
 ├── app/
-│   └── src-tauri/
-│       ├── Cargo.toml                  # Main app — removes llama-cpp-*, chatterbox-rs (+ gcp if chosen)
-│       └── src/
-│           └── services/
-│               └── sidecar/            # Supervisor module (desktop-only, cfg-gated)
+│   └── src-tauri/                      # Thin Tauri shell (`Vox` GUI + Android `vox_lib`)
 └── sidecars/
     ├── vox-llm/                        # Local GGUF LLM runner
     │   ├── Cargo.toml                  # llama-cpp-4, llama-cpp-sys-4, axum, tokio
@@ -202,11 +203,11 @@ stateDiagram-v2
 ```
 
 ### 7.2 Rules
-- **RULE-SIDECAR-06 (Single Instance)**: At most one instance of each sidecar may run at a time. The supervisor holds an exclusive lock on `~/.vox/run/{name}.pid`.
+- **RULE-SIDECAR-06 (Single Instance & `HostMode::Client` Attach)**: At most one instance of each sidecar may run at a time. The spawning supervisor holds an exclusive lock on `{runtime_dir}/{name}.pid`. When a `HostMode::Client` process (`architecture-spec.md RULE-ARCH-10`, e.g., `vox run`) finds an existing healthy sidecar socket, it MUST attach as a client without spawning a duplicate process and MUST NOT shut down that shared sidecar on client exit.
 - **RULE-SIDECAR-07 (Health Gate)**: Vox MUST NOT route any requests to a sidecar until `GET /v1/models` (or `GET /health`) returns HTTP 200. Health polling interval is 200 ms, timeout is 5 seconds.
-- **RULE-SIDECAR-08 (Inactivity Reap)**: A sidecar process idle for 5 minutes (no requests in flight) MUST be terminated by the supervisor to release GPU memory.
-- **RULE-SIDECAR-09 (Crash Restart Limit)**: The supervisor MAY restart a crashed sidecar up to 3 consecutive times. After 3 failures, the supervisor emits a toast error and stops attempting. The user must manually re-activate.
-- **RULE-SIDECAR-10 (Graceful Shutdown)**: On Vox exit, the supervisor MUST send SIGTERM (Unix) or `TerminateProcess` (Windows) to all running sidecars and wait up to 2 seconds for clean exit.
+- **RULE-SIDECAR-08 (Inactivity Reap)**: A sidecar process idle for 5 minutes (no requests in flight) MUST be terminated by its owning supervisor to release GPU memory.
+- **RULE-SIDECAR-09 (Crash Restart Limit)**: The supervisor MAY restart a crashed sidecar up to 3 consecutive times. After 3 failures, the supervisor emits an alert error and stops attempting. The user must manually re-activate.
+- **RULE-SIDECAR-10 (Graceful Shutdown — Ownership-Scoped)**: On `HostMode::Exclusive` exit, the supervisor MUST send SIGTERM (Unix) or `TerminateProcess` (Windows) to all sidecars it manages and wait up to 2 seconds for clean exit. A `HostMode::Client` process MUST reap ONLY sidecar processes it personally spawned.
 - **RULE-SIDECAR-11 (Low Priority)**: Sidecars are spawned with below-normal process priority (`nice +10` on Unix, `BELOW_NORMAL_PRIORITY_CLASS` on Windows) to prevent audio capture stutters.
 
 ---

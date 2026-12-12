@@ -9,6 +9,7 @@ Architecture & Concurrency Specification. This document specifies the event-driv
 Vox coordinates low-latency voice interaction and operating system dictation across multiple parallel tasks. This specification establishes a single-writer event loop that eliminates race conditions, guarantees deterministic state transitions, and isolates high-frequency streaming data from the audio processing path.
 
 ### 1.3 Out of Scope
+- Workspace crate boundaries, `VoxRuntime` facade, and `EventSink` adapter ports (governed by `architecture-spec.md`).
 - Prompt assembly, token budgeting, and tool loop iterations (governed by `harness-spec.md`).
 - Virtual keyboard simulation and desktop clipboard safety (governed by `dictation-spec.md`).
 - Relational storage schemas and database transaction commits (governed by `db-spec.md`).
@@ -92,7 +93,7 @@ stateDiagram-v2
   - `utterance_id` (monotonic `AtomicU32`): Identifies the physical speech segment and audio capture buffer. Allocated on `SpeechStart` across all states.
   - `SpeechStart` increments `utterance_id` to bound the incoming physical audio frames, but MUST NOT increment `turn_id`. Monotonic turn rotation occurs strictly upon semantic resolution (`TranscriptFinal`).
   - Late-final detection is keyed strictly on `utterance_id < state.pipeline.peek_utterance_id()` (or epoch mismatch), NEVER on `turn_id + 1 == peek_turn_id()`. Because `turn_id` remains unincremented during Stage 1 `Listening`, relying on turn adjacency drops valid late finals; physical utterance tracking resolves late segments deterministically.
-- **RULE-EVT-02 (High-Frequency Stream Isolation)**: Real-time text tokens, interim subtitle updates, audio energy levels, and latency milestone metrics MUST bypass the central router queue and stream directly to the user interface. Central event volume MUST remain under 10 events per minute.
+- **RULE-EVT-02 (High-Frequency Stream Isolation)**: Real-time text tokens, interim subtitle updates, audio energy levels, and latency milestone metrics MUST bypass the central router queue and stream directly via `CoreEventBus` to the host `EventSink` (`architecture-spec.md RULE-ARCH-06`, `RULE-ARCH-07`). Central event volume MUST remain under 10 events per minute. `EventSink` implementations MUST remain strictly non-blocking on the router thread.
 - **RULE-EVT-03 (Immediate Speech-End Response)**: When user speech concludes (speech detection silence cutoff or push-to-talk key release), the system MUST transition immediately from `Listening` to `Thinking`.
   - If speech-to-text yields recognized words, processing continues to response generation.
   - If speech-to-text yields empty text, the pipeline evaluates the **Stage 2 empty-transcript paths** governed by `RULE-EVT-08 §2a`: if `llm_done == true` → `Ready`; if `llm_done == false` and `current_activity.is_some()` → `Working`; otherwise rearm the stream token and resume `Thinking`. An informative notice MUST be displayed in all three cases. `RULE-EVT-03` does NOT unconditionally transition to `Ready`; the full Stage 2 resolution in `RULE-EVT-08 §2a` determines the destination state.
@@ -106,7 +107,7 @@ stateDiagram-v2
 - **RULE-EVT-06 (Deep Sleep Offload)**: When an assistant session remains in `Paused` state for 5 continuous minutes without resumption:
   1. The assistant state MUST transition to `Sleeping`.
   2. Language model and speech synthesis weights MUST be unloaded from memory to free system RAM.
-  3. If dictation is enabled, the speech-to-text model MUST remain loaded in memory to allow instant hotkey dictation.
+  3. If **Passive** dictation is enabled, the speech-to-text model MUST remain loaded in memory for continuous background detection; under **Push-To-Talk (PTT)** dictation, STT weights obey `dictation-spec.md RULE-DICT-04` (lazy load on hotkey press and eviction after `dictation.idle_unload_secs` while the Assistant is `Idle` or `Sleeping`).
   4. Resuming from `Sleeping` MUST re-warm models in the background before entering `Ready`.
 - **RULE-EVT-07 (Lock-Free Ingestion Gating)**: Audio frame ingestion into processing buffers MUST be governed strictly by an atomic gate flag recomputed whenever either track changes state.
   - The gate is OPEN if the assistant is `Ready`, `Listening`, `Thinking`, `Speaking`, `Working`, or `AwaitingInput`, OR dictation is `Ready`, `Listening`, or `Thinking`.

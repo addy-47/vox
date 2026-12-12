@@ -38,10 +38,12 @@ Dictation serves as an ambient, operating-system-level speech-to-text utility. I
   1. The initial hotkey trigger MUST transition dictation state to `Listening` and begin speech capture.
   2. A secondary hotkey trigger MUST immediately finalize capture and begin transcription (`Thinking`).
   3. If speech has commenced and no further speech frames are detected for 1200ms, the system MUST automatically finalize capture and begin transcription.
-- **RULE-DICT-04 (Lazy Resource Allocation)**: Under Push-To-Talk mode, speech-to-text inference weights MUST be loaded on-demand on initial activation. Following 5 minutes of total inactivity, idle resources MAY be evicted from memory.
+- **RULE-DICT-04 (Lazy Resource Allocation & Idle Unload)**: Under Push-To-Talk mode, speech-to-text inference weights MUST be loaded on-demand on initial activation. Following `dictation.idle_unload_secs` (default `300`s / 5 minutes; reload policy: `Hot`; valid range: `0` to disable eviction or `30..=3600` seconds) of total inactivity while both Dictation and Assistant tracks are inactive (`Idle` or `Sleeping`), idle STT and audio capture resources MUST be evicted from memory to reclaim RAM while keeping `HotkeyDriver` and `vox.sock` armed.
 
 ### 3.3 Output Routing & Clipboard Safety
-- **RULE-DICT-05 (Mutually Exclusive Destinations)**: Dictation output MUST be dispatched to exactly one configured destination: `Paste`, `Clipboard`, or `Tray`.
+- **RULE-DICT-05 (Mutually Exclusive Destinations & Headless Fallback)**: Dictation output MUST be dispatched to exactly one configured destination: `Paste`, `Clipboard`, `Tray`, or `Stdout`.
+  - `Stdout` is strictly an ephemeral CLI runtime override (`--output stdout`) and MUST NOT be persisted to `settings.jsonc`.
+  - When running in headless mode (`cli-spec.md`) with configured mode `Tray` and no explicit CLI override, the system MUST emit a warning alert and deterministically fall back to `Clipboard`.
 - **RULE-DICT-06 (Clipboard Preservation Contract)**: When using `Paste` output mode:
   1. The system MUST back up existing clipboard text before writing the transcript.
   2. The system MUST dispatch the synthetic paste keystroke (`Ctrl+V` or `Cmd+V`).
@@ -69,7 +71,8 @@ flowchart TD
     Trans --> Cache["Store in Memory Recovery Cache"]
     Trans --> Route{"Configured Output Mode?"}
     
-    Route -- Tray --> HUD["Append to Floating Tray HUD Ring Buffer"]
+    Route -- Tray --> HUD["Append to Floating Tray HUD Ring Buffer (or Clipboard fallback if headless)"]
+    Route -- Stdout --> StdOut["Write transcript line to stdout (CLI mode)"]
     Route -- Clipboard --> ClipOnly["Copy to System Clipboard + 3s Toast"]
     Route -- Paste --> PasteFlow["Paste Output Pipeline"]
     
@@ -138,10 +141,14 @@ Directly inputs text into the current focused window. Follows the Clipboard Safe
 Copies the transcript to the system clipboard without generating synthetic keystrokes. Retains the clipboard payload for 30 seconds. Emits an ephemeral receipt toast.
 
 ### 5.3 Mode 3: Floating Tray HUD (`Tray`)
-Renders transcript turns in an ephemeral desktop overlay window.
+Renders transcript turns in an ephemeral desktop overlay window (Tauri GUI shell only).
 - Transcripts append sequentially separated by newlines.
 - Buffered in an in-memory ring buffer (up to 15 turns); completely wiped upon application exit.
 - Does not inject keystrokes or alter system clipboard contents.
+- When running in headless CLI mode (`vox serve`), `Tray` is unavailable and deterministically falls back to `Clipboard` with a warning (`RULE-DICT-05`).
+
+### 5.4 Mode 4: Standard Output (`Stdout` — Ephemeral CLI Override)
+Writes the finalized transcript line directly to `stdout` for headless CLI sessions and shell pipelines (`cli-spec.md RULE-CLI-02`). Available strictly via ephemeral CLI `--output stdout` (never persisted to `settings.jsonc`). Does not inject keystrokes or alter system clipboard contents.
 
 ---
 

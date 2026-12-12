@@ -9,6 +9,7 @@ Interaction Ownership & Focus Lifecycle Specification. This document specifies t
 Vox runs two concurrent speech tracks: an ambient OS utility (Dictation) and a conversational AI harness (Assistant). This specification enforces strict priority gating, eliminates hotkey race conditions, and prevents state hijacking.
 
 ### 1.3 Out of Scope
+- Workspace crate topology, `VoxRuntime` profiles, and `HostMode::{Exclusive, Client}` admission (governed by `architecture-spec.md`).
 - STT model inference algorithms and acoustic model weights (governed by model manifests).
 - Virtual keyboard simulation and paste engine platform internals (governed by `dictation-spec.md`).
 - Inter-process communication schema definitions (governed by `ipc-spec.md`).
@@ -92,7 +93,8 @@ flowchart TD
 - **RULE-OWN-01 (Session Focus Marker)**: The system MUST maintain a single primary session focus marker representing whether the user is engaged in an active Assistant session or in ambient Dictation mode.
 - **RULE-OWN-02 (Exclusive User-Command Driver)**: The session focus marker MUST be mutated exclusively by explicit user session lifecycle actions (`StartSession`, `PauseSession`, `ResumeSession`, `EndSession`) and application startup.
 - **RULE-OWN-03 (Worker Non-Authority)**: Background workers, audio listeners, hotkey listeners, and pipeline stages MUST NEVER mutate the session focus marker.
-- **RULE-OWN-04 (Dictation Read-Only Invariant)**: The dictation pipeline and global dictation hotkey MUST NEVER mutate the session focus marker. They strictly inspect system state and enqueue processing events (`PttStart { owner: Dictation }`).
+- **RULE-OWN-04 (Dictation Read-Only Invariant)**: The dictation pipeline and global dictation `HotkeyDriver` (across both GUI and headless `vox serve` hosts under `HostMode::Exclusive`) MUST NEVER mutate the session focus marker. They strictly inspect system state and enqueue processing events (`PttStart { owner: Dictation }`).
+- **RULE-OWN-04A (Headless vs. GUI Parity)**: Track ownership, priority gating, and remote capture exclusivity execute uniformly inside `vox-core` regardless of whether the `Exclusive` host is the Tauri GUI or headless `vox serve`.
 
 ### 4.2 State-Driven Gating (Zero Settings Sniffing)
 - **RULE-OWN-05 (State Reflection)**: Pipeline actors MUST determine dictation readiness from the active dictation state machine, NEVER by reading raw settings files directly.

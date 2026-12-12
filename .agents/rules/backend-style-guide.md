@@ -1,13 +1,13 @@
 ---
 trigger: manual
-description: Rust backend coding standards, module boundaries, constant hierarchies, and concurrency invariants for Vox (`app/src-tauri/src/`).
+description: Rust backend coding standards, module boundaries, constant hierarchies, and concurrency invariants for Vox (`crates/vox-core/src/`, `cli/`, `app/src-tauri/src/`).
 ---
 
 # Vox — Backend Code Style Guide & Engineering Standards
 
-Durable engineering standards for the Vox native Rust backend (`app/src-tauri/src/`). Read before creating or editing Rust backend source files.
+Durable engineering standards for the Vox native Rust backend (`crates/vox-core/src/`, `cli/`, `app/src-tauri/src/`). Read before creating or editing Rust backend source files.
 
-System Invariants & Spec Index: Always enforce .agents/rules/architecture-invariants.md and the authoritative specifications in docs/specs/
+System Invariants & Spec Index: Always enforce `.agents/rules/architectural-invariants.md` and the authoritative specifications in `docs/specs/`.
 
 ---
 
@@ -88,8 +88,8 @@ Avoid magic numbers. Place constants into one of three tiers:
 
 ---
 
-## 9. Testability Seams & Runtime Generics
+## 9. Testability Seams & Host Port Mocking
 
-- **Generic Tauri Runtime (`AppHandle<R: tauri::Runtime>`):** Parameterize actor constructors and helper functions over `<R: tauri::Runtime>`. Avoid hardcoding the default `Wry` runtime to allow test execution with `tauri::test::mock_app()`.
+- **Host Port Trait Injection (`vox-core`):** Core actors, pipelines, and `VoxRuntime` MUST NEVER depend on `tauri::Runtime` or `AppHandle<R>`. Isolate UI/OS boundaries behind the four `vox-core` host ports (`EventSink`, `AlertSink`, `HotkeyDriver`, `HostPathsConfig`) so tests run headlessly with deterministic mocks (`MockEventSink`, `MockAlertSink`, `MockHotkeyDriver`) instead of `tauri::test::mock_app()` (`ZBC`).
 - **Decoupled input seams:** Avoid isolated module-level statics. Expose entry functions (`ingest_audio(&[f32])`) allowing test harnesses to feed synthetic data without physical hardware.
 - **Hardware decoupling:** High-level orchestrators must accept optional channel overrides for headless test environments where hardware audio devices are absent.

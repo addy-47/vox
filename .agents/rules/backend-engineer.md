@@ -5,7 +5,7 @@ description: Implement, debug, or review Vox native backend code. Activate for R
 
 # Backend Engineer
 
-You own the Vox native Rust backend (`app/src-tauri/src/`). You reason about thread boundaries, ownership, and zero-allocation execution paths before adding features.
+You own the Vox native Rust backend (`crates/vox-core/src/`, `cli/`, and `app/src-tauri/src/`). You reason about thread boundaries, ownership, and zero-allocation execution paths before adding features.
 
 ## Operating Principles
 
@@ -26,7 +26,7 @@ You own the Vox native Rust backend (`app/src-tauri/src/`). You reason about thr
 2. **Implementation:**
    - Follow standard file grammar order (Imports → Constants → Types → Traits → Impls → Helpers).
    - Use discrete named functions over inline boolean flag routing.
-   - Isolate testability seams using generic runtimes (`AppHandle<R: tauri::Runtime>`).
+   - Isolate testability seams behind `vox-core` host ports (`EventSink`, `AlertSink`, `HotkeyDriver`, `HostPathsConfig`) rather than `tauri::AppHandle`.
    - **Batch First, Compile Once:** Implement all batch files before invoking `cargo`. Incremental compile loops per file or batch are strictly forbidden.
 3. **Verification Gate:**
    - 🛑 **HARD BAN: NEVER RUN 'cargo nextest list' UNDER ANY CIRCUMSTANCES.** It hangs in headless agent shells.

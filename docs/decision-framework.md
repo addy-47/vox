@@ -281,7 +281,69 @@ LiveKit Agents simplifies building **cloud-hosted voice bots for web apps and ph
 
 ---
 
-## 7. Final Guiding Principles
+## 7. Headless Runtime & CLI Architecture Pivot (`vox-core` + `vox` CLI)
+
+> Authoritative specs: [`architecture-spec.md`](specs/architecture-spec.md) & [`cli-spec.md`](specs/cli-spec.md)
+
+### Decision #12: Why Extract `crates/vox-core` Instead of a Dictation Sidecar?
+
+**Decision:** Extract all non-UI runtime modules into a unified pure-Rust crate `crates/vox-core` linked by both `app/src-tauri` (GUI + Android) and `cli/vox-cli` (headless CLI), rather than running dictation as a separate sidecar binary.
+
+**Why:**
+- `sidecar-spec.md §3` classifies `cpal`, `earshot`, and `sherpa-onnx` as **Native** components. A dictation sidecar would duplicate multi-gigabyte STT models in RAM and contend with the main app over microphone capture, `RemoteLinkState`, and global hotkeys (`ownership-spec.md`).
+- Android prohibits spawning downloaded executables (`SELinux` `W^X`) and requires in-process linking into `libvox_lib.so`.
+- Unlike micro-crate splits rejected in Phase 4, one unified `vox-core` crate preserves internal actor channels, `PipelineAtomics`, and single-writer `vox-router` invariants while enforcing zero `tauri` / `gtk` / `webkit2gtk` dependencies at compile time.
+
+**Rejected Alternative:** A `vox-dictation` sidecar process, or Cargo feature flags inside `app/src-tauri` (violates ZBC and fragments `--no-default-features` build caches).
+
+**Memorable Rule:** > One core runtime, multiple thin shells; sidecars are for optional external SDKs and heavy C++ inference, not native audio or track state.
+
+---
+
+### Decision #13: `VoxRuntime` Facade, `CommandGateway`, & Four Host Ports
+
+**Decision:** Expose a single `VoxRuntime::boot(profile, host_mode, adapters)` facade (`VoiceHost`, `HeadlessTextAgent`), move all domain command logic out of `app/src-tauri/src/ipc/` into `crates/vox-core/src/commands/` (`CommandGateway`), and inject UI/OS hooks via four host ports (`EventSink`, `AlertSink`, `HotkeyDriver`, `HostPathsConfig`) plus a core-owned `CoreEventBus`.
+
+**Why:**
+- Eliminates duplicated business logic across Tauri IPC, CLI `vox.sock` RPC, Remote Control `RealCommandGateway`, and future Cloud HTTP/WS or MCP servers.
+- Prevents shells from manually wiring `VoxDb`, `Harness`, and `PersistenceWorker` (eliminating wiring-drift bugs) and keeps Android `app_data_dir()` injection clean via `HostPathsConfig`.
+- Keeps Remote Control event forwarding active in headless `vox serve` mode (`CoreEventBus`, enforcing `remote-control-spec.md §9.2` pipeline suppression), and prevents `vox-router` from stalling on synchronous WebKitGTK window operations (`RULE-EVT-01`).
+
+**Rejected Alternative:** Leaving command handlers inside `app/src-tauri/src/ipc/` and duplicating them in `cli/vox-cli`, or keeping `<R: tauri::Runtime>` + `tauri::test::mock_app()` in core tests.
+
+**Memorable Rule:** > Put command logic once in `vox-core`; every GUI, CLI, Cloud, and MCP surface is a thin transport adapter.
+
+---
+
+### Decision #14: `HostMode::Exclusive` vs. `HostMode::Client` Admission
+
+**Decision:** Partition `VoxRuntime` startup into `HostMode::Exclusive` (`Vox` GUI, `vox serve`, `vox service`) and `HostMode::Client` (`vox run`, `vox status`, `vox session`, `vox models`).
+
+**Why:**
+- Turso MVCC (`BEGIN CONCURRENT`) supports concurrent database readers and writers safely. Blocking `vox run` whenever `Vox` GUI or `vox serve` is open creates needless friction.
+- Conversely, letting `HostMode::Client` run startup socket sweeps (`RULE-STORAGE-11`) or global sidecar shutdowns (`RULE-SIDECAR-06`) would unlink a live GUI's `vox.sock` or kill its active `vox-llm` sidecar.
+- Splitting admission modes keeps single-host ownership strict (`vox.pid` `InstanceLock`) while allowing safe concurrent CLI execution.
+
+**Rejected Alternative:** Blocking all CLI invocations whenever an exclusive host holds `vox.pid`, or running unguarded startup socket sweeps on every CLI invocation.
+
+---
+
+### Decision #15: OpenCode CLI Convention (`vox serve` / `vox service` / `vox run`) + Zero-ML `vox-trigger`
+
+**Decision:**
+1. Follow `opencode` / `ollama` verb semantics (`vox serve`, `vox service start|stop|status|restart`, `vox run`, `vox models`, `vox session`), keeping bare `vox` as adaptive banner + help in `v1.0`–`v2.0` so bare `vox` can promote to the `v2.5` TUI without breaking existing server scripts.
+2. Build `cli/vox-cli` with `clap` v4 + `anstyle` + `anstream` (semantic 16-color ANSI tokens, automatic `NO_COLOR` and TTY compliance, zero hardcoded RGB escape sequences).
+3. Ship a tiny zero-ML `cli/vox-trigger` binary speaking framed JSON-line `ControlRequest` over `vox.sock` (`<15 ms` Wayland dispatch budget), deleting legacy plaintext `"trigger"` and `nc`/`python3` scripts (`ZBC`).
+4. Enforce `dictation.idle_unload_secs` so idle `vox serve` frees ~2.5 GB Nemotron STT RSS when inactive.
+5. Roll out in staged sprints: Sprint 1A (`vox-core` extraction + `v1.0` headless `vox serve` dictation, `vox service`, `vox status`, `vox models`, `vox-trigger`), Sprint 1B (`v1.1` `vox run`/`session`), Sprint 2 (`v2.0` `StartSession` voice daemon + pure-Rust Linux D-Bus SNI / macOS-Windows `tray-icon` session controls), and `v2.5+` (TUI + MCP).
+
+**Rejected Alternative:** Making bare `vox` block as a server in `v1.0` and breaking scripts in `v2.5`; linking `ort`/`sherpa-onnx` inside the Wayland hotkey trigger binary; hardcoding terminal RGB colors.
+
+**Memorable Rule:** > Never link ONNX/Sherpa into a hotkey trigger, and never hardcode terminal RGB colors.
+
+---
+
+## 8. Final Guiding Principles
 
 When evaluating any future technology for Vox, ask five questions:
 
@@ -305,4 +367,4 @@ The architecture therefore prioritizes predictable latency, low memory overhead,
 
 ---
 
-**Last Updated:** 2026-11-25
+**Last Updated:** 2026-12-12

@@ -6,9 +6,11 @@
 Boundary & Interface Specification. This document specifies the frontend-to-backend command interfaces, backend-to-frontend event contracts, serialization schemas, and error conventions for Vox.
 
 ### 1.2 Purpose
-Vox separates the native desktop/audio runtime from the user interface. This specification defines the strongly-typed asynchronous contract across this boundary, ensuring atomic mutations, predictable reload policies, and event-driven UI updates.
+Vox separates the pure-Rust core runtime (`vox-core`) from its hosting shells (Tauri GUI, headless `vox` CLI, future Vox Cloud API, and future MCP server). This specification defines the canonical command contracts on `vox-core::commands::CommandGateway` and outbound `CoreEventBus` event schemas, ensuring every transport adapter wraps one single source of truth.
 
 ### 1.3 Out of Scope
+- Workspace boundaries, `VoxRuntime`, and the four host adapter ports (governed by `architecture-spec.md`).
+- CLI command syntax, terminal styling, and `vox.sock` JSON-line framing (governed by `cli-spec.md`).
 - Database table schemas and SQL execution (governed by `db-spec.md`).
 - Memory consolidation algorithms and semantic embeddings (governed by `memory-spec.md`).
 - Real-time internal pipeline audio buffers and actor channels (governed by `events-spec.md`).
@@ -31,8 +33,8 @@ Vox separates the native desktop/audio runtime from the user interface. This spe
 ## 3. Boundary Invariants & Protocol Rules
 
 ### 3.1 Service Boundary
-- **RULE-IPC-01 (Strict Boundary)**: The user interface layer MUST NEVER invoke raw transport primitives directly from presentation components. All IPC calls MUST route through strongly-typed frontend service modules.
-- **RULE-IPC-02 (Adapter Only)**: Backend IPC handlers MUST act strictly as transport adapters. Handlers MUST validate input parameters, delegate execution to domain services or persistence components, and write zero raw queries.
+- **RULE-IPC-01 (Strict Boundary)**: Presentation components and thin shell wrappers MUST NEVER invoke raw transport primitives directly. Frontend calls route through typed service modules; backend transport adapters (Tauri `#[tauri::command]`, CLI `vox.sock`, Remote `RealCommandGateway`, and future Cloud/MCP adapters) MUST delegate directly to `vox-core`'s `CommandGateway`.
+- **RULE-IPC-02 (Adapter Only)**: Shell IPC handlers (`app/src-tauri/src/ipc/`) MUST act strictly as thin parameter-deserialization wrappers over `CommandGateway` (with an explicit carve-out for strictly GUI/webview-only UI commands such as window/tray chrome and wizard reveal per `architecture-spec.md RULE-ARCH-08`). All domain logic, validation, and reload policy resolution live inside `vox-core` with zero raw queries outside `persistence/`.
 - **RULE-IPC-03 (Case Serialization)**: Parameter contracts MUST accept parameters in `camelCase` from the frontend and serialize output payloads to `camelCase` JSON.
 
 ### 3.2 Error & Response Contracts
@@ -51,12 +53,12 @@ Vox separates the native desktop/audio runtime from the user interface. This spe
 sequenceDiagram
     autonumber
     actor User
-    participant UI as Frontend (UI Layer)
-    participant SVC as Frontend Service Module
-    participant IPC as IPC Command Bridge
-    participant DOM as Domain Service (Backend)
+    participant UI as Shell / Frontend (GUI / CLI / Remote)
+    participant SVC as Shell Service / Transport Wrapper
+    participant IPC as CommandGateway (vox-core)
+    participant DOM as Domain Service (vox-core)
     participant DB as Turso Persistence
-    participant EVT as Central Event Router
+    participant EVT as CoreEventBus & EventSink
 
     Note over User,EVT: Command & Query Invocations
     User->>UI: Action (e.g. Pause Session / Update Setting)
@@ -149,6 +151,7 @@ sequenceDiagram
 | `set_mic_muted` | `muted: boolean` | `void` | Gates microphone audio ingestion before VAD. |
 | `set_session_private_mode`| `enabled: boolean` | `void` | Enables incognito mode; suppresses database logging for current session. |
 | `list_audio_devices` | None | `Array<AudioDevice>` | Enumerates available host microphones and sample rates. |
+| `get_runtime_snapshot` | None | `RuntimeSnapshot \| null` | Returns current engine/pipeline runtime status, active states, and telemetry snapshot (shared by GUI monitoring and `vox status` over `vox.sock`). |
 
 ### 4.6 Settings & Model Management Domain
 Settings mutations trigger one of three reload policies returned to the frontend:
@@ -260,7 +263,7 @@ When `state_changed` has `state === "Working"`, it MUST include an `activity` en
 
 | Decision | Choice | Rationale | Rejected Alternative |
 | :--- | :--- | :--- | :--- |
-| **Transport Boundary** | Native Desktop IPC Bridge (Tauri v2) | Low overhead, zero network port binding, native OS window lifecycle integration. | Local WebSocket or HTTP server (opens local attack surface and port collision issues). |
+| **Transport Boundary** | Transport-agnostic `CommandGateway` + `CoreEventBus` in `vox-core` (wrapped by Tauri IPC, `vox.sock`, Remote Control, future Cloud/MCP) | Keeps command logic in one place across GUI, headless CLI, and future API/MCP transports without duplicating handlers. | Keeping command logic inside `app/src-tauri/src/ipc/` (forced CLI and Remote gateways to depend on `AppHandle` or duplicate logic). |
 | **Memory IPC Format** | Rendered Markdown on Wire, Canonical JSON in DB | Keeps the frontend editor simple while maintaining structured semantic blocks in the database. | Transmitting raw JSON trees to frontend (forces complex AST manipulation into UI components). |
 | **Batch Revision Resolution** | Atomic batch array in single IPC call | Eliminates race conditions and reduces N IPC roundtrips when reviewing suggestions. | Single-item resolution endpoints (causes multi-turn UI lag and partial commit states). |
 | **Activity Envelope Polymorphism** | Generic `{ kind, name, callId }` structure | Uniformly represents non-terminal operations (tool executions and harness compactions) without schema bloat. | Separate top-level fields for every potential operation type. |
