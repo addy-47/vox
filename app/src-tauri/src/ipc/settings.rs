@@ -2,22 +2,21 @@ use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    config::{
+use vox_core::config::{
         apply_model_parameter_mutation, apply_setting_mutation, apply_settings_patch_tree,
         build_settings_contract, dispatch_worker_command, get_setting_reload_policy,
         handle_setting_side_effects, is_secret_key, request_engine_restart,
         schedule_debounced_save, supported_keys_for_domain, SettingReloadPolicy, SettingsContract,
         VoxSettings,
-    },
-    core::{
+    };
+use vox_core::core::{
         error::VoxIpcError,
         events::{IpcEvent},
         state::AppState,
-    },
-    services::tts::auth::redact_secret,
-    utils::paths,
-};
+    };
+use vox_core::services::tts::auth::redact_secret;
+use vox_core::utils::paths;
+
 
 /// Initial boot payload returned to the frontend during application initialization.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -181,6 +180,7 @@ pub async fn update_setting<R: tauri::Runtime>(
 
     let policy = get_setting_reload_policy(&domain, &key);
     handle_setting_side_effects(&state, &domain, &key, &value).await;
+    crate::tray::update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
 
     if policy == SettingReloadPolicy::WorkerCommand {
         dispatch_worker_command(&state, &domain, &key, &value).await;
@@ -242,28 +242,28 @@ pub async fn set_appearance<R: tauri::Runtime>(
 
     {
         if let Some(ref da) = dark_accent {
-            if !crate::config::mutation::is_valid_hex_color(da) {
+            if !vox_core::config::mutation::is_valid_hex_color(da) {
                 return Err(VoxIpcError::InvalidArgument(format!(
                     "dark_accent must be a valid #RRGGBB hex color, got '{da}'"
                 )));
             }
         }
         if let Some(ref la) = light_accent {
-            if !crate::config::mutation::is_valid_hex_color(la) {
+            if !vox_core::config::mutation::is_valid_hex_color(la) {
                 return Err(VoxIpcError::InvalidArgument(format!(
                     "light_accent must be a valid #RRGGBB hex color, got '{la}'"
                 )));
             }
         }
         if let Some(ref db) = dark_bg {
-            if !crate::config::mutation::is_valid_hex_color(db) {
+            if !vox_core::config::mutation::is_valid_hex_color(db) {
                 return Err(VoxIpcError::InvalidArgument(format!(
                     "dark_bg must be a valid #RRGGBB hex color, got '{db}'"
                 )));
             }
         }
         if let Some(ref lb) = light_bg {
-            if !crate::config::mutation::is_valid_hex_color(lb) {
+            if !vox_core::config::mutation::is_valid_hex_color(lb) {
                 return Err(VoxIpcError::InvalidArgument(format!(
                     "light_bg must be a valid #RRGGBB hex color, got '{lb}'"
                 )));
@@ -335,6 +335,7 @@ pub async fn apply_settings_patch<R: tauri::Runtime>(
             .cloned()
             .unwrap_or(serde_json::Value::Null);
         handle_setting_side_effects(&state, domain, key, &value).await;
+        crate::tray::update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
 
         let policy = get_setting_reload_policy(domain, key);
         if policy == SettingReloadPolicy::WorkerCommand {
@@ -397,18 +398,21 @@ pub async fn reset_settings<R: tauri::Runtime>(
         &serde_json::json!(defaults.memory.private_mode),
     )
     .await;
+    crate::tray::update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     handle_setting_side_effects(&state,
         "memory",
         "context_retrieval_enabled",
         &serde_json::json!(defaults.memory.context_retrieval_enabled),
     )
     .await;
+    crate::tray::update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     handle_setting_side_effects(&state,
         "interaction",
         "web_search_enabled",
         &serde_json::json!(defaults.interaction.web_search_enabled),
     )
     .await;
+    crate::tray::update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
 
     if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!(

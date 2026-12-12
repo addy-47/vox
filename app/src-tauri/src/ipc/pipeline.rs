@@ -3,8 +3,7 @@ use std::sync::{atomic::Ordering, Arc};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    core::{
+use vox_core::core::{
         engine::{start_audio_engine, stop_audio_engine},
         error::VoxIpcError,
         events::{
@@ -12,15 +11,15 @@ use crate::{
             TaskDto, UserQuestionAnswer, VoxEvent,
         },
         state::{AppState, InteractionOwner, InteractionState},
-    },
-    harness::stages::persistence::flush_pending,
-    persistence::{
+    };
+use vox_core::harness::stages::persistence::flush_pending;
+use vox_core::persistence::{
         artifacts::fetch_session_artifacts,
         sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
         tasks::fetch_task_log_path,
         tool_calls::fetch_session_activity_groups,
-    },
-};
+    };
+
 
 const SUBMIT_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -50,55 +49,6 @@ pub async fn launch_engine<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), V
 pub async fn stop_engine<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), VoxIpcError> {
     let state: State<'_, Arc<AppState>> = app.state();
     stop_audio_engine(&state).await.map_err(VoxIpcError::Engine)
-}
-
-/// Restarts the 3-tier audio engine, preserving the active session if one was running.
-pub async fn restart_engine_inner(
-    state: &Arc<AppState>,
-    reengage_session: bool,
-) -> Result<(), VoxIpcError> {
-    let active_session_id = if state.pipeline.state() != InteractionState::Idle {
-        let conv_id = state.conversation_id.load(Ordering::Relaxed);
-        if conv_id > 0 {
-            Some(conv_id as i64)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    stop_audio_engine(state)
-        .await
-        .map_err(VoxIpcError::Engine)?;
-    start_audio_engine(state)
-        .await
-        .map_err(VoxIpcError::Engine)?;
-
-    if reengage_session {
-        if let Some(sid) = active_session_id {
-            log::info!(
-                "[Core::Engine] Re-engaging active session {} post-restart",
-                sid
-            );
-            let event_tx = state
-                .event_tx
-                .lock()
-                .clone()
-                .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
-
-            event_tx
-                .send(VoxEvent::SessionStart {
-                    owner: InteractionOwner::Assistant,
-                    session_id: Some(sid),
-                })
-                .map_err(|e| {
-                    VoxIpcError::Engine(format!("Failed to send SessionStart on restart: {}", e))
-                })?;
-        }
-    }
-
-    Ok(())
 }
 
 /// Starts the voice assistant session by booting audio engine and routing SessionStart.

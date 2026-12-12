@@ -49,6 +49,21 @@
 ## E2 — Verbatim extraction to `crates/vox-core` (RED→GREEN)
 
 - Depends on: E1.
+- Status: DONE (see commit). `verify-targets.sh` exit 0 (lint + desktop
+  all-targets + builds + Android); `cargo tree -p vox-core` zero
+  tauri/gtk/webkit2gtk/clap. Deviations forced by the zero-tauri gate,
+  recorded here: (a) menu fields relocated from core `AppState` to shell
+  `ShellState` in `lib.rs` (D2; consumers in tray.rs/ipc/tray.rs updated,
+  `update_tray_menu_state` trigger moved from core dispatch to shell
+  settings wrappers); (b) `restart_engine_inner` relocated from shell
+  `ipc/pipeline.rs` into `core/engine.rs` (core dispatch imported it);
+  (c) `From<VoiceEntry> for UnifiedVoiceDto` relocated into vox-core
+  beside the DTO (orphan rule); (d) vox-core `build.rs` emits the
+  `desktop`/`mobile` cfg aliases tauri-build used to provide;
+  (e) notification-icon `include_bytes!` path repointed at the shell
+  icons dir. Shell retains re-exports of moved modules so tests/benches
+  paths (`vox_lib::core::…`) keep compiling unchanged this batch;
+  test-direct crates restored as shell dev-deps (identical versions).
 - `Cargo.toml` (root) — members +`crates/vox-core`
 - `crates/vox-core/Cargo.toml` — NEW: deps/target-tables mirrored from shell (minus tauri/plugins/gtk/webkit/cairo/positioner)
 - `crates/vox-core/src/lib.rs` — NEW: `#![recursion_limit]`, `pub mod` for moved dirs

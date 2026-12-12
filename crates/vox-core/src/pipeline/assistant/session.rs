@@ -18,7 +18,7 @@ use crate::{
         state::{AppState, InteractionOwner, InteractionState},
     },
     harness::{Harness, LlmExecutionParams},
-    paths::get,
+    utils::paths::get,
     persistence::{
         compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
         models::get_model_parameters,

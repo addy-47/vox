@@ -15,19 +15,18 @@ use std::{collections::HashMap, sync::Arc};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::{
-    core::{
+use vox_core::core::{
         error::VoxIpcError,
         events::{IpcEvent},
         state::AppState,
-    },
-    persistence::paired_devices::PairedDevice,
-    services::remote::{
+    };
+use vox_core::persistence::paired_devices::PairedDevice;
+use vox_core::services::remote::{
         control::{get_routing_table, CommandClass},
         security::mint_pairing_invitation,
         session::{PairingStateDto, RemoteSessionManager, RemoteStateDto},
-    },
-};
+    };
+
 
 /// Response payload from `pair_new_device`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,5 +285,5 @@ pub async fn get_command_routing() -> Result<HashMap<String, CommandClass>, VoxI
 
 /// Spawns the background listener for incoming controller connections on desktop.
 pub fn spawn_remote_host_listener(state: Arc<AppState>) {
-    crate::services::remote::session::spawn_host_listener(state);
+    vox_core::services::remote::session::spawn_host_listener(state);
 }

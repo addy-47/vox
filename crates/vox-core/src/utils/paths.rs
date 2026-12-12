@@ -328,7 +328,7 @@ pub fn ensure_dirs() -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         if !p.icon.exists() {
-            static VOX_ICON_BYTES: &[u8] = include_bytes!("../../icons/128x128.png");
+            static VOX_ICON_BYTES: &[u8] = include_bytes!("../../../../app/src-tauri/icons/128x128.png");
             let _ = std::fs::write(&p.icon, VOX_ICON_BYTES);
         }
     }
@@ -436,7 +436,7 @@ pub fn notification_icon() -> String {
         #[cfg(target_os = "linux")]
         {
             if !p.icon.exists() {
-                static VOX_ICON_BYTES: &[u8] = include_bytes!("../../icons/128x128.png");
+                static VOX_ICON_BYTES: &[u8] = include_bytes!("../../../../app/src-tauri/icons/128x128.png");
                 let _ = std::fs::write(&p.icon, VOX_ICON_BYTES);
             }
         }

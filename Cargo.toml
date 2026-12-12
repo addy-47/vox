@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/vox-core",
     "app/src-tauri",
     "sidecars/vox-llm",
     "sidecars/vox-tts-clone",

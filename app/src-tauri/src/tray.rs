@@ -12,10 +12,9 @@ mod desktop {
         AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     };
 
-    use crate::{
-        core::state::{AppState, AppWindow},
-        pipeline::dictation::DictationOutputMode,
-    };
+    use vox_core::core::state::{AppState, AppWindow};
+use vox_core::pipeline::dictation::DictationOutputMode;
+
 
     const TRAY_HUD_WIDTH_LOGICAL: f64 = 380.0;
     const TRAY_HUD_HEIGHT_LOGICAL: f64 = 250.0;
@@ -121,8 +120,9 @@ mod desktop {
     /// its handle in `AppState` for backend-driven updates.
     pub fn sync_live_menu_item(app: &AppHandle<tauri::Wry>, live_i: &CheckMenuItem<tauri::Wry>) {
         let state = app.state::<Arc<AppState>>();
+        let shell_state = app.state::<crate::ShellState>();
         {
-            let mut menu_item_lock = state.hud_menu_item.lock();
+            let mut menu_item_lock = shell_state.hud_menu_item.lock();
             *menu_item_lock = Some(live_i.clone());
         }
 
@@ -153,8 +153,9 @@ mod desktop {
     /// thread (see `update_tray_menu_state`).
     pub fn sync_restart_menu_item(app: &AppHandle<tauri::Wry>, restart_i: &MenuItem<tauri::Wry>) {
         let state = app.state::<Arc<AppState>>();
+        let shell_state = app.state::<crate::ShellState>();
         {
-            let mut menu_item_lock = state.restart_menu_item.lock();
+            let mut menu_item_lock = shell_state.restart_menu_item.lock();
             *menu_item_lock = Some(restart_i.clone());
         }
 
@@ -175,7 +176,7 @@ mod desktop {
     /// therefore cloned out of the lock and the guard is dropped first.
     pub fn refresh_tray_menu(app: &AppHandle<tauri::Wry>) {
         let state = app.state::<Arc<AppState>>();
-        update_tray_menu_state(state.inner());
+        update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     }
 
     /// Positions the tray window at the top-right of the screen.
@@ -269,7 +270,7 @@ mod desktop {
     /// `set_checked` deadlocks (AB-BA) against the GTK main thread, which
     /// dispatches those calls while its `WindowEvent::Destroyed` path takes
     /// the same lock via this function.
-    pub fn update_tray_menu_state(state: &AppState) {
+    pub fn update_tray_menu_state(shell_state: &crate::ShellState, state: &AppState) {
         let (enabled, is_tray_mode) = state
             .settings
             .read()
@@ -285,11 +286,11 @@ mod desktop {
         let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
 
         let live_item = {
-            let menu_item_lock = state.hud_menu_item.lock();
+            let menu_item_lock = shell_state.hud_menu_item.lock();
             menu_item_lock.clone()
         };
         let restart_item = {
-            let menu_item_lock = state.restart_menu_item.lock();
+            let menu_item_lock = shell_state.restart_menu_item.lock();
             menu_item_lock.clone()
         };
 
@@ -325,7 +326,7 @@ pub use desktop::*;
 mod stub {
     use tauri::{AppHandle, WebviewWindow};
 
-    use crate::core::state::AppState;
+    use vox_core::core::state::AppState;
 
     pub fn ensure_tray_window<R: tauri::Runtime>(
         _app: &AppHandle<R>,
@@ -339,7 +340,7 @@ mod stub {
 
     pub async fn position_tray_window<R: tauri::Runtime>(_window: &WebviewWindow<R>) {}
 
-    pub fn update_tray_menu_state(_state: &AppState) {}
+    pub fn update_tray_menu_state(_shell_state: &crate::ShellState, _state: &AppState) {}
 
     pub fn setup_linux_virtual_layer<R: tauri::Runtime>(_app: &AppHandle<R>, _label: &str) {}
 }

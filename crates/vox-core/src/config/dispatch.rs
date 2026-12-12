@@ -7,11 +7,10 @@ use std::{
 use crate::{
     config::types::ActiveSelection,
     core::{
-        engine::{ensure_memory_embedder, start_audio_engine, stop_audio_engine},
+        engine::{ensure_memory_embedder, restart_engine_inner, start_audio_engine, stop_audio_engine},
         events::{EngineRestartStatePayload, InteractionMode, IpcEvent, TrayWindowAction},
         state::{AppState, InteractionOwner, InteractionState},
     },
-    ipc::pipeline::restart_engine_inner,
     persistence::models::upsert_model_active,
     pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
     services::{
@@ -24,7 +23,6 @@ use crate::{
         tts::{voice::resolve_voice_index_for_provider, TtsCommand},
         vad::{VadCommand, VadOperationalMode},
     },
-    tray::update_tray_menu_state,
 };
 
 /// Disk write is deferred by this duration after the last setting change.
@@ -146,7 +144,6 @@ async fn handle_dictation_side_effects(
             }
         }
 
-        update_tray_menu_state(state);
 
         let is_tray_mode = state
             .settings
@@ -183,7 +180,6 @@ async fn handle_dictation_side_effects(
             .map(|s| (s.dictation.enabled, s.dictation.output_mode))
             .unwrap_or((false, DictationOutputMode::Paste));
         let is_tray_mode = output_mode == DictationOutputMode::Tray;
-        update_tray_menu_state(state);
 
         if enabled && is_tray_mode {
             state.event_sink.tray_window_action(TrayWindowAction::Ensure);

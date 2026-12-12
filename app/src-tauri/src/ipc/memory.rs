@@ -2,21 +2,20 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
-use crate::{
-    core::{
+use vox_core::core::{
         defaults::DEFAULT_LLM_CONTEXT_WINDOW,
         error::VoxIpcError,
         events::{AlertSink, EventSink, IpcEvent, Severity},
         state::AppState,
-    },
-    persistence::{
+    };
+use vox_core::persistence::{
         fetch_all_observations, fetch_ingestion_aggregate_stats, fetch_pending_queue_observations,
         list_personal_memory_versions,
         personal_memory::get_personal_memory as db_get_personal_memory,
         set_active_personal_memory_version as db_set_active_version, IngestionStatsRecord,
         ObservationRecord, PersonalMemoryRecord, RevisionDecision, VoxDb,
-    },
-    services::{
+    };
+use vox_core::services::{
         llm::{
             actor::create_llm_provider_from_llm_settings, LlmProvider, QWEN_MODEL_DIR,
             QWEN_MODEL_FILE,
@@ -30,9 +29,9 @@ use crate::{
             MemoryRevisionError, MemoryRevisionView,
         },
         notifications::{notify, Action, NotificationCategory, NotificationParams},
-    },
-    utils::paths,
-};
+    };
+use vox_core::utils::paths;
+
 
 /// Retrieves the active Personal Memory rendered as Markdown.
 #[tauri::command]
@@ -359,7 +358,7 @@ fn emit_memory_updated(
 /// Returns the cached LLM provider, constructing one from settings when none is mounted.
 fn resolve_llm_provider(
     state: &State<'_, Arc<AppState>>,
-    llm_settings: &crate::services::llm::LlmSettings,
+    llm_settings: &vox_core::services::llm::LlmSettings,
 ) -> Result<Arc<dyn LlmProvider>, VoxIpcError> {
     if let Some(provider) = state.llm_provider.read().clone() {
         return Ok(provider);

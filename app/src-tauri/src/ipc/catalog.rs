@@ -2,27 +2,26 @@ use std::{collections::HashMap, fs::read_to_string, sync::Arc};
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    config::get_preset_colors,
-    core::{error::VoxIpcError, state::AppState},
-    persistence::models::{
+use vox_core::config::get_preset_colors;
+use vox_core::core::{error::VoxIpcError, state::AppState};
+use vox_core::persistence::models::{
         get_all_model_parameters, list_favorite_models as list_db_favorite_models,
         toggle_model_favorite as toggle_db_model_favorite,
-    },
-    services::{
+    };
+use vox_core::services::{
         health::{self as health_svc, ProviderConfigPayload},
         llm::{
             catalog::{self as llm_catalog, CapabilityCacheRead, LlmModelInfo, ModelProbeResult},
             LlmRuntimeTarget,
         },
         tts::{factory::caps_for_id, ProviderCaps, VoiceProfile},
-    },
-    setup::{
+    };
+use vox_core::setup::{
         manifest::{ModelGroup, VoxManifest},
         remote_server,
-    },
-    utils::paths,
-};
+    };
+use vox_core::utils::paths;
+
 
 /// Categorized catalog of available local and cloud AI models.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -79,7 +78,7 @@ pub async fn get_model_catalog<R: tauri::Runtime>(
         .filter(|g| g.category == "stt")
         .cloned()
         .collect();
-    let has_google_adc = crate::services::health::has_google_adc();
+    let has_google_adc = vox_core::services::health::has_google_adc();
     let tts = groups
         .iter()
         .filter(|g| g.category == "tts")

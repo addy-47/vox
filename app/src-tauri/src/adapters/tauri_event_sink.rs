@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::core::{
+use vox_core::core::{
     events::{is_pipeline_event, EventSink, IpcEvent, TrayWindowAction},
     state::{AppState, AppWindow},
 };
-use crate::services::remote::session::RemoteLinkState;
+use vox_core::services::remote::session::RemoteLinkState;
 
 /// Tauri shell implementation of the core `EventSink` host port.
 ///

@@ -23,7 +23,7 @@ use tokio::sync::RwLock as AsyncRwLock;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    paths,
+    utils::paths,
     services::{
         audio::{
             device::{resolve_audio_host, resolve_output_device_and_config, AudioStream},

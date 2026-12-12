@@ -1045,6 +1045,27 @@ pub struct UnifiedVoiceDto {
     pub has_preview: bool,
 }
 
+impl From<voices::VoiceEntry> for UnifiedVoiceDto {
+    fn from(e: voices::VoiceEntry) -> Self {
+        let tags: Vec<String> = serde_json::from_str(&e.tags).unwrap_or_default();
+        Self {
+            id: e.id,
+            provider_id: e.provider_id,
+            name: e.name,
+            description: e.description,
+            gender: e.gender,
+            locale: e.locale,
+            accent: e.accent,
+            tags,
+            sample_text: e.sample_text,
+            source_kind: e.source_kind.as_str().to_string(),
+            is_favorite: e.is_favorite,
+            last_used_at: e.last_used_at,
+            has_preview: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifestVoiceEntry {
     pub id: String,

@@ -11,10 +11,6 @@ use std::{
 use crossbeam_channel::Sender as CrossbeamSender;
 use parking_lot::{Mutex as ParkingMutex, RwLock as ParkingRwLock};
 use serde::{Deserialize, Serialize};
-#[cfg(desktop)]
-use tauri::menu::{CheckMenuItem, MenuItem};
-#[cfg(desktop)]
-use tauri::Wry;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 use tracing_appender::non_blocking::WorkerGuard;
 
@@ -185,14 +181,6 @@ pub struct AppState {
     pub hud_visible: Arc<AtomicBool>,
     pub memory: MemoryAppState,
     pub settings: Arc<std::sync::RwLock<VoxSettings>>,
-    #[cfg(desktop)]
-    pub hud_menu_item: ParkingMutex<Option<CheckMenuItem<Wry>>>,
-    #[cfg(not(desktop))]
-    pub hud_menu_item: ParkingMutex<Option<()>>,
-    #[cfg(desktop)]
-    pub restart_menu_item: ParkingMutex<Option<MenuItem<Wry>>>,
-    #[cfg(not(desktop))]
-    pub restart_menu_item: ParkingMutex<Option<()>>,
     pub pipeline: PipelineAtomics,
     pub save_debounce: TokioMutex<Option<tokio::task::JoinHandle<()>>>,
     pub _log_guard: Option<WorkerGuard>,
@@ -331,8 +319,6 @@ impl AppState {
             hud_visible: Arc::new(AtomicBool::new(true)),
             memory: MemoryAppState::new(),
             settings: Arc::new(RwLock::new(settings.clone())),
-            hud_menu_item: ParkingMutex::new(None),
-            restart_menu_item: ParkingMutex::new(None),
             pipeline: PipelineAtomics::new(),
             save_debounce: TokioMutex::new(None),
             _log_guard: log_guard,

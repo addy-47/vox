@@ -1,6 +1,7 @@
 use tauri::AppHandle;
 
-use crate::{core::error::VoxIpcError, window_main::ensure_main_window};
+use vox_core::core::error::VoxIpcError;
+use crate::{window_main::ensure_main_window};
 
 #[cfg(desktop)]
 mod desktop {
@@ -12,19 +13,18 @@ mod desktop {
 
     #[cfg(target_os = "linux")]
     use crate::tray::setup_linux_virtual_layer;
-    use crate::{
-        core::{
+    use vox_core::core::{
             error::VoxIpcError,
             events::{IpcEvent, VoxEvent},
             state::{AppState, InteractionOwner, InteractionState},
-        },
-        pipeline::dictation::DictationOutputMode,
-        tray::{ensure_tray_window, position_tray_window},
-    };
+        };
+use vox_core::pipeline::dictation::DictationOutputMode;
+use crate::{tray::{ensure_tray_window, position_tray_window}};
 
     /// Toggles the tray window visibility and updates the menu checkmark state (internal native menu callback).
     pub async fn toggle_tray_visibility_internal<R: tauri::Runtime>(app: AppHandle<R>) {
         let state: State<'_, Arc<AppState>> = app.state();
+        let shell_state = app.state::<crate::ShellState>();
 
         let (setup_completed, dictation_enabled, is_tray_mode) = match state.settings.read() {
             Ok(s) => (
@@ -73,7 +73,7 @@ mod desktop {
         // `hud_menu_item` across it deadlocks (AB-BA) against the
         // `WindowEvent::Destroyed` path on the GTK thread.
         let item = {
-            let item_lock = state.hud_menu_item.lock();
+            let item_lock = shell_state.hud_menu_item.lock();
             item_lock.clone()
         };
         if let Some(item) = item {
@@ -104,6 +104,7 @@ mod desktop {
     #[tauri::command]
     pub async fn hide_tray_window<R: tauri::Runtime>(app: AppHandle<R>) {
         let state: State<'_, Arc<AppState>> = app.state();
+        let shell_state = app.state::<crate::ShellState>();
         let was_visible = state.hud_visible.swap(false, Ordering::Relaxed);
         if was_visible {
             log::info!("[Tray] Ending Tray user session (Tray window hidden).");
@@ -120,7 +121,7 @@ mod desktop {
         // Clone the handle out and drop the lock before `set_checked` (see
         // `toggle_tray_visibility_internal` for the AB-BA deadlock rationale).
         let item = {
-            let item_lock = state.hud_menu_item.lock();
+            let item_lock = shell_state.hud_menu_item.lock();
             item_lock.clone()
         };
         if let Some(item) = item {
@@ -176,7 +177,7 @@ pub use desktop::*;
 mod stub {
     use tauri::AppHandle;
 
-    use crate::core::error::VoxIpcError;
+    use vox_core::core::error::VoxIpcError;
 
     pub async fn toggle_tray_visibility_internal<R: tauri::Runtime>(_app: AppHandle<R>) {}
 

@@ -2,18 +2,16 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState},
-    ipc::{
+use vox_core::core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState};
+use vox_core::persistence::notifications::NotificationFilter;
+use vox_core::services::{health::ProviderConfigPayload, llm::config::LlmRuntimeTarget};
+use crate::{ipc::{
         catalog,
         memory::{self, ResolveRevisionsRequest},
         monitoring, notifications, persistence, pipeline, projects, settings,
         setup::{self, ManageModelsPayload},
         voices,
-    },
-    persistence::notifications::NotificationFilter,
-    services::{health::ProviderConfigPayload, llm::config::LlmRuntimeTarget},
-};
+    }};
 
 /// Unified command executor servicing both local webview calls and remote network requests.
 pub async fn dispatch_command<R: tauri::Runtime>(

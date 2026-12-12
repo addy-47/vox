@@ -2,16 +2,15 @@ use std::sync::Arc;
 
 use tauri::State;
 
-use crate::{
-    core::{
+use vox_core::core::{
         error::VoxIpcError,
         state::{AppState, AppWindow},
-    },
-    monitoring::{
+    };
+use vox_core::monitoring::{
         collect_profiler_snapshot, persist_memory_profile_event, MemoryProfileLogEvent,
         ProfilerSnapshot, RuntimeSnapshot,
-    },
-};
+    };
+
 
 /// Get the most recent runtime snapshot.
 /// Throttled pull-based IPC for frontend monitoring.

@@ -4,7 +4,7 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::core::{
+use vox_core::core::{
     error::DictationError,
     events::{HotkeyAction, HotkeyDriver},
 };

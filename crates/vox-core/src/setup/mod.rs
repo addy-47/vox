@@ -16,6 +16,9 @@ pub const MODELS_MANIFEST_URL: &str =
     "https://huggingface.co/addyo07/vox-models/resolve/main/models_manifest.json";
 pub const APP_MANIFEST_URL: &str = "https://addy-47.github.io/vox/manifests/app_manifest.json";
 
+pub mod health;
+
+pub use health::check_setup_health;
 pub mod manager_ops;
 pub mod manifest;
 pub mod model_manager;

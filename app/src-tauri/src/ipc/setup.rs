@@ -2,15 +2,14 @@ use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    core::{error::VoxIpcError, state::AppState},
-    setup::{
+use vox_core::core::{error::VoxIpcError, state::AppState};
+use vox_core::setup::{
         manager_ops,
         manifest::VoxManifest,
         runtime_check::{verify_runtime, RuntimeReport},
         update_check::{check_app_updates, check_model_updates, ModelUpdateReport, UpdateReport},
-    },
-};
+    };
+
 
 #[derive(Debug, serde::Serialize)]
 pub struct UnifiedUpdateReport {

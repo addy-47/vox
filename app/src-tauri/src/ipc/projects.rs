@@ -2,13 +2,12 @@ use std::sync::Arc;
 
 use tauri::State;
 
-use crate::{
-    core::{error::VoxIpcError, state::AppState},
-    persistence::projects::{
+use vox_core::core::{error::VoxIpcError, state::AppState};
+use vox_core::persistence::projects::{
         create_project as db_create_project, delete_project as db_delete_project,
         get_projects as db_get_projects, rename_project as db_rename_project, ProjectRow,
-    },
-};
+    };
+
 
 /// Returns all workspace projects ordered newest first.
 #[tauri::command]

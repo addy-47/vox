@@ -3,7 +3,7 @@ use std::process::Command;
 
 use tauri::AppHandle;
 
-use crate::core::events::Severity;
+use vox_core::core::events::Severity;
 
 /// Delivery outcome of attempting to dispatch a toast notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +75,7 @@ fn dispatch_linux_notification(
     message: &str,
     duration_ms: Option<u64>,
 ) -> ToastDeliveryOutcome {
-    let icon_path = crate::utils::paths::notification_icon();
+    let icon_path = vox_core::utils::paths::notification_icon();
     let duration_str = duration_ms.unwrap_or(3500).to_string();
 
     let mut cmd = Command::new("notify-send");
@@ -248,7 +248,7 @@ pub fn update_replaceable_toast(
 /// Dispatches a first-show Linux card and captures the server ID via `notify-send --print-id`.
 #[cfg(target_os = "linux")]
 fn first_show_linux(title: &str, message: &str, duration_ms: u64) -> u32 {
-    let icon_path = crate::utils::paths::notification_icon();
+    let icon_path = vox_core::utils::paths::notification_icon();
     let duration_str = duration_ms.to_string();
 
     let mut cmd = Command::new("notify-send");
@@ -277,7 +277,7 @@ fn first_show_linux(title: &str, message: &str, duration_ms: u64) -> u32 {
 /// Replaces a live Linux card in place via `notify-send --replace-id`.
 #[cfg(target_os = "linux")]
 fn replace_linux(server_id: u32, title: &str, message: &str, duration_ms: u64) {
-    let icon_path = crate::utils::paths::notification_icon();
+    let icon_path = vox_core::utils::paths::notification_icon();
     let duration_str = duration_ms.to_string();
 
     let mut cmd = Command::new("notify-send");

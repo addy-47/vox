@@ -3,10 +3,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tauri::{AppHandle, Wry};
 
-use crate::{
-    core::state::AppState,
-    ipc,
-    services::remote::{
+use vox_core::core::state::AppState;
+use vox_core::services::remote::{
         control::{classify_command, CommandClass},
         protocol::{
             errors::RemoteErrorCode,
@@ -14,8 +12,8 @@ use crate::{
         },
         security::redact_settings_value,
         session::CommandGateway,
-    },
-};
+    };
+use crate::{ipc};
 
 /// Shell adapter: forwards remote requests to the local dispatcher.
 pub struct RealCommandGateway {

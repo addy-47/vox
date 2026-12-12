@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Runtime};
 
-use crate::core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert};
-use crate::services::notifications::transient::PermissionStatus;
+use vox_core::core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert};
+use vox_core::services::notifications::transient::PermissionStatus;
 
 /// Tauri shell implementation of the core `AlertSink` host port.
 ///
@@ -109,10 +109,10 @@ const NOTIFICATION_ICON: &str = "ic_vox_notification";
 /// only importance that overlays other apps, and the only one the system does
 /// not suppress while Vox is in the foreground.
 #[cfg(target_os = "android")]
-fn channel_for(severity: crate::core::events::Severity) -> (&'static str, i32) {
+fn channel_for(severity: vox_core::core::events::Severity) -> (&'static str, i32) {
     match severity {
-        crate::core::events::Severity::Info => (CHANNEL_INFO, SLOT_INFO),
-        crate::core::events::Severity::Warning | crate::core::events::Severity::Critical => (CHANNEL_URGENT, SLOT_URGENT),
+        vox_core::core::events::Severity::Info => (CHANNEL_INFO, SLOT_INFO),
+        vox_core::core::events::Severity::Warning | vox_core::core::events::Severity::Critical => (CHANNEL_URGENT, SLOT_URGENT),
     }
 }
 

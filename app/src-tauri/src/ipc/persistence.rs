@@ -2,25 +2,22 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
-use crate::{
-    core::{
+use vox_core::core::{
         error::VoxIpcError,
         events::{ArtifactDocument, IpcEvent, SessionArtifactSummary},
         state::AppState,
-    },
-    persistence::{
+    };
+use vox_core::persistence::{
         artifacts::{fetch_artifact_by_id, fetch_session_artifacts},
         sessions::{
             delete_session as delete_session_row, fetch_sessions, fetch_turns,
             search_history as db_search_history, update_session_metadata,
         },
-    },
-    utils::paths,
-};
-pub use crate::{
-    ipc::pipeline::ContinueSessionResult,
-    persistence::sessions::{HistorySearchHit, SessionRow, TurnRow},
-};
+    };
+use vox_core::utils::paths;
+
+pub use vox_core::persistence::sessions::{HistorySearchHit, SessionRow, TurnRow};
+pub use crate::{ipc::pipeline::ContinueSessionResult};
 
 /// Retrieves the cached dictation transcript history (tray ephemeral buffer).
 #[tauri::command]
@@ -185,7 +182,7 @@ pub async fn compact_session<R: tauri::Runtime>(
     session_id: i64,
     state: State<'_, Arc<AppState>>,
 ) -> Result<CompactionIpcResult, VoxIpcError> {
-    match crate::services::memory::compaction::coordinator::CompactionCoordinator::run_compaction_slice(
+    match vox_core::services::memory::compaction::coordinator::CompactionCoordinator::run_compaction_slice(
         &state,
         session_id,
         "manual",

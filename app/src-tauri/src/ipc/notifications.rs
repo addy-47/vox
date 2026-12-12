@@ -2,22 +2,21 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
-use crate::{
-    core::{
+use vox_core::core::{
         error::VoxIpcError,
         events::{AlertSink, Severity},
         state::AppState,
-    },
-    persistence::notifications::{
+    };
+use vox_core::persistence::notifications::{
         dismiss_notifications as db_dismiss_notifications,
         fetch_active_notifications as db_fetch_active, mark_notifications_read as db_mark_read,
         NotificationFilter, NotificationRecord,
-    },
-    services::notifications::{
+    };
+use vox_core::services::notifications::{
         execute_notification_action as svc_execute_action, DeliveryOutcome,
         PermissionStatus, TransientAlert,
-    },
-};
+    };
+
 
 /// Reports the notification permission state without prompting.
 #[tauri::command]
@@ -117,7 +116,7 @@ const PROBE_SENTINEL: &str = "dev_transient_probe";
 /// non-debuggable package), while `/sdcard/Android/data/<pkg>/` is shell-writable.
 #[cfg(desktop)]
 fn probe_is_armed() -> bool {
-    crate::utils::paths::get()
+    vox_core::utils::paths::get()
         .root
         .join("dev_transient_probe")
         .exists()
@@ -125,7 +124,7 @@ fn probe_is_armed() -> bool {
 
 #[cfg(not(desktop))]
 fn probe_is_armed() -> bool {
-    if crate::utils::paths::get()
+    if vox_core::utils::paths::get()
         .root
         .join(PROBE_SENTINEL)
         .exists()

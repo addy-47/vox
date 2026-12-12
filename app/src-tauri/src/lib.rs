@@ -1,23 +1,36 @@
 #![recursion_limit = "256"]
 
-extern crate symphonia_core;
-
 pub mod adapters;
-pub mod config;
-pub mod core;
-pub mod harness;
 pub mod ipc;
-pub mod monitoring;
-pub mod persistence;
-pub mod pipeline;
-pub mod services;
-pub mod setup;
 pub mod toast;
 pub mod tray;
-pub mod utils;
 pub mod window_customizer;
 pub mod window_main;
 pub mod wizard;
+
+pub use vox_core::{config, core, harness, monitoring, persistence, pipeline, services, setup, utils};
+
+/// Shell-owned Tauri menu handles (moved out of core state in E2 so
+/// `vox-core` carries zero Tauri types).
+pub struct ShellState {
+    #[cfg(desktop)]
+    pub hud_menu_item: parking_lot::Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
+    #[cfg(not(desktop))]
+    pub hud_menu_item: parking_lot::Mutex<Option<()>>,
+    #[cfg(desktop)]
+    pub restart_menu_item: parking_lot::Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    #[cfg(not(desktop))]
+    pub restart_menu_item: parking_lot::Mutex<Option<()>>,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        Self {
+            hud_menu_item: parking_lot::Mutex::new(None),
+            restart_menu_item: parking_lot::Mutex::new(None),
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 use std::env::set_var;
@@ -39,13 +52,39 @@ use tauri::{ipc::InvokeBody, Emitter, Manager, State};
 use crate::ipc::tray::toggle_tray_visibility_internal;
 #[cfg(target_os = "linux")]
 use crate::tray::setup_linux_virtual_layer;
-use crate::{
-    core::{
+use vox_core::core::{
         error::VoxIpcError,
         events::VoxEvent,
         state::{AppState, InteractionState, RuntimeStatus, TelemetryState},
-    },
-    ipc::{
+    };
+use vox_core::monitoring::{
+        snapshots::spawn_monitoring_collector,
+        telemetry::{
+            spawn_system_monitor, spawn_telemetry_emitter, TelemetryAggregator,
+            TelemetryAggregatorHandles,
+        },
+    };
+use vox_core::persistence::{worker::spawn_persistence_worker, PersistenceEvent};
+use vox_core::pipeline::dictation::{DictationInteractionMode, DictationOutputMode};
+use vox_core::services::{
+        dictation::init_dictation_hotkey_listener,
+        llm::catalog::{load_local_baseline_cache, spawn_catalog_sync},
+        memory::{
+            compaction::reconcile_uncompacted_sessions_on_boot,
+            reconcile_crashed_queue_on_boot,
+            scheduler::{check_missed_consolidation_on_boot, spawn_consolidation_scheduler},
+            spawn_ingestion_sweep, warmup_tokenizer,
+        },
+        remote::{
+            control::{classify_command, is_desktop_command_permitted, CommandClass},
+            session::{RemoteLinkState, SessionRole},
+        },
+        stt::SttCommand,
+        vad::VadCommand,
+    };
+use vox_core::setup::manifest::{AppManifest, VoxManifest};
+use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu, logging, paths};
+use crate::{ipc::{
         audio::list_audio_devices,
         catalog::{
             check_provider_health, get_model_capabilities_cache, get_model_catalog,
@@ -95,37 +134,7 @@ use crate::{
             start_backend_recording, stop_backend_recording, sync_remote_voices,
             synthesize_voice_preview, toggle_voice_favorite,
         },
-    },
-    monitoring::{
-        snapshots::spawn_monitoring_collector,
-        telemetry::{
-            spawn_system_monitor, spawn_telemetry_emitter, TelemetryAggregator,
-            TelemetryAggregatorHandles,
-        },
-    },
-    persistence::{worker::spawn_persistence_worker, PersistenceEvent},
-    pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
-    services::{
-        dictation::init_dictation_hotkey_listener,
-        llm::catalog::{load_local_baseline_cache, spawn_catalog_sync},
-        memory::{
-            compaction::reconcile_uncompacted_sessions_on_boot,
-            reconcile_crashed_queue_on_boot,
-            scheduler::{check_missed_consolidation_on_boot, spawn_consolidation_scheduler},
-            spawn_ingestion_sweep, warmup_tokenizer,
-        },
-        remote::{
-            control::{classify_command, is_desktop_command_permitted, CommandClass},
-            session::{RemoteLinkState, SessionRole},
-        },
-        stt::SttCommand,
-        vad::VadCommand,
-    },
-    setup::manifest::{AppManifest, VoxManifest},
-    tray::{ensure_tray_window, refresh_tray_menu},
-    utils::{check_cpu_governor, hardware::detect_local_gpu, logging, paths},
-    wizard::ensure_wizard_window,
-};
+    }, tray::{ensure_tray_window, refresh_tray_menu}, wizard::ensure_wizard_window};
 
 #[cfg(desktop)]
 fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
@@ -502,8 +511,8 @@ pub fn run() {
         log::error!("{}", report);
 
         // Emergency write to crashes directory if paths are available
-        if let Some(path) = crate::utils::crash::write_crash_report(
-            crate::utils::crash::CRASH_KIND_PANIC,
+        if let Some(path) = vox_core::utils::crash::write_crash_report(
+            vox_core::utils::crash::CRASH_KIND_PANIC,
             &format!("{} at {}", payload, location),
             &backtrace.to_string(),
         ) {
@@ -513,7 +522,7 @@ pub fn run() {
 
     // Heap corruption and invalid accesses from native libraries abort without
     // ever reaching the panic hook above, so they get their own handler.
-    crate::utils::crash::install_native_crash_handler();
+    vox_core::utils::crash::install_native_crash_handler();
 
     if let Err(e) = rustls::crypto::ring::default_provider().install_default() {
         log::debug!(
@@ -733,12 +742,12 @@ pub fn run() {
 
             // ── 1. App State ────────────────────────────────────────────────────────
             let runtime_handle = tauri::async_runtime::handle().inner().clone();
-            let event_sink: Arc<dyn crate::core::events::EventSink> = Arc::new(
+            let event_sink: Arc<dyn vox_core::core::events::EventSink> = Arc::new(
                 crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone()),
             );
-            let alert_sink: Arc<dyn crate::core::events::AlertSink> =
+            let alert_sink: Arc<dyn vox_core::core::events::AlertSink> =
                 Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone()));
-            let hotkey_driver: Arc<dyn crate::core::events::HotkeyDriver> = {
+            let hotkey_driver: Arc<dyn vox_core::core::events::HotkeyDriver> = {
                 #[cfg(desktop)]
                 {
                     Arc::new(crate::adapters::TauriHotkeyDriver::new(app.handle().clone()))
@@ -750,12 +759,12 @@ pub fn run() {
             };
 
             let mut app_state = AppState::new(
-                crate::core::state::AppStatePorts {
+                vox_core::core::state::AppStatePorts {
                     event_sink,
                     alert_sink,
                     runtime_handle,
                     hotkey_driver,
-                    paths_root: crate::utils::paths::get().root,
+                    paths_root: vox_core::utils::paths::get().root,
                 },
                 Some(log_guard),
                 Arc::clone(&telemetry_state),
@@ -779,6 +788,7 @@ pub fn run() {
             // ── 1.5 Monitoring Collector ──────────────────────────────────────────
             let state_arc = Arc::new(app_state);
             app.manage(state_arc.clone());
+            app.manage(ShellState::default());
             {
                 let app_handle_for_remote_events = app.handle().clone();
                 state_arc.remote_manager.set_on_remote_event(Arc::new(
@@ -836,9 +846,9 @@ pub fn run() {
                         .read()
                         .map(|s| s.remote.accepts_controllers)
                         .unwrap_or(false);
-                    if remote_mgr.role() == crate::services::remote::session::SessionRole::Host && !accepts {
+                    if remote_mgr.role() == vox_core::services::remote::session::SessionRole::Host && !accepts {
                         remote_mgr.set_peer_identity(None);
-                        remote_mgr.set_state(crate::services::remote::session::RemoteLinkState::Disabled);
+                        remote_mgr.set_state(vox_core::services::remote::session::RemoteLinkState::Disabled);
                         return;
                     }
                     remote_mgr.hydrate_from_db(&db_clone).await;
@@ -898,8 +908,8 @@ pub fn run() {
 
                 {
                     let scope = app.asset_protocol_scope();
-                    let cache = crate::utils::paths::cache_dir();
-                    let root = crate::utils::paths::get().root;
+                    let cache = vox_core::utils::paths::cache_dir();
+                    let root = vox_core::utils::paths::get().root;
                     let _ = scope.allow_directory(&cache, true);
                     let _ = scope.allow_directory(&root, true);
                     log::info!("[BOOTSTRAP] Configured asset protocol scope for cache ({}) and root ({})", cache.display(), root.display());
@@ -950,7 +960,7 @@ pub fn run() {
                             log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state for write.");
                             p.into_inner()
                         });
-                    if !settings.system.setup_completed && wizard::check_setup_health() {
+                    if !settings.system.setup_completed && vox_core::setup::check_setup_health() {
                         log::info!("[BOOTSTRAP] Existing models detected. Auto-completing setup.");
                         settings.system.setup_completed = true;
                         if let Err(e) = settings.save() {
@@ -1125,7 +1135,7 @@ pub fn run() {
                     }
 
                     #[cfg(not(target_os = "android"))]
-                    crate::services::sidecar::global_sidecar_supervisor().shutdown_all();
+                    vox_core::services::sidecar::global_sidecar_supervisor().shutdown_all();
 
 
                     // Gracefully signal persistence worker to flush and shutdown

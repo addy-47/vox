@@ -9,42 +9,20 @@ use std::{
 
 use tauri::State;
 
-use crate::{
-    core::{error::VoxIpcError, state::AppState},
-    persistence::voices::{self, VoiceEntry, VoiceSourceKind},
-    services::tts::{
+use vox_core::core::{error::VoxIpcError, state::AppState};
+use vox_core::persistence::voices::{self, VoiceEntry, VoiceSourceKind};
+use vox_core::services::tts::{
         auth,
         preview::{PreviewSynthesizer, VoicePreviewResult},
         voice::{
             self, convert_and_validate_audio, pre_bake_speaker_tensors, resolve_voice_scope,
             start_recording, stop_recording, write_pcm_to_wav, UnifiedVoiceDto, VoiceScopeDto,
         },
-    },
-    utils::paths::voice_dir,
-};
+    };
+use vox_core::utils::paths::voice_dir;
+
 
 pub type VoiceEntryDto = UnifiedVoiceDto;
-
-impl From<VoiceEntry> for UnifiedVoiceDto {
-    fn from(e: VoiceEntry) -> Self {
-        let tags: Vec<String> = serde_json::from_str(&e.tags).unwrap_or_default();
-        Self {
-            id: e.id,
-            provider_id: e.provider_id,
-            name: e.name,
-            description: e.description,
-            gender: e.gender,
-            locale: e.locale,
-            accent: e.accent,
-            tags,
-            sample_text: e.sample_text,
-            source_kind: e.source_kind.as_str().to_string(),
-            is_favorite: e.is_favorite,
-            last_used_at: e.last_used_at,
-            has_preview: true,
-        }
-    }
-}
 
 fn now_epoch() -> i64 {
     SystemTime::now()

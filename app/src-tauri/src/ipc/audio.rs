@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 
-use crate::services::audio::resolve_audio_host;
+use vox_core::services::audio::resolve_audio_host;
 
 /// System audio device descriptor with default designation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ static OUTPUT_DEVICE_CACHE: parking_lot::Mutex<Option<(Instant, Vec<AudioDevice>
 
 const DEVICE_CACHE_TTL: Duration = Duration::from_secs(5);
 
-use crate::core::error::VoxIpcError;
+use vox_core::core::error::VoxIpcError;
 
 /// Enumerate available host audio input or output devices, filtering out virtual and monitor devices.
 #[tauri::command]
