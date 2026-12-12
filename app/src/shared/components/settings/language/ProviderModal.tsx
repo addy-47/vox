@@ -347,14 +347,22 @@ export const ProviderModal = memo(({
   }, [isTts, updateDraft]);
 
   const handleDeleteServer = useCallback(async (serverId: string) => {
-    await deleteCustomServer(isTts ? "tts" : "llm", serverId);
+    try {
+      await deleteCustomServer(isTts ? "tts" : "llm", serverId);
+    } catch (e) {
+      console.warn("[ProviderModal] Failed to delete custom server:", e);
+    }
   }, [isTts]);
 
   const handleDeleteCloudProvider = useCallback(async (providerId: string) => {
     if (editingProviderId === providerId) {
       onCancelInlineKey();
     }
-    await deleteCloudProvider(isTts ? "tts" : "llm", providerId);
+    try {
+      await deleteCloudProvider(isTts ? "tts" : "llm", providerId);
+    } catch (e) {
+      console.warn("[ProviderModal] Failed to delete cloud provider:", e);
+    }
   }, [isTts, editingProviderId, onCancelInlineKey]);
 
   const handleSelectLocalProvider = useCallback(() => {

@@ -25,6 +25,7 @@ function ensureSharedListener(): void {
         sharedSubscribers.forEach((notify) => notify(payload));
       }) ?? null;
   } catch (err) {
+    sharedUnlisten = null;
     console.error('[Telemetry] Failed to setup shared listener:', err);
   }
 }
@@ -33,6 +34,7 @@ function releaseSharedListenerIfIdle(): void {
   if (sharedSubscribers.size > 0) return;
   sharedUnlisten?.();
   sharedUnlisten = null;
+  sharedLatest = ZERO_TELEMETRY;
 }
 
 /**

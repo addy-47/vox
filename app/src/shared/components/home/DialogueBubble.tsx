@@ -45,7 +45,7 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
   }, [content, isExpanded, isOverflowing]);
 
   return (
-    <Message from={role} className={cn("w-fit max-w-full", className)}>
+    <Message from={role} className={cn("w-fit max-w-full", isUser ? "self-end" : "self-start", className)}>
       <MessageContent
         from={role}
         className={cn(

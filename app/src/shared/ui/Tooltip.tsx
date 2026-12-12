@@ -67,7 +67,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
 
   useEffect(() => {
     return subscribeSpatialNavigating((navigating) => {
-      setSpatialNavigating(navigating);
+      setSpatialNavigating((prev) => (prev === navigating ? prev : navigating));
       if (navigating) setIsOpen(false);
     });
   }, []);

@@ -208,8 +208,19 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
     () => (hasValidCache ? cachedQrDetails : null)
   );
   const [generationStatus, setGenerationStatus] = useState<"idle" | "done" | "error">("idle");
-  const loading = generationStatus === "idle" && effectiveOpen && !details;
   const [error, setError] = useState<string | null>(null);
+  const loading = generationStatus === "idle" && effectiveOpen && !details;
+
+  // Reset generation status on reopen so a stale done/error from the
+  // previous opening never masks the in-flight regeneration.
+  const [prevEffectiveOpen, setPrevEffectiveOpen] = useState(effectiveOpen);
+  if (effectiveOpen !== prevEffectiveOpen) {
+    setPrevEffectiveOpen(effectiveOpen);
+    if (effectiveOpen) {
+      setGenerationStatus("idle");
+      setError(null);
+    }
+  }
 
   const generatePairing = useCallback(async () => {
     try {

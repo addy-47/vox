@@ -160,7 +160,8 @@ export function useDynamicFPS({
         fastStreakRef.current = 0;
         const current = effectiveFpsRef.current;
         const ceiling = config.isActive ? config.fpsActive : config.fpsIdle;
-        const next = FPS_NOTCHES.find((notch) => notch > current && notch <= ceiling);
+        const nextNotch = FPS_NOTCHES.find((notch) => notch > current && notch <= ceiling);
+        const next = nextNotch ?? (ceiling > current ? ceiling : undefined);
         if (next !== undefined) effectiveFpsRef.current = next;
       }
     } else {
@@ -211,7 +212,12 @@ export function useDynamicFPS({
     const delta = timestamp - lastDeliveredRef.current;
     if (delta >= intervalMs) {
       lastDeliveredRef.current = timestamp;
-      adapt(delta - intervalMs, targetFps);
+      // Only the direct rAF path measures true frame overrun. On the timer
+      // path, delta includes up-to-one-vsync alignment wait, which is
+      // scheduling latency, not frame cost — adapting on it would collapse
+      // every sub-55fps target to the floor notch.
+      const overrun = intervalMs <= 1000 / 55 ? delta - intervalMs : 4;
+      adapt(overrun, targetFps);
       config.onFrame(delta);
     }
     scheduleRef.current();

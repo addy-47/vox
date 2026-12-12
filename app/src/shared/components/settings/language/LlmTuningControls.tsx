@@ -126,7 +126,7 @@ export const LlmTuningControls = memo(() => {
   // Unset knobs mean Auto: the backend resolves the maximum the model
   // offers. An explicit user value (including reasoning off) always wins.
   const tokens = num(params.max_output_tokens) ?? 0;
-  const temperature = num(params.temperature) ?? 0.7;
+  const temperature = num(params.temperature) ?? 0.6;
   const reasoningOn = params.reasoning_enabled !== false;
   const explicitContext = num(params.context_window);
 
@@ -284,7 +284,7 @@ export const LlmTuningControls = memo(() => {
               min={0}
               max={1.5}
               step={0.05}
-              defaultValue={0.7}
+              defaultValue={0.6}
               formatValue={(v) => v.toFixed(2)}
               formatPreset={(v) => v.toFixed(1)}
               onChange={(value) => setParam("temperature", value)}
