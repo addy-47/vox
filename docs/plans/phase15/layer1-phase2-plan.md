@@ -83,6 +83,9 @@ no frontend changes.
 | D3 | Runtime handle = stored `tokio::runtime::Handle` boot plumbing, not a 5th port | Phase 1 Q3 |
 | D4 | Telemetry demand gate (M1) and `TOKIO_HANDLE` removal (m1) are Phase 2 entry batches, not backlog | Clean-room review |
 | D5 | Tray ensure/show via `EventSink::tray_window_action` (Phase 1 B4) stays; m5 makes it fire-and-forget `()` | Review m5 |
+| D6 | `check_setup_health()` moves out of shell `wizard.rs` into `vox-core` `setup/` (parameterized on `&VoxPaths` from E3); `wizard.rs` keeps only UI window code | User adjustment (Phase 2 approval) |
+| D7 | Stale-socket sweep is its own `VoxPaths` operation, separate from `ensure_dirs`/`migrate_legacy_layout`; only `Exclusive` sweeps `run/*.sock` (and legacy root `vox.sock`) after `InstanceLock`; `Client` never touches `run/*.sock` | User adjustment; RULE-ARCH-10 |
+| D8 | In E6, `spawn_remote_host_listener` + remote gateway wiring move into `VoiceHost` boot inside `vox-core`; shell keeps only controller-side `set_on_remote_event` dynamic callback | User adjustment |
 
 Inferred this phase (flagged for approval, §7): sync `VoxRuntime::boot`
 (blocks via the supplied handle for DB migration, mirroring today's
@@ -160,12 +163,23 @@ on red from a previous batch.
 - Shell files: delete moved `pub mod` lines in shell `lib.rs`; rewrite
   `crate::<moved>::` imports to `vox_core::<moved>::` in shell files only
   (`lib.rs`, `adapters/`, `ipc/`, `tray.rs`, windows, wizard, toast).
+- D6 (move part): `check_setup_health()` + `dir_has_files()` move verbatim
+  from shell `wizard.rs` to `crates/vox-core/src/setup/health.rs` (still
+  singleton-based until E3 parameterizes `&VoxPaths`); `wizard.rs` keeps
+  only `ensure_wizard_window`; `lib.rs:961` call site imports the core fn.
 - **Depends:** E1. **Done:** `verify-targets.sh` full run exit 0;
   `cargo tree -p vox-core` shows zero tauri/gtk/webkit2gtk/clap;
   `git log --follow` preserves file history (spot-check one moved file).
 
 ### E3 — Owned `VoxPaths` via `HostPathsConfig` (Backend · RED→GREEN)
 
+- D7 (separation): socket cleanup leaves `migrate_legacy_layout` — new
+  `VoxPaths::sweep_stale_sockets()` removes `*.sock` in `runtime_dir` plus
+  the legacy root `vox.sock`, and is called from boot **only** on the
+  Exclusive path after lock acquisition (E4). `ensure_dirs` and
+  `migrate_legacy_layout` contain zero socket unlinking after E3.
+- D6 (parameterize): `setup/health.rs::check_setup_health(&VoxPaths)`;
+  shell call site passes the resolved paths value.
 - `utils/paths.rs`: delete `PATHS` static, `get/try_get/init*`. Add
   `HostPathsConfig { root: PathBuf, runtime_dir: Option<PathBuf> }` with
   `from_env()` (desktop; `$VOX_HOME` else `~/.vox`), `from_app_data_dir()`
@@ -197,7 +211,8 @@ on red from a previous batch.
   runtime dir ensured before lock), `VoxRuntime { state, _lock, _log_guard }`
   with `state()` accessor.
 - `boot(profile, mode, ports)`: ensure_dirs + legacy migrate → Exclusive:
-  acquire lock (fail closed) → logging init (guard stored) → DB open +
+  acquire lock (fail closed) → `sweep_stale_sockets()` (D7, Exclusive-only,
+  post-lock; Client path contains no sweep call) → logging init (guard stored) → DB open +
   migrations (`runtime_handle.block_on`, mirroring `lib.rs:715-733`) →
   persistence worker spawn (tx into state) → remote manager build (extracted
   from `AppState::new` into `pub(crate)` builder so E5 can precede state) →
@@ -261,9 +276,16 @@ on red from a previous batch.
   `set_window_click_through` (`ipc/tray.rs`), `reveal_wizard`,
   `complete_setup_wizard` (setup/window shell), window chrome in
   `window_*.rs`/`tray.rs`.
-- `adapters/remote_gateway.rs`: delete `app_handle` field; after
-  classify/redact, call `CommandGateway::dispatch(&self.state, …)`.
-  Shell `dispatch_command` fn deleted (M2 closed).
+- Remote gateway (D8): the policy guard moves to
+  `vox-core/src/services/remote/control/gateway.rs` as a core type holding
+  only `Arc<AppState>`, delegating to `CommandGateway::dispatch`;
+  `adapters/remote_gateway.rs` is deleted. `VoiceHost` boot constructs the
+  gateway and calls `remote_manager.set_gateway(...)`, and calls the
+  moved core `spawn_remote_host_listener(state)` (from shell
+  `ipc/remote.rs`, signature state-only). Shell `lib.rs` keeps ONLY the
+  controller-side `set_on_remote_event` dynamic-name callback (it needs
+  the Tauri `AppHandle` to emit into webviews). Shell `dispatch_command`
+  fn deleted (M2 closed).
 - `lib.rs` invoke handler registrations unchanged (command names stable).
 - **Depends:** E5. **Done:** verify-targets green;
   `rg 'dispatch_command|app.state()' app/src-tauri/src crates/vox-core/src` = 0 (command fn names in shell wrappers excepted itemized);

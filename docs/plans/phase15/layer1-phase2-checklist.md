@@ -40,6 +40,8 @@
 - `app/src-tauri/Cargo.toml` — remove moved deps; +`vox-core = { path = "../../crates/vox-core" }`
 - `app/src-tauri/src/lib.rs` — delete moved `pub mod` lines; imports → `vox_core::…`
 - `app/src-tauri/src/adapters/*.rs`, `ipc/*.rs`, `tray.rs`, `window_main.rs`, `window_customizer.rs`, `wizard.rs`, `toast.rs` — imports → `vox_core::…`
+- D6: `app/src-tauri/src/wizard.rs` — delete `check_setup_health()` + `dir_has_files()` (UI window code only remains)
+- `crates/vox-core/src/setup/health.rs` — NEW: moved `check_setup_health()` + `dir_has_files()` verbatim; registered in setup mod; `lib.rs` call site → `vox_core::setup::check_setup_health()`
 - Done: `verify-targets.sh` exit 0; `cargo tree -p vox-core` zero tauri/gtk/webkit2gtk/clap; `git log --follow` spot-check ok.
 
 ## E3 — Owned `VoxPaths` (RED→GREEN)
@@ -50,7 +52,9 @@
   - +`HostPathsConfig { root, runtime_dir: Option<PathBuf> }`, `from_env()`, `from_app_data_dir(PathBuf)`, `resolve()` → `VoxPaths`
   - +`VoxPaths.runtime_dir`, `VoxPaths.pid` fields; `socket` from `runtime_dir`
   - +`resolve_runtime_dir()` — RULE-ARCH-08A 3-tier (unix full; Android sandbox; Windows pid-dir + pipe-name helper, transport deferred R3)
-  - `ensure_dirs` (unix `0700` runtime dir), `migrate_legacy_layout` — method/param forms
+  - `ensure_dirs` (unix `0700` runtime dir), `migrate_legacy_layout` — method/param forms, **zero socket unlinking in either** (D7)
+  - +`VoxPaths::sweep_stale_sockets()` — removes `*.sock` in `runtime_dir` + legacy root `vox.sock`; called only from Exclusive boot post-lock (E4)
+  - `crates/vox-core/src/setup/health.rs` — `check_setup_health(&VoxPaths)` parameterized (D6); shell caller passes resolved paths
   - free helpers (`logs_dir`, `cache_dir`, …) → `&VoxPaths` params or methods
 - `crates/vox-core/src/core/state.rs` — `AppStatePorts.paths_root: PathBuf` → `paths: Arc<VoxPaths>`; `AppState.paths` field
 - All 49 `paths::get()/try_get()` sites (enumerate per file in batch record) → `state.paths` or explicit `&VoxPaths` param:
@@ -66,7 +70,7 @@
 - `crates/vox-core/src/core/state.rs`
   - `AppState::new` → `pub(crate)`; +manager-builder extraction (`build_remote_manager` pub(crate) for E5 ordering)
   - delete `hud_menu_item`, `restart_menu_item` fields
-- Boot steps (from `lib.rs` trace): ensure_dirs/migrate → lock (Exclusive) → logging init → DB open/migrations (`handle.block_on`) → persistence worker → state construct → profile branch spawns (VoiceHost list in plan §E4; HeadlessTextAgent skips all voice spawns) → remote hydrate/pause-fn (core captures `Arc<AppState>`)
+- Boot steps (from `lib.rs` trace): ensure_dirs/migrate → lock (Exclusive) → `sweep_stale_sockets()` (Exclusive-only, post-lock, D7) → logging init → DB open/migrations (`handle.block_on`) → persistence worker → state construct → profile branch spawns (VoiceHost list in plan §E4; HeadlessTextAgent skips all voice spawns AND contains no sweep call) → remote hydrate/pause-fn (core captures `Arc<AppState>`)
 - `app/src-tauri/src/lib.rs`
   - `ShellState { hud_menu_item, restart_menu_item }` struct (desktop types / `()` non-desktop)
   - boot: adapters → `HostPathsConfig` → Android `ensure_channels` → `VoxRuntime::boot(VoiceHost, Exclusive, ports)` → `app.manage(state)` + `app.manage(ShellState)` → post-boot shell wiring only (`set_on_remote_event`, `set_gateway`, tray sync, wizard/tray ensures)
@@ -93,8 +97,11 @@
 - `crates/vox-core/src/commands/{pipeline,settings,memory,catalog,persistence,projects,notifications,voices,setup,monitoring,audio,remote}.rs` — handler bodies moved from shell `ipc/*.rs`, signatures state-only (no `AppHandle`/`State` params)
 - `app/src-tauri/src/ipc/*.rs` — thin `#[tauri::command]` wrappers (deserialize → core fn/gateway → serialize); GUI carve-out fns remain shell implementations (`show_main_window`, `hide_tray_window`, `set_window_click_through`, `reveal_wizard`, `complete_setup_wizard`)
 - `app/src-tauri/src/ipc/dispatcher.rs` — DELETED
-- `app/src-tauri/src/adapters/remote_gateway.rs` — drop `app_handle` field; dispatch via `CommandGateway::dispatch(&self.state, …)` (M2 closed)
-- `app/src-tauri/src/lib.rs` — `RealCommandGateway { state }` construction; invoke registrations unchanged
+- `crates/vox-core/src/services/remote/control/gateway.rs` — core policy gateway (from shell adapter): holds `Arc<AppState>` only, classify/redact → `CommandGateway::dispatch` (M2 closed)
+- `app/src-tauri/src/adapters/remote_gateway.rs` — DELETED (D8)
+- `crates/vox-core/src/services/remote/session/listener.rs` — core `spawn_remote_host_listener(state)` moved from shell `ipc/remote.rs` (state-only signature, `_app_handle` gone)
+- `crates/vox-core/src/core/runtime.rs` — `VoiceHost` boot: construct core gateway + `set_gateway`, call `spawn_remote_host_listener` (removed from shell `lib.rs` post-boot wiring)
+- `app/src-tauri/src/lib.rs` — keeps ONLY controller-side `set_on_remote_event` dynamic callback post-boot; invoke registrations unchanged
 - Done: verify-targets exit 0; `rg 'fn dispatch_command' app/src-tauri/src crates/vox-core/src` = exactly the core gateway fn; no `app.state()` re-resolution on dispatch paths (itemized exceptions = shell wrapper State params only).
 
 ## E7 — Phase 2 gate (evidence only)
