@@ -88,21 +88,18 @@ pub fn get_sidecar_binary_path(kind: SidecarKind) -> Result<PathBuf> {
     )
 }
 
-pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
-    if let Ok(p) = get_sidecar_binary_path(kind) {
-        return Ok(p);
-    }
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
 
-    let bin_dir = get_paths().root.join("bin");
-    create_dir_all(&bin_dir)?;
-    let bin_name = if cfg!(windows) {
-        format!("{}.exe", kind.binary_name())
-    } else {
-        kind.binary_name().to_string()
-    };
-    let dest_bin = bin_dir.join(&bin_name);
+fn file_sha256_hex(path: &std::path::Path) -> Result<String> {
+    let bytes = std::fs::read(path).context("Failed to read installed sidecar binary")?;
+    Ok(sha256_hex(&bytes))
+}
 
-    // Fetch manifest
+async fn fetch_manifest() -> Result<SidecarsManifest> {
     log::info!(
         "[Sidecar] Downloading manifest from {}",
         SIDECARS_MANIFEST_URL
@@ -119,6 +116,78 @@ pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
         .json()
         .await
         .context("Failed to parse sidecars manifest")?;
+    Ok(manifest)
+}
+
+pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
+    let bin_dir = get_paths().root.join("bin");
+    create_dir_all(&bin_dir)?;
+    let bin_name = if cfg!(windows) {
+        format!("{}.exe", kind.binary_name())
+    } else {
+        kind.binary_name().to_string()
+    };
+    let dest_bin = bin_dir.join(&bin_name);
+
+    // Installed-binary fast path: keep it only while its hash matches the
+    // published manifest. A mismatch means a newer sidecar release superseded
+    // it, so re-download. If the manifest is unreachable, use the local copy
+    // (offline resilience). Env overrides and dev fallbacks
+    // (target/{release,debug}) are never hash-checked.
+    if dest_bin.exists() {
+        match fetch_manifest().await {
+            Ok(manifest) => {
+                let expected = manifest
+                    .sidecars
+                    .get(kind.binary_name())
+                    .and_then(|m| m.get(platform_key()))
+                    .map(|a| a.sha256.clone())
+                    .unwrap_or_default();
+                if expected.is_empty() {
+                    return Ok(dest_bin);
+                }
+                match file_sha256_hex(&dest_bin) {
+                    Ok(actual) if actual == expected => return Ok(dest_bin),
+                    Ok(actual) => log::info!(
+                        "[Sidecar] {} is stale (sha256 {} != {}); re-downloading",
+                        kind.binary_name(),
+                        actual,
+                        expected
+                    ),
+                    Err(e) => log::warn!(
+                        "[Sidecar] Could not hash {}; re-downloading ({e})",
+                        dest_bin.display()
+                    ),
+                }
+                return download_sidecar(kind, &manifest, &bin_dir, &dest_bin).await;
+            }
+            Err(e) => {
+                log::warn!(
+                    "[Sidecar] Manifest fetch failed ({e}); using installed {}",
+                    kind.binary_name()
+                );
+                return Ok(dest_bin);
+            }
+        }
+    }
+
+    if let Ok(p) = get_sidecar_binary_path(kind) {
+        return Ok(p);
+    }
+
+    let manifest = fetch_manifest().await?;
+    download_sidecar(kind, &manifest, &bin_dir, &dest_bin).await
+}
+
+async fn download_sidecar(
+    kind: SidecarKind,
+    manifest: &SidecarsManifest,
+    bin_dir: &std::path::Path,
+    dest_bin: &std::path::Path,
+) -> Result<PathBuf> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()?;
 
     let pkey = platform_key();
     let asset = manifest
@@ -165,22 +234,22 @@ pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
     if asset.url.ends_with(".tar.gz") {
         let tar_gz = flate2::read::GzDecoder::new(&bytes[..]);
         let mut archive = tar::Archive::new(tar_gz);
-        archive.unpack(&bin_dir)?;
+        archive.unpack(bin_dir)?;
     } else if asset.url.ends_with(".zip") {
         let cursor = std::io::Cursor::new(&bytes);
         let mut zip = zip::ZipArchive::new(cursor)?;
-        zip.extract(&bin_dir)?;
+        zip.extract(bin_dir)?;
     } else {
-        std::fs::write(&dest_bin, &bytes)?;
+        std::fs::write(dest_bin, &bytes)?;
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if dest_bin.exists() {
-            let mut perms = std::fs::metadata(&dest_bin)?.permissions();
+            let mut perms = std::fs::metadata(dest_bin)?.permissions();
             perms.set_mode(0o755);
-            std::fs::set_permissions(&dest_bin, perms)?;
+            std::fs::set_permissions(dest_bin, perms)?;
         }
     }
 
@@ -188,5 +257,5 @@ pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
         anyhow::bail!("Failed to locate extracted binary at {:?}", dest_bin);
     }
 
-    Ok(dest_bin)
+    Ok(dest_bin.to_path_buf())
 }

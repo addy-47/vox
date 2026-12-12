@@ -10,6 +10,20 @@
   - `docs/decision-framework.md` (§7 Decisions #12–#15): Recorded chosen architecture, rationale, phasing, and rejected alternatives (consolidated without standalone `docs/adr/`).
 - **Sibling Specs & Rules Aligned:** Updated `sidecar-spec.md`, `storage-spec.md` (renumbered duplicate `RULE-STORAGE-10` → `RULE-STORAGE-15`), `dictation-spec.md` (`dictation.idle_unload_secs` metadata & ephemeral `Stdout`), `events-spec.md` (`RULE-EVT-06` #3 Passive vs PTT alignment), `ownership-spec.md`, `ipc-spec.md` (`RULE-IPC-02` carve-out & `get_runtime_snapshot`), `notifications-spec.md` (§5.3 headless routing), `remote-control-spec.md`, `.agents/rules/architectural-invariants.md`, `.agents/rules/backend-style-guide.md`, and `.agents/rules/backend-engineer.md`. Verified zero stale `AppHandle<R>`/`mock_app()`/`DictationOnly`/`FullVoice`/`--dictation-only` drift via cross-spec `rg`.
 
+## 2026-11-18 — Frontend-only port from `feat/harness-v2` (stop-turn excluded)
+
+- **Task:** Merge only the frontend of `feat/harness-v2` into `dev`. `dev` is exactly the merge base; the branch is 44 commits ahead.
+- **Scope decision:** Excluded the `stop_turn` feature. Its IPC command and handler exist only in the harness-v2 pipeline refactor, so porting them would ship a button that calls a missing backend command.
+- **Ported files (10):** `settingsCopy.ts`, `index.css`, `remoteService.ts`, `EngineFlowBanner.tsx`, `SpeechCard.tsx`, `SpeechFlowBanner.tsx` (new), `SttModelList.tsx`, `SttModelsModal.tsx` (new), `VadModelList.tsx`, `VadModelsModal.tsx` (new).
+- **Excluded files (kept at `dev` state):** `homeCopy.ts`, `Home.tsx`, `pipelineService.ts`, `HomeControls.tsx`. These carried `stopTurn()`, the stop button, and the two-step Esc-abort logic.
+- **Behavior added:** Unified `SpeechFlowBanner` for TTS/STT/VAD; expandable STT and VAD model lists with modal catalogs; VAD detection knobs integrated below a divider; new copy strings and CSS keyframes; `unknown_peer` added to `RemoteFailureKind`.
+- **Verification:**
+  - `pnpm lint:arch`: passed.
+  - `pnpm build` (`tsc && vite build`): passed with zero type errors.
+  - `pnpm lint`: 24 errors and 486 warnings, all in untouched files; ported files produce warnings only.
+  - `pnpm test`: 267/269 passed. The 2 `AppearanceCard.dom.test.tsx` failures reproduce on clean `dev`.
+  - `stress_drawers.mjs`: completed, 0 runtime exceptions. New STT/VAD modals are not exercised by the script.
+- **Known risk:** `unknown_peer` is forward-looking; the `dev` backend does not emit it yet.
 ## 2026-11-19 — Post-merge Conflict Resolution & `process::exit` Removal
 
 - **Role:** Senior Test Engineer.
@@ -1217,6 +1231,15 @@
 - `pnpm eslint src/shared/components/settings/appearance/ src/shared/theme/oklchColor.ts`: 0 errors, 0 warnings.
 - `pnpm build`: clean compilation and production build.
 
+## 2026-12-12 — v0.8.92 CI/CD ship prep (squash-merged to dev: 70144abf)
+
+- Deleted all `*dev*` tags (local + remote). Temp branch `temp/v0.8.92-ci` used for CI iteration, squash-merged into `dev`, then deleted with its tags.
+- Turso `0.8.2` → `0.9.0-pre.9`: 0.8.x fails on rustc 1.100.1 (allocator API). DB file compat 0.8.3 → 0.9.0-pre.9 verified locally. Toolchain pinned `1.100.1` (`rust-toolchain.toml` + all workflows).
+- New workflows: `release-android.yml` (debug APK, pinned NDK 29 only on disk) and `release-sidecars.yml` (`sidecars-v<ver>` release + gh-pages manifest with real SHA256; dev tags = artifacts only). Removed `quality.yml` (never ran: wrong branch, missing deps, pre-existing lint debt).
+- Sidecar runtime: hash-staleness check in `download.rs` before using installed binary.
+- Fixes: case-only filename pair (`routeNavigationContext.ts` → `navigationContext.ts`) breaking macOS/Windows TS builds; rustc-1.100 clippy (`as_chunks`, `try_update`, range loops → iterators); `vox-tts-clone` Accelerate/advapi32 links; `vox-llm` unix-socket cfg-gate; Windows ORT pre-stage via absolute `ORT_LIB_LOCATION` + `choco upgrade llvm` (>=22 for bindgen/MSVC STL).
+- Verified green at least once each: Linux, macOS, Android, Windows app; Sidecars on all 3 OS. Final all-tag run cancelled by user decision before completion.
+- Pending user steps: merge `dev` → `master`, push `sidecars-v0.8.92` tag from dev (publishes sidecar release + manifest), tag `v0.8.92` on master.
 ## 2026-11-14 — Domain 2: ReAct Step Loop, Concurrency Barriers & Immediate Step Commits (Phase 3: Atomic Implementation GREEN)
 
 **Task:** Complete Phase 3 implementation of Domain 2 under the Red-Seam First / TDD Workflow (Option B in `AGENTS.md` §4.4), turning all 7 black-box seam subtests across `tests/harness_loop_test.rs` and `tests/database_persistence_boundary_test.rs` GREEN strictly via production code in `app/src-tauri/src/`.
@@ -1912,3 +1935,17 @@
 - **Known flake:** `audio_capture_aec_test::aec_pipeline::aec_suppresses_the_synthetic_tts_echo` failed once in a full run under load and passes in isolation and on re-run. No AEC code was touched by Domain 6.
 - **Accepted limitations:** no mobile activity surface below `md`; activity older than the 10-turn render window is discarded from the UI (backend timeline remains the recovery path).
 - **Outcome:** Domain 6 marked **COMPLETED** in `harness-v2-roadmap.md`.
+
+## 2026-12-12 — Android target missing for pinned toolchain 1.100.1 (E0463)
+
+- **Task:** Diagnose post-merge `verify-targets.sh` failure. Desktop release build passed; the Android clippy gate failed with `E0463: can't find crate for core`.
+- **Root cause:** The merge pinned `rustc 1.100.1` via `rust-toolchain.toml`. Rust targets are per-toolchain, and `1.100.1` had only `x86_64-unknown-linux-gnu` installed (the Android targets existed only on the old `stable` toolchain). CI was unaffected because `release-android.yml` installs `aarch64-linux-android` explicitly.
+- **Fix:** Installed the target locally (`rustup target add aarch64-linux-android --toolchain 1.100.1`) and added `targets = ["aarch64-linux-android"]` to `rust-toolchain.toml` so rustup auto-installs it on fresh machines.
+- **Verification:** `./scripts/verify-targets.sh` passed end to end — `OK: both targets compile with 0 warnings / 0 errors` (Android clippy finished in 2m 57s).
+- **Note:** Unused-dependency warnings in `vox-llm` (`tracing-subscriber`) and `vox-tts-clone` (`hound`, `thiserror`) are pre-existing and unrelated; not touched.
+
+## 2026-12-12 — Unused-dependency warnings removed (sidecars + main crate)
+
+- **Removed:** `tracing-subscriber` from `vox-llm`; `hound` and `thiserror` from `vox-tts-clone`; `nnnoiseless` and `tauri-plugin-updater` from the main `Vox` crate (zero usages in source, benches, evals, or Tauri config — verified by grep before removal).
+- **Moved:** `clap` from `[dependencies]` to `[dev-dependencies]` in `app/src-tauri/Cargo.toml` — its only consumers are benches/evals (`*_bench.rs`, `evals/memory-pipeline`, `evals/agentic-tool`), all `[[bench]]` dev targets.
+- **Verification:** `./scripts/verify-targets.sh` exit 0 with zero `warning`/`error` lines across the full gate (arch lint, desktop clippy all-targets incl. benches, desktop release build, Android clippy); `OK: both targets compile with 0 warnings / 0 errors.`

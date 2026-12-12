@@ -1,5 +1,5 @@
 import { useContext, useEffect, type ReactNode } from "react";
-import { RouteNavigationContext, type RouteNavigationContextValue } from "./routeNavigationContext";
+import { RouteNavigationContext, type RouteNavigationContextValue } from "./navigationContext";
 
 export function RouteNavigationProvider({
   value,

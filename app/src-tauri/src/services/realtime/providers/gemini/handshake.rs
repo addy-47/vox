@@ -35,7 +35,7 @@ pub(super) async fn perform_handshake(
             format!(
                 "{}key={}...",
                 &url[..p + 4],
-                &url[p + 4..].get(..8).unwrap_or("")
+                url[p + 4..].get(..8).unwrap_or("")
             )
         })
         .unwrap_or_else(|| url.to_string());

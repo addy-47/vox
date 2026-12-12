@@ -1,6 +1,7 @@
 name: Build and Release Windows App
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -33,6 +34,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
 
       - name: Install Frontend Dependencies & Build UI
         shell: bash
@@ -40,6 +43,38 @@ jobs:
           cd app
           pnpm install
           pnpm build
+
+      # ort-sys (rc.13) downloads ONNX Runtime at build time and its
+      # copy-dylibs step fails on windows-latest (fs::copy NotFound from
+      # the deep cache path). Pre-stage the same dist (ms@1.28.0, the
+      # version pinned by ort-sys 2.0.0-rc.13) at a short path instead.
+      - name: Pre-stage ONNX Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ort-stage
+          curl -L --fail -o ort-stage/ort.tar.lzma2 "https://cdn.pyke.io/0/pyke:ort-rs/ms@1.28.0/x86_64-pc-windows-msvc+directml.tar.lzma2"
+          # The .tar.lzma2 dist is a raw LZMA2 stream: 7z cannot open it.
+          # Decode with Python stdlib lzma (raw LZMA2, dict 64MiB), then untar.
+          python - <<'PY'
+          import lzma, tarfile, pathlib
+          raw = pathlib.Path("ort-stage/ort.tar.lzma2").read_bytes()
+          tar_path = pathlib.Path("ort-stage/ort.tar")
+          data = raw
+          with open(tar_path, "wb") as fh:
+              while data:
+                  d = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 1 << 26}])
+                  fh.write(d.decompress(data))
+                  data = d.unused_data if d.eof else b""
+          with tarfile.open(tar_path) as tf:
+              tf.extractall("ort-stage/extracted")
+          print("extracted:", sorted(p.name for p in pathlib.Path("ort-stage/extracted").iterdir()))
+          PY
+          ORT_LIB=$(find ort-stage/extracted -name 'onnxruntime.lib' | head -n 1)
+          test -n "$ORT_LIB"
+          ORT_LIB_DIR=$(cd "$(dirname "$ORT_LIB")" && pwd)
+          echo "onnxruntime.lib: $ORT_LIB"
+          echo "ORT_LIB_LOCATION=$(cygpath -w "$ORT_LIB_DIR")" >> "$GITHUB_ENV"
 
       - name: Build Tauri Application Bundle
         shell: bash

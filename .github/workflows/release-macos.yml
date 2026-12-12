@@ -36,6 +36,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
 
       - name: Install Frontend Dependencies & Build UI
         run: |
