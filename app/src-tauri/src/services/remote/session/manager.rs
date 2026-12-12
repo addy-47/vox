@@ -203,32 +203,6 @@ impl RemoteSessionManager {
         }
     }
 
-    /// Creates a new `RemoteSessionManager` with an attached database and state transition listener.
-    pub fn with_callback(role: SessionRole, db: Arc<VoxDb>, callback: StateChangeCallback) -> Self {
-        Self {
-            role,
-            state: Arc::new(RwLock::new(RemoteLinkState::Unpaired)),
-            peer_identity: Arc::new(RwLock::new(None)),
-            link: Arc::new(AsyncRwLock::new(None)),
-            audio_link: Arc::new(AsyncRwLock::new(None)),
-            active_host_addr: Arc::new(parking_lot::RwLock::new(None)),
-            cancel_token: Arc::new(parking_lot::Mutex::new(None)),
-            on_state_change: Some(callback),
-            db: Arc::new(parking_lot::RwLock::new(Some(db))),
-            trust_store: Arc::new(parking_lot::RwLock::new(None)),
-            pending_rpcs: Arc::new(parking_lot::Mutex::new(HashMap::new())),
-            next_request_id: AtomicU64::new(1),
-            gateway: Arc::new(parking_lot::RwLock::new(Arc::new(DefaultCommandGateway))),
-            audio_tokens: Arc::new(AudioSessionTokenStore::new()),
-            last_snapshot: Arc::new(parking_lot::RwLock::new(None)),
-            event_forwarder: Arc::new(parking_lot::Mutex::new(None)),
-            pause_session_fn: parking_lot::Mutex::new(None),
-            on_remote_event: Arc::new(parking_lot::Mutex::new(None)),
-            current_pipeline_view: Arc::new(parking_lot::RwLock::new(PipelineView::default())),
-            controller_lease: Arc::new(parking_lot::Mutex::new(None)),
-        }
-    }
-
     /// Returns true if a voice pipeline session is currently active (not Idle).
     pub fn is_session_active(&self) -> bool {
         let view = *self.current_pipeline_view.read();
