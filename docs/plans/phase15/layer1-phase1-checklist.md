@@ -576,3 +576,33 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 - Evidence pack (zero-grep): `IpcEmitter` in `src/` = 0 · `AppHandle` only in shell list · `tauri::async_runtime` only in shell files · `paths::get()` count unchanged vs B0 freeze
 - `docs/plans/phase15/work_log.md` — Phase 1 entry (commit, gate output summary, evidence pack)
 - Done: gate green + evidence pack reported → clean-room Reviewer gate (skeleton §6) before Layer 1 Phase 2.
+- Status: DONE (executed by Test Engineer; commit
+  `test(phase15): fix b6 gate compile issues` carries the one test-side fix
+  plus this record).
+  - `verify-targets.sh`: first run FAILED at desktop all-targets clippy —
+    `clippy::type_complexity` on `MockEventSink.captures`
+    (`tests/common/harness.rs:224`, B5 test code). Test-side fix only: named
+    type alias `ValueCaptures`. Re-run (the one permitted re-run) exit OK:
+    lint-arch SUCCESS; desktop clippy `--all-targets -D warnings` clean;
+    Vox + sidecars built; Android `--lib` clippy clean; script tail
+    `OK: both targets compile with 0 warnings / 0 errors.`
+  - Zero-grep evidence (verbatim counts at gate time):
+    `IpcEmitter` in `src/` = 0 files ·
+    `AppHandle` only in shell files (`tray.rs`, `window_main.rs`, `wizard.rs`,
+    `toast.rs`, `ipc/*` wrappers, `adapters/*` incl. `remote_gateway.rs`
+    per B4 deviation) ·
+    `tauri::async_runtime` only in `lib.rs`, `tray.rs`,
+    `adapters/tauri_alert_sink.rs` (shell, 3 files) ·
+    `paths::get()/try_get()` src line hits = 49 (B0 freeze recorded 48;
+    +1 delta flagged for orchestrator — B0-P6 anticipated the single lib.rs
+    boot read; no new site added in B5/B6 test work).
+  - The 5 B5-compile-only seams, whole-binary, PASS:
+    `database_persistence_boundary_test` 26/26 ·
+    `ipc_command_registration_test` 7/7 · `model_eviction_test` 8/8 ·
+    `remote_link_test` 19/19 · `stt_turn_identity_test` 13/13.
+  - `harness_loop_test` confirmation: 63/63 PASS (the B5 lint-arg failure is
+    resolved by the upstream dead-constructor fix `ac8969e43`).
+  - B5's 21 passed seams were not re-run (relay instruction).
+  - Total B6 wall time ≈ 9m53s (verify-targets 47.9s failed run + 4m48s
+    green run + six seam runs ≈ 4m17s incl. one cold compile).
+  - Nothing in B6 scope left unverified.

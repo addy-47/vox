@@ -215,13 +215,17 @@ pub fn pump_playback_sink_until_finished(
 // event bus used to receive (same `serde_json::to_value` serialization the
 // shell adapter applies).
 
+/// Named serialized-payload capture vectors held by `MockEventSink`.
+type ValueCaptures =
+    Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<Vec<serde_json::Value>>>>>>;
+
 /// Capturing `EventSink` double: records broadcast and targeted events,
 /// tray-window actions, and serialized payloads for named events.
 pub struct MockEventSink {
     pub broadcast: Arc<Mutex<Vec<IpcEvent>>>,
     pub targeted: Arc<Mutex<Vec<(AppWindow, IpcEvent)>>>,
     pub tray_actions: Arc<Mutex<Vec<TrayWindowAction>>>,
-    captures: Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<Vec<serde_json::Value>>>>>>,
+    captures: ValueCaptures,
     notify: Arc<tokio::sync::Notify>,
 }
 
