@@ -8,7 +8,7 @@ export interface MessageProps extends HTMLAttributes<HTMLDivElement> {
 export const Message: React.FC<MessageProps> = memo(({ className, from, ...props }) => (
   <div
     className={cn(
-      "group flex w-full max-w-[95%] flex-col gap-1.5 transition-all duration-300",
+      "group flex w-full max-w-[95%] flex-col gap-1.5",
       from === "user" ? "is-user ml-auto items-end" : "is-assistant mr-auto items-start",
       className
     )}
@@ -29,10 +29,10 @@ export const MessageContent: React.FC<MessageContentProps> = memo(({
 }) => (
   <div
     className={cn(
-      "w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-[13px] leading-relaxed select-text p-3 rounded-xl shadow-md",
+      "w-fit min-w-0 max-w-full flex flex-col gap-2 overflow-hidden text-[13px] leading-relaxed select-text",
       from === "user"
-        ? "text-[rgb(var(--foreground-muted))] font-normal bg-[rgb(var(--card))]/80 border border-[rgba(var(--border),0.15)] shadow-md group-[.is-user]:ml-auto"
-        : "text-[rgb(var(--foreground))] bg-[rgb(var(--card))]/90 border border-[rgba(var(--accent),0.25)] shadow-xl",
+        ? "text-[rgb(var(--foreground))] font-normal bg-[rgba(var(--accent),0.10)] border border-[rgba(var(--accent),0.22)] p-3 rounded-xl rounded-br-xs shadow-none group-[.is-user]:ml-auto"
+        : "text-[rgb(var(--foreground))]",
       className
     )}
     {...props}

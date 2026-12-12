@@ -7,11 +7,20 @@ use turso::Connection;
 const MAX_CONCURRENT_RETRY_ATTEMPTS: usize = 6;
 const RETRY_BASE_DELAY_MS: u64 = 15;
 
+/// Placeholder title written by callers that have no real title yet.
+pub const PLACEHOLDER_SESSION_TITLE_UNTITLED: &str = "Untitled Session";
+/// Placeholder title meaning "still unassigned". The title CAS treats it as unset
+/// because legacy rows stored it before a real title was generated.
+pub const PLACEHOLDER_SESSION_TITLE_NEW: &str = "New Session";
+
 use super::{
     compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
     personal_memory::get_personal_memory,
 };
-use crate::utils::json::parse_unified_compaction_json;
+use crate::utils::{
+    json::parse_unified_compaction_json,
+    paths::{brain_artifacts_dir, session_tasks_dir, session_tool_outputs_dir},
+};
 
 /// Data payload required to seed conversation continuation in working memory.
 #[derive(Debug, Clone)]
@@ -332,6 +341,31 @@ pub async fn set_session_title(conn: &Connection, session_id: i64, title: &str) 
     update_session_metadata(conn, session_id, Some(title), None, None).await
 }
 
+/// Assigns `title` only when the session has no real title, returning affected rows.
+///
+/// Placeholder titles count as unassigned. One SQL statement makes the check and the
+/// write atomic, so a concurrent title write cannot be overwritten.
+pub async fn set_session_title_if_unset(
+    conn: &Connection,
+    session_id: i64,
+    title: &str,
+) -> Result<u64> {
+    let affected = conn
+        .execute(
+            "UPDATE sessions SET title = ?1
+             WHERE id = ?2
+               AND (title IS NULL OR trim(title) = '' OR trim(title) IN (?3, ?4))",
+            (
+                title.to_string(),
+                session_id,
+                PLACEHOLDER_SESSION_TITLE_UNTITLED,
+                PLACEHOLDER_SESSION_TITLE_NEW,
+            ),
+        )
+        .await?;
+    Ok(affected)
+}
+
 /// Deletes a session. If hard is true, executes hard deletion (cascades to turns and compactions);
 /// otherwise marks deleted_at timestamp (soft delete).
 pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> Result<()> {
@@ -353,6 +387,36 @@ pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> R
             return Err(anyhow!("Session not found: {}", session_id));
         }
     }
+
+    let cache_dir = session_tool_outputs_dir(session_id);
+    if cache_dir.exists() {
+        let _ = std::fs::remove_dir_all(&cache_dir);
+        log::info!(
+            "[Persistence::Sessions] Purged tool outputs directory for session_id={}",
+            session_id
+        );
+    }
+
+    let tasks_dir = session_tasks_dir(session_id);
+    if tasks_dir.exists() {
+        let _ = std::fs::remove_dir_all(&tasks_dir);
+        log::info!(
+            "[Persistence::Sessions] Purged task logs directory for session_id={}",
+            session_id
+        );
+    }
+
+    if hard {
+        let brain_dir = brain_artifacts_dir(session_id);
+        if brain_dir.exists() {
+            let _ = std::fs::remove_dir_all(&brain_dir);
+            log::info!(
+                "[Persistence::Sessions] Purged Vox Brain artifacts for hard-deleted session_id={}",
+                session_id
+            );
+        }
+    }
+
     Ok(())
 }
 
@@ -368,6 +432,7 @@ pub async fn cleanup_zero_turn_sessions(conn: &Connection) -> Result<u64> {
         .execute(
             "DELETE FROM sessions
              WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)
+               AND id NOT IN (SELECT DISTINCT session_id FROM session_artifacts)
                AND created_at < ?",
             (cutoff,),
         )

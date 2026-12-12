@@ -157,7 +157,10 @@ impl Drop for Harness {
         self.shutdown.store(true, Ordering::SeqCst);
         let _ = self.tx.send(SttCommand::Shutdown);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            let res = join.join();
+            if !std::thread::panicking() {
+                assert!(res.is_ok(), "STT worker thread panicked: {:?}", res.err());
+            }
         }
     }
 }
@@ -165,6 +168,7 @@ impl Drop for Harness {
 fn chunk(turn_id: u32, samples: usize) -> SttCommand {
     SttCommand::StreamChunk {
         turn_id,
+        utterance_id: 0,
         audio: vec![0.05; samples],
     }
 }
@@ -172,6 +176,7 @@ fn chunk(turn_id: u32, samples: usize) -> SttCommand {
 fn final_cmd(turn_id: u32, samples: usize, owner: InteractionOwner) -> SttCommand {
     SttCommand::Final {
         turn_id,
+        utterance_id: 0,
         audio: vec![0.05; samples],
         owner,
     }
@@ -245,8 +250,8 @@ fn open_stream_adopts_incremented_turn_without_reset() {
     ));
     assert_eq!(
         h.recording.reset_count(),
-        2,
-        "reset once for turn 2 and once after the final; the +1 adoption must not reset"
+        3,
+        "reset once for turn 2, once for turn 3 (T-07 bans adoption without reset), and once after final"
     );
     h.close();
 }
@@ -314,8 +319,8 @@ fn wrapped_turn_id_is_adopted_without_reset() {
     ));
     assert_eq!(
         h.recording.reset_count(),
-        2,
-        "one reset for MAX and one post-final; the wrap must not add one"
+        3,
+        "one reset for MAX, one on wrap to 0 (T-07 bans adoption without reset), and one post-final"
     );
     h.close();
 }
@@ -440,6 +445,7 @@ fn partial_command_recycles_its_buffer() {
     let (recycle_tx, recycle_rx) = mpsc::sync_channel(1);
     h.send(SttCommand::Partial {
         turn_id: 1,
+        utterance_id: 0,
         audio: vec![0.1; 4],
         recycle_tx,
     });
@@ -479,4 +485,37 @@ fn shutdown_terminates_the_worker_within_deadline() {
     done_rx
         .recv_timeout(DEADLINE)
         .expect("worker must exit after Shutdown");
+}
+
+/// PURPOSE:  Ensure STT stream resets its decoder state when a new turn arrives without a prior ResetStream command, preventing acoustic bleeding across turns.
+/// SCENARIO: Turn 1 streams audio chunks; Turn 2 stream chunk arrives without explicit ResetStream command.
+/// ASSERTS:  STT worker detects turn identity divergence, resets internal stream decoder, and records audio cleanly for Turn 2 per RULE-EVT-01A.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   stt/actor.rs: Adopt adjacent turn_id + 1 without checking utterance_id or resetting decoder state.
+#[test]
+fn stt_resets_stream_on_turn_divergence_without_prior_reset() {
+    let h = Harness::new();
+    // Turn 1 streams chunks and opens stream
+    h.send(chunk(1, 1600));
+    // Turn 2 chunk arrives directly (barge-in or rapid rotation without explicit reset)
+    h.send(chunk(2, 1600));
+    h.send(final_cmd(2, 1600, InteractionOwner::Assistant));
+
+    let ev = h.next_event();
+    match ev {
+        VoxEvent::TranscriptFinal { turn_id, .. } => {
+            assert_eq!(turn_id, 2, "Final transcript must match Turn 2");
+        }
+        other => panic!("Expected TranscriptFinal for Turn 2, got {:?}", other),
+    }
+
+    // Verify decoder reset was called between Turn 1 and Turn 2 (resets must be >= 1)
+    let resets = h.recording.resets.load(Ordering::SeqCst);
+    assert!(
+        resets >= 1,
+        "STT decoder must be reset on turn divergence to prevent acoustic bleeding across turns"
+    );
+
+    h.close();
 }

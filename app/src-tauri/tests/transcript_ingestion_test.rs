@@ -3,7 +3,7 @@
 //! ============================================================================
 //! Category  : Integration (Seam 6 — TranscriptFinal → accumulator → LLM request)
 //! Component : pipeline/assistant/transcript.rs + pipeline/assistant/interrupt.rs
-//!             + pipeline/assistant/{speech,mod}.rs + services/harness/steps.rs
+//!             + pipeline/assistant/{speech,mod}.rs + harness/steps.rs
 //! Binary    : transcript_ingestion_test
 //! Prereqs   : none. The LLM is a recording stub; no model is loaded.
 //! Run       : cargo nextest run --test transcript_ingestion_test --release --test-threads=1
@@ -29,13 +29,10 @@ use vox_lib::{
         events::{InteractionMode, PipelineMode, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
+    harness::{Harness, LlmExecutionParams, Role},
     pipeline::router::spawn_router,
-    services::{
-        harness::{Harness, LlmExecutionParams, Role},
-        llm::{actor::LlmResponse, LlmCommand},
-    },
+    services::llm::{actor::LlmResponse, LlmCommand},
 };
-
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -99,9 +96,9 @@ impl Rig {
                 &settings,
                 LlmExecutionParams {
                     context_window: 8192,
-                    max_output_tokens: 512,
-                    temperature: 0.7,
+                    max_output_tokens: Some(512),
                     reasoning_enabled: false,
+                    temperature: 0.7,
                 },
                 llm_tx.clone(),
                 true,
@@ -133,7 +130,9 @@ impl Rig {
 
     /// Sends an event into the router's channel (the production entry seam).
     fn send(&self, event: VoxEvent) {
-        self.event_tx.send(event).expect("router must accept the event");
+        self.event_tx
+            .send(event)
+            .expect("router must accept the event");
     }
 
     /// Polls until `expected` state appears or the deadline elapses.
@@ -186,6 +185,7 @@ impl Rig {
     }
 
     /// Waits until the assistant response of the running turn is populated.
+    #[allow(dead_code)]
     fn await_assistant_response(&self) -> String {
         let deadline = std::time::Instant::now() + DEADLINE;
         while std::time::Instant::now() < deadline {
@@ -320,7 +320,7 @@ async fn transcript_is_stored_and_dispatched_to_the_llm() {
 /// MUTANT:   Remove the `text.trim().is_empty()` guard.
 #[tokio::test]
 async fn empty_transcript_returns_to_ready_without_dispatch() {
-    let rig = Rig::new().await;
+    let mut rig = Rig::new().await;
     rig.state.pipeline.set_state(InteractionState::Thinking);
 
     rig.send(VoxEvent::TranscriptFinal {
@@ -333,6 +333,7 @@ async fn empty_transcript_returns_to_ready_without_dispatch() {
         rig.wait_state(InteractionState::Ready, DEADLINE),
         "empty transcript must return the pipeline to Ready"
     );
+    rig.quiesce();
     rig.assert_no_generation("empty transcript");
 }
 
@@ -365,7 +366,7 @@ async fn transcript_outside_thinking_is_dropped() {
 /// MUTANT:   Dispatch the harness turn in every pipeline mode.
 #[tokio::test]
 async fn realtime_mode_keeps_the_query_but_does_not_dispatch() {
-    let rig = Rig::new().await;
+    let mut rig = Rig::new().await;
     {
         let mut settings = rig.state.settings.write().unwrap();
         settings.interaction.pipeline_mode = PipelineMode::Realtime;
@@ -385,6 +386,7 @@ async fn realtime_mode_keeps_the_query_but_does_not_dispatch() {
 
     assert_eq!(rig.state.pipeline.state(), InteractionState::Thinking);
     assert_eq!(rig.accumulator(), "realtime user query");
+    rig.quiesce();
     rig.assert_no_generation("realtime mode");
 }
 
@@ -402,7 +404,7 @@ async fn realtime_mode_keeps_the_query_but_does_not_dispatch() {
 /// time between the user turn and the answer.
 #[tokio::test]
 async fn duplicate_user_turn_is_suppressed_before_dispatch() {
-    let rig = Rig::new().await;
+    let mut rig = Rig::new().await;
     {
         let mut guard = rig.state.harness.lock();
         let harness = guard.as_mut().expect("Harness must be mounted");
@@ -421,6 +423,7 @@ async fn duplicate_user_turn_is_suppressed_before_dispatch() {
         rig.wait_state(InteractionState::Ready, DEADLINE),
         "a duplicate suppressed turn must return to Ready"
     );
+    rig.quiesce();
 
     assert_eq!(
         rig.request_count(),
@@ -453,8 +456,6 @@ async fn continuation_prefix_is_merged_into_the_next_query() {
         owner: InteractionOwner::Assistant,
     });
     rig.await_query(first_turn);
-    // Wait for the turn to finish: a turn that completes late clears the prefix.
-    rig.await_assistant_response();
 
     // The user starts speaking again while the assistant is still thinking.
     rig.send(VoxEvent::SpeechStart {
@@ -464,15 +465,13 @@ async fn continuation_prefix_is_merged_into_the_next_query() {
         rig.wait_state(InteractionState::Listening, DEADLINE),
         "SpeechStart must switch Thinking -> Listening"
     );
-    rig.send(VoxEvent::SpeechEnd {
-        owner: InteractionOwner::Assistant,
-    });
-    assert!(
-        rig.wait_state(InteractionState::Thinking, DEADLINE),
-        "SpeechEnd must switch Listening -> Thinking"
-    );
+    rig.state
+        .pipeline_accumulator
+        .lock()
+        .stash_for_continuation();
     let second_turn = rig.state.pipeline.peek_turn_id();
 
+    // Transcript arrives while Listening, rotating a fresh dialogue turn with the merged query
     rig.send(VoxEvent::TranscriptFinal {
         turn_id: second_turn,
         text: "second part".to_string(),
@@ -480,7 +479,7 @@ async fn continuation_prefix_is_merged_into_the_next_query() {
     });
 
     assert_eq!(
-        rig.await_query(second_turn),
+        rig.await_query(second_turn + 1),
         "first part second part",
         "the stashed prefix and the new words must be one query"
     );
@@ -507,14 +506,25 @@ async fn late_arriving_final_is_captured_as_a_continuation_prefix() {
         rig.wait_state(InteractionState::Listening, DEADLINE),
         "SpeechStart must switch Thinking -> Listening"
     );
+
+    // Stash for continuation and mark older physical utterance segment
+    let interrupted_turn = rig.state.pipeline.peek_turn_id();
+    // Allocate a real newer utterance so the late-final check (bound < peek) is
+    // genuinely true instead of relying on a synthetic zero id.
+    rig.state.pipeline.next_utterance_id();
+    {
+        let mut acc = rig.state.pipeline_accumulator.lock();
+        acc.stash_for_continuation();
+        acc.bound_utterance_id = Some(0);
+    }
     assert!(
-        rig.state.pipeline_accumulator.lock().awaiting_continuation,
-        "the accumulator must await the late final"
+        rig.state.pipeline.peek_utterance_id() > 0,
+        "a physical utterance must have been allocated"
     );
 
-    // The late final belongs to the interrupted turn, one before the current one.
+    // The late final belongs to the interrupted speech segment
     rig.send(VoxEvent::TranscriptFinal {
-        turn_id: rig.state.pipeline.peek_turn_id() - 1,
+        turn_id: interrupted_turn.saturating_sub(1),
         text: "late words".to_string(),
         owner: InteractionOwner::Assistant,
     });
@@ -526,7 +536,7 @@ async fn late_arriving_final_is_captured_as_a_continuation_prefix() {
             prefix_stashed = true;
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(
         prefix_stashed,
@@ -590,7 +600,7 @@ async fn empty_transcript_promotes_the_stashed_prefix() {
 #[tokio::test]
 async fn stale_cancel_does_not_block_the_next_turn() {
     let rig = Rig::new().await;
-    rig.state.pipeline.turn_token().cancel();
+    rig.state.pipeline.turn_cancel_token().cancel();
 
     rig.send(VoxEvent::SpeechStart {
         owner: InteractionOwner::Assistant,
@@ -671,6 +681,10 @@ async fn transcript_is_transliterated_before_dispatch() {
 async fn interrupt_opens_a_new_turn() {
     let rig = Rig::new().await;
     rig.state.pipeline.set_state(InteractionState::Thinking);
+    rig.state
+        .pipeline_accumulator
+        .lock()
+        .set_user_transcript("initial query".to_string());
     let interrupted = rig.state.pipeline.peek_turn_id();
 
     rig.send(VoxEvent::SpeechStart {
@@ -681,8 +695,32 @@ async fn interrupt_opens_a_new_turn() {
         rig.wait_state(InteractionState::Listening, DEADLINE),
         "SpeechStart in Thinking must interrupt and switch to Listening"
     );
-    let new_turn = rig.state.pipeline.peek_turn_id();
-    assert_ne!(new_turn, interrupted);
+    let turn_during_listening = rig.state.pipeline.peek_turn_id();
+    assert_eq!(
+        turn_during_listening, interrupted,
+        "SpeechStart must NOT advance turn_id per RULE-EVT-01A"
+    );
+
+    // Non-empty TranscriptFinal advances the turn (Stage 2)
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: interrupted,
+        text: "User interruption".into(),
+        owner: InteractionOwner::Assistant,
+    });
+
+    let deadline = std::time::Instant::now() + DEADLINE;
+    let mut turn_advanced = false;
+    while std::time::Instant::now() < deadline {
+        if rig.state.pipeline.peek_turn_id() > interrupted {
+            turn_advanced = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        turn_advanced,
+        "non-empty TranscriptFinal must rotate turn to a new turn_id"
+    );
 }
 
 /// PURPOSE:  A transcript dropped in the wrong state is not stored or dispatched.

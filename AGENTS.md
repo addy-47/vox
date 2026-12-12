@@ -22,7 +22,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 | `docs/specs/` | Authoritative behavioral contracts — SSOT. Never contradict. |
 | `docs/plans/phase14/` | Active phase. Plans and `work_log.md` live here. |
 | `temp/.env` / `temp/server.txt` | API keys and remote GPU server creds. Not versioned. |
-| `~/.vox/vox.db` | Local Turso DB. Inspect via `tursodb ~/.vox/vox.db "<SQL>"`. |
+| `~/.vox/data/db/vox.db` | Local Turso DB. Inspect via `tursodb ~/.vox/data/db/vox.db "<SQL>"`. |
 
 **Remote GPU server:** creds in `temp/server.txt`. **Never kill running server processes.**
 
@@ -39,11 +39,18 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
    ```bash
    RAYON_NUM_THREADS=$(nproc) OMP_NUM_THREADS=$(nproc) cargo nextest run --release --test-threads=1 --no-fail-fast
    ```
-   > ⏱️ Full suite baseline: ~45.5s (excluding cold compile). Set a timeout or cron — never leave a run unmonitored.
+   > ⏱️ Full suite baseline: ~245.5s (excluding cold compile). Set a timeout or cron — never leave a run unmonitored.
 3. **External-dependency tests (`#[ignore]`):** Run only with explicit user approval:
    ```bash
    cargo nextest run -- --ignored
    ```
+4. **Tool Economy & Compilation Invariants (Mandatory & Non-Negotiable):**
+   - 🛑 **HARD BAN: NEVER RUN 'cargo nextest list' UNDER ANY CIRCUMSTANCES.** It is an interactive command that hangs indefinitely in headless agent shells and halts execution.
+   - **Batch First, Compile Once, Test Once:** Write all code and file changes across an entire phase before invoking `cargo`. Incremental compilation loops per file or batch are strictly forbidden. Run `./scripts/verify-targets.sh` or `cargo test --no-run --release` once at phase completion.
+   - **No Single-Subtest Serial Looping:** Run the entire test binary once (`cargo test --test <binary> --release`). Never execute loops of individual `-E 'test(<name>)'` invocations across subtests.
+   - **Mutation Testing Offloading:** Owned exclusively by the Test Engineer. When `temp/server.txt` is available, prioritize offloading mutation campaigns to the remote 32-core server via `scripts/mutation-runner.py --mode remote`; otherwise run `--mode local` on the remote workspace. Sequential compile-and-revert loops of single mutants on the primary workspace are strictly forbidden.
+   - **Reviewer Compile Boundary:** Reviewers use `git diff` only to identify changed files, then read those files in full and enumerate upstream callers and downstream consumers across the repository. Do not re-run full cross-target compiler builds that the Test Engineer already validated.
+   - **No Rapid Polling:** Rapid Polling of cargo compilation commands is forbidden; set a minimum of 2 min cron between checks using `/schedule` tool.
 
 ---
 
@@ -57,20 +64,24 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 
 **Local Turso CLI:**
 ```bash
-tursodb ~/.vox/vox.db "SELECT name FROM sqlite_master WHERE type='table';"
+tursodb ~/.vox/data/db/vox.db "SELECT name FROM sqlite_master WHERE type='table';"
 ```
 
-### 4.2 Code Modification Gate
+### 4.2 Skill & Rule Gating (Mandatory Autonomous Skill Exploitation)
 
-> 🛑 **Before touching code:** Read the corresponding style guide and engineer rule file in `.agents/rules/` for the area you are working on.These are the hard rules that must be followed no matter the task you are working on. 
->
-> 🛑 **After modifying code:** Use the `/review` discipline to review the diff you have created and check if there are any violations with respect to the corresponding style guide and engineer rule file in `.agents/rules/` for the area you are working on.If there are reiterate until there are no violations.
+> 🛑 **Autonomous Skill & Rule Loading:** Vox provides 40+ specialized skills in `.agents/skills/` and `~/.gemini/config/skills/`. Agents MUST autonomously search, read, and enforce the matching skill and engineer rule files in `.agents/rules/` before acting in any role:
+> - **System Architect & Orchestration:** Read `/architect` (system design), `/create-loop` (loop skeleton & milestone definition), and `/orchestrate` (subagent lifecycle, delegation topologies, and proactive cron check-ins). Enforce `architectural-invariants.md`.
+> - **Writing / Modifying Tests:** Read `/create-test` and enforce `testing-style-guide.md`.
+> - **Code Implementation & Refactoring:** Read `/implement` and the layer's rule file (`backend-style-guide.md`, `android-style-guide.md`, etc.).
+> - **Adversarial Code & Test Review:** Read `/review`, `/review-ui`, and `testing-style-guide.md`.
+> - **Debugging & Root Cause Analysis:** Read `/rca`.
+> Never wait for explicit user prompting to load required skills. If a task involves a known engineering activity, exploit the corresponding skill immediately.
 
 ### 4.3 Code Style and Engineering Integrity (Non-Negotiable)
 
 **CSG-01 — Code Hygiene:** No inline crate imports or direct crate:: path usage, excessive comments, magic numbers, or hardcoded strings and paths. Follow established repository conventions and use explicit configuration where appropriate.
 
-**CSG-02 — Test Discipline:** Never write or modify tests without first reading the testing style guide and following the `/create-test` workflow.
+**CSG-02 — Test Discipline:** Follow the test discipline and skill workflow defined in §4.2. Never write or modify tests without first reading `testing-style-guide.md` and `/create-test`.
 
 **CSG-03 — Root Cause Over Bandaids (First-Step Diagnostic Gate):** Never patch symptoms while leaving the underlying problem unresolved. Before writing or proposing any code change, every agent MUST pause at the initial thinking step and answer these 5 mandatory diagnostic questions:
 1. *What is the fundamental root cause, and is this failure caused upstream (e.g. invalid test asset, artificial delay, test harness pacing, missing prerequisite)?*
@@ -86,7 +97,15 @@ If the failure is caused by an upstream or faulty test input, STOP immediately a
 
 **CSG-06 — No Silent Compromises:** Never conceal design flaws, ignore architectural conflicts, or invent requirements to force an implementation through. Surface material risks and seek clarification when necessary. Do not claim completion without validating the implementation and reporting unresolved issues.
 
+**CSG-07 — Tool & Compilation Economy:** Never execute incremental compilation or single-test polling loops. Plan and batch all modifications across a phase before invoking the compiler. Test the target binary in a single run. Conserve wall-clock time and cargo locks.
+
 **Core principle:** Think critically before implementing. Diagnose before patching. Challenge before agreeing. Design before hacking. Engineering integrity takes precedence over convenience and blind compliance.
+
+### 4.4 Subagent Orchestration & Lifecycle Invariants (Non-Negotiable)
+
+Subagent lifecycle execution, delegation topologies, the anti-spoon-feeding protocol, proactive cron check-ins, and tool economy enforcement are governed by the [`/orchestrate`](.agents/skills/orchestrate/SKILL.md) skill.
+
+Every system architect and parent orchestrator MUST read and strictly enforce `/orchestrate` before spawning, delegating, or managing subagents across implementation phases. Subagents must never be spoon-fed line-by-line implementations; assign explicit boundaries, spec pointers, and verifiable completion gates. Reviewers must execute as clean-room independent subagents: use `git diff` to find changed files, then review each changed file in full plus its upstream callers and downstream consumers.
 
 ---
 

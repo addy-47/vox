@@ -11,17 +11,14 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
     },
     time::Duration,
 };
 
 use vox_lib::{
-    core::{
-        events::{AudioIntent, VoxEvent},
-        state::InteractionState,
-    },
+    core::{events::VoxEvent, state::InteractionState},
     services::tts::{
         actor::{spawn_tts_worker, TtsCommand, TtsWorkerHandles},
         providers::{supertonic::TtsEngine as SupertonicEngine, SynthesisContext, TtsProvider},
@@ -65,7 +62,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         state.pipeline.set_state(vox_lib::core::state::InteractionState::Thinking);
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        let pending_jobs = Arc::clone(&state.pipeline.pending_synthesis_jobs);
+        let pending_jobs = Arc::clone(&state.pipeline.pending_tts_jobs);
         pending_jobs.store(1, Ordering::Relaxed);
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
@@ -102,6 +99,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
             playback: Arc::clone(&playback_engine),
             event_tx: event_tx.clone(),
             cancel_flag: Arc::clone(&cancel_flag),
+            engine_shutdown: Arc::new(AtomicBool::new(false)),
             pending_synthesis_jobs: Some(Arc::clone(&pending_jobs)),
             telemetry_rtf: None,
             turn_metrics: None,
@@ -122,7 +120,6 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
             .send(TtsCommand::Generate {
                 turn_id,
                 text: "Hello! Welcome to Vox voice assistant.".to_string(),
-                intent: AudioIntent::TurnResponse,
             })
             .expect("Failed to send Generate to TTS worker");
 
@@ -156,7 +153,9 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         );
 
         // Observable Exit 5: Audio completes the full lifecycle through the real sink —
-        // PlaybackStarted arms Speaking on the router, PlaybackFinished returns it to Ready.
+        // PlaybackStarted arms Speaking on the router, PlaybackFinished returns it to Ready
+        // when llm_done == true per Duplex Quiescence Law (RULE-EVT-09).
+        let _ = event_tx.send(VoxEvent::LlmFinished { turn_id });
         let drained = common::harness::pump_playback_sink_until_finished(&mut sink_ctx, 100_000);
         assert!(
             !drained.is_empty(),
@@ -251,7 +250,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
             state_atomic: Arc::new(AtomicU32::new(0)),
             current_turn_id: Arc::clone(&current_turn_id),
             pending_synthesis_jobs: Arc::clone(&pending_jobs),
-            playback_intent: Arc::new(AtomicU8::new(0)),
+            sink_occupied: Arc::new(AtomicBool::new(false)),
             event_tx: event_tx.clone(),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             turn_metrics: None,
@@ -288,8 +287,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
                 _text: &str,
                 ctx: &SynthesisContext<'_>,
             ) -> anyhow::Result<()> {
-                ctx.playback
-                    .ingest_chunk_with_intent(&self.samples, ctx.intent);
+                ctx.playback.ingest_synthesis_chunk(&self.samples);
 
                 // Pre-roll Cushion Invariant:
                 // 2,000 samples @ 24kHz upsamples to 4,000 samples @ 48kHz.
@@ -319,6 +317,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
             playback: Arc::clone(&playback_engine),
             event_tx: event_tx.clone(),
             cancel_flag: Arc::clone(&cancel_flag),
+            engine_shutdown: Arc::new(AtomicBool::new(false)),
             pending_synthesis_jobs: Some(Arc::clone(&pending_jobs)),
             telemetry_rtf: None,
             turn_metrics: None,
@@ -337,7 +336,6 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
             .send(TtsCommand::Generate {
                 turn_id,
                 text: "OK.".to_string(),
-                intent: AudioIntent::TurnResponse,
             })
             .expect("Failed to send Generate to TTS worker");
 

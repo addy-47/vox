@@ -9,6 +9,11 @@ use serde_json::Value;
 
 use crate::services::{
     llm::{
+        transport::{
+            canonical_tools_json,
+            chat_completions::{serialize_messages, ToolCallAccumulator},
+            think_tags::ThinkTagDemuxer,
+        },
         GenerationRequest, LlmError, LlmModelInfo, LlmProvider, LlmStreamEvent,
         ProviderCapabilities, ProviderKind, Support,
     },
@@ -105,19 +110,11 @@ impl LlmProvider for SidecarLlmProvider {
                 .map_err(|e| LlmError::Engine(format!("Failed to build sidecar client: {}", e)))?;
             let completions_url = endpoint.url("/v1/chat/completions");
 
-            let messages_payload: Vec<Value> = request
-                .input
-                .messages
-                .into_iter()
-                .map(|m| {
-                    serde_json::json!({
-                        "role": format!("{:?}", m.role).to_lowercase(),
-                        "content": m.content
-                    })
-                })
-                .collect();
+            // Reuse the ChatCompletions serializer so tool-call history
+            // (assistant `tool_calls`, tool `tool_call_id`) round-trips intact.
+            let messages_payload: Vec<Value> = serialize_messages(&request.input.messages);
 
-            let payload = serde_json::json!({
+            let mut payload = serde_json::json!({
                 "model": "local",
                 "messages": messages_payload,
                 "stream": true,
@@ -128,13 +125,20 @@ impl LlmProvider for SidecarLlmProvider {
                 "stop": request.options.stop,
                 "seed": request.options.seed,
             });
+            if let Some(tools) = &request.tools {
+                if !tools.is_empty() {
+                    payload["tools"] = canonical_tools_json(tools);
+                    payload["tool_choice"] = serde_json::json!("auto");
+                }
+            }
 
-            let resp = client
-                .post(&completions_url)
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|e| LlmError::Engine(format!("LLM sidecar request failed: {}", e)))?;
+            let resp = tokio::select! {
+                res = client
+                    .post(&completions_url)
+                    .json(&payload)
+                    .send() => res.map_err(|e| LlmError::Engine(format!("LLM sidecar request failed: {}", e)))?,
+                _ = cancel.cancelled() => return Ok(()),
+            };
 
             if !resp.status().is_success() {
                 return Err(LlmError::Engine(format!(
@@ -145,11 +149,17 @@ impl LlmProvider for SidecarLlmProvider {
 
             let mut stream = resp.bytes_stream();
             let mut line_buf = String::new();
+            let mut demuxer = ThinkTagDemuxer::new();
+            let mut tool_accumulator = ToolCallAccumulator::default();
 
-            while let Some(chunk_res) = stream.next().await {
-                if cancel.is_cancelled() {
-                    break;
-                }
+            loop {
+                let chunk_res = tokio::select! {
+                    maybe = stream.next() => match maybe {
+                        Some(res) => res,
+                        None => break,
+                    },
+                    _ = cancel.cancelled() => break,
+                };
 
                 let chunk =
                     chunk_res.map_err(|e| LlmError::Engine(format!("SSE chunk error: {}", e)))?;
@@ -163,17 +173,32 @@ impl LlmProvider for SidecarLlmProvider {
                     if let Some(data) = line.strip_prefix("data:") {
                         let trimmed = data.trim();
                         if trimmed == "[DONE]" {
+                            for call in tool_accumulator.drain() {
+                                let _ = tx.send(LlmStreamEvent::ToolCall(call));
+                            }
+                            demuxer.flush(tx);
                             let _ = tx.send(LlmStreamEvent::Finished);
                             return Ok(());
                         }
+                        tool_accumulator.feed_line(trimmed);
 
                         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                            if let Some(reasoning) = val
+                                .pointer("/choices/0/delta/reasoning_content")
+                                .and_then(|v| v.as_str())
+                            {
+                                if !reasoning.is_empty() {
+                                    let _ =
+                                        tx.send(LlmStreamEvent::Thinking(reasoning.to_string()));
+                                }
+                            }
+
                             if let Some(content) = val
                                 .pointer("/choices/0/delta/content")
                                 .and_then(|v| v.as_str())
                             {
                                 if !content.is_empty() {
-                                    let _ = tx.send(LlmStreamEvent::Token(content.to_string()));
+                                    demuxer.feed(content, tx);
                                 }
                             }
                         }
@@ -181,6 +206,10 @@ impl LlmProvider for SidecarLlmProvider {
                 }
             }
 
+            for call in tool_accumulator.drain() {
+                let _ = tx.send(LlmStreamEvent::ToolCall(call));
+            }
+            demuxer.flush(tx);
             let _ = tx.send(LlmStreamEvent::Finished);
 
             Ok(())

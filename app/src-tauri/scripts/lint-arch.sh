@@ -13,6 +13,8 @@
 #   7. RC-SSO: Single Definition Site — Every remote-control domain constant is defined exactly once
 #   8. RULE-DB-04: One Write Path — `last_seen_at` is written from exactly one place
 #   9. VERIFY-RC-15: Link Neutrality — tests/common/ names no concrete link implementation
+#  10. RULE-HARN-01: 4-Tier Cognitive Boundary — harness/stages/tools must not exist; loop.rs and steps.rs must not contain TtsCommand, LlmCommand, or PersistenceEvent; loop.rs must not import stages or tools
+#  11. RULE-CONC-02: Encapsulated Cancellation — No direct turn_cancel_token().cancel() outside pipeline/atomics.rs
 #
 
 set -euo pipefail
@@ -25,6 +27,7 @@ python3 - << 'EOF'
 import os
 import re
 import sys
+from collections import Counter
 
 src_dir = os.path.abspath("src")
 failures = 0
@@ -308,6 +311,168 @@ if os.path.isdir(tests_common_dir):
                     1,
                     "the shared test infrastructure must not name a link implementation (`LoopbackLink`)",
                 )
+
+# ---------------------------------------------------------------------------
+# 10. RULE-HARN-01: 4-tier cognitive boundary & actor command isolation
+# ---------------------------------------------------------------------------
+
+legacy_tools_dir = os.path.join(src_dir, "harness", "stages", "tools")
+if os.path.exists(legacy_tools_dir):
+    report_violation(
+        "RULE-HARN-01",
+        legacy_tools_dir,
+        1,
+        "harness/stages/tools must not exist; tools must be promoted to sibling directory harness/tools",
+    )
+
+stages_mod_path = os.path.join(src_dir, "harness", "stages", "mod.rs")
+if os.path.exists(stages_mod_path):
+    with open(stages_mod_path, "r", encoding="utf-8", errors="ignore") as fp:
+        stages_mod_content = fp.read()
+    if "pub use crate::harness::tools" in stages_mod_content or "mod tools;" in stages_mod_content:
+        report_violation(
+            "RULE-HARN-01",
+            stages_mod_path,
+            1,
+            "harness/stages/mod.rs must not re-export or declare `tools`; tools must be an isolated sibling",
+        )
+
+for target_rel in ("harness/loop.rs", "harness/steps.rs"):
+    target_path = os.path.join(src_dir, target_rel)
+    if os.path.exists(target_path):
+        with open(target_path, "r", encoding="utf-8", errors="ignore") as fp:
+            target_content = fp.read()
+        target_lines = target_content.splitlines()
+        for idx, line in enumerate(target_lines, 1):
+            for cmd in ("TtsCommand", "LlmCommand", "PersistenceEvent"):
+                if cmd in line:
+                    report_violation(
+                        "RULE-HARN-01",
+                        target_path,
+                        idx,
+                        f"{target_rel} must not reference raw actor command `{cmd}`",
+                    )
+
+loop_path = os.path.join(src_dir, "harness", "loop.rs")
+if os.path.exists(loop_path):
+    with open(loop_path, "r", encoding="utf-8", errors="ignore") as fp:
+        loop_content = fp.read()
+    for imported in used_paths(loop_content):
+        if (
+            "harness::stages" in imported
+            or "harness::tools" in imported
+            or imported.startswith("stages::")
+            or imported.startswith("tools::")
+        ):
+            report_violation(
+                "RULE-HARN-01",
+                loop_path,
+                1,
+                f"loop.rs (Tier 2) must not import stages or tools directly; found `{imported}`",
+            )
+
+# ---------------------------------------------------------------------------
+# 11. RULE-CONC-02: No direct turn_cancel_token().cancel() outside atomics.rs
+# ---------------------------------------------------------------------------
+
+for root, _, files in os.walk(src_dir):
+    for name in files:
+        if not name.endswith(".rs"):
+            continue
+        path = os.path.join(root, name)
+        rel_to_src = os.path.relpath(path, src_dir)
+        if rel_to_src == "pipeline/atomics.rs":
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as fp:
+            content = fp.read()
+        lines = content.splitlines()
+        for idx, line in enumerate(lines, 1):
+            if "turn_cancel_token().cancel()" in line:
+                report_violation(
+                    "RULE-CONC-02",
+                    path,
+                    idx,
+                    "Calling `turn_cancel_token().cancel()` directly bypasses hardware cancellation atomics; "
+                    "call `state.pipeline.cancel_active_turn()` instead",
+                )
+
+# ---------------------------------------------------------------------------
+# 12. RULE-ARCH-12: No unreferenced public functions
+# A public function with no call site is dead API surface. It also catches
+# wiring gaps where a setter/registration function exists but is never called.
+# ---------------------------------------------------------------------------
+
+def strip_rust_comments(text):
+    out = []
+    in_block = False
+    for line in text.splitlines():
+        cleaned = []
+        i = 0
+        while i < len(line):
+            if in_block:
+                if line.startswith("*/", i):
+                    in_block = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if line.startswith("/*", i):
+                in_block = True
+                i += 2
+                continue
+            if line.startswith("//", i):
+                break
+            cleaned.append(line[i])
+            i += 1
+        out.append("".join(cleaned))
+    return "\n".join(out)
+
+
+def rust_files(directory):
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if name.endswith(".rs"):
+                yield os.path.join(root, name)
+
+
+# Benches and evals are valid callers of public library API.
+extra_dirs = [d for d in ("tests", "benches", "evals") if os.path.isdir(d)]
+corpus = []
+for path in list(rust_files(src_dir)) + [p for d in extra_dirs for p in rust_files(d)]:
+    with open(path, "r", encoding="utf-8", errors="ignore") as fp:
+        corpus.append(strip_rust_comments(fp.read()))
+all_rust = "\n".join(corpus)
+word_counts = Counter(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", all_rust))
+
+PUB_FN_REGEX = re.compile(
+    r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]"
+)
+IGNORE_NAMES = {"new", "default", "drop", "main", "fmt", "from", "clone", "eq"}
+
+for path in rust_files(src_dir):
+    rel_to_src = os.path.relpath(path, src_dir)
+    if rel_to_src.replace(os.sep, "/").startswith("ipc/"):
+        continue
+    with open(path, "r", encoding="utf-8", errors="ignore") as fp:
+        lines = fp.read().splitlines()
+    for idx, line in enumerate(lines):
+        match = PUB_FN_REGEX.match(line)
+        if not match:
+            continue
+        name = match.group(1)
+        if name in IGNORE_NAMES:
+            continue
+        context = "\n".join(lines[max(0, idx - 6):idx])
+        if "tauri::command" in context or "#[cfg(test)]" in context or "mod tests" in context:
+            continue
+        if word_counts[name] <= 1:
+            report_violation(
+                "RULE-ARCH-12",
+                path,
+                idx + 1,
+                f"public function `{name}` has no call site in src/ or tests/; "
+                "wire it or remove it",
+            )
 
 print("------------------------------------------------------------------------")
 if failures > 0:

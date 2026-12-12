@@ -1,0 +1,253 @@
+use std::{collections::HashMap, time::Instant};
+
+use futures_util::future::{BoxFuture, FutureExt};
+use serde_json::{json, Value};
+
+use super::{
+    ToolDefinition, ToolDomain, ToolError, ToolExecutionContext, ToolResult, TruncationPolicy,
+};
+use crate::{
+    core::events::PipelineMode,
+    persistence::{
+        search_active_episodic_by_query_terms, search_active_episodic_by_vector,
+        EpisodicObservationCandidate,
+    },
+    services::memory::ml::{ensure_embedder_loaded, generate_embedding},
+};
+
+const RRF_K: f32 = 60.0;
+
+/// Non-terminal cognitive tool for searching personal memory documents and episodic turns.
+pub struct MemorySearchTool;
+
+impl ToolDefinition for MemorySearchTool {
+    fn name(&self) -> &str {
+        "search_memory"
+    }
+
+    fn domain(&self) -> ToolDomain {
+        ToolDomain::All
+    }
+
+    fn truncation_policy(&self) -> TruncationPolicy {
+        TruncationPolicy::HeadTail { head_ratio: 0.8 }
+    }
+
+    fn description(&self, _mode: PipelineMode) -> &str {
+        "Searches the user's long-term personal memory for stored facts, preferences, and background context, such as past projects, notes, or earlier factual details. Use when the answer depends on what the user previously told Vox, not on the current conversation alone."
+    }
+
+    fn parameters_schema(&self, _mode: PipelineMode) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Semantic search query to locate relevant user facts or context in memory."
+                }
+            },
+            "required": ["query"]
+        })
+    }
+
+    fn execute<'a>(
+        &'a self,
+        mode: PipelineMode,
+        args: Value,
+        ctx: &'a ToolExecutionContext,
+    ) -> BoxFuture<'a, Result<ToolResult, ToolError>> {
+        async move {
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            if query.is_empty() {
+                return Err(ToolError::InvalidArguments(
+                    "Parameter 'query' must be a non-empty string".to_string(),
+                ));
+            }
+
+            log::info!(
+                "[MemorySearchTool] Turn {} ({:?}): hybrid episodic search for: '{}'",
+                ctx.turn_id,
+                mode,
+                query
+            );
+
+            let retrieval_start = Instant::now();
+            let observation = perform_hybrid_search(ctx, &query).await?;
+            let retrieval_dur = retrieval_start.elapsed().as_millis() as u64;
+            ctx.app_state.turn_metrics.record_retrieval(retrieval_dur);
+
+            let result = ToolResult::new(observation);
+            log::info!(
+                "[MemorySearchTool] Turn {} ({:?}): final observation for LLM: '{}'",
+                ctx.turn_id,
+                mode,
+                result.content
+            );
+
+            Ok(result)
+        }
+        .boxed()
+    }
+}
+
+/// Orchestrates DB candidate retrieval, embedding generation, and ranking.
+async fn perform_hybrid_search(
+    ctx: &ToolExecutionContext,
+    query: &str,
+) -> Result<String, ToolError> {
+    let conn = ctx
+        .app_state
+        .db
+        .connect()
+        .map_err(|e| ToolError::ExecutionFailed(format!("Database connect error: {}", e)))?;
+
+    let (top_k, cutoff) = {
+        let guard = ctx
+            .app_state
+            .settings
+            .read()
+            .map_err(|e| ToolError::ExecutionFailed(format!("Settings lock error: {}", e)))?;
+        (
+            guard.memory.top_k_facts as usize,
+            guard.memory.semantic_similarity_cutoff,
+        )
+    };
+
+    let query_embedding = {
+        if ensure_embedder_loaded(true).unwrap_or(false) {
+            generate_embedding(query).unwrap_or(None)
+        } else {
+            None
+        }
+    };
+    log::info!(
+        "[MemorySearchTool] Query embedding available={} dimensions={}",
+        query_embedding.is_some(),
+        query_embedding.as_ref().map_or(0, Vec::len)
+    );
+
+    let query_terms: Vec<String> = query
+        .split_whitespace()
+        .map(|w| w.to_lowercase())
+        .filter(|w| w.len() >= 3)
+        .collect();
+
+    // 1. Native Turso vector search pushdown (eliminates in-memory O(n) table scans)
+    let dense_candidates = if let Some(ref q_vec) = query_embedding {
+        search_active_episodic_by_vector(&conn, q_vec, cutoff, top_k * 3)
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Native vector search error: {}", e)))?
+    } else {
+        Vec::new()
+    };
+
+    // 2. Sparse lexical keyword search
+    let lexical_candidates = if !query_terms.is_empty() {
+        search_active_episodic_by_query_terms(&conn, &query_terms, top_k * 2)
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(format!("Lexical search error: {}", e)))?
+    } else {
+        Vec::new()
+    };
+
+    // 3. Merge candidate sets by id
+    let mut candidate_map: HashMap<String, EpisodicObservationCandidate> = HashMap::new();
+    for c in dense_candidates {
+        candidate_map.insert(c.id.clone(), c);
+    }
+    for c in lexical_candidates {
+        candidate_map.entry(c.id.clone()).or_insert(c);
+    }
+
+    let candidates: Vec<EpisodicObservationCandidate> = candidate_map.into_values().collect();
+
+    log::info!(
+        "[MemorySearchTool] Retrieved {} merged candidates (dense + lexical) for query '{}'",
+        candidates.len(),
+        query
+    );
+
+    if candidates.is_empty() {
+        return Ok(format!(
+            "Memory search completed for query '{}'. No relevant historical records found.",
+            query
+        ));
+    }
+
+    let results = rank_candidates(&candidates, &query_terms, top_k);
+    if results.is_empty() {
+        Ok(format!(
+            "Memory search completed for query '{}'. No relevant historical records found.",
+            query
+        ))
+    } else {
+        let lines: Vec<String> = results
+            .into_iter()
+            .map(|f| format!("- [{}] {}", f.observation_type, f.text))
+            .collect();
+        Ok(format!(
+            "Found relevant memory records:\n{}",
+            lines.join("\n")
+        ))
+    }
+}
+
+/// Fuses dense cosine similarity (computed by Turso in SQL) and lexical token matches via Reciprocal Rank Fusion.
+fn rank_candidates<'a>(
+    candidates: &'a [EpisodicObservationCandidate],
+    query_terms: &[String],
+    top_k: usize,
+) -> Vec<&'a EpisodicObservationCandidate> {
+    let mut rrf_scores: Vec<(&'a EpisodicObservationCandidate, f32)> = Vec::new();
+    for c in candidates {
+        let mut score = 0.0f32;
+        if let Some(sim) = c.similarity {
+            score += sim / (RRF_K + 1.0);
+        }
+
+        let lower = c.text.to_lowercase();
+        let matches: usize = query_terms
+            .iter()
+            .filter(|&term| lower.contains(term))
+            .count();
+        if matches > 0 {
+            score += (matches as f32) / (RRF_K + 1.0);
+        }
+
+        log::trace!(
+            "[MemorySearchTool] Fused candidate id={} type={} dense_sim={:?} lexical_matches={} rrf_score={} final_admitted={}",
+            c.id,
+            c.observation_type,
+            c.similarity,
+            matches,
+            score,
+            score > 0.0
+        );
+        if score > 0.0 {
+            rrf_scores.push((c, score));
+        }
+    }
+
+    rrf_scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let selected = rrf_scores
+        .into_iter()
+        .take(top_k.max(1))
+        .map(|(c, _)| c)
+        .collect::<Vec<_>>();
+    log::info!(
+        "[MemorySearchTool] Ranking complete: selected={} top_k={} ids={:?}",
+        selected.len(),
+        top_k.max(1),
+        selected
+            .iter()
+            .map(|candidate| candidate.id.as_str())
+            .collect::<Vec<_>>()
+    );
+    selected
+}

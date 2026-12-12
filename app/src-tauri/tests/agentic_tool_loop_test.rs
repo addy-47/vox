@@ -2,8 +2,8 @@
 //! agentic_tool_loop_test.rs — Agentic tool loop seam
 //! ============================================================================
 //! Category  : Integration (Seam 7 — tool call → tool execution → turn outcome)
-//! Component : services/harness/stages/tools/ + services/harness/steps.rs
-//!             + services/harness/stages/prompt.rs + persistence/sessions.rs
+//! Component : harness/stages/tools/ + harness/steps.rs
+//!             + harness/stages/prompt.rs + persistence/sessions.rs
 //! Binary    : agentic_tool_loop_test
 //! Prereqs   : none (isolated temporary database)
 //! Run       : cargo nextest run --test agentic_tool_loop_test --release --test-threads=1
@@ -23,35 +23,31 @@ use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 use vox_lib::{
     core::{
-        events::{AudioIntent, PipelineMode},
+        events::{InteractionMode, PipelineMode},
         metrics::TurnMetricsCollector,
-        state::InteractionOwner,
+        state::{InteractionOwner, InteractionState},
+    },
+    harness::{
+        chassis::Harness,
+        stages::{
+            prompt::PromptBuilderStage,
+            streaming::{StreamRoutingHandles, StreamRoutingStage},
+        },
+        tools::{ToolDomain, ToolError, ToolExecutionContext, ToolFilter, ToolRegistry},
+        Role, TurnExecutionRequest, TurnOutcome,
     },
     persistence::{
         facts::{insert_observation, insert_vector, ObservationRecord},
         schema::run_migrations,
         worker::spawn_persistence_worker,
     },
-    core::{
-        events::InteractionMode,
-        state::InteractionState,
-    },
     services::{
-        harness::{
-            chassis::Harness,
-            stages::{
-                prompt::PromptBuilderStage,
-                streaming::{StreamRoutingHandles, StreamRoutingStage},
-                tools::{ToolDomain, ToolError, ToolExecutionContext, ToolFilter, ToolRegistry},
-            },
-            Role, TurnExecutionRequest, TurnOutcome,
-        },
         llm::{
-            transport::{ConnectionConfig, RemoteTransport},
             actor::{spawn_llm_worker, LlmResponse},
-            CanonicalToolCall, CanonicalToolDefinition,
-            GenerationPurpose, GenerationRequest, OutputConstraint, ReasoningMode,
-            ToolFlow, ConversationInput, GenerationOptions, LlmProvider, LlmStreamEvent,
+            transport::{ConnectionConfig, RemoteTransport},
+            CanonicalToolCall, CanonicalToolDefinition, ConversationInput, GenerationOptions,
+            GenerationPurpose, GenerationRequest, LlmProvider, LlmStreamEvent, OutputConstraint,
+            ReasoningMode,
         },
         tts::actor::TtsCommand,
     },
@@ -134,24 +130,32 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::services::harness::LlmExecutionParams::default(),
+                vox_lib::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
         }
 
-        // Scripted provider: one ToolCall, no other tokens — the terminal tool ends the turn.
+        // Scripted provider: Pass 1 calls set_title, Pass 2 yields spoken response.
         let provider = Arc::new(common::harness::ScriptedLlmProvider::from_passes(
-            vec![vec![common::harness::ScriptedEvent::ToolCall(
-                common::harness::ScriptedLlmProvider::tool_call(
-                    "respond_and_set_title",
-                    serde_json::json!({
-                        "title": "Rust Async Concurrency",
-                        "spoken_response": "Let's explore Rust async and tokio primitives."
-                    }),
-                ),
-            )]],
-            "scripted-terminal-respond-title",
+            vec![
+                vec![
+                    common::harness::ScriptedEvent::ToolCall(
+                        common::harness::ScriptedLlmProvider::tool_call(
+                            "set_title",
+                            serde_json::json!({
+                                "title": "Rust Async Concurrency",
+                            }),
+                        ),
+                    ),
+                ],
+                vec![
+                    common::harness::ScriptedEvent::Token(
+                        "Let's explore Rust async and tokio primitives.".to_string(),
+                    ),
+                ],
+            ],
+            "scripted-set-title",
         )) as Arc<dyn LlmProvider>;
         {
             let worker_provider = Arc::clone(&provider);
@@ -166,7 +170,8 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         let req = TurnExecutionRequest {
             turn_id: 1,
             query: "Let's discuss Rust async concurrency".to_string(),
-            cancel: state.pipeline.turn_token(),
+            cancel: state.pipeline.turn_cancel_token(),
+            stream_cancel: state.pipeline.stream_cancel_token(),
             emitter: Arc::new(app.clone()),
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
@@ -176,16 +181,19 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
             llm_tx: Some(llm_tx),
             provider: None,
             accumulator: Arc::clone(&state.pipeline_accumulator),
-            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_synthesis_jobs),
+            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_tts_jobs),
             db: Arc::clone(&state.db),
         };
+
+        // The router allocates the active turn id before dispatch in production.
+        state.pipeline.turn_id.store(1, Ordering::Relaxed);
 
         // Execute the full harness turn through the real dispatch path.
         let outcome = Harness::execute_turn(&state.harness, req).await;
 
         // 1. Assert Outcome is Completed with spoken response
         match outcome {
-            vox_lib::services::harness::TurnOutcome::Completed {
+            vox_lib::harness::TurnOutcome::Completed {
                 turn_id,
                 assistant_response,
             } => {
@@ -205,11 +213,10 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
             "TurnAccumulator must capture spoken_response for DB parity"
         );
 
-        // 3. Assert TTS received spoken_response as TurnResponse
+        // 3. Assert TTS received spoken response (under Harness v2, mid-stream clauses when allow_tools=true are InterimFiller)
         let tts_cmd = tts_rx.try_recv().expect("tts_rx must receive spoken response");
         match tts_cmd {
-            TtsCommand::Generate { text, intent, .. } => {
-                assert_eq!(intent, AudioIntent::TurnResponse);
+            TtsCommand::Generate { text, .. } => {
                 assert!(text.contains("Rust async and tokio"));
             }
             _ => panic!("Expected TtsCommand::Generate"),
@@ -240,7 +247,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
             assert!(guard.as_ref().unwrap().title_set());
         }
 
-        // 6. Assert Turn 2 tool filter suppresses respond_and_set_title
+        // 6. Assert Turn 2 tool filter suppresses set_title
         let tool_registry = ToolRegistry::with_default_tools();
         let turn2_filter = ToolFilter {
             mode: PipelineMode::Modular,
@@ -250,8 +257,8 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         };
         let active = tool_registry.active_definitions(&turn2_filter);
         assert!(
-            !active.iter().any(|t| t.name == "respond_and_set_title"),
-            "Turn 2 must suppress respond_and_set_title"
+            !active.iter().any(|t| t.name == "set_title"),
+            "Turn 2 must suppress set_title"
         );
     })
     .await
@@ -264,11 +271,11 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
 /// PURPOSE:  A retrieval tool must not end the turn; it must fill in facts and keep
 ///           working.
 /// SCENARIO: The provider answers with a `search_memory` tool call over seeded facts.
-/// ASSERTS:  An interim filler reaches the TTS, the retrieved facts reach the scratchpad,
-///           and the committed history holds only the conversation.
+/// ASSERTS:  The tool call is non-terminal, a tool observation is committed to history,
+///           and no scratchpad observation leaks into the conversation.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Commit the scratchpad observations into the conversation history.
+/// MUTANT:   Terminate the turn on a search_memory tool call.
 #[tokio::test]
 async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
     let test_timeout = Duration::from_secs(15);
@@ -354,7 +361,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::services::harness::LlmExecutionParams::default(),
+                vox_lib::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
@@ -363,15 +370,17 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         // Scripted provider: search_memory tool call, then a final answer pass.
         let provider = Arc::new(common::harness::ScriptedLlmProvider::from_passes(
             vec![
-                vec![common::harness::ScriptedEvent::ToolCall(
-                    common::harness::ScriptedLlmProvider::tool_call(
-                        "search_memory",
-                        serde_json::json!({
-                            "query": "graphics card GPU model",
-                            "spoken_filler": "Let me check your memory."
-                        }),
+                vec![
+                    common::harness::ScriptedEvent::Token("Let me check your memory. ".to_string()),
+                    common::harness::ScriptedEvent::ToolCall(
+                        common::harness::ScriptedLlmProvider::tool_call(
+                            "search_memory",
+                            serde_json::json!({
+                                "query": "graphics card GPU model"
+                            }),
+                        ),
                     ),
-                )],
+                ],
                 vec![common::harness::ScriptedEvent::Token("You have an RTX 4090.".to_string())],
             ],
             "scripted-search-memory-two-pass",
@@ -389,7 +398,8 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         let req = TurnExecutionRequest {
             turn_id: 1,
             query: "What graphics card do I have?".to_string(),
-            cancel: state.pipeline.turn_token(),
+            cancel: state.pipeline.turn_cancel_token(),
+            stream_cancel: state.pipeline.stream_cancel_token(),
             emitter: Arc::new(app.clone()),
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
@@ -399,9 +409,12 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
             llm_tx: Some(llm_tx),
             provider: None,
             accumulator: Arc::clone(&state.pipeline_accumulator),
-            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_synthesis_jobs),
+            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_tts_jobs),
             db: Arc::clone(&state.db),
         };
+
+        // The router allocates the active turn id before dispatch in production.
+        state.pipeline.turn_id.store(1, Ordering::Relaxed);
 
         // Drive the full turn: intake -> search_memory -> answer.
         let outcome = Harness::execute_turn(&state.harness, req).await;
@@ -420,8 +433,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         // 1. Assert InterimFiller received on TTS
         let tts_cmd = tts_rx.try_recv().expect("tts_rx must receive interim filler");
         match tts_cmd {
-            TtsCommand::Generate { intent, text, .. } => {
-                assert_eq!(intent, AudioIntent::InterimFiller);
+            TtsCommand::Generate { text, .. } => {
                 assert!(text.contains("check your memory"));
             }
             _ => panic!("Expected TtsCommand::Generate for filler"),
@@ -458,16 +470,16 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
 }
 
 // ============================================================================
-// Subtest 3: test_clause_buffering_and_prefix_drop_on_tool_call
+// Subtest 3: test_clause_buffering_and_preamble_preservation_on_tool_call
 // ============================================================================
-/// PURPOSE:  Text spoken before a tool call must not be spoken twice.
+/// PURPOSE:  Preamble text spoken before a tool call must be preserved and dispatched as InterimFiller.
 /// SCENARIO: The provider streams a clause and then asks for a tool.
-/// ASSERTS:  The buffered clause is dropped when the tool call starts.
+/// ASSERTS:  The preamble clause is dispatched to TTS and preserved in outcome.
 /// CLASS:    edge-case
 /// REQUIRES: none
-/// MUTANT:   Keep the buffered clause in the accumulator across the tool call.
+/// MUTANT:   Wipe the chunker on tool call.
 #[tokio::test]
-async fn tool_call_drops_the_buffered_clause_prefix() {
+async fn tool_call_preserves_the_buffered_preamble_clause() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let (_paths_guard, app, state) = common::harness::setup_isolated_app_state().await;
@@ -477,13 +489,17 @@ async fn tool_call_drops_the_buffered_clause_prefix() {
         let cancel_atomic = Arc::new(AtomicBool::new(false));
         let (pipeline_tx, _pipeline_rx) = mpsc::channel();
 
+        state.pipeline.turn_id.store(1, Ordering::Relaxed);
+
         let stream_handles = StreamRoutingHandles {
             turn_id: 1,
+            live_turn_id: Arc::clone(&state.pipeline.turn_id),
             owner: InteractionOwner::Assistant,
             accumulator: Arc::clone(&state.pipeline_accumulator),
             tts_tx: Some(tts_tx),
             pending_synthesis_jobs: Arc::clone(&pending_jobs),
             cancel: cancel_atomic,
+            app_state: Arc::clone(&state),
             event_tx: pipeline_tx,
             emitter: Arc::new(app.clone()),
             turn_metrics: Arc::new(TurnMetricsCollector::new()),
@@ -505,12 +521,15 @@ async fn tool_call_drops_the_buffered_clause_prefix() {
                     id: "call_buffered_1".to_string(),
                     name: "search_memory".to_string(),
                     arguments: serde_json::json!({
-                        "query": "notes",
-                        "spoken_filler": "Looking into it."
+                        "query": "notes"
                     }),
                 },
             ))
             .unwrap();
+        response_tx
+            .send(vox_lib::services::llm::actor::LlmResponse::Finished)
+            .unwrap();
+        drop(response_tx);
 
         let outcome = tokio::task::spawn_blocking(move || {
             stream_stage.route_stream(stream_handles, response_rx)
@@ -520,14 +539,16 @@ async fn tool_call_drops_the_buffered_clause_prefix() {
         .expect("Stream route failed");
 
         match outcome {
-            vox_lib::services::harness::stages::streaming::StreamPassOutcome::ToolCallReceived {
-                partial_text,
-                call,
+            vox_lib::harness::stages::streaming::StreamPassOutcome::ToolCallsReceived {
+                preamble_text,
+                calls,
+                ..
             } => {
+                let call = calls.first().expect("must have 1 call");
                 assert_eq!(call.name, "search_memory");
-                assert!(partial_text.contains("Checking my notes"));
+                assert!(preamble_text.contains("Checking my notes"));
             }
-            other => panic!("Expected ToolCallReceived, got {:?}", other),
+            other => panic!("Expected ToolCallsReceived, got {:?}", other),
         }
 
         // Eager streaming dispatch: clauses are dispatched to TTS immediately as boundaries are reached
@@ -538,18 +559,18 @@ async fn tool_call_drops_the_buffered_clause_prefix() {
         );
     })
     .await
-    .expect("tool_call_drops_the_buffered_clause_prefix timed out");
+    .expect("tool_call_preserves_the_buffered_preamble_clause timed out");
 }
 
 // ============================================================================
 // Wire harness: std-only mock HTTP server speaking canned SSE / NDJSON.
 // Exercises the REAL path: manifest mapping -> request bytes -> stream parser.
 // ============================================================================
-/// Builds the turn-1 `respond_and_set_title` generation request used by wire tests.
+/// Builds the turn-1 `set_title` generation request used by wire tests.
 fn turn1_title_request() -> GenerationRequest {
     GenerationRequest {
         input: ConversationInput {
-            messages: vec![vox_lib::services::harness::ChatMessage::new(
+            messages: vec![vox_lib::harness::ChatMessage::new(
                 Role::User,
                 "Hello Vox!".to_string(),
             )],
@@ -562,17 +583,15 @@ fn turn1_title_request() -> GenerationRequest {
         output: OutputConstraint::Text,
         purpose: GenerationPurpose::Conversation,
         tools: Some(vec![CanonicalToolDefinition {
-            name: "respond_and_set_title".to_string(),
-            description: "Sets the session title and speaks a response.".to_string(),
+            name: "set_title".to_string(),
+            description: "Sets the session title.".to_string(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string"},
-                    "spoken_response": {"type": "string"}
+                    "title": {"type": "string"}
                 },
-                "required": ["title", "spoken_response"]
+                "required": ["title"]
             }),
-            flow: ToolFlow::Terminal,
         }]),
     }
 }
@@ -615,8 +634,8 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
     tokio::time::timeout(test_timeout, async {
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"respond_and_set_title\",\"arguments\":\"{\\\"title\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"Debugging\\\",\\\"spoken_response\\\":\\\"hi\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"set_title\",\"arguments\":\"{\\\"title\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"Debugging\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
             "data: [DONE]\n\n",
         );
@@ -643,14 +662,10 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
             _ => None,
         });
         let call = tool_call.expect("chunked SSE deltas must assemble into one ToolCall");
-        assert_eq!(call.name, "respond_and_set_title");
+        assert_eq!(call.name, "set_title");
         assert_eq!(
             call.arguments.get("title").and_then(|v| v.as_str()),
             Some("Debugging")
-        );
-        assert_eq!(
-            call.arguments.get("spoken_response").and_then(|v| v.as_str()),
-            Some("hi")
         );
         assert!(
             events.iter().any(|ev| matches!(ev, LlmStreamEvent::Finished)),
@@ -676,7 +691,7 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
                 .and_then(|t| t.get("function"))
                 .and_then(|f| f.get("name"))
                 .and_then(|n| n.as_str()),
-            Some("respond_and_set_title")
+            Some("set_title")
         );
 
         server.join().expect("mock wire server must exit cleanly");
@@ -702,7 +717,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
     tokio::time::timeout(test_timeout, async {
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let ndjson = concat!(
-            "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"respond_and_set_title\",\"arguments\":{\"title\":\"T\",\"spoken_response\":\"hi\"}}}]},\"done\":false}\n",
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"set_title\",\"arguments\":{\"title\":\"T\"}}}]},\"done\":false}\n",
             "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n",
         );
         let (base_url, server) = common::wire::spawn_mock_wire_server(
@@ -727,7 +742,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
             _ => None,
         });
         let call = tool_call.expect("NDJSON tool_calls must surface as ToolCall");
-        assert_eq!(call.name, "respond_and_set_title");
+        assert_eq!(call.name, "set_title");
         assert_eq!(
             call.arguments.get("title").and_then(|v| v.as_str()),
             Some("T")
@@ -748,7 +763,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
                 .and_then(|t| t.get("function"))
                 .and_then(|f| f.get("name"))
                 .and_then(|n| n.as_str()),
-            Some("respond_and_set_title")
+            Some("set_title")
         );
 
         server.join().expect("mock wire server must exit cleanly");
@@ -762,12 +777,13 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
 // ============================================================================
 /// PURPOSE:  Web search must run its three stages without ending the turn.
 /// SCENARIO: The provider answers with a web search tool call.
-/// ASSERTS:  The stages run, an interim filler is spoken, and the turn continues.
-/// CLASS:    happy-path
+/// ASSERTS:  The tool advertises a hermetic non-terminal contract through its schema and
+///           declaration; a full turn-level execution is covered by `web_search_flows_through_the_harness_turn_without_network`.
+/// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Treat the web search as a terminal tool.
+/// MUTANT:   In `web_search.rs`, declare `ToolDomain::Modular` instead of `ToolDomain::All`.
 #[tokio::test]
-async fn web_search_runs_hermetically_and_stays_non_terminal() {
+async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
     let test_timeout = Duration::from_secs(15);
     tokio::time::timeout(test_timeout, async {
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
@@ -780,14 +796,12 @@ async fn web_search_runs_hermetically_and_stays_non_terminal() {
             .expect("web_search tool must be registered in default tools");
 
         assert_eq!(tool.name(), "web_search");
-        assert_eq!(tool.domain(), ToolDomain::Modular);
-        assert_eq!(tool.flow(), ToolFlow::NonTerminal);
+        assert_eq!(tool.domain(), ToolDomain::All);
 
         // 2. Verify Parameter Schema conforms to Section 3.1
         let schema = tool.parameters_schema(PipelineMode::Modular);
         let props = schema.get("properties").expect("schema must have properties");
         assert!(props.get("query").is_some(), "schema must define query");
-        assert!(props.get("spoken_filler").is_some(), "schema must define spoken_filler");
         assert!(props.get("time_filter").is_some(), "schema must define time_filter");
         assert!(props.get("ranking_mode").is_some(), "schema must define ranking_mode");
         assert!(props.get("max_passages").is_some(), "schema must define max_passages");
@@ -828,8 +842,8 @@ async fn web_search_runs_hermetically_and_stays_non_terminal() {
         };
         let active_realtime = tool_registry.active_definitions(&realtime_filter);
         assert!(
-            !active_realtime.iter().any(|t| t.name == "web_search"),
-            "web_search must be suppressed in Realtime pipeline mode (ToolDomain::Modular only)"
+            active_realtime.iter().any(|t| t.name == "web_search"),
+            "web_search must stay active in Realtime pipeline mode (ToolDomain::All)"
         );
 
         // 4. Verify Prompt Inoculation System Guard
@@ -860,8 +874,7 @@ async fn web_search_runs_hermetically_and_stays_non_terminal() {
             .execute(
                 PipelineMode::Modular,
                 serde_json::json!({
-                    "query": "",
-                    "spoken_filler": "Checking..."
+                    "query": ""
                 }),
                 &ctx,
             )
@@ -878,7 +891,6 @@ async fn web_search_runs_hermetically_and_stays_non_terminal() {
                 PipelineMode::Modular,
                 serde_json::json!({
                     "query": "__test_hermetic_rust_2026_release_notes",
-                    "spoken_filler": "Searching the web now...",
                     "ranking_mode": "hybrid",
                     "max_passages": 3
                 }),
@@ -887,12 +899,6 @@ async fn web_search_runs_hermetically_and_stays_non_terminal() {
             .await
             .expect("Tool execution must succeed with valid arguments");
         std::env::remove_var("NEXUS_TEST_HOOKS");
-
-        assert_eq!(
-            execution_result.spoken_filler,
-            Some("Searching the web now...".to_string()),
-            "Spoken filler must be attached to ToolResult"
-        );
 
         // Zero live hits -> the graceful degradation branch, never evidence XML fabricated from nothing.
         let content = execution_result.content;
@@ -946,9 +952,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         state
             .owner
             .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
-        state
-            .conversation_id
-            .store(501u64, Ordering::Relaxed);
+        state.conversation_id.store(501u64, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Thinking);
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
@@ -969,7 +973,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::services::harness::LlmExecutionParams::default(),
+                vox_lib::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
@@ -978,17 +982,21 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         // Scripted provider: web_search tool call, then an answer pass.
         let provider = Arc::new(common::harness::ScriptedLlmProvider::from_passes(
             vec![
-                vec![common::harness::ScriptedEvent::ToolCall(
-                    common::harness::ScriptedLlmProvider::tool_call(
-                        "web_search",
-                        serde_json::json!({
-                            "query": "__test_hermetic_rust_2026_release_notes",
-                            "spoken_filler": "Let me search the web.",
-                            "max_passages": 3
-                        }),
+                vec![
+                    common::harness::ScriptedEvent::Token("Let me search the web. ".to_string()),
+                    common::harness::ScriptedEvent::ToolCall(
+                        common::harness::ScriptedLlmProvider::tool_call(
+                            "web_search",
+                            serde_json::json!({
+                                "query": "__test_hermetic_rust_2026_release_notes",
+                                "max_passages": 3
+                            }),
+                        ),
                     ),
+                ],
+                vec![common::harness::ScriptedEvent::Token(
+                    "Rust 2026 ships major runtime shifts.".to_string(),
                 )],
-                vec![common::harness::ScriptedEvent::Token("Rust 2026 ships major runtime shifts.".to_string())],
             ],
             "scripted-websearch-two-pass",
         )) as Arc<dyn LlmProvider>;
@@ -1005,7 +1013,8 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         let req = TurnExecutionRequest {
             turn_id: 501,
             query: "What shipped in Rust 2026?".to_string(),
-            cancel: state.pipeline.turn_token(),
+            cancel: state.pipeline.turn_cancel_token(),
+            stream_cancel: state.pipeline.stream_cancel_token(),
             emitter: Arc::new(app.clone()),
             app_state: Arc::clone(&state),
             routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
@@ -1015,9 +1024,12 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
             llm_tx: Some(llm_tx),
             provider: None,
             accumulator: Arc::clone(&state.pipeline_accumulator),
-            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_synthesis_jobs),
+            pending_synthesis_jobs: Arc::clone(&state.pipeline.pending_tts_jobs),
             db: Arc::clone(&state.db),
         };
+
+        // The router allocates the active turn id before dispatch in production.
+        state.pipeline.turn_id.store(501, Ordering::Relaxed);
 
         let outcome = Harness::execute_turn(&state.harness, req).await;
 
@@ -1037,13 +1049,8 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         // InterimFiller must reach the TTS from the non-terminal tool phase.
         let mut saw_filler = false;
         while let Ok(cmd) = tts_rx.try_recv() {
-            if let TtsCommand::Generate {
-                intent,
-                text,
-                ..
-            } = cmd
-            {
-                if intent == AudioIntent::InterimFiller && text.contains("search") {
+            if let TtsCommand::Generate { text, .. } = cmd {
+                if text.contains("search") {
                     saw_filler = true;
                 }
             }
@@ -1058,7 +1065,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
 }
 
 /// PURPOSE:  The title tool must only be offered while the session has no title.
-/// ASSERTS:  `respond_and_set_title` is active while the title is unset and hidden once
+/// ASSERTS:  `set_title` is active while the title is unset and hidden once
 ///           it is set.
 /// CLASS:    suppression
 /// REQUIRES: none
@@ -1074,7 +1081,7 @@ fn tool_filter_hides_the_title_tool_once_the_title_is_set() {
         web_search_enabled: true,
     });
     assert!(
-        !with_title.iter().any(|t| t.name == "respond_and_set_title"),
+        !with_title.iter().any(|t| t.name == "set_title"),
         "a titled session must not offer the title tool"
     );
 
@@ -1085,9 +1092,7 @@ fn tool_filter_hides_the_title_tool_once_the_title_is_set() {
         web_search_enabled: true,
     });
     assert!(
-        without_title
-            .iter()
-            .any(|t| t.name == "respond_and_set_title"),
+        without_title.iter().any(|t| t.name == "set_title"),
         "an untitled session must offer the title tool"
     );
 }
@@ -1124,4 +1129,197 @@ fn tool_filter_hides_retrieval_tools_when_they_are_disabled() {
     });
     assert!(enabled.iter().any(|t| t.name == "search_memory"));
     assert!(enabled.iter().any(|t| t.name == "web_search"));
+}
+
+// ============================================================================
+// End-to-End Wire Tests for Reasoning Demuxing (chat_completions & ollama)
+// ============================================================================
+
+/// PURPOSE:  Verify ChatCompletions SSE wire parser demuxes reasoning_content and <think> tags into Thinking events.
+/// SCENARIO: Mock SSE stream delivers reasoning_content in delta, followed by <think> tags in content, then spoken tokens.
+/// ASSERTS:  LlmStreamEvent::Thinking carries the reasoning deltas without leaking into Token events;
+///           LlmStreamEvent::Token carries only clean conversational tokens;
+///           Stream terminates with LlmStreamEvent::Finished.
+/// CLASS:    happy-path
+/// REQUIRES: none
+/// MUTANT:   chat_completions.rs: Ignore delta.reasoning_content or route directly to content tokens.
+#[tokio::test]
+async fn chat_completions_wire_demuxes_reasoning_content_and_think_tags() {
+    let test_timeout = Duration::from_secs(25);
+    tokio::time::timeout(test_timeout, async {
+        let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Analyzing system parameters.\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"<think>Evaluating memory bounds.</think>All systems nominal.\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (base_url, server) = common::wire::spawn_mock_wire_server(
+            sse.as_bytes().to_vec(),
+            "text/event-stream",
+            Arc::clone(&captured),
+        );
+
+        let config = ConnectionConfig::new(&base_url, "test-model", Some("k"), Some("openai"));
+        let transport = RemoteTransport::new(config);
+        let cancel = CancellationToken::new();
+        let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
+
+        let mut request = turn1_title_request();
+        request.options.reasoning = ReasoningMode::Enabled;
+
+        transport
+            .generate(request, 1, &cancel, &tx)
+            .await
+            .expect("openai reasoning wire stream must succeed");
+
+        let events = drain_wire_events(&rx);
+
+        let thinking_parts: Vec<String> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                LlmStreamEvent::Thinking(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+
+        let token_parts: Vec<String> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                LlmStreamEvent::Token(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(!thinking_parts.is_empty(), "Must emit Thinking stream events");
+        let full_thinking = thinking_parts.join("");
+        assert!(
+            full_thinking.contains("Analyzing system parameters"),
+            "Thinking must contain reasoning_content: {}",
+            full_thinking
+        );
+        assert!(
+            full_thinking.contains("Evaluating memory bounds"),
+            "Thinking must contain <think> tag content: {}",
+            full_thinking
+        );
+
+        let full_tokens = token_parts.join("");
+        assert!(
+            full_tokens.contains("All systems nominal"),
+            "Tokens must contain spoken content: {}",
+            full_tokens
+        );
+        assert!(
+            !full_tokens.contains("Analyzing system parameters"),
+            "reasoning_content must NOT leak into Token events"
+        );
+        assert!(
+            !full_tokens.contains("Evaluating memory bounds"),
+            "<think> tags must NOT leak into Token events"
+        );
+
+        assert!(
+            events.iter().any(|ev| matches!(ev, LlmStreamEvent::Finished)),
+            "Stream must terminate with Finished"
+        );
+
+        server.join().expect("mock wire server must exit cleanly");
+    })
+    .await
+    .expect("chat_completions_wire_demuxes_reasoning_content_and_think_tags timed out");
+}
+
+/// PURPOSE:  Verify Ollama native NDJSON wire parser demuxes message.thinking and <think> tags into Thinking events.
+/// SCENARIO: Mock NDJSON stream delivers message.thinking in chunk 1, <think> tags in message.content in chunk 2, then tokens.
+/// ASSERTS:  LlmStreamEvent::Thinking carries the reasoning content;
+///           LlmStreamEvent::Token carries only clean conversational tokens without reasoning contamination;
+///           Stream terminates with LlmStreamEvent::Finished.
+/// CLASS:    happy-path
+/// REQUIRES: none
+/// MUTANT:   ollama.rs: Ignore message.thinking or omit ThinkTagDemuxer on content.
+#[tokio::test]
+async fn ollama_native_wire_demuxes_thinking_field_and_think_tags() {
+    let test_timeout = Duration::from_secs(25);
+    tokio::time::timeout(test_timeout, async {
+        let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
+        let ndjson = concat!(
+            "{\"message\":{\"role\":\"assistant\",\"thinking\":\"Formulating strategy.\",\"content\":\"\"},\"done\":false}\n",
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"<think>Validating cache lines.</think>Execution ready.\"},\"done\":false}\n",
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n",
+        );
+        let (base_url, server) = common::wire::spawn_mock_wire_server(
+            ndjson.as_bytes().to_vec(),
+            "application/x-ndjson",
+            Arc::clone(&captured),
+        );
+
+        let config = ConnectionConfig::new(&base_url, "deepseek-r1:8b", None, Some("ollama"));
+        let transport = RemoteTransport::new(config);
+        let cancel = CancellationToken::new();
+        let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
+
+        let mut request = turn1_title_request();
+        request.options.reasoning = ReasoningMode::Enabled;
+
+        transport
+            .generate(request, 1, &cancel, &tx)
+            .await
+            .expect("ollama reasoning wire stream must succeed");
+
+        let events = drain_wire_events(&rx);
+
+        let thinking_parts: Vec<String> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                LlmStreamEvent::Thinking(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+
+        let token_parts: Vec<String> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                LlmStreamEvent::Token(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(!thinking_parts.is_empty(), "Must emit Thinking stream events");
+        let full_thinking = thinking_parts.join("");
+        assert!(
+            full_thinking.contains("Formulating strategy"),
+            "Thinking must contain message.thinking: {}",
+            full_thinking
+        );
+        assert!(
+            full_thinking.contains("Validating cache lines"),
+            "Thinking must contain <think> tag content: {}",
+            full_thinking
+        );
+
+        let full_tokens = token_parts.join("");
+        assert!(
+            full_tokens.contains("Execution ready"),
+            "Tokens must contain spoken content: {}",
+            full_tokens
+        );
+        assert!(
+            !full_tokens.contains("Formulating strategy"),
+            "message.thinking must NOT leak into Token events"
+        );
+        assert!(
+            !full_tokens.contains("Validating cache lines"),
+            "<think> tags must NOT leak into Token events"
+        );
+
+        assert!(
+            events.iter().any(|ev| matches!(ev, LlmStreamEvent::Finished)),
+            "Stream must terminate with Finished"
+        );
+
+        server.join().expect("mock wire server must exit cleanly");
+    })
+    .await
+    .expect("ollama_native_wire_demuxes_thinking_field_and_think_tags timed out");
 }

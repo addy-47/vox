@@ -295,6 +295,22 @@ export const Markdown = memo(
       };
     }, [variant]);
 
+    // Plain-text fast path (§4.9): while tokens stream in, content with no
+    // markdown syntax renders as pre-wrapped text and skips AST compilation
+    // entirely. Anything with syntax falls through to ReactMarkdown.
+    const isPlainText =
+      !autoHeadings &&
+      !/[*_#`[\]]/.test(content) &&
+      !/(^|\n)\s*([-*+]|\d+\.|>)/.test(content) &&
+      !content.includes("<");
+    if (isPlainText) {
+      return (
+        <div className={cn("select-text whitespace-pre-wrap break-words", className)}>
+          {content}
+        </div>
+      );
+    }
+
     return (
       <div className={cn("select-text", className)}>
         <ReactMarkdown components={components}>{normalized}</ReactMarkdown>

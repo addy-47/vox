@@ -26,8 +26,13 @@ import { AlertCircle } from "lucide-react";
 
 import { ChapterScrubber, type Chapter } from "@/shared/ui/ChapterScrubber";
 import { HomeControls } from "@/shared/components/home/HomeControls";
+import { stopTurn } from "@/services/pipelineService";
 
-import { useSessionStore } from "@/store/sessionStore";
+import {
+  DIALOGUE_RENDER_WINDOW,
+  useSessionStore,
+  type DialogueTurn as DialogueTurnModel,
+} from "@/store/sessionStore";
 import { useRemoteStore } from "@/store/remoteStore";
 import { useRecallSearchStore } from "@/store/recallSearchStore";
 import { useRegisterPageDrawer } from "@/shared/context/PageDrawerContext";
@@ -43,11 +48,23 @@ import {
 } from "@/services/persistenceService";
 import { getProjects } from "@/services/projectsService";
 import { useOverlay } from "@/shared/hooks/useOverlay";
+import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
+import { ArtifactDrawer, ArtifactViewerPanel } from "@/shared/components/home/ArtifactViewerPanel";
+import { AskUserDrawer } from "@/shared/components/home/AskUserDrawer";
+import { ActivityGroupList } from "@/shared/components/home/ActivityTimeline";
+import { isCompactWidth } from "@/layout/breakpoints";
+import { installViewportResizeGate, subscribeViewportFrame } from "@/layout/viewportResize";
+import { cn } from "@/shared/lib/utils";
 
-const DialogueTurn = memo(({ turn }: { turn: { user: string; assistant: string; id: number } }) => (
+const DialogueTurn = memo(({ turn }: { turn: DialogueTurnModel }) => (
   <React.Fragment>
     {turn.user && (
       <DialogueBubble role="user" content={turn.user} />
+    )}
+    {turn.activities && turn.activities.length > 0 && (
+      <div className="w-full flex flex-col gap-2">
+        <ActivityGroupList groups={turn.activities} />
+      </div>
     )}
     {turn.assistant && (
       <DialogueBubble role="assistant" content={turn.assistant} />
@@ -151,6 +168,10 @@ export const Home = memo(() => {
     return () => clearTimeout(timer);
   }, []);
 
+  const handleStopTurn = useCallback(() => {
+    void stopTurn();
+  }, []);
+
   const enterSearchMode = useCallback(() => {
     const t0 = performance.now();
     console.info(`[trace-search] enterSearchMode triggered @${t0.toFixed(1)}ms`);
@@ -189,6 +210,20 @@ export const Home = memo(() => {
   } = useDetailPanelTurns(homeDrawerSession);
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+
+  // Artifact split uses the 1024px compact boundary (design-spec §9), not the
+  // 768px mobile boundary that scales the orb.
+  const [isCompact, setIsCompact] = useState(() => isCompactWidth());
+  useEffect(() => {
+    installViewportResizeGate();
+    const update = () => setIsCompact(isCompactWidth());
+    update();
+    return subscribeViewportFrame(update);
+  }, []);
+
+  const activeArtifactId = useSessionPanelUiStore((s) => s.activeArtifactId);
+  const isArtifactOpen = activeArtifactId !== null;
+  const showDesktopSplit = isArtifactOpen && !isCompact;
 
   // Shift + Up global shortcut opens session detail drawer on Home:
   // Active session if currently engaged in one, or latest chronological session if idle.
@@ -235,15 +270,25 @@ export const Home = memo(() => {
     const inner = contentInnerRef.current;
     const scrollContainer = dialogueScrollRef.current;
     if (!inner || !scrollContainer) return;
+    if (typeof ResizeObserver === "undefined") return;
 
+    // rAF-coalesced pinning: streaming resizes can fire many times per frame.
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      if (shouldAutoScrollRef.current) {
-        scrollContainer.scrollTop = scrollContainer.scrollHeight;
-      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (shouldAutoScrollRef.current) {
+          scrollContainer.scrollTop = scrollContainer.scrollHeight;
+        }
+      });
     });
     observer.observe(inner);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [shouldAutoScrollRef, dialogueScrollRef]);
 
   // Keyboard shortcuts (Home page): M = mute mic, Shift+M = mute speaker, P = pause/resume, T = text mode, Space = PTT hold, Ctrl+Space = engage/disengage
@@ -292,12 +337,38 @@ export const Home = memo(() => {
         if (isEngaged) setTextModeOpen(true);
         return;
       }
-      // Escape while the text bar is open belongs to the text bar (it closes it);
-      // pausing here as well would fire two actions from one key.
-      if (e.key === "Escape" && !isTextModeOpen && (interactionState === "Speaking" || interactionState === "Thinking")) {
-        e.preventDefault();
-        void pause();
-        return;
+      // Two-step Esc: if text bar is open, close it; else if active turn, abort turn to Ready; else if Ready, disengage session to Idle.
+      if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        const isDrawerOrModalOpen =
+          isPanelOpen("sessions") ||
+          isPanelOpen("notifications") ||
+          isPanelOpen("help") ||
+          Boolean(homeDrawerSession) ||
+          isSearchMode;
+        if (isDrawerOrModalOpen) {
+          return;
+        }
+        if (isTextModeOpen) {
+          e.preventDefault();
+          setTextModeOpen(false);
+          return;
+        }
+        const isActiveTurn =
+          interactionState === "Thinking" ||
+          interactionState === "Working" ||
+          interactionState === "Speaking" ||
+          interactionState === "Listening";
+        if (isActiveTurn) {
+          e.preventDefault();
+          void stopTurn();
+          return;
+        }
+        if (interactionState === "Ready") {
+          e.preventDefault();
+          void disengage();
+          return;
+        }
       }
       if (e.key === " " && !spaceOnButton && !e.ctrlKey && !e.metaKey && interactionMode === "PTT" && isEngaged && !isPaused && !isSleeping && interactionState !== "Error") {
         e.preventDefault();
@@ -323,7 +394,7 @@ export const Home = memo(() => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [toggleMicMute, togglePlaybackMute, isPaused, pause, resume, isEngaged, engage, disengage, setTextModeOpen, interactionMode, isSleeping, interactionState, handlePttStart, handlePttStop, handlePttCancel, pttStatus, isTextModeOpen, isRemoteBlocked]);
+  }, [toggleMicMute, togglePlaybackMute, isPaused, pause, resume, isEngaged, engage, disengage, setTextModeOpen, interactionMode, isSleeping, interactionState, handlePttStart, handlePttStop, handlePttCancel, pttStatus, isTextModeOpen, isRemoteBlocked, isPanelOpen, homeDrawerSession, isSearchMode]);
 
   const sessionError = useSessionStore((s) => s.sessionError);
   const clearSessionError = useSessionStore((s) => s.setSessionError);
@@ -335,7 +406,7 @@ export const Home = memo(() => {
 
   // Bound visible dialogue history to recent turns to prevent unbounded DOM accumulation
   const visibleDialogueTurns = useMemo(() => {
-    return dialogueHistory.slice(-10);
+    return dialogueHistory.slice(-DIALOGUE_RENDER_WINDOW);
   }, [dialogueHistory]);
 
   const userTurnHistory = useMemo(() => {
@@ -359,7 +430,14 @@ export const Home = memo(() => {
 
 
   return (
-    <div className="relative flex-1 flex flex-col items-center justify-between h-full w-full overflow-hidden bg-transparent select-none">
+    <div
+      data-testid="home-artifact-split"
+      className={cn(
+        "relative flex-1 flex h-full w-full overflow-hidden bg-transparent select-none",
+        showDesktopSplit ? "flex-row" : "flex-col"
+      )}
+    >
+      <div className="relative flex-1 min-w-0 flex flex-col items-center justify-between h-full overflow-hidden">
       {/* Sentient Field Background Energy */}
       <PipelineField state={isSearchMode ? "Sleeping" : interactionState} paused={isSearchMode} />
 
@@ -520,12 +598,12 @@ export const Home = memo(() => {
             </span>
           )}
           {isTemporarySession && (
-            <div className="flex items-center text-[9px] font-mono font-semibold tracking-[0.25em] uppercase text-[rgb(var(--accent))]/60 leading-none mb-1 animate-in fade-in duration-200">
+            <div className="flex items-center text-[11px] font-mono font-semibold tracking-[0.25em] uppercase text-[rgb(var(--accent))]/60 leading-none mb-1 animate-in fade-in duration-200">
               <span>{HOME_CONTROLS_COPY.temporary.activeBadge}</span>
             </div>
           )}
           {isRemoteActive && (
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-semibold tracking-[0.2em] uppercase text-[rgb(var(--accent))]/80 leading-none mb-1.5 animate-in fade-in duration-200">
+            <div className="flex items-center gap-1.5 text-[11px] font-mono font-semibold tracking-[0.2em] uppercase text-[rgb(var(--accent))]/80 leading-none mb-1.5 animate-in fade-in duration-200">
               <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--accent))] animate-pulse" />
               <span>{`${linkState.toUpperCase()}: ${peerDisplayName}`}</span>
             </div>
@@ -550,25 +628,26 @@ export const Home = memo(() => {
             pointerEvents: isSearchMode ? "none" : "auto",
           }}
         >
-          <div
-            ref={dialogueScrollRef}
-            onScroll={handleDialogueScroll}
-            className="w-full max-h-[85%] overflow-y-auto scrollbar-none flex flex-col items-center gap-4 pointer-events-auto select-text px-4 pb-6"
-            style={{
-              maskImage: "linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)",
-              WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)",
-            }}
-          >
-            <div ref={contentInnerRef} className="w-full flex flex-col items-center gap-4">
-              <div className="flex-1 min-h-[4vh]" />
-              {/* Dialogue History */}
-              {visibleDialogueTurns.map((turn: { user: string; assistant: string; id: number }) => (
-                <DialogueTurn key={turn.id} turn={turn} />
-              ))}
+          <div className="relative w-full max-h-[85%] flex flex-col">
+            <div
+              ref={dialogueScrollRef}
+              onScroll={handleDialogueScroll}
+              className="w-full flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col items-center gap-4 pointer-events-auto select-text px-4 pb-6"
+            >
+              <div ref={contentInnerRef} className="w-full flex flex-col items-center gap-4">
+                <div className="flex-1 min-h-[4vh]" />
+                {/* Dialogue History */}
+                {visibleDialogueTurns.map((turn) => (
+                  <DialogueTurn key={turn.id} turn={turn} />
+                ))}
 
-              {/* Isolated Active Streaming Transcript */}
-              <ActiveTranscript />
+                {/* Isolated Active Streaming Transcript */}
+                <ActiveTranscript />
+              </div>
             </div>
+            {/* Edge fade overlays replace maskImage (per-frame mask repaints during streaming). */}
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 pointer-events-none bg-gradient-to-b from-[rgb(var(--background))] to-transparent" />
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-10 pointer-events-none bg-gradient-to-t from-[rgb(var(--background))] to-transparent" />
           </div>
         </motion.div>
 
@@ -635,12 +714,14 @@ export const Home = memo(() => {
               pttStatus={pttStatus}
               isLaunching={isLaunching}
               isThinking={isThinking}
+              interactionState={interactionState}
               pause={pause}
               resume={resume}
               handlePttStart={handlePttStart}
               handlePttStop={handlePttStop}
               setTextModeOpen={setTextModeOpen}
               disengage={disengage}
+              stopTurn={handleStopTurn}
               engage={engage}
               cancelLaunch={cancelLaunch}
             />
@@ -673,6 +754,12 @@ export const Home = memo(() => {
           onRetry={retryHomeTurns}
         />
       )}
+
+      <AskUserDrawer />
+      </div>
+
+      {showDesktopSplit && <ArtifactViewerPanel />}
+      {isCompact && isArtifactOpen && <ArtifactDrawer />}
     </div>
   );
 });

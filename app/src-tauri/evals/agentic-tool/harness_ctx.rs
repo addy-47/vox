@@ -21,12 +21,10 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use vox_lib::{
     core::{events::VoxEvent, state::AppState},
+    harness::{chassis::Harness, TurnExecutionRequest, TurnOutcome},
     monitoring::telemetry::{TelemetryAggregator, TelemetryAggregatorHandles, TelemetryState},
     pipeline::{assistant::TurnAccumulator, RoutingContext},
-    services::{
-        harness::{chassis::Harness, TurnExecutionRequest, TurnOutcome},
-        llm::{spawn_llm_worker, ConnectionConfig, LlmCommand, LlmProvider, RemoteTransport},
-    },
+    services::llm::{spawn_llm_worker, ConnectionConfig, LlmCommand, LlmProvider, RemoteTransport},
     utils::paths,
 };
 
@@ -243,8 +241,8 @@ pub fn build_modular_harness(
         ctx.state.resolve_base_prompt(),
         None,
         &settings,
-        vox_lib::services::harness::LlmExecutionParams {
-            max_output_tokens: 2000,
+        vox_lib::harness::LlmExecutionParams {
+            max_output_tokens: Some(2000),
             ..Default::default()
         },
         ctx.llm_tx.clone(),
@@ -290,6 +288,7 @@ pub fn build_turn_request(
         turn_id,
         owner: vox_lib::core::state::InteractionOwner::Assistant,
         cancel: tokio_util::sync::CancellationToken::new(),
+        stream_cancel: tokio_util::sync::CancellationToken::new(),
         routing_ctx: RoutingContext::from_app_state(&ctx.state),
         emitter: Arc::new(ctx.tauri_app.clone()),
         app_state: Arc::clone(&ctx.state),

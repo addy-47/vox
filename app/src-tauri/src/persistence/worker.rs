@@ -12,7 +12,7 @@ use turso::Connection;
 
 use super::{
     queue::reconcile_crashed_queue_on_boot,
-    sessions::{cleanup_zero_turn_sessions, ensure_session_exists},
+    sessions::{cleanup_zero_turn_sessions, ensure_session_exists, set_session_title_if_unset},
     tool_calls::persist_tool_call,
     PersistenceEvent, PERSISTENCE_CHANNEL_CAPACITY, PERSISTENCE_RATE_INTERVAL,
     WORKER_EVENT_POLL_TIMEOUT,
@@ -20,7 +20,12 @@ use super::{
 use crate::{
     core::error::PersistenceError,
     persistence::{get_tokio_handle, VoxDb},
+    utils::paths::{brain_dir, tasks_dir, tool_outputs_dir},
 };
+
+pub const MAX_TOOL_OUTPUTS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_TOOL_OUTPUT_FILE_AGE_SECS: u64 = 7 * 24 * 3600;
+pub const MAX_TASKS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Spawns the persistence worker on a dedicated OS thread holding an isolated database connection.
 pub fn spawn_persistence_worker(
@@ -65,6 +70,15 @@ pub fn spawn_persistence_worker(
 }
 
 fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
+    // Brain orphan sweep runs before zero-turn cleanup: a zero-turn session cannot own
+    // artifacts, and running it first prevents deleting a session that still has them.
+    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db)) {
+        log::warn!(
+            "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
+            e
+        );
+    }
+
     if let Err(e) = rt_handle.block_on(cleanup_zero_turn_sessions(db)) {
         log::warn!(
             "[Persistence::Worker] Zero-turn startup cleanup failed (non-fatal): {}",
@@ -78,6 +92,343 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
             e
         );
     }
+
+    if let Err(e) = rt_handle.block_on(sweep_tool_outputs_cache(db)) {
+        log::warn!(
+            "[Persistence::Worker] Tool outputs cache startup sweep failed (non-fatal): {}",
+            e
+        );
+    }
+
+    if let Err(e) = rt_handle.block_on(sweep_tasks_cache(db)) {
+        log::warn!(
+            "[Persistence::Worker] Tasks cache startup sweep failed (non-fatal): {}",
+            e
+        );
+    }
+}
+
+async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceError> {
+    let outputs_dir = tool_outputs_dir();
+    if !outputs_dir.exists() {
+        return Ok(());
+    }
+
+    let entries = match std::fs::read_dir(&outputs_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!(
+                "[Persistence::Worker] Failed to read tool_outputs_dir: {}",
+                e
+            );
+            return Ok(());
+        }
+    };
+
+    let now_system = SystemTime::now();
+
+    struct SpilloverFile {
+        path: std::path::PathBuf,
+        size: u64,
+        mtime: SystemTime,
+    }
+
+    let mut remaining_files: Vec<SpilloverFile> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+
+        let dir_name = match path.file_name().and_then(|n| n.to_str()) {
+            Some(name) => name,
+            None => continue,
+        };
+
+        let session_id: i64 = match dir_name.parse() {
+            Ok(sid) => sid,
+            Err(_) => {
+                let _ = std::fs::remove_dir_all(&path);
+                continue;
+            }
+        };
+
+        let is_active_session: bool = {
+            let mut rows = match db
+                .query(
+                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL;",
+                    (session_id,),
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!(
+                        "[Persistence::Worker] Error checking session {}: {}",
+                        session_id,
+                        e
+                    );
+                    continue;
+                }
+            };
+            match rows.next().await {
+                Ok(opt) => opt.is_some(),
+                Err(_) => false,
+            }
+        };
+
+        if !is_active_session {
+            log::info!(
+                "[Persistence::Worker] Purging tool outputs for inactive/orphaned session {}",
+                session_id
+            );
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+
+        if let Ok(file_entries) = std::fs::read_dir(&path) {
+            let mut child_count = 0;
+            for file_entry in file_entries.flatten() {
+                let file_path = file_entry.path();
+                if !file_path.is_file() {
+                    continue;
+                }
+
+                let metadata = match file_entry.metadata() {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+
+                let mtime = metadata.modified().unwrap_or(now_system);
+                let age = now_system.duration_since(mtime).unwrap_or_default();
+                if age.as_secs() > MAX_TOOL_OUTPUT_FILE_AGE_SECS {
+                    log::info!(
+                        "[Persistence::Worker] Purging expired tool output file (>7d): {:?}",
+                        file_path
+                    );
+                    let _ = std::fs::remove_file(&file_path);
+                } else {
+                    let size = metadata.len();
+                    total_bytes += size;
+                    remaining_files.push(SpilloverFile {
+                        path: file_path,
+                        size,
+                        mtime,
+                    });
+                    child_count += 1;
+                }
+            }
+            if child_count == 0 {
+                let _ = std::fs::remove_dir(&path);
+            }
+        }
+    }
+
+    if total_bytes > MAX_TOOL_OUTPUTS_CACHE_BYTES {
+        remaining_files.sort_by_key(|f| f.mtime);
+        for file in remaining_files {
+            if total_bytes <= MAX_TOOL_OUTPUTS_CACHE_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&file.path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(file.size);
+                log::info!(
+                    "[Persistence::Worker] LRU evicted tool output: {:?} ({} bytes)",
+                    file.path,
+                    file.size
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
+    let tasks_dir = tasks_dir();
+    if !tasks_dir.exists() {
+        return Ok(());
+    }
+
+    let entries = match std::fs::read_dir(&tasks_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("[Persistence::Worker] Failed to read tasks_dir: {}", e);
+            return Ok(());
+        }
+    };
+
+    let now_system = SystemTime::now();
+
+    struct LogFile {
+        path: std::path::PathBuf,
+        size: u64,
+        mtime: SystemTime,
+    }
+
+    let mut remaining_files: Vec<LogFile> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+
+        let dir_name = match path.file_name().and_then(|n| n.to_str()) {
+            Some(name) => name,
+            None => continue,
+        };
+
+        let session_id: i64 = match dir_name.parse() {
+            Ok(sid) => sid,
+            Err(_) => {
+                let _ = std::fs::remove_dir_all(&path);
+                continue;
+            }
+        };
+
+        let is_active_session: bool = {
+            let mut rows = match db
+                .query(
+                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL;",
+                    (session_id,),
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!(
+                        "[Persistence::Worker] Error checking session {}: {}",
+                        session_id,
+                        e
+                    );
+                    continue;
+                }
+            };
+            match rows.next().await {
+                Ok(opt) => opt.is_some(),
+                Err(_) => false,
+            }
+        };
+
+        if !is_active_session {
+            log::info!(
+                "[Persistence::Worker] Purging task logs for inactive/orphaned session {}",
+                session_id
+            );
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+
+        if let Ok(file_entries) = std::fs::read_dir(&path) {
+            let mut child_count = 0;
+            for file_entry in file_entries.flatten() {
+                let file_path = file_entry.path();
+                if !file_path.is_file() {
+                    continue;
+                }
+                let metadata = match file_entry.metadata() {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+                let size = metadata.len();
+                let mtime = metadata.modified().unwrap_or(now_system);
+                total_bytes += size;
+                remaining_files.push(LogFile {
+                    path: file_path,
+                    size,
+                    mtime,
+                });
+                child_count += 1;
+            }
+            if child_count == 0 {
+                let _ = std::fs::remove_dir(&path);
+            }
+        }
+    }
+
+    if total_bytes > MAX_TASKS_CACHE_BYTES {
+        remaining_files.sort_by_key(|f| f.mtime);
+        for file in remaining_files {
+            if total_bytes <= MAX_TASKS_CACHE_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&file.path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(file.size);
+                log::info!(
+                    "[Persistence::Worker] LRU evicted task log: {:?} ({} bytes)",
+                    file.path,
+                    file.size
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Purges Vox Brain artifact directories whose session row no longer exists.
+///
+/// Soft-deleted sessions keep their row (`deleted_at` set) and are preserved
+/// (`RULE-STORAGE-14`); only missing or hard-deleted sessions are swept.
+async fn sweep_brain_artifacts(db: &Connection) -> Result<(), PersistenceError> {
+    let artifacts_dir = brain_dir().join("artifacts");
+    if !artifacts_dir.exists() {
+        return Ok(());
+    }
+
+    let entries = match std::fs::read_dir(&artifacts_dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::warn!(
+                "[Persistence::Worker] Failed to read brain artifacts dir: {}",
+                e
+            );
+            return Ok(());
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(dir_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Ok(session_id) = dir_name.parse::<i64>() else {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        };
+
+        let session_exists: bool = match db
+            .query("SELECT 1 FROM sessions WHERE id = ?;", (session_id,))
+            .await
+        {
+            Ok(mut rows) => matches!(rows.next().await, Ok(Some(_))),
+            Err(e) => {
+                log::warn!(
+                    "[Persistence::Worker] Error checking Vox Brain session {}: {}",
+                    session_id,
+                    e
+                );
+                continue;
+            }
+        };
+
+        if !session_exists {
+            log::info!(
+                "[Persistence::Worker] Purging orphaned Vox Brain artifacts for session {}",
+                session_id
+            );
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+
+    Ok(())
 }
 
 fn run_event_loop(
@@ -163,8 +514,12 @@ fn persistence_event_label(event: &PersistenceEvent) -> &'static str {
         PersistenceEvent::SessionStarted { .. } => "SessionStarted",
         PersistenceEvent::SessionEnded { .. } => "SessionEnded",
         PersistenceEvent::TurnCompleted { .. } => "TurnCompleted",
+        PersistenceEvent::StepCompleted { .. } => "StepCompleted",
         PersistenceEvent::ToolCallExecuted { .. } => "ToolCallExecuted",
+        PersistenceEvent::ToolCallRecorded(_) => "ToolCallRecorded",
         PersistenceEvent::UpdateSessionMetadata { .. } => "UpdateSessionMetadata",
+        PersistenceEvent::SetSessionTitle { .. } => "SetSessionTitle",
+        PersistenceEvent::Flush { .. } => "Flush",
         PersistenceEvent::Shutdown => "Shutdown",
     }
 }
@@ -196,6 +551,19 @@ fn log_skipped_private_event(event: &PersistenceEvent) {
                 turn_id
             );
         }
+        PersistenceEvent::StepCompleted {
+            session_id,
+            turn_id,
+            step_index,
+            ..
+        } => {
+            log::info!(
+                "[Persistence::Worker] Private Mode active: skipping step record (session={}, turn={}, step={})",
+                session_id,
+                turn_id,
+                step_index
+            );
+        }
         PersistenceEvent::ToolCallExecuted {
             session_id,
             turn_id,
@@ -208,6 +576,26 @@ fn log_skipped_private_event(event: &PersistenceEvent) {
                 turn_id,
                 tool_name
             );
+        }
+        PersistenceEvent::ToolCallRecorded(record) => {
+            log::info!(
+                "[Persistence::Worker] Private Mode active: skipping tool call record (session={}, turn={}, tool={})",
+                record.session_id,
+                record.turn_id,
+                record.tool_name
+            );
+        }
+        PersistenceEvent::SetSessionTitle {
+            session_id, ack, ..
+        } => {
+            log::info!(
+                "[Persistence::Worker] Private Mode active: skipping title write (session={})",
+                session_id
+            );
+            let _ = ack.send(0);
+        }
+        PersistenceEvent::Flush { ack } => {
+            let _ = ack.send(());
         }
         _ => {}
     }
@@ -286,7 +674,7 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
                     .await?;
 
                     conn.execute(
-                        "INSERT INTO turns (session_id, turn_id, user_text, assistant_text, created_at)
+                        "INSERT OR IGNORE INTO turns (session_id, turn_id, user_text, assistant_text, created_at)
                          VALUES (?, ?, ?, ?, ?)",
                         (session_id, turn_id as i64, user_text.as_str(), assistant_text.as_str(), now),
                     )
@@ -335,13 +723,6 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
         } => {
             ensure_session_exists(conn, session_id).await?;
             match key.as_str() {
-                "title" => {
-                    conn.execute(
-                        "UPDATE sessions SET title = ? WHERE id = ?",
-                        (value, session_id),
-                    )
-                    .await?;
-                }
                 "project_id" => {
                     conn.execute(
                         "UPDATE sessions SET project_id = ? WHERE id = ?",
@@ -366,8 +747,23 @@ async fn process_event(conn: &Connection, event: PersistenceEvent) -> anyhow::Re
                 }
             }
         }
-        PersistenceEvent::ToolCallExecuted { .. } => {
+        PersistenceEvent::StepCompleted { .. } => {
+            super::steps::persist_step(conn, &event).await?;
+        }
+        PersistenceEvent::SetSessionTitle {
+            session_id,
+            title,
+            ack,
+        } => {
+            ensure_session_exists(conn, session_id).await?;
+            let affected = set_session_title_if_unset(conn, session_id, &title).await?;
+            let _ = ack.send(affected);
+        }
+        PersistenceEvent::ToolCallExecuted { .. } | PersistenceEvent::ToolCallRecorded(_) => {
             persist_tool_call(conn, &event).await?;
+        }
+        PersistenceEvent::Flush { ack } => {
+            let _ = ack.send(());
         }
         PersistenceEvent::Shutdown => {
             log::info!("[Persistence::Worker] Shutdown event received. Exiting");

@@ -11,7 +11,7 @@ use crossbeam_channel::Sender as CrossbeamSender;
 use parking_lot::{Mutex as ParkingMutex, RwLock as ParkingRwLock};
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
-use tauri::menu::CheckMenuItem;
+use tauri::menu::{CheckMenuItem, MenuItem};
 #[cfg(desktop)]
 use tauri::Wry;
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, Runtime};
@@ -24,14 +24,17 @@ use crate::{
         events::{emit_ipc, IpcEvent, PipelineMode, VoxEvent},
         metrics::TurnMetricsCollector,
     },
+    harness::{
+        tools::{
+            file_lock::FileLockRegistry,
+            web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE},
+        },
+        Harness,
+    },
     monitoring::snapshots::MonitoringState,
     persistence::{PersistenceEvent, VoxDb},
     pipeline::assistant::TurnAccumulator,
     services::{
-        harness::{
-            stages::tools::web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE},
-            Harness,
-        },
         llm::LlmProvider,
         realtime::RealtimeActor,
         remote::{
@@ -39,6 +42,7 @@ use crate::{
             security::{PairingCoordinator, PairingPrompt, TrustStore},
             session::{RemoteLinkState, RemoteSessionManager, SessionRole, StateChangeCallback},
         },
+        tasks::BackgroundTaskManager,
     },
     setup::{manifest::VoxManifest, model_manager::ModelManager},
 };
@@ -123,6 +127,7 @@ pub enum InteractionState {
     Error = 6,
     Sleeping = 7,
     Working = 8,
+    AwaitingInput = 9,
 }
 
 impl InteractionState {
@@ -137,6 +142,7 @@ impl InteractionState {
             Self::Error => "Error",
             Self::Sleeping => "Sleeping",
             Self::Working => "Working",
+            Self::AwaitingInput => "AwaitingInput",
         }
     }
 }
@@ -151,6 +157,7 @@ impl From<u32> for InteractionState {
             6 => InteractionState::Error,
             7 => InteractionState::Sleeping,
             8 => InteractionState::Working,
+            9 => InteractionState::AwaitingInput,
             _ => InteractionState::Idle,
         }
     }
@@ -173,6 +180,10 @@ pub struct AppState {
     pub hud_menu_item: ParkingMutex<Option<CheckMenuItem<Wry>>>,
     #[cfg(not(desktop))]
     pub hud_menu_item: ParkingMutex<Option<()>>,
+    #[cfg(desktop)]
+    pub restart_menu_item: ParkingMutex<Option<MenuItem<Wry>>>,
+    #[cfg(not(desktop))]
+    pub restart_menu_item: ParkingMutex<Option<()>>,
     pub pipeline: PipelineAtomics,
     pub save_debounce: TokioMutex<Option<JoinHandle<()>>>,
     pub _log_guard: Option<WorkerGuard>,
@@ -208,6 +219,8 @@ pub struct AppState {
     pub pairing_coordinator: Arc<PairingCoordinator>,
     pub pending_pairing: Arc<ParkingMutex<Option<PendingPairingState>>>,
     pub trust_store: Arc<TrustStore>,
+    pub tasks: Arc<BackgroundTaskManager>,
+    pub file_locks: Arc<FileLockRegistry>,
 }
 
 impl AppState {
@@ -297,6 +310,7 @@ impl AppState {
             memory: MemoryAppState::new(),
             settings: Arc::new(RwLock::new(settings.clone())),
             hud_menu_item: ParkingMutex::new(None),
+            restart_menu_item: ParkingMutex::new(None),
             pipeline: PipelineAtomics::new(),
             save_debounce: TokioMutex::new(None),
             _log_guard: log_guard,
@@ -357,6 +371,8 @@ impl AppState {
             pairing_coordinator: Arc::new(PairingCoordinator::new()),
             pending_pairing: Arc::new(ParkingMutex::new(None)),
             trust_store,
+            tasks: Arc::new(BackgroundTaskManager::new(db.clone(), None)),
+            file_locks: Arc::new(FileLockRegistry::new()),
         }
     }
 

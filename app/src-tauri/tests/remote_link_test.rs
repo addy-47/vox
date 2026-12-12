@@ -585,14 +585,12 @@ async fn loopback_passes_generic_conformance_suite() {
 /// REQUIRES: none (loopback WS, no external endpoints)
 /// MUTANT:   Break WsLink framing, ordering or backpressure in ws_link.rs.
 #[tokio::test]
-#[ignore = "VERIFY: RC-SUITE-1 — generic suite assumes shared-socket control/audio semantics; WsLink splits control and audio onto separate link instances (see docs/tests/test-findings.md F-003)"]
+// TF-04 un-ignored: the generic conformance suite is a local contract. If WsLink
+// cannot satisfy it, the contract or the link is defective — do not hide the failure.
 async fn ws_link_passes_generic_conformance_suite() {
     let report = run_link_conformance(|| async {
-        let listener = within_ok(
-            "bind",
-            bind("127.0.0.1:0".parse().expect("valid loopback")),
-        )
-        .await;
+        let listener =
+            within_ok("bind", bind("127.0.0.1:0".parse().expect("valid loopback"))).await;
         let addr = listener.local_addr().expect("local addr");
         let server_handle = tokio::spawn(async move { listener.accept().await });
 
@@ -683,7 +681,8 @@ async fn ws_link_oversized_message_closes_with_protocol_error() {
     let recv_res = within("recv", server.recv_control()).await;
     assert!(matches!(
         recv_res,
-        Err(LinkError::Protocol(ProtocolError::Oversized { limit, .. }))
+        Err(LinkError::Closed(LinkCloseReason::Protocol(ProtocolError::Oversized { limit, .. })))
+            | Err(LinkError::Protocol(ProtocolError::Oversized { limit, .. }))
             if limit == MAX_CONTROL_MESSAGE_BYTES
     ));
     assert!(matches!(

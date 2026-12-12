@@ -1,7 +1,4 @@
-use std::{
-    sync::{atomic::Ordering, mpsc},
-    time::Duration,
-};
+use std::{sync::mpsc, time::Duration};
 
 use tauri::AppHandle;
 
@@ -20,6 +17,7 @@ use crate::{
 
 /// Handles Push-To-Talk key press event, evaluating barge-in and opening the VAD validation window.
 pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+    state.pipeline.record_user_activity();
     if ctx.interaction_mode == InteractionMode::Passive {
         log::debug!("[Pipeline::Ptt] PttStart dropped in Passive mode");
         return;
@@ -34,6 +32,22 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
             "[Pipeline::Ptt] PttStart dropped: session not active ({:?})",
             current_state
         );
+        return;
+    }
+
+    if current_state == InteractionState::AwaitingInput {
+        log::info!("[Pipeline::Ptt] PttStart in AwaitingInput: capturing draft without interrupt");
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                if let Err(e) = engine.vad_tx.send(VadCommand::StartWindowValidation {
+                    auto_stop_silence_ms: None,
+                    stream_partials: false,
+                    owner: InteractionOwner::Assistant,
+                }) {
+                    log::warn!("[Pipeline::Ptt] Failed to start window validation: {}", e);
+                }
+            }
+        }
         return;
     }
 
@@ -65,12 +79,6 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
             }
         }
 
-        // Clear AFTER playback.cancel(): the production playback engine shares
-        // pipeline.cancel_flag (engine.rs), and cancel() sets it — clearing first
-        // would poison the turn and STT would reject the PTT Final as stale.
-        // Mirrors on_speech_start / on_interrupt ordering.
-        state.pipeline.cancel_flag.store(false, Ordering::Relaxed);
-
         transition(InteractionState::Listening, None, ctx, app, state);
         new_turn_id
     };
@@ -92,15 +100,15 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
     log::info!("[Pipeline::Ptt] PTT recording started (turn: {})", turn_id);
 }
 
-/// Dispatches validated speech audio to STT worker or realtime actor.
-fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
+/// Dispatches validated speech audio to STT worker or realtime actor without a
+/// turn transition. Returns `false` when the dispatch channel is closed.
+fn dispatch_ptt_final(
     turn_id: u32,
     audio: Vec<f32>,
     stt_tx: &mpsc::Sender<SttCommand>,
-    app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
-) {
+) -> bool {
     log::info!(
         "[Pipeline::Ptt] Dispatching validated PTT audio (turn {}, samples {}, {:.2}s, mode {:?})",
         turn_id,
@@ -108,16 +116,16 @@ fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
         audio.len() as f32 / SAMPLE_RATE as f32,
         ctx.pipeline_mode
     );
-    transition(InteractionState::Thinking, None, ctx, app, state);
 
     if ctx.pipeline_mode == PipelineMode::Modular {
         if let Err(e) = stt_tx.send(SttCommand::Final {
             turn_id,
+            utterance_id: state.pipeline.peek_utterance_id(),
             audio,
             owner: InteractionOwner::Assistant,
         }) {
             log::warn!("[Pipeline::Ptt] Failed to send Final to STT: {}", e);
-            transition(InteractionState::Ready, None, ctx, app, state);
+            return false;
         }
     } else if ctx.pipeline_mode == PipelineMode::Realtime {
         let i16_samples: Vec<i16> = audio
@@ -132,6 +140,22 @@ fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
             }
         }
     }
+    true
+}
+
+/// Transitions to Thinking and dispatches validated PTT speech for a normal turn.
+fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
+    turn_id: u32,
+    audio: Vec<f32>,
+    stt_tx: &mpsc::Sender<SttCommand>,
+    app: &AppHandle<R>,
+    state: &AppState,
+    ctx: &RoutingContext,
+) {
+    transition(InteractionState::Thinking, None, ctx, app, state);
+    if !dispatch_ptt_final(turn_id, audio, stt_tx, state, ctx) {
+        transition(InteractionState::Ready, None, ctx, app, state);
+    }
 }
 
 /// Handles Push-To-Talk key release event, querying VAD validation and dispatching audio if confirmed.
@@ -141,8 +165,13 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
         return;
     }
 
-    if state.pipeline.state() != InteractionState::Listening {
-        log::debug!("[Pipeline::Ptt] PttStop dropped: state is not Listening");
+    let current_state = state.pipeline.state();
+    let awaiting = current_state == InteractionState::AwaitingInput;
+    if !awaiting && current_state != InteractionState::Listening {
+        log::debug!(
+            "[Pipeline::Ptt] PttStop dropped: state is {:?}",
+            current_state
+        );
         return;
     }
 
@@ -158,7 +187,9 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
             },
             Err(_) => {
                 log::warn!("[Pipeline::Ptt] Engine lock contended on PTT stop; discarding hold");
-                transition(InteractionState::Ready, None, ctx, app, state);
+                if !awaiting {
+                    transition(InteractionState::Ready, None, ctx, app, state);
+                }
                 return;
             }
         }
@@ -167,7 +198,9 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
     let (response_tx, response_rx) = mpsc::channel();
     if let Err(e) = vad_tx.send(VadCommand::StopWindowValidation { response_tx }) {
         log::warn!("[Pipeline::Ptt] Failed to stop window validation: {}", e);
-        transition(InteractionState::Ready, None, ctx, app, state);
+        if !awaiting {
+            transition(InteractionState::Ready, None, ctx, app, state);
+        }
         return;
     }
 
@@ -185,12 +218,27 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
             "[Pipeline::Ptt] Non-speech PTT hold discarded (turn: {})",
             turn_id
         );
-        transition(InteractionState::Ready, None, ctx, app, state);
+        if !awaiting {
+            transition(InteractionState::Ready, None, ctx, app, state);
+        }
         return;
     }
 
     let validated_samples = audio.len();
     state.turn_metrics.record_speech_end();
+
+    if awaiting {
+        // Draft only: feed STT without changing state or cancelling the turn.
+        let dispatched = dispatch_ptt_final(turn_id, audio, &stt_tx, state, ctx);
+        log::info!(
+            "[Pipeline::Ptt] AwaitingInput draft captured (turn {}, validated_samples {}, dispatched {})",
+            turn_id,
+            validated_samples,
+            dispatched
+        );
+        return;
+    }
+
     dispatch_ptt_speech_audio(turn_id, audio, &stt_tx, app, state, ctx);
 
     log::info!(
@@ -212,14 +260,50 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(
         return;
     }
 
+    if state.pipeline.state() == InteractionState::AwaitingInput {
+        // Draft only: close the VAD window without cancelling the suspended turn.
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                let (response_tx, _) = mpsc::channel();
+                if let Err(e) = engine
+                    .vad_tx
+                    .send(VadCommand::StopWindowValidation { response_tx })
+                {
+                    log::warn!("[Pipeline::Ptt] Failed to stop window validation: {}", e);
+                }
+            }
+        }
+        log::info!("[Pipeline::Ptt] AwaitingInput PTT draft cancelled");
+        return;
+    }
+
     if state.pipeline.state() != InteractionState::Listening {
         log::debug!("[Pipeline::Ptt] PttCancel dropped: state is not Listening");
         return;
     }
 
+    let is_speech_held = state
+        .harness
+        .lock()
+        .as_ref()
+        .map(|h| h.inbox().is_speech_held())
+        .unwrap_or(false);
+
+    if is_speech_held {
+        if let Some(ref harness) = *state.harness.lock() {
+            harness.inbox().release_speech_hold();
+        }
+        state.pipeline_accumulator.lock().clear();
+        transition(InteractionState::Working, None, ctx, app, state);
+        log::info!(
+            "[Pipeline::Ptt] PTT cancelled during speech-held turn {}; released hold -> Working",
+            state.pipeline.peek_turn_id()
+        );
+        return;
+    }
+
     state.pipeline_accumulator.lock().clear();
-    state.pipeline.cancel_flag.store(true, Ordering::Relaxed);
-    state.pipeline.turn_token().cancel();
+    state.pipeline.cancel_active_turn();
 
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {

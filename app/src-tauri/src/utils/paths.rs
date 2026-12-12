@@ -23,6 +23,7 @@ pub struct VoxPaths {
     pub voices: PathBuf,
     pub models: PathBuf,
     pub cache: PathBuf,
+    pub brain: PathBuf,
     pub temp: PathBuf,
     pub diagnostics: PathBuf,
     pub logs: PathBuf,
@@ -122,6 +123,7 @@ pub fn init_with_root(root: PathBuf) {
     };
 
     let cache = root.join("cache");
+    let brain = root.join("brain");
     let temp = cache.join("temp");
 
     let diagnostics = root.join("diagnostics");
@@ -148,6 +150,7 @@ pub fn init_with_root(root: PathBuf) {
         voices,
         models,
         cache,
+        brain,
         temp,
         diagnostics,
         logs,
@@ -306,6 +309,8 @@ pub fn ensure_dirs() -> Result<()> {
     create_dir_all(&p.voices)?;
     create_dir_all(&p.models)?;
     create_dir_all(&p.cache)?;
+    create_dir_all(&p.brain)?;
+    create_dir_all(p.brain.join("artifacts"))?;
     create_dir_all(&p.temp)?;
     create_dir_all(&p.logs)?;
     create_dir_all(&p.crashes)?;
@@ -317,6 +322,7 @@ pub fn ensure_dirs() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&p.data_db, std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::set_permissions(&p.run, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&p.brain, std::fs::Permissions::from_mode(0o700));
     }
 
     #[cfg(target_os = "linux")]
@@ -354,16 +360,41 @@ pub fn cache_dir() -> PathBuf {
     get().cache.clone()
 }
 
+pub fn brain_dir() -> PathBuf {
+    get().brain.clone()
+}
+
+/// Returns the durable artifact directory for a session: `brain/artifacts/<session_id>/`.
+pub fn brain_artifacts_dir(session_id: i64) -> PathBuf {
+    brain_dir().join("artifacts").join(session_id.to_string())
+}
+
+pub fn tool_outputs_dir() -> PathBuf {
+    cache_dir().join("tool_outputs")
+}
+
+pub fn session_tool_outputs_dir(session_id: i64) -> PathBuf {
+    tool_outputs_dir().join(session_id.to_string())
+}
+
+pub fn tasks_dir() -> PathBuf {
+    cache_dir().join("tasks")
+}
+
+pub fn session_tasks_dir(session_id: i64) -> PathBuf {
+    tasks_dir().join(session_id.to_string())
+}
+
+pub fn task_log_path(session_id: i64, task_id: &str) -> PathBuf {
+    session_tasks_dir(session_id).join(format!("{}.log", task_id))
+}
+
 pub fn data_dir() -> PathBuf {
     get().data.clone()
 }
 
 pub fn logs_dir() -> PathBuf {
     get().logs.clone()
-}
-
-pub fn crashes_dir() -> PathBuf {
-    get().crashes.clone()
 }
 
 pub fn run_dir() -> PathBuf {

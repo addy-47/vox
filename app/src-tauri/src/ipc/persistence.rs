@@ -5,12 +5,15 @@ use tauri::{AppHandle, State};
 use crate::{
     core::{
         error::VoxIpcError,
-        events::{emit_ipc, IpcEvent},
+        events::{emit_ipc, ArtifactDocument, IpcEvent, SessionArtifactSummary},
         state::AppState,
     },
-    persistence::sessions::{
-        delete_session as delete_session_row, fetch_sessions, fetch_turns,
-        search_history as db_search_history, update_session_metadata,
+    persistence::{
+        artifacts::{fetch_artifact_by_id, fetch_session_artifacts},
+        sessions::{
+            delete_session as delete_session_row, fetch_sessions, fetch_turns,
+            search_history as db_search_history, update_session_metadata,
+        },
     },
     utils::paths,
 };
@@ -111,8 +114,8 @@ pub async fn search_history(
 
 /// Updates session metadata fields (title, is_pinned, and/or project_id).
 #[tauri::command]
-pub async fn update_session(
-    app: AppHandle,
+pub async fn update_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     title: Option<String>,
     is_pinned: Option<bool>,
@@ -145,15 +148,16 @@ pub async fn update_session(
 
 /// Deletes a session. If hard is true, executes permanent purge; otherwise soft delete.
 #[tauri::command]
-pub async fn delete_session(
-    app: AppHandle,
+pub async fn delete_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     hard: Option<bool>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
     let conn = state
         .db
-        .connect()
+        .connect_with_foreign_keys()
+        .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
     delete_session_row(&conn, session_id, hard.unwrap_or(false))
         .await
@@ -176,8 +180,8 @@ pub struct CompactionIpcResult {
 
 /// Triggers manual compaction for a session, directly awaiting execution and returning the final status.
 #[tauri::command]
-pub async fn compact_session(
-    app: AppHandle,
+pub async fn compact_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
     session_id: i64,
     state: State<'_, Arc<AppState>>,
 ) -> Result<CompactionIpcResult, VoxIpcError> {
@@ -217,4 +221,43 @@ pub async fn compact_session(
             })
         }
     }
+}
+
+/// Loads a durable artifact with its full Markdown body on demand.
+#[tauri::command]
+pub async fn read_artifact(
+    artifact_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ArtifactDocument, VoxIpcError> {
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let summary = fetch_artifact_by_id(&conn, &artifact_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?
+        .ok_or_else(|| VoxIpcError::NotFound(format!("Artifact {} not found", artifact_id)))?;
+
+    let path = paths::brain_artifacts_dir(summary.session_id).join(&summary.filename);
+    let _guard = state.file_locks.read_lock(&path).await;
+    let content = tokio::fs::read_to_string(&path).await?;
+
+    Ok(ArtifactDocument { summary, content })
+}
+
+/// Lists the durable artifacts belonging to a session.
+#[tauri::command]
+pub async fn list_session_artifacts(
+    session_id: i64,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SessionArtifactSummary>, VoxIpcError> {
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    fetch_session_artifacts(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))
 }

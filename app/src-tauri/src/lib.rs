@@ -4,6 +4,7 @@ extern crate symphonia_core;
 
 pub mod config;
 pub mod core;
+pub mod harness;
 pub mod ipc;
 pub mod monitoring;
 pub mod persistence;
@@ -64,12 +65,14 @@ use crate::{
         },
         persistence::{
             compact_session, delete_session, get_sessions, get_transcript_history, get_turns,
-            search_history, update_session,
+            list_session_artifacts, read_artifact, search_history, update_session,
         },
         pipeline::{
-            continue_session, create_session, end_session, launch_engine, pause_session,
+            continue_session, create_session, end_session, get_active_tasks_count,
+            get_session_timeline, get_task_log_tail, launch_engine, list_tasks, pause_session,
             ptt_cancel, ptt_start, ptt_stop, resume_session, set_mic_muted, set_playback_muted,
-            set_session_private_mode, start_session, stop_engine, submit_text_input,
+            set_session_private_mode, start_session, stop_engine, stop_turn, submit_text_input,
+            submit_user_answer,
         },
         projects::{create_project, delete_project, get_projects, rename_project},
         remote::{
@@ -140,10 +143,11 @@ fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
 fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::tray::TrayIconBuilder;
 
-    use crate::tray::{build_main_tray_menu, sync_live_menu_item};
+    use crate::tray::{build_main_tray_menu, sync_live_menu_item, sync_restart_menu_item};
 
-    let (tray_menu, live_i) = build_main_tray_menu(app.handle())?;
+    let (tray_menu, live_i, restart_i) = build_main_tray_menu(app.handle())?;
     sync_live_menu_item(app.handle(), &live_i);
+    sync_restart_menu_item(app.handle(), &restart_i);
 
     let mut tray_builder = TrayIconBuilder::with_id("vox-tray").menu(&tray_menu);
     if let Some(icon) = app.default_window_icon() {
@@ -335,6 +339,9 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         debug_fire_transient,
         start_session,
         end_session,
+        get_active_tasks_count,
+        list_tasks,
+        stop_turn,
         pause_session,
         resume_session,
         submit_text_input,
@@ -379,6 +386,12 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         delete_session,
         compact_session,
         get_transcript_history,
+        // Activity Timeline & Artifacts
+        submit_user_answer,
+        get_session_timeline,
+        read_artifact,
+        list_session_artifacts,
+        get_task_log_tail,
         // Personal Memory
         get_personal_memory,
         save_personal_memory,

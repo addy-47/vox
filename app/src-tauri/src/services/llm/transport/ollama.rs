@@ -3,10 +3,9 @@ use std::sync::mpsc;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 
-use super::{config::ConnectionConfig, sse::SseDecoder};
+use super::{config::ConnectionConfig, sse::SseDecoder, think_tags::ThinkTagDemuxer};
 use crate::services::llm::{
-    catalog::{ResponseEnvelope, WireValue},
-    CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode,
+    catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint,
 };
 
 #[derive(Serialize)]
@@ -21,6 +20,8 @@ struct OllamaMessage {
 
 #[derive(Serialize)]
 struct OllamaOutboundToolCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     function: OllamaFunctionCallOutbound,
 }
 
@@ -39,6 +40,10 @@ struct OllamaChatChunk {
 #[derive(Deserialize)]
 struct OllamaChunkMessage {
     content: Option<String>,
+    #[serde(default)]
+    thinking: Option<String>,
+    #[serde(default)]
+    thought: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<OllamaToolCall>>,
 }
@@ -81,6 +86,18 @@ pub fn build_request_body(
     config: &ConnectionConfig,
     request: &GenerationRequest,
 ) -> serde_json::Value {
+    // Tool results in Ollama history carry the producing tool's name, resolved
+    // from the preceding assistant message that issued the call id.
+    let mut tool_names_by_call_id: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for m in &request.input.messages {
+        if let Some(calls) = &m.tool_calls {
+            for c in calls {
+                tool_names_by_call_id.insert(c.id.clone(), c.name.clone());
+            }
+        }
+    }
+
     let messages: Vec<OllamaMessage> = request
         .input
         .messages
@@ -90,6 +107,7 @@ pub fn build_request_body(
                 calls
                     .iter()
                     .map(|c| OllamaOutboundToolCall {
+                        id: Some(c.id.clone()).filter(|id| !id.is_empty()),
                         function: OllamaFunctionCallOutbound {
                             name: c.name.clone(),
                             arguments: c.arguments.clone(),
@@ -98,11 +116,19 @@ pub fn build_request_body(
                     .collect()
             });
 
+            let tool_name = if m.role == crate::harness::Role::Tool {
+                m.tool_call_id
+                    .as_ref()
+                    .and_then(|id| tool_names_by_call_id.get(id).cloned())
+            } else {
+                None
+            };
+
             OllamaMessage {
                 role: m.role.to_string(),
                 content: m.content.clone(),
                 tool_calls: outbound_calls,
-                tool_name: None,
+                tool_name,
             }
         })
         .collect();
@@ -143,15 +169,12 @@ pub fn build_request_body(
     body.insert("messages".to_string(), serde_json::json!(messages));
     body.insert("stream".to_string(), serde_json::json!(true));
     body.insert("options".to_string(), serde_json::Value::Object(options));
-    if request.options.reasoning == ReasoningMode::Disabled {
-        if let Some(off) = &config.policy.reasoning_off {
-            let value = match off.value {
-                WireValue::Bool(flag) => serde_json::json!(flag),
-                WireValue::Str(level) => serde_json::json!(level),
-            };
-            body.insert(off.path.to_string(), value);
-        }
-    }
+    super::apply_reasoning_control(
+        &mut body,
+        &config.policy,
+        request.options.reasoning,
+        "OllamaTransport",
+    );
 
     if let Some(ref tools) = request.tools {
         if !tools.is_empty() {
@@ -241,9 +264,11 @@ pub async fn stream_ollama(
 
     let mut decoder = SseDecoder::new();
     let mut byte_stream = response.bytes_stream();
+    let mut demuxer = ThinkTagDemuxer::new();
 
     loop {
         if cancel.is_cancelled() {
+            demuxer.flush(tx);
             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                 log::warn!(
                     "[OllamaTransport] Failed to send Finished on cancel during stream: {}",
@@ -256,6 +281,7 @@ pub async fn stream_ollama(
         let chunk_opt = tokio::select! {
             chunk = byte_stream.next() => chunk,
             _ = cancel.cancelled() => {
+                demuxer.flush(tx);
                 if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                     log::warn!(
                         "[OllamaTransport] Failed to send Finished on select cancel: {}",
@@ -282,17 +308,24 @@ pub async fn stream_ollama(
                     }
                     if let Ok(chunk) = serde_json::from_str::<OllamaChatChunk>(&line) {
                         if let Some(msg) = chunk.message {
+                            let reasoning = msg.thinking.as_deref().or(msg.thought.as_deref());
+                            if let Some(thought) = reasoning {
+                                if !thought.is_empty() {
+                                    if let Err(e) = tx.send(super::super::LlmStreamEvent::Thinking(
+                                        thought.to_string(),
+                                    )) {
+                                        log::warn!("[OllamaTransport] Send thinking error: {}", e);
+                                    }
+                                }
+                            }
                             if let Some(content) = msg.content {
                                 if !content.is_empty() {
-                                    if let Err(e) =
-                                        tx.send(super::super::LlmStreamEvent::Token(content))
-                                    {
-                                        log::warn!("[OllamaTransport] Send token error: {}", e);
-                                    }
+                                    demuxer.feed(&content, tx);
                                 }
                             }
                         }
                         if chunk.done.unwrap_or(false) {
+                            demuxer.flush(tx);
                             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                                 log::warn!("[OllamaTransport] Send finished error: {}", e);
                             }
@@ -312,16 +345,23 @@ pub async fn stream_ollama(
         }
         if let Ok(chunk) = serde_json::from_str::<OllamaChatChunk>(&line) {
             if let Some(msg) = chunk.message {
+                let reasoning = msg.thinking.as_deref().or(msg.thought.as_deref());
+                if let Some(thought) = reasoning {
+                    if !thought.is_empty() {
+                        let _ =
+                            tx.send(super::super::LlmStreamEvent::Thinking(thought.to_string()));
+                    }
+                }
                 if let Some(content) = msg.content {
                     if !content.is_empty() {
-                        if let Err(e) = tx.send(super::super::LlmStreamEvent::Token(content)) {
-                            log::warn!("[OllamaTransport] Send flush token error: {}", e);
-                        }
+                        demuxer.feed(&content, tx);
                     }
                 }
             }
         }
     }
+
+    demuxer.flush(tx);
 
     if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
         log::warn!("[OllamaTransport] Send final finished event error: {}", e);

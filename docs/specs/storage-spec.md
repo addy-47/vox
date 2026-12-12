@@ -98,6 +98,7 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
 │   ├── catalog/        # Remote provider model catalog cache
 │   ├── updates/        # Update check manifests
 │   ├── temp/           # Transient audio resample buffers
+│   ├── tool_outputs/   # Scoped tool observation disk spillover cache (<session_id>/<call_id>.txt)
 │   ├── assets/         # Materialized desktop notification icons
 │   └── tts/            # Transient audio preview cache (25MB LRU boundary)
 │
@@ -118,6 +119,9 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
     ├── vox-tts-clone   # Local Chatterbox voice cloning runner
     ├── vox-tts-cloud   # Cloud TTS (Google gRPC + Azure Entra) runner
     └── manifest.json   # Downloaded sidecar verification manifest
+
+└── brain/              # Tier 8: Durable Agent Brain & Markdown Artifacts (0700)
+    └── artifacts/      # Per-session Markdown outputs (<session_id>/<artifact_id>.md)
 ```
 
 ---
@@ -139,6 +143,15 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
 - **RULE-STORAGE-10 (Sidecar Binary Isolation)**: All downloaded sidecar executables MUST reside in `$VOX_HOME/bin/`. They MUST have POSIX permissions `0755` on Unix. On Windows, they MUST have the `.exe` extension. Deleting `$VOX_HOME/bin/` MUST NOT corrupt any user databases, settings, or model weights.
 - **RULE-STORAGE-11 (Sidecar IPC Sockets)**: Sidecar Unix Domain Sockets MUST reside in `~/.vox/run/` with permissions `0700`. Sidecar socket files MUST be swept and unlinked on application startup and clean exit.
 - **RULE-STORAGE-12 (Desktop-Only Sidecars)**: The `bin/` directory and sidecar sockets MUST NOT be created or accessed on Android targets. Android relies strictly on in-app native runtimes or remote network services.
+- **RULE-STORAGE-13 (Tier 4 Tool Observation Cache Lifecycle)**:
+  - Scoped tool observation spillover files MUST reside exclusively in `cache/tool_outputs/<session_id>/<sanitized_call_id>.txt`, resolved through `crate::utils::paths::session_tool_outputs_dir(session_id)`. Direct string construction of `~/.vox/cache` is forbidden (`RULE-STORAGE-01`).
+  - Model-supplied `call_id` strings MUST be sanitized (`[a-zA-Z0-9_-]`) prior to filesystem path construction to prevent directory traversal attacks.
+  - When a session is deleted, its cache directory `cache/tool_outputs/<session_id>/` MUST be purged immediately.
+  - On application boot, `run_startup_sweeps` MUST sweep `tool_outputs/`, purging directories for deleted/nonexistent sessions, deleting spillover files with `mtime > 7 days`, and enforcing a 100MB LRU directory ceiling.
+- **RULE-STORAGE-14 (Tier 8 Durable Brain Artifacts Lifecycle)**:
+  - Durable agent artifacts MUST reside under `brain/artifacts/<session_id>/<artifact_id>.md` resolved exclusively through `crate::utils::paths::brain_artifacts_dir(session_id)` (`0700` directory mode).
+  - Wiping `cache/` (`RULE-STORAGE-02`) and user-facing session soft deletion (`RULE-DB-09`) MUST preserve `brain/artifacts/<session_id>/`.
+  - Only permanent session hard deletion (`delete_session(..., hard=true)`) and startup orphan sweeps (when the session row no longer exists in Turso DB) purge `brain/artifacts/<session_id>/`.
 
 ### 5.2 Field-Level Configuration Schema Mapping
 The configuration is decomposed into three files according to domain volatility, security tier, and reload semantics:
@@ -171,6 +184,7 @@ The configuration is decomposed into three files according to domain volatility,
 | `~/.vox/config/providers.jsonc` | `0600` (`-rw-------`) | Current user | Contains private cloud API tokens and endpoints. |
 | `~/.vox/config/*.jsonc` | `0644` (`-rw-r--r--`) | Current user | User settings accessible to companion desktop scripts. |
 | `~/.vox/data/db/` | `0700` (`drwx------`) | Current user | Personal memory, conversation transcripts, and knowledge graph. |
+| `~/.vox/brain/` | `0700` (`drwx------`) | Current user | Durable agent-authored Markdown artifacts and session reports. |
 | `~/.vox/diagnostics/` | `0700` (`drwx------`) | Current user | Prevents unauthorized access to crash dumps and backtraces. |
 
 ---

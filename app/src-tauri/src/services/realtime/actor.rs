@@ -11,15 +11,16 @@ use crate::{
     core::{
         error::PipelineError,
         events::{
-            emit_ipc_to, InteractionMode, IpcEvent, LlmTokenPayload, PipelineMode,
-            TranscriptPayload, VoxEvent,
+            emit_ipc_to, CallFinishedPayload, CallStartedPayload, InteractionMode, IpcEvent,
+            LlmTokenPayload, PipelineMode, ToolActivityPayload, TranscriptPayload, VoxEvent,
         },
         state::{AppState, AppWindow, InteractionOwner},
     },
+    harness::tools::{ToolExecutionContext, ToolExecutor, ToolRegistry},
+    persistence::{PersistenceEvent, ToolCallRecord},
     pipeline::target_window,
     services::{
         audio::PlaybackEngine,
-        harness::stages::tools::{ToolExecutionContext, ToolExecutor, ToolRegistry},
         llm::CanonicalToolCall,
         realtime::{
             audio_bridge::AudioBridge,
@@ -39,6 +40,7 @@ pub struct RealtimeActor {
     audio_bridge: AudioBridge,
     tokio_handle: tokio::runtime::Handle,
     event_loop_task: Option<JoinHandle<()>>,
+    cancel: tokio_util::sync::CancellationToken,
 }
 
 impl RealtimeActor {
@@ -47,12 +49,14 @@ impl RealtimeActor {
         provider: Box<dyn RealtimeVoiceProvider>,
         tokio_handle: tokio::runtime::Handle,
     ) -> Self {
+        let cancel = tokio_util::sync::CancellationToken::new();
         Self {
             provider,
             session: None,
             audio_bridge: AudioBridge::new(),
             tokio_handle,
             event_loop_task: None,
+            cancel,
         }
     }
 
@@ -87,7 +91,6 @@ impl RealtimeActor {
         let state_arc: Option<Arc<AppState>> =
             app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
         let sessions_callback = make_sessions_changed_callback(&app);
-
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
                 match event {
@@ -176,6 +179,7 @@ impl RealtimeActor {
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
                         let cb_clone = sessions_callback.clone();
+                        let app_clone = app.clone();
                         tokio::spawn(async move {
                             log::info!(
                                 "[RealtimeActor] Processing inbound ToolCall: name={} id={}",
@@ -196,13 +200,34 @@ impl RealtimeActor {
                                 .pipeline
                                 .turn_id
                                 .load(std::sync::atomic::Ordering::Relaxed);
+                            let step_id = uuid::Uuid::new_v4().to_string();
+
+                            // Stage 2 cancellation: the per-turn token, not the session token,
+                            // so a false barge-in (Stage 1) never aborts running tools.
+                            let cancel_clone = app_state.pipeline.turn_cancel_token();
+
+                            emit_activity(
+                                &app_clone,
+                                ToolActivityPayload::CallStarted(CallStartedPayload {
+                                    turn_id,
+                                    step_index: 0,
+                                    group_id: step_id.clone(),
+                                    call_id: id.clone(),
+                                    tool_name: name.clone(),
+                                    args: args.clone(),
+                                    started_at: crate::harness::current_timestamp_ms(),
+                                }),
+                            );
+
                             let tool_ctx = ToolExecutionContext::new(
                                 app_state.clone(),
                                 session_id,
                                 turn_id,
-                                tokio_util::sync::CancellationToken::new(),
+                                cancel_clone,
                                 cb_clone,
-                            );
+                            )
+                            .with_step(step_id.clone(), 0)
+                            .with_emitter(Arc::new(app_clone.clone()));
                             let call = CanonicalToolCall {
                                 id: id.clone(),
                                 name: name.clone(),
@@ -215,6 +240,67 @@ impl RealtimeActor {
                                 tool_ctx,
                             )
                             .await;
+
+                            let persisted = [
+                                PersistenceEvent::StepCompleted {
+                                    id: step_id.clone(),
+                                    session_id,
+                                    turn_id,
+                                    step_index: 0,
+                                    content: None,
+                                    tool_count: 1,
+                                    duration_ms: Some(outcome.duration_ms),
+                                    prompt_tokens: None,
+                                    completion_tokens: None,
+                                    guardrail_strike: 0,
+                                    created_at: crate::harness::current_timestamp_ms(),
+                                },
+                                PersistenceEvent::ToolCallRecorded(ToolCallRecord {
+                                    id: id.clone(),
+                                    session_id,
+                                    turn_id,
+                                    step_id: Some(step_id.clone()),
+                                    step_index: 0,
+                                    tool_name: name.clone(),
+                                    arguments: outcome.arguments.clone(),
+                                    result: outcome.result.content.clone(),
+                                    is_error: outcome.is_error,
+                                    duration_ms: outcome.duration_ms,
+                                    truncated: outcome.truncated,
+                                    spillover_path: outcome.spillover_path.clone(),
+                                    parallel_group_id: Some(step_id.clone()),
+                                    status: outcome.status.as_str().to_string(),
+                                    metadata: outcome.metadata.as_ref().map(ToString::to_string),
+                                    created_at: crate::harness::current_timestamp_ms(),
+                                }),
+                            ];
+                            if let Some(ref tx) = *app_state.persist_tx.lock() {
+                                for event in persisted {
+                                    if let Err(e) = tx.try_send(event) {
+                                        log::warn!(
+                                            "[RealtimeActor] Failed to persist tool record: {}",
+                                            e
+                                        );
+                                    }
+                                }
+                            }
+
+                            emit_activity(
+                                &app_clone,
+                                ToolActivityPayload::CallFinished(CallFinishedPayload {
+                                    turn_id,
+                                    step_index: 0,
+                                    call_id: id.clone(),
+                                    status: outcome.status,
+                                    duration_ms: outcome.duration_ms,
+                                    summary: None,
+                                    output_preview: Some(outcome.result.content.clone()),
+                                    spillover_path: outcome.spillover_path.clone(),
+                                    error: outcome.is_error.then(|| outcome.result.content.clone()),
+                                    metadata: outcome.metadata.clone(),
+                                }),
+                            );
+
                             let result_val: serde_json::Value =
                                 match serde_json::from_str(&outcome.result.content) {
                                     Ok(v) => v,
@@ -257,6 +343,8 @@ impl RealtimeActor {
             task.abort();
         }
 
+        self.cancel.cancel();
+
         self.audio_bridge.stop();
 
         if let Some(session) = self.session.take() {
@@ -287,6 +375,9 @@ impl RealtimeActor {
     }
 
     /// Sends cancellation signal to the active realtime provider session.
+    ///
+    /// Stage 1 only pauses the provider stream. Running tools are cancelled by
+    /// `PipelineAtomics::cancel_active_turn` (Stage 2) through the turn token.
     pub fn signal_interrupt(&self) -> Result<()> {
         if let Some(ref session) = self.session {
             session.cancel()
@@ -306,6 +397,13 @@ impl RealtimeActor {
         } else {
             anyhow::bail!("No active realtime session");
         }
+    }
+}
+
+/// Emits a tool_activity payload to the main window from the realtime actor.
+fn emit_activity<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: ToolActivityPayload) {
+    if let Err(e) = emit_ipc_to(app, AppWindow::Main, IpcEvent::ToolActivity(payload)) {
+        log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
     }
 }
 

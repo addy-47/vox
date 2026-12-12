@@ -32,6 +32,11 @@ const PERMITTED_DESKTOP_READS: &[&str] = &[
     "get_sessions",
     "get_turns",
     "search_history",
+    // Activity Timeline & Artifacts (read-only)
+    "get_session_timeline",
+    "read_artifact",
+    "list_session_artifacts",
+    "get_task_log_tail",
     // Projects
     "get_projects",
     // Settings reads
@@ -122,24 +127,5 @@ pub fn is_command_permitted(
     match origin {
         ControlOrigin::Controller => true,
         ControlOrigin::Desktop => is_desktop_command_permitted(command, domain, key, state),
-    }
-}
-
-/// Enforces `RULE-RC-GUARD` by returning `Ok(())` if permitted, or `Err(GuardError)` if blocked.
-pub fn ensure_command_permitted(
-    origin: ControlOrigin,
-    command: &str,
-    domain: Option<&str>,
-    key: Option<&str>,
-    state: &RemoteLinkState,
-) -> Result<(), GuardError> {
-    if is_command_permitted(origin, command, domain, key, state) {
-        Ok(())
-    } else {
-        Err(GuardError {
-            command: command.to_string(),
-            domain: domain.map(str::to_string),
-            key: key.map(str::to_string),
-        })
     }
 }

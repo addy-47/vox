@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
-import { Layers, Thermometer, TextCursorInput, type LucideIcon } from "lucide-react";
+import { Brain, Layers, Thermometer, TextCursorInput, type LucideIcon } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { RotaryKnob } from "@/shared/ui";
@@ -14,12 +14,12 @@ import { LLM_TUNING_COPY } from "@/data/settingsCopy";
 /** The context floor. No model accepts less. */
 const MIN_CONTEXT_WINDOW = 8192;
 
-/** Response length options, in reading order. `0` means the model decides. */
+/** Response length options, in reading order. `0` is Auto: the model maximum. */
 const RESPONSE_LENGTH_PRESETS = [
   { label: "300", value: 300 },
   { label: "1000", value: 1000 },
   { label: "2000", value: 2000 },
-  { label: "Native", value: 0 },
+  { label: "Auto", value: 0 },
 ] as const;
 
 /**
@@ -106,7 +106,7 @@ const TuningPanel = memo(({
 TuningPanel.displayName = "TuningPanel";
 
 /**
- * The three LLM knobs, as three header glyphs.
+ * The LLM knobs, as header glyphs. Unset values are Auto (model maximums).
  *
  * They are per-model parameters (Turso `models.parameters`), not settings
  * keys, so they follow the active model and never touch the settings draft.
@@ -123,9 +123,12 @@ export const LlmTuningControls = memo(() => {
   const num = (value: unknown): number | undefined =>
     typeof value === "number" && !Number.isNaN(value) ? value : undefined;
 
-  const tokens = num(params.max_output_tokens) ?? 300;
-  const temperature = num(params.temperature) ?? 0.7;
-  const context = Math.max(MIN_CONTEXT_WINDOW, num(params.context_window) ?? MIN_CONTEXT_WINDOW);
+  // Unset knobs mean Auto: the backend resolves the maximum the model
+  // offers. An explicit user value (including reasoning off) always wins.
+  const tokens = num(params.max_output_tokens) ?? 0;
+  const temperature = num(params.temperature) ?? 0.6;
+  const reasoningOn = params.reasoning_enabled !== false;
+  const explicitContext = num(params.context_window);
 
   /** The probed ceiling. Unknown means the provider decides. */
   const contextCeiling = useMemo(() => {
@@ -134,18 +137,26 @@ export const LlmTuningControls = memo(() => {
     return resolveCapabilitiesById(activeModelId, capabilitiesCache)?.context_window;
   }, [activeModelId, capabilitiesCache]);
 
-  const contextPresets = useMemo(
-    () =>
-      [8192, 16384, 32768, 65536].filter(
-        (size) => size <= (contextCeiling ?? MIN_CONTEXT_WINDOW)
-      ),
-    [contextCeiling]
+  const context = Math.max(
+    MIN_CONTEXT_WINDOW,
+    explicitContext ?? contextCeiling ?? MIN_CONTEXT_WINDOW
   );
 
-  const contextManaged = contextCeiling === undefined;
+  const contextPresets = useMemo(() => {
+    const ceiling = contextCeiling ?? undefined;
+    const presets = [8192, 16384, 32768, 65536].filter(
+      (size) => size <= (ceiling ?? MIN_CONTEXT_WINDOW)
+    );
+    if (ceiling !== undefined && !presets.includes(ceiling)) {
+      presets.push(ceiling);
+    }
+    return presets;
+  }, [contextCeiling]);
+
+  const contextManaged = explicitContext === undefined && contextCeiling === undefined;
   const copy = LLM_TUNING_COPY;
 
-  const formatTokens = (value: number) => (value === 0 ? "Native" : String(value));
+  const formatTokens = (value: number) => (value === 0 ? copy.responseLength.auto : String(value));
   const formatContext = (value: number) => `${Math.round(value / 1024)}K`;
 
   return (
@@ -234,6 +245,31 @@ export const LlmTuningControls = memo(() => {
         </TuningPanel>
       </TuningGlyph>
 
+      {/* Reasoning: on by default, explicitly switchable per model. */}
+      <TuningGlyph
+        icon={Brain}
+        label={copy.reasoning.title}
+        valueLabel={reasoningOn ? copy.reasoning.on : copy.reasoning.off}
+        disabled={!activeModelId}
+      >
+        <TuningPanel title={copy.reasoning.title} hint={copy.reasoning.hint}>
+          <div className="grid grid-cols-2 gap-1">
+            <PresetButton
+              selected={reasoningOn}
+              onClick={() => setParam("reasoning_enabled", true)}
+            >
+              {copy.reasoning.on}
+            </PresetButton>
+            <PresetButton
+              selected={!reasoningOn}
+              onClick={() => setParam("reasoning_enabled", false)}
+            >
+              {copy.reasoning.off}
+            </PresetButton>
+          </div>
+        </TuningPanel>
+      </TuningGlyph>
+
       {/* Creativity: a continuous dial, so it gets a knob. */}
       <TuningGlyph
         icon={Thermometer}
@@ -248,7 +284,7 @@ export const LlmTuningControls = memo(() => {
               min={0}
               max={1.5}
               step={0.05}
-              defaultValue={0.7}
+              defaultValue={0.6}
               formatValue={(v) => v.toFixed(2)}
               formatPreset={(v) => v.toFixed(1)}
               onChange={(value) => setParam("temperature", value)}

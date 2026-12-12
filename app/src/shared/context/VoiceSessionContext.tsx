@@ -1,10 +1,13 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef } from "react";
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useSessionStore } from "@/store/sessionStore";
+import { useSessionStore, type DialogueTurn } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+import { listSessionArtifacts } from "@/services/artifactService";
 import { useVoiceSessionStream } from "@/shared/hooks/useVoiceSessionStream";
 import {
   engageSession,
   disengageSession,
+  getActiveTasksCount,
   pauseSession,
   resumeSession,
   pttStart,
@@ -18,15 +21,16 @@ import {
   createSession as createSessionIpc,
   stopEngine,
 } from "@/services/pipelineService";
+import { ConfirmModal } from "@/shared/ui/ConfirmModal";
 import { getRuntimeSnapshot } from "@/services/monitoringService";
 import { getSettings, updateSetting } from "@/services/settingsService";
 import { useSettingsStore } from "@/store/settingsStore";
 import { SESSION_COPY } from "@/data/sessionCopy";
-import type { InteractionState, StateChangedPayload } from "@/services/eventsService";
+import type { InteractionState, StateChangedPayload, TurnMetricsPayload } from "@/services/eventsService";
 import { type InteractionModeUpper, normalizeToInteractionModeUpper } from "@/shared/lib/interactionMode";
 
 export type InteractionMode = InteractionModeUpper;
-export type DialogueTurn = { user: string; assistant: string; id: number };
+export type { DialogueTurn };
 
 export interface VoiceSessionContextValue {
   interactionState: InteractionState;
@@ -106,6 +110,23 @@ function storeApi() {
   return useSessionStore.getState();
 }
 
+/**
+ * Moves step groups from the live timeline onto their owning turn records.
+ * The store stays the single source: groups are read from it and pruned once
+ * attached, so the live timeline never grows without bound.
+ */
+function distributeTimelineGroups(turnIds: Set<number>): void {
+  const timeline = useActivityTimelineStore.getState();
+  const groupTurnIds = new Set(timeline.stepGroups.map((group) => group.turnId));
+  for (const turnId of groupTurnIds) {
+    if (!turnIds.has(turnId)) continue;
+    const groups = timeline.getTurnGroups(turnId);
+    if (groups.length === 0) continue;
+    useSessionStore.getState().attachTurnGroups(turnId, groups);
+    timeline.pruneTurn(turnId);
+  }
+}
+
 export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const interactionState = useSessionStore((s) => s.interactionState);
   const interactionMode = useSessionStore((s) => s.interactionMode);
@@ -129,9 +150,17 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
   const handleTurnComplete = useCallback((turn: DialogueTurn) => {
     const api = storeApi();
     const current = api.dialogueHistory;
+    const groups = useActivityTimelineStore.getState().getTurnGroups(turn.id);
     if (!current.some((t) => t.id === turn.id)) {
-      api.setDialogueHistory([...current, turn]);
+      // One store update: append the turn already carrying its groups.
+      api.setDialogueHistory([
+        ...current,
+        groups.length > 0 ? { ...turn, activities: groups } : turn,
+      ]);
       api.setTurnIdCounter(Math.max(api.turnIdCounter, turn.id));
+    }
+    if (groups.length > 0) {
+      useActivityTimelineStore.getState().pruneTurn(turn.id);
     }
   }, []);
 
@@ -142,6 +171,8 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
   const commitTurnRef = useRef<() => void>(() => {});
   const clearTranscriptRef = useRef<() => void>(() => {});
   const isDisengagingRef = useRef(false);
+  const [confirmDisengageOpen, setConfirmDisengageOpen] = useState(false);
+  const [pendingTasksCount, setPendingTasksCount] = useState(0);
 
   const isEngaged = interactionState !== "Idle";
   const isSleeping = interactionState === "Sleeping";
@@ -177,6 +208,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
         }
       } else if (next === "Idle") {
         clearTranscriptRef.current();
+        useActivityTimelineStore.getState().reset();
         storeApi().setLatestTurnMetrics(null);
       }
     },
@@ -222,17 +254,20 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       if (result.dialogueHistory.length > 0) {
         api.setDialogueHistory(result.dialogueHistory);
         api.setTurnIdCounter(result.turnIdCounter);
+        distributeTimelineGroups(new Set(result.dialogueHistory.map((turn) => turn.id)));
       }
     },
     [],
   );
 
+  const handleTurnMetrics = useCallback((payload: TurnMetricsPayload) => {
+    storeApi().setLatestTurnMetrics(payload);
+  }, []);
+
   const { commitTurn, clearTranscript } = useVoiceSessionStream({
     onStateChanged: handleStateChanged,
     onSettingsUpdated: handleSettingsUpdated,
-    onTurnMetrics: (payload) => {
-      storeApi().setLatestTurnMetrics(payload);
-    },
+    onTurnMetrics: handleTurnMetrics,
     onTurnComplete: handleTurnComplete,
     onHydrated: handleHydrated,
   });
@@ -288,29 +323,68 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     }
   }, []);
 
-  const disengage = useCallback(async () => {
-    isDisengagingRef.current = true;
-    clearTranscript();
-    const api = storeApi();
-    api.setIsLaunching(true);
-    api.setTranscript("");
-    api.setAssistantText("");
-    api.setDialogueHistory([]);
-    api.setActiveSessionId(null);
-    api.setActiveSessionLabel({ sessionTitle: null, projectName: null });
-    api.setTurnIdCounter(0);
-    api.setLatestTurnMetrics(null);
-    api.bumpSessionListVersion();
-    try {
-      await disengageSession((state) => storeApi().setInteractionState(state));
-    } catch {
-      // End is best-effort; local state was already cleared.
-    } finally {
-      storeApi().setActiveSessionId(null);
-      storeApi().setIsLaunching(false);
-      isDisengagingRef.current = false;
+  const requestDisengageConfirm = useCallback(async (knownCount?: number) => {
+    let count = knownCount ?? 0;
+    if (count === 0) {
+      try {
+        count = await getActiveTasksCount();
+      } catch (err: unknown) {
+        console.debug("[VoiceSession] Active-task count unavailable; requiring force confirmation.", err);
+      }
     }
-  }, [clearTranscript]);
+    setPendingTasksCount(Math.max(count, 1));
+    setConfirmDisengageOpen(true);
+  }, []);
+
+  const executeDisengage = useCallback(
+    async (force = false) => {
+      isDisengagingRef.current = true;
+      storeApi().setIsLaunching(true);
+      try {
+        const result = await disengageSession(
+          (state) => storeApi().setInteractionState(state),
+          8000,
+          force,
+        );
+        if (result.success) {
+          clearTranscript();
+          useActivityTimelineStore.getState().reset();
+          const api = storeApi();
+          api.setTranscript("");
+          api.setAssistantText("");
+          api.setDialogueHistory([]);
+          api.setActiveSessionId(null);
+          api.setActiveSessionLabel({ sessionTitle: null, projectName: null });
+          api.setTurnIdCounter(0);
+          api.setLatestTurnMetrics(null);
+          api.bumpSessionListVersion();
+          return;
+        }
+        if (result.reason === "invalid_state" && !force) {
+          await requestDisengageConfirm();
+          return;
+        }
+        console.warn("[VoiceSession] Disengage was not confirmed; local session state preserved.", result.reason);
+      } finally {
+        storeApi().setIsLaunching(false);
+        isDisengagingRef.current = false;
+      }
+    },
+    [clearTranscript, requestDisengageConfirm],
+  );
+
+  const disengage = useCallback(async () => {
+    try {
+      const count = await getActiveTasksCount();
+      if (count > 0) {
+        await requestDisengageConfirm(count);
+        return;
+      }
+    } catch (err: unknown) {
+      console.debug("[VoiceSession] Active-task pre-check unavailable; attempting disengage.", err);
+    }
+    await executeDisengage(false);
+  }, [executeDisengage, requestDisengageConfirm]);
 
   const pause = useCallback(async () => {
     const current = storeApi().interactionState;
@@ -435,6 +509,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     // Scenario 1: User clicks the currently active session -> no-op
     if (sessionId === s.activeSessionId || s.isRestoring) return;
     clearTranscript();
+    useActivityTimelineStore.getState().reset();
     const api = storeApi();
     api.setActiveSessionId(sessionId);
     api.setIsRestoring(true);
@@ -452,6 +527,17 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       const ipcElapsed = performance.now() - restoreStartTime;
       console.info(`[trace-restore] IPC fetched turns=${result.turns.length} in ${ipcElapsed.toFixed(1)}ms`);
 
+      // continue_session returns the full timeline in one round trip. If it
+      // carries no artifacts, fall back to the dedicated list so artifacts
+      // written outside the last persisted turn still surface.
+      const artifacts = result.artifacts.length
+        ? result.artifacts
+        : await listSessionArtifacts(sessionId).catch((e: unknown) => {
+            console.warn("[VoiceSession] Artifact list fallback failed:", e);
+            return [];
+          });
+      useActivityTimelineStore.getState().hydrateSession({ ...result, artifacts });
+
       // Data path commits immediately; the ambient RestorePulse ripple plays
       // independently (driven by isRestoring/restoreSignal) and never blocks it.
       const history: DialogueTurn[] = result.turns.map((t) => ({
@@ -463,6 +549,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
       const curApi = storeApi();
       curApi.setDialogueHistory(history);
       curApi.setTurnIdCounter(history.reduce((max, h) => Math.max(max, h.id), 0));
+      distributeTimelineGroups(new Set(history.map((h) => h.id)));
       curApi.setActiveSessionId(sessionId);
       curApi.setInteractionState("Ready");
       curApi.bumpSessionListVersion();
@@ -479,6 +566,7 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     isDisengagingRef.current = false;
     if (storeApi().isRestoring) return;
     clearTranscript();
+    useActivityTimelineStore.getState().reset();
     const api = storeApi();
     api.setTranscript("");
     api.setAssistantText("");
@@ -635,7 +723,24 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
 
   return (
     <VoiceSessionActionsContext.Provider value={actionsValue}>
-      <VoiceSessionContext.Provider value={value}>{children}</VoiceSessionContext.Provider>
+      <VoiceSessionContext.Provider value={value}>
+        {children}
+        <ConfirmModal
+          open={confirmDisengageOpen}
+          title="Disengage Session?"
+          description={`You have ${pendingTasksCount} background process${pendingTasksCount === 1 ? "" : "es"} running. Disengaging will terminate them.`}
+          confirmLabel="Terminate & Disengage"
+          cancelLabel="Keep Running"
+          isDestructive={true}
+          onConfirm={async () => {
+            setConfirmDisengageOpen(false);
+            await executeDisengage(true);
+          }}
+          onCancel={() => {
+            setConfirmDisengageOpen(false);
+          }}
+        />
+      </VoiceSessionContext.Provider>
     </VoiceSessionActionsContext.Provider>
   );
 };

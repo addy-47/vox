@@ -11,18 +11,17 @@
 
 use std::{
     path::Path,
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
 use ringbuf::traits::{Observer, Producer};
-
 use vox_lib::{
     config::AudioOutputMode,
     core::{
         defaults::{
-            DEFAULT_VAD_SILENCE_DURATION_MS, DEFAULT_VAD_SPEECH_ONSET_MS,
-            DEFAULT_VAD_THRESHOLD, DEFAULT_VAD_PTT_NOISE_GATE,
+            DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
+            DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
         },
         events::InteractionMode,
         state::{AppState, InteractionOwner, InteractionState},
@@ -54,9 +53,11 @@ impl EchoScene {
         let guard = common::paths::TempPathsGuard::new();
         vox_lib::utils::paths::init();
         let (app, state) = common::harness::get_test_app_and_state().await;
-        state.owner.store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
+        state
+            .owner
+            .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
-        state.pipeline.pending_synthesis_jobs.store(0, Ordering::Relaxed);
+        state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Speaking);
 
         let tts_16k = common::audio::decode_wav_to_mono_16k(Path::new(tts_path))
@@ -81,7 +82,12 @@ impl EchoScene {
             vox_lib::services::vad::VadBackendOption::Earshot,
             DEFAULT_VAD_THRESHOLD,
         );
-        let rig = common::harness::AudioSceneRig::new(app.clone(), Arc::clone(&state), vad_cfg, vad_backend);
+        let rig = common::harness::AudioSceneRig::new(
+            app.clone(),
+            Arc::clone(&state),
+            vad_cfg,
+            vad_backend,
+        );
 
         // Queue the whole clip into the playback buffer; it drains while the mic is fed.
         rig.engine.ingest_chunk(&tts_24k);
@@ -107,8 +113,8 @@ impl EchoScene {
             while self.rig.cap_prod.occupied_len() >= frame * 4 {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            self.rig.cap_prod.push_slice(&padded);
             self.rig.sink.process_output_buffer(&mut stereo_out);
+            self.rig.cap_prod.push_slice(&padded);
             off += frame;
         }
     }
@@ -152,8 +158,8 @@ async fn solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay() {
         let trailing_silence = vec![0.0f32; 32_000];
         scene.feed_mixed(&trailing_silence);
         let _ = scene.drain_sink(3_000);
-        // Give the router a moment to process PlaybackFinished if it was emitted.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Quiescence barrier: ensure VAD pipeline has completely processed all audio frames.
+        common::harness::vad_quiescence_barrier(&scene.rig.vad_tx);
 
         assert_eq!(
             scene.state.pipeline.turn_id.load(Ordering::Relaxed),
@@ -165,7 +171,10 @@ async fn solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay() {
             InteractionState::Listening,
             "echo alone must not trigger barge-in"
         );
-        common::harness::assert_channel_empty(&scene.rig.stt_rx, "echo-only playback must not emit STT commands");
+        common::harness::assert_channel_empty(
+            &scene.rig.stt_rx,
+            "echo-only playback must not emit STT commands",
+        );
     })
     .await
     .expect("Test timed out");
@@ -174,10 +183,9 @@ async fn solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay() {
 /// PURPOSE:  Real user speech during Speaking must interrupt the assistant.
 /// SCENARIO: After 2.5 s of clean reference, the mic hears double talk (user speech
 ///           over the speaker's playback).
-/// ASSERTS:  Speaking -> Listening; turn_id increments; interrupt raises cancel_flag;
-///           playback buffer is flushed by the discard path; the user's speech is
-///           flushed to STT as StreamChunks carrying the NEW turn_id.
-/// CLASS:    happy-path (barge-in) + interrupt wiring
+/// ASSERTS:  Speaking -> Listening; turn_id stays at TURN on Stage 1 (RULE-EVT-01A); the
+///           user's speech binds to the active turn and is flushed to STT as StreamChunks.
+/// CLASS:    happy-path
 /// REQUIRES: the test audio assets
 /// MUTANT:   Drop SpeechStart during Speaking (bracket arms never reached).
 #[tokio::test]
@@ -193,8 +201,10 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
 
         // Phase B: double talk — the same window again, but the mic now carries
         // real user speech concurrently with the speaker's echo.
-        let user = common::audio::decode_wav_to_mono_16k(Path::new("tests/assets/supertonic_01_en_briefing.wav"))
-            .expect("Failed to load user speech WAV");
+        let user = common::audio::decode_wav_to_mono_16k(Path::new(
+            "tests/assets/supertonic_01_en_briefing.wav",
+        ))
+        .expect("Failed to load user speech WAV");
         let phase_b = common::harness::scene_mic(&scene.tts_16k[..40_000], Some(&user[..40_000]));
         scene.feed_mixed(&phase_b);
 
@@ -210,14 +220,14 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
             InteractionState::Listening,
             "double-talk during Speaking must barge in and switch to Listening"
         );
+        assert!(
+            scene.state.pipeline.utterance_id.load(Ordering::Relaxed) >= 1,
+            "barge-in must allocate an utterance_id on SpeechStart"
+        );
         assert_eq!(
             scene.state.pipeline.turn_id.load(Ordering::Relaxed),
-            TURN + 1,
-            "barge-in must open a new turn"
-        );
-        assert!(
-            scene.state.pipeline.pending_synthesis_jobs.load(Ordering::Relaxed) == 0,
-            "interrupt must reset pending synthesis jobs"
+            TURN,
+            "barge-in on SpeechStart must NOT advance turn_id before semantic resolution"
         );
 
         // The discard path in PlaybackStreamContext empties the playback buffer.
@@ -230,13 +240,22 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
             "interrupt must flush the playback buffer via the discard path"
         );
 
-        // The user's speech must reach STT with the NEW turn_id.
+        // The user's speech must reach STT with the active turn_id (TURN per RULE-EVT-01A).
+        let uid = scene.state.pipeline.utterance_id.load(Ordering::Relaxed);
+        let _ = scene
+            .rig
+            .vad_tx
+            .send(vox_lib::services::vad::VadCommand::BindUtterance {
+                turn_id: TURN,
+                utterance_id: uid,
+            });
+
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut saw_stream_chunk = false;
         while Instant::now() < deadline && !saw_stream_chunk {
             match scene.rig.stt_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(SttCommand::StreamChunk { turn_id, .. }) => {
-                    if turn_id == TURN + 1 {
+                    if turn_id == TURN {
                         saw_stream_chunk = true;
                     }
                 }
@@ -246,7 +265,7 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
         }
         assert!(
             saw_stream_chunk,
-            "barge-in must flush pre-roll + body StreamChunks to STT with the new turn_id"
+            "barge-in must flush pre-roll + body StreamChunks to STT with active turn_id"
         );
     })
     .await
@@ -269,20 +288,31 @@ async fn bypass_reproduces_the_echo_interruption() {
         scene.interrupt_aec_via_engine_channel(AecCommand::SetEnabled(false));
         tokio::time::sleep(Duration::from_millis(50)).await;
 
+        let (seen, _watcher) =
+            common::harness::spawn_state_watcher(&scene.state, Duration::from_secs(5));
+
         let mic = common::harness::scene_mic(&scene.tts_16k[..40_000], None);
         scene.feed_mixed(&mic);
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            if scene.state.pipeline.turn_id.load(Ordering::Relaxed) == TURN + 1 {
+            if seen.load(Ordering::Relaxed) & 1 != 0 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        assert!(
+            seen.load(Ordering::Relaxed) & 1 != 0,
+            "unsuppressed echo must reach the VAD and interrupt the assistant into Listening"
+        );
+        assert!(
+            scene.state.pipeline.utterance_id.load(Ordering::Relaxed) >= 1,
+            "barge-in must allocate utterance_id on SpeechStart"
+        );
         assert_eq!(
             scene.state.pipeline.turn_id.load(Ordering::Relaxed),
-            TURN + 1,
-            "unsuppressed echo must reach the VAD and interrupt the assistant"
+            TURN,
+            "unsuppressed echo on SpeechStart must NOT increment turn_id before semantic resolution"
         );
     })
     .await

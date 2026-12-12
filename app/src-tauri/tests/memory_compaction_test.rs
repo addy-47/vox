@@ -2,7 +2,7 @@
 //! memory_compaction_test.rs — compaction slices only the turns past the watermark, refuse to run twice for one session, and inject the prior summary into the next request
 //! ============================================================================
 //! Category  : Integration (Seam 12 — memory compaction)
-//! Component : src/services/memory/compaction/coordinator.rs, src/services/harness/stages/compaction.rs, src/persistence/compactions.rs
+//! Component : src/services/memory/compaction/coordinator.rs, src/harness/stages/compaction.rs, src/persistence/compactions.rs
 //! Binary    : memory_compaction_test
 //! Prereqs   : none (the live-server scenario additionally needs the remote Ollama host)
 //! Run       : cargo nextest run --test memory_compaction_test --release --test-threads=1
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use vox_lib::{
     core::state::InteractionState,
+    harness::stages::compaction::{CompactionStage, MIN_MESSAGES_FOR_COMPACTION},
     persistence::{
         compactions::{
             commit_compaction_output, fetch_latest_compaction_run, fetch_turns_for_compaction,
@@ -25,7 +26,6 @@ use vox_lib::{
         notifications::find_notification_by_group,
     },
     services::{
-        harness::stages::compaction::{CompactionStage, MIN_MESSAGES_FOR_COMPACTION},
         llm::LlmCustomServer,
         memory::compaction::coordinator::{build_history_messages, CompactionCoordinator},
     },
@@ -237,11 +237,9 @@ async fn compaction_commit_stages_every_fact_in_the_ingestion_queue() {
     .expect("compaction_commit_stages_every_fact_in_the_ingestion_queue timed out");
 }
 
-/// PURPOSE:  Two compactions of the same session must not run at once; the
-///           second one would duplicate every extracted fact.
-/// SCENARIO: Record an in-progress compaction and try to record a second one
-///           for the same session.
-/// ASSERTS:  The second call fails with a `UNIQUE constraint failed` error.
+/// PURPOSE:  db-spec §5.4 requires at most one in_progress compaction across the whole database.
+/// SCENARIO: Record an in-progress compaction; try a second for the same session and for a different session.
+/// ASSERTS:  Both calls fail with a `UNIQUE constraint failed` error.
 /// CLASS:    error-path
 /// REQUIRES: none
 /// MUTANT:   Drop the partial unique index from the migration — the error
@@ -278,6 +276,22 @@ async fn second_in_progress_compaction_on_a_session_is_rejected() {
             .unwrap()
             .to_string()
             .contains("UNIQUE constraint failed"));
+
+        // Global exclusion (db-spec §5.4/§8): a different session must also be blocked.
+        let other_session = 9104i64;
+        let other_turns = (1..=2)
+            .map(|i| DatasetTurn {
+                turn: i,
+                user: format!("Other user {}", i),
+                assistant: format!("Other bot {}", i),
+            })
+            .collect::<Vec<_>>();
+        seed_turns(&conn, other_session, &other_turns).await;
+        let cross_session = record_compaction_start(&conn, other_session, "auto", 1, 2).await;
+        assert!(
+            cross_session.is_err(),
+            "db-spec §5.4: a second session must not start a compaction while one is in progress"
+        );
     })
     .await
     .expect("second_in_progress_compaction_on_a_session_is_rejected timed out");
@@ -369,8 +383,8 @@ fn pruned_history_keeps_only_the_system_and_the_current_user_turn() {
     let pruned = active_plugin.prune_history_with_summary(base_prompt, user_turn);
 
     assert_eq!(pruned.len(), 2);
-    assert_eq!(pruned[0].role, vox_lib::services::harness::Role::System);
-    assert_eq!(pruned[1].role, vox_lib::services::harness::Role::User);
+    assert_eq!(pruned[0].role, vox_lib::harness::Role::System);
+    assert_eq!(pruned[1].role, vox_lib::harness::Role::User);
     assert_eq!(pruned[1].content, user_turn);
 }
 
@@ -627,7 +641,7 @@ async fn production_assembler_emits_a_system_message_carrying_the_prior_summary(
 
         assert_eq!(
             history_messages.first().map(|m| m.role),
-            Some(vox_lib::services::harness::Role::System),
+            Some(vox_lib::harness::Role::System),
             "production assembler must lead with a System message carrying session context"
         );
         assert_eq!(
@@ -715,7 +729,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
             .input
             .messages
             .iter()
-            .find(|m| m.role == vox_lib::services::harness::Role::User)
+            .find(|m| m.role == vox_lib::harness::Role::User)
             .expect("Must have user message in compaction request");
         assert!(
             user_msg.content.contains("<prior_summary>"),
@@ -747,7 +761,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
 /// MUTANT:   Change `fetch_turns_for_compaction` to cap the slice at 20 turns
 ///           — the turn-range assertions would fail.
 #[tokio::test]
-#[ignore = "Requires remote GPU server with Ollama gemma3:12b running"]
+#[ignore = "Requires remote GPU server with Ollama gemma3:12b running. owner: test-engineer; expiry: 2026-12-18; run: cargo nextest run --test memory_compaction_test -E 'test(compaction_slice_100_turns_against_a_remote_ollama_server)' -- --ignored"]
 async fn compaction_slice_100_turns_against_a_remote_ollama_server() {
     tokio::time::timeout(std::time::Duration::from_secs(600), async {
         let _guard = TempPathsGuard::new();

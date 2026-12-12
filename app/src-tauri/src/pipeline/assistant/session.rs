@@ -12,14 +12,13 @@ use tokio::time::{sleep, timeout};
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{
-            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_MAX_OUTPUT_TOKENS, DEFAULT_LLM_TEMPERATURE,
-        },
+        defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW},
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
         events::{InteractionMode, PipelineMode, Severity},
         state::{AppState, InteractionOwner, InteractionState},
     },
+    harness::{Harness, LlmExecutionParams},
     paths::get,
     persistence::{
         compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
@@ -35,14 +34,13 @@ use crate::{
     services::{
         self,
         audio::detect_audio_output_mode,
-        harness::{Harness, LlmExecutionParams},
         llm::{
             actor::{cool_down_llm, LlmCommand},
             catalog::{
-                probe_capabilities, ModelCapabilities, CAP_KIND_CLOUD, CAP_KIND_EMBEDDED,
-                CAP_KIND_SERVER,
+                get_baseline_spec, lookup_preset, probe_capabilities, ModelCapabilities,
+                CAP_KIND_CLOUD, CAP_KIND_EMBEDDED, CAP_KIND_SERVER,
             },
-            Support,
+            LlmRuntimeTarget, Support,
         },
         memory::{
             compaction::coordinator::CompactionCoordinator, spawn_ingestion_sweep, trim_heap,
@@ -224,7 +222,6 @@ pub fn on_session_start<R: Runtime + 'static>(
     }
 
     state.owner.store(owner as u32, Ordering::Relaxed);
-    state.pipeline.cancel_flag.store(false, Ordering::Relaxed);
 
     // Cancel any in-flight background ingestion sweep to avoid CPU/ONNX contention during session
     if let Some(token) = state.ingestion_cancel.lock().take() {
@@ -240,6 +237,8 @@ pub fn on_session_start<R: Runtime + 'static>(
         .unwrap_or(0);
     let conv_id = session_id.map(|s| s as u64).unwrap_or(now);
     state.conversation_id.store(conv_id, Ordering::Relaxed);
+    // A fresh session is active by definition; task receipts must not be quiet-suppressed.
+    state.pipeline.record_user_activity();
 
     let persist_lock = state.persist_tx.lock();
     if let Some(ref tx) = *persist_lock {
@@ -329,7 +328,7 @@ pub fn on_session_start<R: Runtime + 'static>(
         };
 
     state.pipeline.turn_id.store(max_turn_id, Ordering::Relaxed);
-    state.pipeline.rearm_turn_token();
+    state.pipeline.rearm_turn_cancel_token();
     log::info!(
         "[Pipeline::Session] Synchronized turn counter to {} for session {}",
         max_turn_id,
@@ -344,10 +343,8 @@ pub fn on_session_start<R: Runtime + 'static>(
                 .ok()
                 .and_then(|g| g.as_ref().and_then(|e| e.llm_tx.clone()));
             if let Some(llm_tx) = llm_tx_opt {
-                let llm_params = tokio_handle.block_on(resolve_llm_execution_params(
-                    &state.db,
-                    settings.llm.active_model(),
-                ));
+                let llm_params =
+                    tokio_handle.block_on(resolve_llm_execution_params(&state.db, &settings));
 
                 let supports_tools = resolve_model_tool_support(app, state, &settings);
                 let mut harness = Harness::new_modular(
@@ -409,9 +406,7 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
         return;
     }
 
-    state.pipeline.cancel_flag.store(true, Ordering::Relaxed);
-    state.pipeline.turn_token().cancel();
-    state.pipeline.reset_turn_guards();
+    state.pipeline.cancel_active_turn();
     state.pipeline_accumulator.lock().clear();
 
     if let Ok(guard) = state.engine.try_lock() {
@@ -427,6 +422,8 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
             }
         }
     }
+
+    super::mod_dismiss_pending_question(app, ctx, state);
 
     // Unconditionally yield owner to Dictation without reading settings for ownership.
     // dictation_state (Ready vs Idle) governs whether dictation actually reacts.
@@ -483,8 +480,9 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
     state
         .owner
         .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
-    state.pipeline.cancel_flag.store(false, Ordering::Relaxed);
-    state.pipeline.rearm_turn_token();
+    state.pipeline.rearm_turn_cancel_token();
+    // Resuming counts as user presence for the quiet-window task announcement guard.
+    state.pipeline.record_user_activity();
 
     let assistant_ctx = RoutingContext::from_app_state(state);
 
@@ -557,19 +555,74 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
     log::info!("[Pipeline::Session] Session resumed -> Ready");
 }
 
+/// Aborts the active turn and transitions the pipeline to Ready without unmounting the harness or ending the session.
+pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+    let current_state = state.pipeline.state();
+    if current_state == InteractionState::Idle || current_state == InteractionState::Ready {
+        log::debug!("[Pipeline::Session] StopTurn called while Idle or Ready; no-op");
+        return;
+    }
+
+    if let Ok(guard) = state.engine.try_lock() {
+        if let Some(ref engine) = *guard {
+            engine.playback_engine.cancel();
+            if let Some(ref aec_tx) = engine.aec_tx {
+                let _ = aec_tx.send(crate::services::audio::aec::AecCommand::ClearRenderQueue);
+            }
+        }
+    }
+
+    state.pipeline.cancel_active_turn();
+    state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
+    super::mod_dismiss_pending_question(app, ctx, state);
+
+    let has_assistant_response = !state
+        .pipeline_accumulator
+        .lock()
+        .assistant_response
+        .trim()
+        .is_empty();
+    state.pipeline_accumulator.lock().clear();
+    let active_turn_id = state.pipeline.peek_turn_id();
+    {
+        let mut guard = state.harness.lock();
+        if let Some(ref mut harness) = *guard {
+            harness.inbox().clear();
+            if !has_assistant_response {
+                harness.discard_pending_turn(active_turn_id);
+            }
+        }
+    }
+
+    transition(InteractionState::Ready, None, ctx, app, state);
+    log::info!("[Pipeline::Session] Turn stopped -> Ready");
+}
+
 /// Ends active conversation session, persists final metadata, and triggers background compaction.
-pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext, force: bool) {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle {
         log::debug!("[Pipeline::Session] EndSession called while already Idle; no-op");
         return;
     }
 
-    state.pipeline.cancel_flag.store(true, Ordering::Relaxed);
-    state.pipeline.turn_token().cancel();
-    state.pipeline.reset_turn_guards();
+    let session_id = state.conversation_id.load(Ordering::Relaxed) as i64;
+    let active_count = state.tasks.active_tasks_count(session_id);
+    if !force && active_count > 0 {
+        log::warn!(
+            "[Pipeline::Session] Cannot end session: {} tasks running and force=false",
+            active_count
+        );
+        return;
+    }
+
+    // Terminate all process groups for this session and reap children
+    state.tasks.kill_all(session_id);
+
+    state.pipeline.cancel_active_turn();
     state.pipeline_accumulator.lock().clear();
     state.harness.lock().take();
+    super::mod_dismiss_pending_question(app, ctx, state);
 
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
@@ -631,7 +684,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
         if let Ok(mut guard) = state.engine.try_lock() {
             if let Some(ref mut engine) = *guard {
                 cool_down_llm(&mut engine.llm_tx, Some(&state.llm_provider));
-                cool_down_tts(&mut engine.tts_tx);
+                cool_down_tts(&mut engine.tts_tx, &mut engine.tts_handle);
                 let dictation_mode = state
                     .settings
                     .read()
@@ -749,33 +802,97 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
     });
 }
 
-/// Resolves dynamic execution parameters from the models table for the given model ID.
-pub(crate) async fn resolve_llm_execution_params(db: &VoxDb, model_id: &str) -> LlmExecutionParams {
-    let conn = match db.connect() {
-        Ok(c) => c,
+/// Capability-cache provider-kind label for the active settings category.
+fn capability_kind(settings: &VoxSettings) -> &'static str {
+    match settings.llm.active.category.as_str() {
+        "server" => CAP_KIND_SERVER,
+        "cloud" => CAP_KIND_CLOUD,
+        _ => CAP_KIND_EMBEDDED,
+    }
+}
+
+/// Reads one model's probed capabilities from the on-disk capability cache.
+fn read_cached_capabilities(kind: &str, model_id: &str) -> Option<ModelCapabilities> {
+    let cache_file = get().cache.join("model_capabilities.json");
+    let content = fs::read_to_string(&cache_file).ok()?;
+    let map = from_str::<HashMap<String, ModelCapabilities>>(&content).ok()?;
+    map.get(&format!("{}:{}", kind, model_id)).cloned()
+}
+
+/// Resolves interactive execution parameters.
+///
+/// Explicit per-model user configuration stored in the models table wins
+/// when present. Anything the user has not configured falls back to the
+/// automatic maxima: context window capabilities cache → baseline catalog →
+/// provider preset metadata → the 8192 floor; output tokens capabilities
+/// cache → baseline catalog → `None` (provider-managed). Reasoning defaults
+/// to enabled and can be turned off per model. Background compaction keeps
+/// its own disabled policy (RULE-MEM-06).
+pub(crate) async fn resolve_llm_execution_params(
+    db: &VoxDb,
+    settings: &VoxSettings,
+) -> LlmExecutionParams {
+    let model_id = settings.llm.active_model();
+    let user = load_user_model_params(db, model_id).await;
+    let auto = AutoMaxCeilings::resolve(settings, model_id);
+
+    let context_window = user
+        .context_window
+        .map(|value| auto.clamp_context(value))
+        .unwrap_or(auto.context_window);
+    let max_output_tokens = user
+        .max_output_tokens
+        .map(|value| auto.clamp_output(value))
+        .or(auto.max_output_tokens);
+
+    log::info!(
+        "[Pipeline::Session] Resolved params model={} context_window={} max_output_tokens={:?} temperature={} reasoning_enabled={}",
+        model_id,
+        context_window,
+        max_output_tokens,
+        user.temperature,
+        user.reasoning_enabled
+    );
+    LlmExecutionParams {
+        context_window,
+        max_output_tokens,
+        temperature: user.temperature,
+        reasoning_enabled: user.reasoning_enabled,
+    }
+}
+
+/// Explicit per-model user configuration from the models table.
+struct UserModelParams {
+    context_window: Option<u32>,
+    max_output_tokens: Option<u32>,
+    temperature: f32,
+    reasoning_enabled: bool,
+}
+
+async fn load_user_model_params(db: &VoxDb, model_id: &str) -> UserModelParams {
+    let raw = match db.connect() {
+        Ok(conn) => get_model_parameters(&conn, model_id)
+            .await
+            .unwrap_or_default(),
         Err(e) => {
             log::warn!(
                 "[Pipeline::Session] Failed to connect to db for model params: {}",
                 e
             );
-            return LlmExecutionParams::default();
+            serde_json::json!({})
         }
     };
-
-    let raw = get_model_parameters(&conn, model_id)
-        .await
-        .unwrap_or_default();
-    LlmExecutionParams {
+    UserModelParams {
         context_window: raw
             .get("context_window")
             .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW as usize),
+            .filter(|v| *v > 0)
+            .map(|v| v as u32),
         max_output_tokens: raw
             .get("max_output_tokens")
             .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(DEFAULT_LLM_MAX_OUTPUT_TOKENS as usize),
+            .filter(|v| *v > 0)
+            .map(|v| v as u32),
         temperature: raw
             .get("temperature")
             .and_then(|v| v.as_f64())
@@ -784,7 +901,70 @@ pub(crate) async fn resolve_llm_execution_params(db: &VoxDb, model_id: &str) -> 
         reasoning_enabled: raw
             .get("reasoning_enabled")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+            .unwrap_or(true),
+    }
+}
+
+/// Automatic maxima from capabilities cache, baseline catalog, and preset
+/// metadata. User overrides win when present but are clamped to the known
+/// ceiling so a stale value cannot exceed what the model actually offers.
+struct AutoMaxCeilings {
+    context_window: usize,
+    max_output_tokens: Option<usize>,
+    context_ceiling: Option<u32>,
+    output_ceiling: Option<u32>,
+}
+
+impl AutoMaxCeilings {
+    fn resolve(settings: &VoxSettings, model_id: &str) -> Self {
+        let cached = read_cached_capabilities(capability_kind(settings), model_id);
+        let baseline = get_baseline_spec(model_id);
+        let preset_context = match settings.llm.runtime_target(Some(&settings.providers.llm)) {
+            LlmRuntimeTarget::Server { provider_id, .. }
+            | LlmRuntimeTarget::Cloud { provider_id, .. } => provider_id
+                .as_deref()
+                .and_then(lookup_preset)
+                .and_then(|preset| preset.context_window),
+            LlmRuntimeTarget::Embedded | LlmRuntimeTarget::Unresolved { .. } => None,
+        };
+        let context_ceiling = [
+            cached.as_ref().and_then(|caps| caps.context_window),
+            baseline.as_ref().and_then(|spec| spec.context_window),
+            preset_context,
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        let output_ceiling = [
+            cached.as_ref().and_then(|caps| caps.max_output_tokens),
+            baseline.as_ref().and_then(|spec| spec.max_output_tokens),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        Self {
+            context_window: context_ceiling
+                .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+                .max(MIN_LLM_CONTEXT_WINDOW) as usize,
+            max_output_tokens: output_ceiling.filter(|v| *v > 0).map(|v| v as usize),
+            context_ceiling,
+            output_ceiling,
+        }
+    }
+
+    fn clamp_context(&self, user_value: u32) -> usize {
+        let ceiling = self
+            .context_ceiling
+            .map(|ceiling| ceiling.max(MIN_LLM_CONTEXT_WINDOW));
+        let clamped = ceiling.map_or(user_value, |ceiling| user_value.min(ceiling));
+        clamped.max(MIN_LLM_CONTEXT_WINDOW) as usize
+    }
+
+    fn clamp_output(&self, user_value: u32) -> usize {
+        let clamped = self
+            .output_ceiling
+            .map_or(user_value, |ceiling| user_value.min(ceiling));
+        clamped.max(1) as usize
     }
 }
 
@@ -795,43 +975,32 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
     settings: &VoxSettings,
 ) -> bool {
     let active_model = settings.llm.active_model();
-    let provider_kind = match settings.llm.active.category.as_str() {
-        "server" => CAP_KIND_SERVER,
-        "cloud" => CAP_KIND_CLOUD,
-        _ => CAP_KIND_EMBEDDED,
-    };
+    let provider_kind = capability_kind(settings);
     let key = format!("{}:{}", provider_kind, active_model);
 
-    let cache_file = get().cache.join("model_capabilities.json");
-    if cache_file.exists() {
-        if let Ok(content) = fs::read_to_string(&cache_file) {
-            if let Ok(map) = from_str::<HashMap<String, ModelCapabilities>>(&content) {
-                if let Some(caps) = map.get(&key) {
-                    match caps.supports_tools {
-                        Support::Supported => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {}: tools supported",
-                                key
-                            );
-                            return true;
-                        }
-                        Support::Unsupported => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {}: tools unsupported",
-                                key
-                            );
-                            emit_tool_unsupported_notification(app, state, active_model);
-                            return false;
-                        }
-                        Support::Unknown => {
-                            log::info!(
-                                "[Pipeline::Session] Cached capability for {} is unknown; leaving tools enabled",
-                                key
-                            );
-                            return true;
-                        }
-                    }
-                }
+    if let Some(caps) = read_cached_capabilities(provider_kind, active_model) {
+        match caps.supports_tools {
+            Support::Supported => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {}: tools supported",
+                    key
+                );
+                return true;
+            }
+            Support::Unsupported => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {}: tools unsupported",
+                    key
+                );
+                emit_tool_unsupported_notification(app, state, active_model);
+                return false;
+            }
+            Support::Unknown => {
+                log::info!(
+                    "[Pipeline::Session] Cached capability for {} is unknown; leaving tools enabled",
+                    key
+                );
+                return true;
             }
         }
     }

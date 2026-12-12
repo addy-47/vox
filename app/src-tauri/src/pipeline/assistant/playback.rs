@@ -4,34 +4,39 @@ use tauri::AppHandle;
 
 use crate::{
     core::{
-        events::{emit_ipc, AudioIntent, IpcEvent},
+        events::{emit_ipc, IpcEvent},
         state::{AppState, InteractionState},
     },
     pipeline::{transition, RoutingContext},
 };
 
-/// Handles onset of audio playback, transitioning pipeline state from Thinking/Working to Speaking for TurnResponse.
+/// Handles onset of audio playback and transitions to Speaking (RULE-EVT-09 §1).
 pub fn on_playback_started<R: tauri::Runtime>(
     turn_id: u32,
-    intent: AudioIntent,
     app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
-    if intent == AudioIntent::InterimFiller {
+    let active_turn_id = state.pipeline.peek_turn_id();
+    if turn_id != active_turn_id {
         log::debug!(
-            "[Pipeline::Playback] Interim filler playback started (turn {}) - remaining in Working state",
-            turn_id
+            "[Pipeline::Playback] PlaybackStarted dropped (turn {}): does not match active turn {}",
+            turn_id,
+            active_turn_id
         );
         return;
     }
 
-    state.pipeline.clear_drained_while_open();
-
     let current_state = state.pipeline.state();
-    if current_state != InteractionState::Thinking && current_state != InteractionState::Working {
+    if !matches!(
+        current_state,
+        InteractionState::Thinking
+            | InteractionState::Working
+            | InteractionState::Ready
+            | InteractionState::AwaitingInput
+    ) {
         log::debug!(
-            "[Pipeline::Playback] PlaybackStarted dropped (turn {}): state is {:?}, expected Thinking or Working",
+            "[Pipeline::Playback] PlaybackStarted dropped (turn {}): state is {:?}",
             turn_id,
             current_state
         );
@@ -49,53 +54,48 @@ pub fn on_playback_started<R: tauri::Runtime>(
         );
     }
     log::info!(
-        "[Pipeline::Playback] Playback started -> Speaking (turn: {})",
+        "[Pipeline::Playback] Playback started ({:?} -> Speaking, turn {})",
+        current_state,
         turn_id
     );
 }
 
-/// Handles completion of audio playback, guarding against premature completion if synthesis jobs remain.
+/// Handles audio drain and resolves the duplex quiescence law (RULE-EVT-09 §2).
 pub fn on_playback_finished<R: tauri::Runtime>(
     turn_id: u32,
-    intent: AudioIntent,
     app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) {
-    if intent == AudioIntent::InterimFiller {
+    let active_turn_id = state.pipeline.peek_turn_id();
+    if turn_id != active_turn_id {
         log::debug!(
-            "[Pipeline::Playback] Interim filler playback finished (turn {}) - remaining in Working state",
-            turn_id
+            "[Pipeline::Playback] PlaybackFinished dropped (turn {}): does not match active turn {}",
+            turn_id,
+            active_turn_id
         );
         return;
     }
 
     let current_state = state.pipeline.state();
-    if current_state != InteractionState::Speaking
-        && current_state != InteractionState::Thinking
-        && current_state != InteractionState::Working
-    {
+    let pending_jobs = state.pipeline.pending_tts_jobs.load(Ordering::Acquire);
+    let sink_occupied = state.pipeline.sink_occupied.load(Ordering::Acquire);
+    let zero_audio_fallback = matches!(
+        current_state,
+        InteractionState::Thinking | InteractionState::Working
+    ) && state.pipeline.is_llm_done()
+        && pending_jobs == 0
+        && !sink_occupied;
+
+    if current_state != InteractionState::Speaking && !zero_audio_fallback {
         log::debug!(
-            "[Pipeline::Playback] PlaybackFinished dropped (turn {}): state is {:?}, expected Speaking, Thinking, or Working",
+            "[Pipeline::Playback] PlaybackFinished dropped (turn {}): state is {:?}",
             turn_id,
             current_state
         );
         return;
     }
 
-    if state.pipeline.is_turn_open() {
-        state.pipeline.set_drained_while_open(true);
-        log::debug!(
-            "[Pipeline::Playback] PlaybackFinished deferred (turn {}): turn_open=true, latching drained_while_open",
-            turn_id
-        );
-        return;
-    }
-
-    let pending_jobs = state
-        .pipeline
-        .pending_synthesis_jobs
-        .load(Ordering::Relaxed);
     if pending_jobs > 0 {
         log::debug!(
             "[Pipeline::Playback] PlaybackFinished deferred (turn {}): {} synthesis jobs still pending",
@@ -113,12 +113,40 @@ pub fn on_playback_finished<R: tauri::Runtime>(
         }
     }
 
-    state.pipeline.clear_drained_while_open();
+    // S-01 ordering assumption: clearing accumulator on zero-audio fallback is safe
+    // because is_llm_done() is verified true, ensuring the harness turn artifact has
+    // already been committed prior to quiescence latch resolution.
     state.pipeline_accumulator.lock().clear();
-    transition(InteractionState::Ready, None, ctx, app, state);
+
+    // A prompt just finished speaking while a question is still open: return to AwaitingInput
+    // before llm_done or current_activity can pull the state elsewhere.
+    if state.pipeline.pending_question.lock().is_some() {
+        transition(InteractionState::AwaitingInput, None, ctx, app, state);
+        state.turn_metrics.record_playback_finished(turn_id);
+        log::info!(
+            "[Pipeline::Playback] Playback finished ({:?} -> AwaitingInput, turn {})",
+            current_state,
+            turn_id
+        );
+        return;
+    }
+
+    let target = if state.pipeline.is_llm_done() {
+        InteractionState::Ready
+    } else if state.pipeline.current_activity().is_some() {
+        InteractionState::Working
+    } else {
+        InteractionState::Thinking
+    };
+    transition(target, None, ctx, app, state);
+    if target == InteractionState::Ready {
+        super::tasks::check_and_dispatch_inbox_tasks(app, state, ctx);
+    }
     state.turn_metrics.record_playback_finished(turn_id);
     log::info!(
-        "[Pipeline::Playback] Playback finished -> Ready (turn: {})",
+        "[Pipeline::Playback] Playback finished ({:?} -> {:?}, turn {})",
+        current_state,
+        target,
         turn_id
     );
 }

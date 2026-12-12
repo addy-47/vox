@@ -61,6 +61,23 @@ export function useSettingsPage() {
     Object.fromEntries(DOMAINS.map((d) => [d.id, null])) as Record<DomainId, LineCoords | null>
   );
 
+  // Compact mode has no connector lines; clear them via the render-phase
+  // state-adjustment pattern instead of a synchronous setState in an effect.
+  const [prevIsCompact, setPrevIsCompact] = useState(isCompact);
+  if (isCompact !== prevIsCompact) {
+    setPrevIsCompact(isCompact);
+    if (isCompact) {
+      setLines({
+        persona: null,
+        speech: null,
+        memory: null,
+        appearance: null,
+        language: null,
+        interaction: null,
+      });
+    }
+  }
+
   const lastActiveDomains = useRef<DomainId[]>([]);
   useEffect(() => {
     const closed = lastActiveDomains.current.filter((d) => !activeDomains.includes(d));
@@ -159,14 +176,6 @@ export function useSettingsPage() {
   // a single ResizeObserver and single rAF pass reading unscaled card bounds.
   useLayoutEffect(() => {
     if (isCompact) {
-      setLines({
-        persona: null,
-        speech: null,
-        memory: null,
-        appearance: null,
-        language: null,
-        interaction: null,
-      });
       return;
     }
 

@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use tauri::AppHandle;
 
 use crate::{
@@ -10,15 +8,16 @@ use crate::{
     pipeline::{transition, RoutingContext},
 };
 
-/// Executes the canonical barge-in or mid-thought continuation sequence when speech onset
-/// occurs during Thinking, Working, or Speaking.
+/// Executes Stage 1 of the two-stage interruption protocol (RULE-EVT-08 §1).
 pub fn on_interrupt<R: tauri::Runtime>(
     app: &AppHandle<R>,
     state: &AppState,
     ctx: &RoutingContext,
 ) -> u32 {
     let prior_state = state.pipeline.state();
+    let interrupted_turn_id = state.pipeline.peek_turn_id();
 
+    // Stage 1a: mute the sound card. This does not latch the hardware cancel flag.
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
             engine.playback_engine.cancel();
@@ -28,19 +27,10 @@ pub fn on_interrupt<R: tauri::Runtime>(
         }
     }
 
-    state.pipeline.cancel_flag.store(true, Ordering::SeqCst);
-    state.pipeline.turn_token().cancel();
-    state
-        .pipeline
-        .pending_synthesis_jobs
-        .store(0, Ordering::Relaxed);
-    state.pipeline.reset_turn_guards();
-
     let signal_provider_interrupt = matches!(
         (&ctx.pipeline_mode, &ctx.interaction_mode),
         (PipelineMode::Realtime, InteractionMode::PTT)
     );
-
     if signal_provider_interrupt {
         if let Ok(rt_guard) = state.realtime_engine.try_lock() {
             if let Some(ref rt_actor) = *rt_guard {
@@ -54,56 +44,40 @@ pub fn on_interrupt<R: tauri::Runtime>(
         }
     }
 
-    let interrupted_turn_id = state.pipeline.peek_turn_id();
+    // Stage 1b: pause token generation only. The turn token and hardware flag stay armed.
+    state.pipeline.cancel_active_stream();
 
-    // Distinguish between:
-    // 1. Mid-thought continuation:
-    //    - `Working`: tool execution or compaction is in flight before final response audio.
-    //    - `Thinking`: LLM is actively thinking (`is_turn_open() == true`), OR STT decoding is
-    //      still in flight before LLM dispatch (`!is_turn_open()` with 0 pending synthesis jobs).
-    //      If the LLM has already finished (`!is_turn_open()` with pending synthesis jobs),
-    //      the turn has already been answered and speech is a barge-in, NOT a continuation.
-    // 2. Genuine barge-in (`Speaking` while assistant response is playing, or post-LLM synthesis):
-    //    clear the accumulator for a brand-new user turn.
-    let is_mid_thought = match prior_state {
-        InteractionState::Working => true,
-        InteractionState::Thinking => {
-            let pending_jobs = state
-                .pipeline
-                .pending_synthesis_jobs
-                .load(Ordering::Relaxed);
-            state.pipeline.is_turn_open() || pending_jobs == 0
-        }
-        _ => false,
-    };
-
-    {
-        let mut acc = state.pipeline_accumulator.lock();
-        if is_mid_thought {
-            acc.stash_for_continuation();
-            log::info!(
-                "[Pipeline::Interrupt] Mid-thought continuation detected in {:?} (turn {}); stashed prefix_len={} awaiting_stt={}",
-                prior_state,
-                interrupted_turn_id,
-                acc.continuation_prefix.len(),
-                acc.awaiting_continuation
-            );
-        } else {
-            acc.clear();
+    // Stage 1c: bind the physical speech segment to a fresh utterance id.
+    let utterance_id = state.pipeline.next_utterance_id();
+    state.pipeline_accumulator.lock().bound_utterance_id = Some(utterance_id);
+    if let Ok(guard) = state.engine.try_lock() {
+        if let Some(ref engine) = *guard {
+            if let Err(e) = engine
+                .vad_tx
+                .send(crate::services::vad::VadCommand::BindUtterance {
+                    turn_id: interrupted_turn_id,
+                    utterance_id,
+                })
+            {
+                log::warn!("[Pipeline::Interrupt] Failed to bind utterance: {}", e);
+            }
         }
     }
 
-    let (new_turn_id, _) = state.pipeline.next_turn();
-    state.pipeline.cancel_flag.store(false, Ordering::Relaxed);
-    transition(InteractionState::Listening, None, ctx, app, state);
-    state.turn_metrics.start_turn(new_turn_id);
+    // Stage 1d: park the cognitive loop at the speech hold barrier.
+    {
+        let guard = state.harness.lock();
+        if let Some(ref harness) = *guard {
+            harness.inbox().engage_speech_hold();
+        }
+    }
 
+    transition(InteractionState::Listening, None, ctx, app, state);
     log::info!(
-        "[Pipeline::Interrupt] Interruption handled (prior_state: {:?}, interrupted turn: {}, new turn: {})",
+        "[Pipeline::Interrupt] Stage 1 acoustic pause from {:?}: turn {}, utterance {}",
         prior_state,
         interrupted_turn_id,
-        new_turn_id
+        utterance_id
     );
-
-    new_turn_id
+    interrupted_turn_id
 }

@@ -168,6 +168,13 @@ export function resolveActivityDisplay(
         motionPreset: "orbits",
         shimmer: true,
       };
+    case "AwaitingInput":
+      return {
+        label: "Awaiting answer",
+        orbState: "listening",
+        motionPreset: "silk",
+        shimmer: false,
+      };
     default:
       return {
         label: state,

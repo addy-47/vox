@@ -6,27 +6,39 @@ use std::{
     },
 };
 
-use crate::core::{events::ActivityEnvelope, state::InteractionState};
+use crate::core::{
+    events::{ActivityEnvelope, PendingQuestion},
+    state::InteractionState,
+};
 
 /// Centralized atomic primitives, watch channels, and token lifecycles for pipeline execution.
 pub struct PipelineAtomics {
-    pub cancel_flag: Arc<AtomicBool>,
     pub turn_id: Arc<AtomicU32>,
+    pub utterance_id: Arc<AtomicU32>,
     pub transcript_history: Arc<parking_lot::Mutex<VecDeque<String>>>,
     pub playback_underruns: Arc<AtomicU64>,
-    pub pending_synthesis_jobs: Arc<AtomicU32>,
-    pub current_state_atomic: Arc<AtomicU32>,
+    pub pending_tts_jobs: Arc<AtomicU32>,
+    pub sink_occupied: Arc<AtomicBool>,
+    pub assistant_state_atomic: Arc<AtomicU32>,
     pub state_tx: tokio::sync::watch::Sender<InteractionState>,
     pub state_rx: tokio::sync::watch::Receiver<InteractionState>,
     pub dictation_state_atomic: Arc<AtomicU32>,
     pub ingestion_gate: Arc<AtomicBool>,
     pub is_playback_muted: Arc<AtomicBool>,
     pub is_mic_muted: Arc<AtomicBool>,
-    pub turn_token: Arc<parking_lot::Mutex<tokio_util::sync::CancellationToken>>,
-    pub turn_open: Arc<AtomicBool>,
-    pub drained_while_open: Arc<AtomicBool>,
+    pub turn_cancel_token: Arc<parking_lot::Mutex<tokio_util::sync::CancellationToken>>,
+    pub stream_cancel_token: Arc<parking_lot::Mutex<tokio_util::sync::CancellationToken>>,
+    pub hardware_cancel_flag: Arc<AtomicBool>,
+    pub llm_done: Arc<AtomicBool>,
     pub engine_shutdown: Arc<AtomicBool>,
-    pub active_activity: Arc<parking_lot::RwLock<Option<ActivityEnvelope>>>,
+    pub current_activity: Arc<parking_lot::RwLock<Option<ActivityEnvelope>>>,
+    pub last_user_activity_ms: Arc<AtomicU64>,
+    /// Single-flight latch for router-owned proactive turns (one writer at a time).
+    pub proactive_turn_in_flight: Arc<AtomicBool>,
+    /// Router-owned question awaiting a user answer (`RULE-EVT-01`).
+    pub pending_question: Arc<parking_lot::Mutex<Option<PendingQuestion>>>,
+    /// Wakes waiters whenever `pending_question` changes.
+    pub pending_question_notify: Arc<tokio::sync::Notify>,
 }
 
 impl Default for PipelineAtomics {
@@ -39,27 +51,39 @@ impl PipelineAtomics {
     /// Initializes all pipeline atomics, watch channels, and cancellation tokens to idle defaults.
     pub fn new() -> Self {
         let (state_tx, state_rx) = tokio::sync::watch::channel(InteractionState::Idle);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
 
         Self {
-            cancel_flag: Arc::new(AtomicBool::new(false)),
             turn_id: Arc::new(AtomicU32::new(0)),
+            utterance_id: Arc::new(AtomicU32::new(0)),
             transcript_history: Arc::new(parking_lot::Mutex::new(VecDeque::new())),
             playback_underruns: Arc::new(AtomicU64::new(0)),
-            pending_synthesis_jobs: Arc::new(AtomicU32::new(0)),
-            current_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
+            pending_tts_jobs: Arc::new(AtomicU32::new(0)),
+            sink_occupied: Arc::new(AtomicBool::new(false)),
+            assistant_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
             state_tx,
             state_rx,
             dictation_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
             ingestion_gate: Arc::new(AtomicBool::new(false)),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             is_mic_muted: Arc::new(AtomicBool::new(false)),
-            turn_token: Arc::new(parking_lot::Mutex::new(
+            turn_cancel_token: Arc::new(parking_lot::Mutex::new(
                 tokio_util::sync::CancellationToken::new(),
             )),
-            turn_open: Arc::new(AtomicBool::new(false)),
-            drained_while_open: Arc::new(AtomicBool::new(false)),
+            stream_cancel_token: Arc::new(parking_lot::Mutex::new(
+                tokio_util::sync::CancellationToken::new(),
+            )),
+            hardware_cancel_flag: Arc::new(AtomicBool::new(false)),
+            llm_done: Arc::new(AtomicBool::new(false)),
             engine_shutdown: Arc::new(AtomicBool::new(false)),
-            active_activity: Arc::new(parking_lot::RwLock::new(None)),
+            current_activity: Arc::new(parking_lot::RwLock::new(None)),
+            last_user_activity_ms: Arc::new(AtomicU64::new(now_ms)),
+            proactive_turn_in_flight: Arc::new(AtomicBool::new(false)),
+            pending_question: Arc::new(parking_lot::Mutex::new(None)),
+            pending_question_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -71,7 +95,7 @@ impl PipelineAtomics {
             return;
         }
 
-        let a = InteractionState::from(self.current_state_atomic.load(Ordering::Relaxed));
+        let a = InteractionState::from(self.assistant_state_atomic.load(Ordering::Relaxed));
         let d = InteractionState::from(self.dictation_state_atomic.load(Ordering::Relaxed));
         let open = matches!(
             a,
@@ -80,6 +104,7 @@ impl PipelineAtomics {
                 | InteractionState::Thinking
                 | InteractionState::Speaking
                 | InteractionState::Working
+                | InteractionState::AwaitingInput
         ) || matches!(
             d,
             InteractionState::Ready | InteractionState::Listening | InteractionState::Thinking
@@ -89,12 +114,12 @@ impl PipelineAtomics {
 
     /// Returns the current interaction state derived from the canonical atomic state.
     pub fn state(&self) -> InteractionState {
-        InteractionState::from(self.current_state_atomic.load(Ordering::SeqCst))
+        InteractionState::from(self.assistant_state_atomic.load(Ordering::SeqCst))
     }
 
     /// Updates internal interaction state atomics and notifies all observers.
     pub fn set_state(&self, new_state: InteractionState) {
-        self.current_state_atomic
+        self.assistant_state_atomic
             .store(new_state as u32, Ordering::SeqCst);
         self.update_ingestion_gate();
         if let Err(e) = self.state_tx.send(new_state) {
@@ -123,18 +148,67 @@ impl PipelineAtomics {
     }
 
     /// Returns a clone of the current turn's cancellation token.
-    pub fn turn_token(&self) -> tokio_util::sync::CancellationToken {
-        self.turn_token.lock().clone()
+    pub fn turn_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.turn_cancel_token.lock().clone()
     }
 
-    /// Cancels the active turn's token and returns a fresh cancellation token without allocating a new turn ID.
-    /// Use this for session-level re-arming (e.g. on resume or test clip cancellation).
-    pub fn rearm_turn_token(&self) -> tokio_util::sync::CancellationToken {
-        let mut guard = self.turn_token.lock();
+    /// Cancels the active turn and latches the hardware cancel flag (RULE-EVT-09 §4).
+    pub fn cancel_active_turn(&self) {
+        self.hardware_cancel_flag.store(true, Ordering::Release);
+        self.turn_cancel_token.lock().cancel();
+    }
+
+    /// Returns true when the active turn has been cancelled.
+    pub fn is_turn_cancelled(&self) -> bool {
+        self.hardware_cancel_flag.load(Ordering::Acquire)
+    }
+
+    /// Rearms the hardware flag and turns a fresh cancellation token without a new turn ID.
+    pub fn rearm_turn_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.rearm_hardware_cancel_flag();
+        let mut guard = self.turn_cancel_token.lock();
         guard.cancel();
         let new_token = tokio_util::sync::CancellationToken::new();
         *guard = new_token.clone();
         new_token
+    }
+
+    /// Clears the hardware cancel flag on a false-barge-in return to an active state.
+    pub fn rearm_hardware_cancel_flag(&self) {
+        self.hardware_cancel_flag.store(false, Ordering::Release);
+    }
+
+    /// Returns a clone of the active stream cancellation token.
+    pub fn stream_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.stream_cancel_token.lock().clone()
+    }
+
+    /// Cancels the active LLM stream pass without cancelling the turn (RULE-EVT-08 §1b).
+    pub fn cancel_active_stream(&self) {
+        self.stream_cancel_token.lock().cancel();
+    }
+
+    /// Rearms the stream cancellation token and returns the fresh clone.
+    pub fn rearm_stream_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        let mut guard = self.stream_cancel_token.lock();
+        guard.cancel();
+        let new_token = tokio_util::sync::CancellationToken::new();
+        *guard = new_token.clone();
+        new_token
+    }
+
+    /// Sets `llm_done` for the active turn only; stale epochs are ignored (RULE-EVT-09 §4).
+    pub fn mark_llm_finished(&self, turn_id: u32) -> bool {
+        if self.peek_turn_id() != turn_id {
+            return false;
+        }
+        self.llm_done.store(true, Ordering::Release);
+        true
+    }
+
+    /// Returns true when the active turn's LLM generation has completed.
+    pub fn is_llm_done(&self) -> bool {
+        self.llm_done.load(Ordering::Acquire)
     }
 
     /// Atomically allocates the next monotonic turn ID.
@@ -147,56 +221,52 @@ impl PipelineAtomics {
         self.turn_id.load(Ordering::Relaxed)
     }
 
-    /// Atomically increments turn_id and rotates the per-turn cancellation token.
+    /// Atomically allocates the next monotonic audio utterance ID.
+    pub fn next_utterance_id(&self) -> u32 {
+        self.utterance_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Returns the current utterance ID without incrementing.
+    pub fn peek_utterance_id(&self) -> u32 {
+        self.utterance_id.load(Ordering::Relaxed)
+    }
+
+    /// Allocates a new turn, clearing per-turn latches and installing fresh tokens.
+    ///
+    /// INVARIANT: Caller MUST call `cancel_active_turn()` first if cancelling an active prior turn.
+    /// `next_turn()` advances turn identity and installs fresh cancellation tokens without
+    /// redundant cancellation of already-cancelled or idle tokens.
     pub fn next_turn(&self) -> (u32, tokio_util::sync::CancellationToken) {
         let id = self.next_turn_id();
-        let tok = self.rearm_turn_token();
-        (id, tok)
-    }
-
-    /// Returns whether the conversational turn is currently open for synthesis.
-    pub fn is_turn_open(&self) -> bool {
-        self.turn_open.load(Ordering::SeqCst)
-    }
-
-    /// Sets whether the conversational turn is currently open for synthesis.
-    pub fn set_turn_open(&self, val: bool) {
-        self.turn_open.store(val, Ordering::SeqCst);
-    }
-
-    /// Clears the turn open flag back to false.
-    pub fn clear_turn_open(&self) {
-        self.turn_open.store(false, Ordering::SeqCst);
-    }
-
-    /// Returns whether audio playback drained while the turn was still open.
-    pub fn is_drained_while_open(&self) -> bool {
-        self.drained_while_open.load(Ordering::SeqCst)
-    }
-
-    /// Sets whether audio playback drained while the turn was still open.
-    pub fn set_drained_while_open(&self, val: bool) {
-        self.drained_while_open.store(val, Ordering::SeqCst);
-    }
-
-    /// Clears the drained_while_open latch flag back to false.
-    pub fn clear_drained_while_open(&self) {
-        self.drained_while_open.store(false, Ordering::SeqCst);
-    }
-
-    /// Atomically clears all turn synthesis guard latches back to initial idle defaults.
-    pub fn reset_turn_guards(&self) {
-        self.turn_open.store(false, Ordering::SeqCst);
-        self.drained_while_open.store(false, Ordering::SeqCst);
+        self.llm_done.store(false, Ordering::Release);
+        self.rearm_hardware_cancel_flag();
+        let new_turn_token = tokio_util::sync::CancellationToken::new();
+        *self.turn_cancel_token.lock() = new_turn_token.clone();
+        *self.stream_cancel_token.lock() = tokio_util::sync::CancellationToken::new();
+        (id, new_turn_token)
     }
 
     /// Returns the currently active non-terminal activity envelope, if any.
-    pub fn active_activity(&self) -> Option<ActivityEnvelope> {
-        self.active_activity.read().clone()
+    pub fn current_activity(&self) -> Option<ActivityEnvelope> {
+        self.current_activity.read().clone()
     }
 
     /// Sets the currently active non-terminal activity envelope.
-    pub fn set_active_activity(&self, activity: Option<&ActivityEnvelope>) {
-        *self.active_activity.write() = activity.cloned();
+    pub fn set_current_activity(&self, activity: Option<&ActivityEnvelope>) {
+        *self.current_activity.write() = activity.cloned();
+    }
+
+    /// Records user activity by updating `last_user_activity_ms` to the current epoch ms.
+    pub fn record_user_activity(&self) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.last_user_activity_ms.store(now_ms, Ordering::Release);
+    }
+
+    /// Returns the timestamp in epoch ms of the most recent user activity.
+    pub fn last_user_activity_ms(&self) -> u64 {
+        self.last_user_activity_ms.load(Ordering::Acquire)
     }
 }

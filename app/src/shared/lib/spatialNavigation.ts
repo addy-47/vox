@@ -81,10 +81,6 @@ export function initSpatialNavigation() {
   }, { passive: true });
 }
 
-export function isSpatialNavigating(): boolean {
-  return isNavigatingWithKeys;
-}
-
 export function subscribeSpatialNavigating(fn: (navigating: boolean) => void): () => void {
   listeners.add(fn);
   return () => {

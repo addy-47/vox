@@ -21,12 +21,19 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
         log::debug!("[Pipeline::Text] TextInput dropped in {:?}", current_state);
         return;
     }
+    if current_state == InteractionState::AwaitingInput {
+        log::debug!(
+            "[Pipeline::Text] TextInput rejected while AwaitingInput; answer via the question drawer"
+        );
+        return;
+    }
 
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {
         log::debug!("[Pipeline::Text] Dropping empty text input");
         return;
     }
+    state.pipeline.record_user_activity();
 
     let transliterate_enabled = state
         .settings
@@ -58,11 +65,29 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
     }
 
     let current_state = state.pipeline.state();
-    let active_turn_id = if current_state == InteractionState::Thinking
-        || current_state == InteractionState::Speaking
-        || current_state == InteractionState::Working
+    let is_speech_held = state
+        .harness
+        .lock()
+        .as_ref()
+        .map(|h| h.inbox().is_speech_held())
+        .unwrap_or(false);
+
+    let active_turn_id = if matches!(
+        current_state,
+        InteractionState::Thinking | InteractionState::Speaking | InteractionState::Working
+    ) || is_speech_held
     {
-        super::interrupt::on_interrupt(app, state, ctx)
+        // Typed input is semantically resolved on ingress, so rotate the turn explicitly.
+        {
+            let guard = state.harness.lock();
+            if let Some(ref harness) = *guard {
+                harness.inbox().release_speech_hold();
+            }
+        }
+        state.pipeline.cancel_active_turn();
+        let (new_turn_id, _) = state.pipeline.next_turn();
+        state.pipeline_accumulator.lock().clear();
+        new_turn_id
     } else if current_state == InteractionState::Ready {
         let (new_turn_id, _) = state.pipeline.next_turn();
         state.pipeline_accumulator.lock().clear();
@@ -79,11 +104,17 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
         query
     );
 
+    // Stage the query on the router thread before the background task is spawned.
+    {
+        let mut guard = state.harness.lock();
+        if let Some(ref mut harness) = *guard {
+            harness.stage_user_query(active_turn_id, query.clone());
+        }
+    }
     state
         .pipeline_accumulator
         .lock()
         .set_user_transcript(query.clone());
-
     state.turn_metrics.record_transcript_final();
 
     let payload = TranscriptPayload {
@@ -99,8 +130,6 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
         log::warn!("[Pipeline::Text] Failed to emit TranscriptFinal IPC: {}", e);
     }
 
-    state.pipeline.set_turn_open(true);
-    state.pipeline.clear_drained_while_open();
     transition(InteractionState::Thinking, None, ctx, app, state);
 
     match ctx.pipeline_mode {
@@ -122,7 +151,7 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
                     );
                 }
             } else {
-                log::warn!("[Pipeline::Text] Realtime engine unavailable to process text input");
+                log::warn!("Realtime engine unavailable to process text input");
             }
         }
     }

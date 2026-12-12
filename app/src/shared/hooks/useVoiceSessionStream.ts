@@ -1,30 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   onLlmToken,
   onSettingsUpdated,
   onStateChanged,
+  onToolActivity,
   onTranscriptFinal,
   onTranscriptPartial,
   onTurnMetrics,
   VALID_INTERACTION_STATES,
   type InteractionState,
   type LlmTokenPayload,
+  type SessionTimelineResult,
   type StateChangedPayload,
+  type ToolActivityPayload,
   type TranscriptPayload,
   type TurnMetricsPayload,
 } from "@/services/eventsService";
 import { isDictationOwner } from "@/services/pipelineService";
 import { getSettings } from "@/services/settingsService";
 import { getRuntimeSnapshot } from "@/services/monitoringService";
-import { getTurns } from "@/services/persistenceService";
-import { useSessionStore } from "@/store/sessionStore";
+import { getSessionTimeline, getTurns } from "@/services/persistenceService";
+import { useSessionStore, type DialogueTurn } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
+
+/** True while the active turn is suspended on an `ask_user` question. */
+function isAwaitingInput(): boolean {
+  return useSessionStore.getState().interactionState === "AwaitingInput";
+}
 
 /** A completed dialogue turn flushed into the session history. */
-export interface VoiceSessionTurn {
-  user: string;
-  assistant: string;
-  id: number;
-}
+export type VoiceSessionTurn = DialogueTurn;
 
 /** Initial-state snapshot assembled from settings, runtime snapshot, and persisted turns. */
 export interface VoiceSessionHydration {
@@ -54,13 +59,12 @@ export interface VoiceSessionStreamHandlers {
  * commit throttling, and first-mount state hydration.
  */
 export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
-  transcript: string;
-  assistantText: string;
   commitTurn: () => void;
   clearTranscript: () => void;
 } {
-  const [transcript, setTranscript] = useState("");
-  const [assistantText, setAssistantText] = useState("");
+  // Streaming text lives only in sessionStore (written below at the same
+  // throttle cadence). Local useState copies forced the root provider to
+  // re-render the whole tree on every 30ms commit for values it never read.
 
   const mounted = useRef(true);
   const handlersRef = useRef(handlers);
@@ -99,13 +103,15 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         user,
         assistant,
       });
+    } else if (turnId !== null) {
+      // No turn record is appended (stopped or tool-only turn): reap its
+      // groups so they do not leak into the live timeline for the session.
+      useActivityTimelineStore.getState().pruneTurn(turnId);
     }
 
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
-    setTranscript("");
-    setAssistantText("");
     useSessionStore.getState().setTranscript("");
     useSessionStore.getState().setAssistantText("");
   }, [clearTimers]);
@@ -115,8 +121,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
-    setTranscript("");
-    setAssistantText("");
     useSessionStore.getState().setTranscript("");
     useSessionStore.getState().setAssistantText("");
   }, [clearTimers]);
@@ -139,6 +143,12 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       onTranscriptPartial((payload: TranscriptPayload) => {
         if (!mounted.current) return;
         if (isDictationOwner(payload.owner)) return;
+        // While awaiting a question answer, live STT fills the drawer input box
+        // instead of the main transcript (no barge-in, no new turn).
+        if (isAwaitingInput()) {
+          useActivityTimelineStore.getState().setVoiceDraft(payload.text);
+          return;
+        }
         if (
           payload.turn_id !== undefined &&
           activeTurnIdRef.current !== null &&
@@ -151,7 +161,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
           activeTurnIdRef.current = payload.turn_id;
           activeUserTextRef.current = payload.text;
           activeAiTextRef.current = "";
-          setAssistantText("");
           useSessionStore.getState().setAssistantText("");
         } else {
           activeUserTextRef.current = payload.text;
@@ -160,7 +169,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (!partialThrottleTimer.current) {
           partialThrottleTimer.current = setTimeout(() => {
             if (!mounted.current) return;
-            setTranscript(activeUserTextRef.current);
             useSessionStore.getState().setTranscript(activeUserTextRef.current);
             partialThrottleTimer.current = null;
           }, 30);
@@ -169,6 +177,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       onTranscriptFinal((payload: TranscriptPayload) => {
         if (!mounted.current) return;
         if (isDictationOwner(payload.owner)) return;
+        if (isAwaitingInput()) {
+          useActivityTimelineStore.getState().setVoiceDraft(payload.text);
+          return;
+        }
         if (partialThrottleTimer.current) {
           clearTimeout(partialThrottleTimer.current);
           partialThrottleTimer.current = null;
@@ -183,11 +195,9 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (payload.turn_id !== undefined && payload.turn_id !== activeTurnIdRef.current) {
           activeTurnIdRef.current = payload.turn_id;
           activeAiTextRef.current = "";
-          setAssistantText("");
           useSessionStore.getState().setAssistantText("");
         }
         activeUserTextRef.current = payload.text;
-        setTranscript(payload.text);
         useSessionStore.getState().setTranscript(payload.text);
       }),
       onLlmToken((payload: LlmTokenPayload) => {
@@ -210,7 +220,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (!tokenThrottleTimer.current) {
           tokenThrottleTimer.current = setTimeout(() => {
             if (!mounted.current) return;
-            setAssistantText(activeAiTextRef.current);
             useSessionStore.getState().setAssistantText(activeAiTextRef.current);
             tokenThrottleTimer.current = null;
           }, 30);
@@ -223,6 +232,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
       onTurnMetrics((payload: TurnMetricsPayload) => {
         if (!mounted.current) return;
         handlersRef.current.onTurnMetrics?.(payload);
+      }),
+      onToolActivity((payload: ToolActivityPayload) => {
+        if (!mounted.current) return;
+        useActivityTimelineStore.getState().applyToolActivity(payload);
       }),
     ];
 
@@ -269,6 +282,18 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
           if (history.length > 0) {
             turnIdCounter = Math.max(...history.map((h) => h.id));
           }
+
+          // Boot refresh cannot call continue_session (it engages audio), so the
+          // read-only timeline hydrates activity groups and artifact links here.
+          try {
+            const timeline: SessionTimelineResult | null = await getSessionTimeline(activeSessionId);
+            if (!cancelled && timeline) {
+              useActivityTimelineStore.getState().reset();
+              useActivityTimelineStore.getState().hydrateTimeline(timeline);
+            }
+          } catch (e) {
+            console.warn("[VoiceSessionStream] Failed to hydrate session timeline:", e);
+          }
         }
 
         if (!cancelled) {
@@ -288,8 +313,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
   }, []);
 
   return {
-    transcript,
-    assistantText,
     commitTurn,
     clearTranscript,
   };

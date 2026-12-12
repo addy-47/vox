@@ -396,10 +396,7 @@ fn main() {
             }
         }
 
-        let pending = state
-            .pipeline
-            .pending_synthesis_jobs
-            .load(Ordering::Relaxed);
+        let pending = state.pipeline.pending_tts_jobs.load(Ordering::Relaxed);
         let pump_drained = captured_audio_buf.lock().is_empty();
         let sink_draining = pump_drained;
         if (llm_finished && pending == 0 && sink_draining && playback_start_time.is_some())
@@ -513,7 +510,7 @@ fn main() {
                     h.messages()
                         .iter()
                         .rev()
-                        .find(|m| m.role == vox_lib::services::harness::Role::Assistant)
+                        .find(|m| m.role == vox_lib::harness::Role::Assistant)
                         .map(|m| m.content.clone())
                 })
                 .unwrap_or_default()

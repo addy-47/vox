@@ -45,20 +45,18 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
   }, [content, isExpanded, isOverflowing]);
 
   return (
-    <Message from={role} className={cn("w-full max-w-[280px]", className)}>
+    <Message from={role} className={cn("w-fit max-w-full", isUser ? "self-end" : "self-start", className)}>
       <MessageContent
         from={role}
         className={cn(
-          "w-full break-words text-left font-medium text-[13px] leading-relaxed select-text p-3 rounded-xl transition-all duration-300",
-          isUser
-            ? "text-[rgb(var(--foreground-muted))] font-normal bg-[rgb(var(--card))]/80 border border-[rgba(var(--border),0.15)] shadow-md"
-            : "text-[rgb(var(--foreground))] bg-[rgb(var(--card))]/95 border border-[rgba(var(--accent),0.25)] shadow-md"
+          "max-w-full break-words text-left font-medium text-[13px] leading-relaxed select-text",
+          isUser ? "font-normal" : "text-[rgb(var(--foreground))] bg-transparent"
         )}
       >
         <span
           className={cn(
             "text-[11px] font-mono tracking-widest uppercase block mb-1 font-bold",
-            isUser ? "text-[rgb(var(--foreground-muted))]/80" : "text-[rgb(var(--accent))]/80"
+            isUser ? "text-[rgb(var(--foreground))]/70" : "text-[rgb(var(--accent))]/80"
           )}
         >
           {displayBadge}
@@ -67,7 +65,7 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
         <div
           ref={contentRef}
           className={cn(
-            "transition-all duration-300 overflow-hidden",
+            "overflow-hidden",
             !isExpanded && "line-clamp-4"
           )}
         >

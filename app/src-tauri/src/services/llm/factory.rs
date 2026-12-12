@@ -47,21 +47,24 @@ pub fn create_llm_provider_from_llm_settings(
             base_url,
             model,
             api_key,
-            provider_name,
+            provider_id,
+            protocol,
             ..
         }
         | LlmRuntimeTarget::Cloud {
             base_url,
             model,
             api_key,
-            provider_name,
+            provider_id,
+            protocol,
             ..
         } => {
-            let conn_cfg = ConnectionConfig::new(
+            let conn_cfg = ConnectionConfig::from_protocol(
                 &base_url,
                 &model,
                 api_key.as_deref(),
-                provider_name.as_deref(),
+                provider_id.as_deref(),
+                protocol.as_deref(),
             );
             let provider = RemoteTransport::new(conn_cfg);
             Ok(Box::new(provider) as Box<dyn LlmProvider>)

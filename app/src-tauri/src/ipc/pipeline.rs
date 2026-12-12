@@ -7,17 +7,33 @@ use crate::{
     core::{
         engine::{start_audio_engine, stop_audio_engine},
         error::VoxIpcError,
-        events::VoxEvent,
+        events::{
+            ActivityCallSummary, ActivityStepGroup, SessionArtifactSummary, SessionTimelineResult,
+            TaskDto, UserQuestionAnswer, VoxEvent,
+        },
         state::{AppState, InteractionOwner, InteractionState},
     },
-    persistence::sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+    harness::stages::persistence::flush_pending,
+    persistence::{
+        artifacts::fetch_session_artifacts,
+        sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+        tasks::fetch_task_log_path,
+        tool_calls::fetch_session_activity_groups,
+    },
 };
+
+const SUBMIT_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Result payload for continuing an existing session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContinueSessionResult {
     pub session: SessionRow,
     pub turns: Vec<TurnRow>,
+    pub activities: Vec<ActivityCallSummary>,
+    pub artifacts: Vec<SessionArtifactSummary>,
+    /// Wire name is camelCase to match the TypeScript contract; siblings stay as-is.
+    #[serde(rename = "activityGroups")]
+    pub activity_groups: Vec<ActivityStepGroup>,
 }
 
 /// Launches and initializes the 3-tier audio engine.
@@ -135,6 +151,53 @@ pub async fn start_session<R: tauri::Runtime>(
 pub async fn end_session<R: tauri::Runtime>(
     _app: AppHandle<R>,
     state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> Result<(), VoxIpcError> {
+    let force = force.unwrap_or(false);
+    let session_id = state.conversation_id.load(Ordering::Relaxed) as i64;
+    if !force && state.tasks.active_tasks_count(session_id) > 0 {
+        return Err(VoxIpcError::InvalidState(
+            "Active background tasks running; force=true required to end session".into(),
+        ));
+    }
+
+    let event_tx = state
+        .event_tx
+        .lock()
+        .clone()
+        .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+
+    event_tx
+        .send(VoxEvent::EndSession { force })
+        .map_err(|e| VoxIpcError::Engine(format!("Failed to send EndSession: {}", e)))?;
+
+    Ok(())
+}
+
+/// Returns the number of active background tasks for the specified or current session.
+#[tauri::command]
+pub async fn get_active_tasks_count(
+    state: State<'_, Arc<AppState>>,
+    session_id: Option<i64>,
+) -> Result<usize, VoxIpcError> {
+    let sid = session_id.unwrap_or_else(|| state.conversation_id.load(Ordering::Relaxed) as i64);
+    Ok(state.tasks.active_tasks_count(sid))
+}
+
+/// Lists active background tasks, optionally filtered by session ID.
+#[tauri::command]
+pub async fn list_tasks(
+    state: State<'_, Arc<AppState>>,
+    session_id: Option<i64>,
+) -> Result<Vec<TaskDto>, VoxIpcError> {
+    Ok(state.tasks.list_tasks(session_id))
+}
+
+/// Aborts the active turn to Ready state without ending the session.
+#[tauri::command]
+pub async fn stop_turn<R: tauri::Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
     let event_tx = state
         .event_tx
@@ -143,8 +206,8 @@ pub async fn end_session<R: tauri::Runtime>(
         .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
 
     event_tx
-        .send(VoxEvent::EndSession)
-        .map_err(|e| VoxIpcError::Engine(format!("Failed to send EndSession: {}", e)))?;
+        .send(VoxEvent::StopTurn)
+        .map_err(|e| VoxIpcError::Engine(format!("Failed to send StopTurn: {}", e)))?;
 
     Ok(())
 }
@@ -260,6 +323,11 @@ pub async fn submit_text_input<R: tauri::Runtime>(
             "Cannot submit text input: pipeline is not engaged".into(),
         ));
     }
+    if current_state == InteractionState::AwaitingInput {
+        return Err(VoxIpcError::InvalidState(
+            "Cannot submit text input while awaiting a question answer".into(),
+        ));
+    }
 
     let event_tx = state
         .event_tx
@@ -342,6 +410,8 @@ pub async fn continue_session(
         .conversation_id
         .store(session_id as u64, Ordering::Relaxed);
 
+    flush_persistence(&state).await;
+
     let conn = state
         .db
         .connect()
@@ -356,10 +426,194 @@ pub async fn continue_session(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
+    let activity_groups = fetch_session_activity_groups(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let activities = flatten_calls(&activity_groups);
+
+    let artifacts = fetch_session_artifacts(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
     log::info!(
         "[IPC::Pipeline] Restored continuation for session {} into working memory",
         session_id
     );
 
-    Ok(ContinueSessionResult { session, turns })
+    Ok(ContinueSessionResult {
+        session,
+        turns,
+        activities,
+        artifacts,
+        activity_groups,
+    })
+}
+
+/// Submits the user's answers (or skip) to a suspended `ask_user` call.
+///
+/// The pending question is claimed atomically under one lock, so two concurrent
+/// submits can never both succeed. The router then performs the ordered
+/// cancel/emit/transition/resolve; this command never resumes the turn itself.
+#[tauri::command]
+pub async fn submit_user_answer(
+    session_id: i64,
+    turn_id: u32,
+    call_id: String,
+    answers: Vec<UserQuestionAnswer>,
+    skipped: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), VoxIpcError> {
+    let active_session = state.conversation_id.load(Ordering::Relaxed) as i64;
+    if session_id != active_session {
+        return Err(VoxIpcError::InvalidState(format!(
+            "Session {} is not the active session {}",
+            session_id, active_session
+        )));
+    }
+
+    let deadline = tokio::time::Instant::now() + SUBMIT_PROMPT_TIMEOUT;
+    loop {
+        // Arm the notification before checking so a concurrent store is never missed.
+        let notified = state.pipeline.pending_question_notify.notified();
+        enum Claim {
+            Claimed,
+            Duplicate,
+            Waiting,
+        }
+        let claim = {
+            let mut pending = state.pipeline.pending_question.lock();
+            match pending.as_mut() {
+                Some(q) if q.turn_id == turn_id && q.call_id == call_id => {
+                    if q.claimed {
+                        Claim::Duplicate
+                    } else {
+                        q.claimed = true;
+                        Claim::Claimed
+                    }
+                }
+                _ => Claim::Waiting,
+            }
+        };
+        match claim {
+            Claim::Claimed => break,
+            Claim::Duplicate => {
+                return Err(VoxIpcError::InvalidState(
+                    "Question has already been answered".into(),
+                ));
+            }
+            Claim::Waiting => {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err() {
+                    return Err(VoxIpcError::InvalidState(
+                        "No matching pending question to answer".into(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Release the claim if the router is unavailable: the turn must not silently resume.
+    let claimed_call = call_id.clone();
+    let unclaim = || {
+        let mut pending = state.pipeline.pending_question.lock();
+        if let Some(q) = pending.as_mut() {
+            if q.turn_id == turn_id && q.call_id == claimed_call {
+                q.claimed = false;
+            }
+        }
+        drop(pending);
+        state.pipeline.pending_question_notify.notify_waiters();
+    };
+    let event_tx = state.event_tx.lock().clone().ok_or_else(|| {
+        unclaim();
+        VoxIpcError::Engine("Event router is not active".into())
+    })?;
+
+    if let Err(e) = event_tx.send(VoxEvent::UserAnswerSubmitted {
+        session_id,
+        turn_id,
+        call_id,
+        answers,
+        skipped,
+    }) {
+        unclaim();
+        return Err(VoxIpcError::Engine(format!(
+            "Failed to send UserAnswerSubmitted: {}",
+            e
+        )));
+    }
+
+    Ok(())
+}
+
+/// Returns the read-only activity and artifact timeline for a session.
+#[tauri::command]
+pub async fn get_session_timeline(
+    session_id: i64,
+    state: State<'_, Arc<AppState>>,
+) -> Result<SessionTimelineResult, VoxIpcError> {
+    flush_persistence(&state).await;
+
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let activity_groups = fetch_session_activity_groups(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let activities = flatten_calls(&activity_groups);
+    let artifacts = fetch_session_artifacts(&conn, session_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    Ok(SessionTimelineResult {
+        activities,
+        artifacts,
+        activity_groups,
+    })
+}
+
+/// Returns the tail of a background task log on demand.
+#[tauri::command]
+pub async fn get_task_log_tail(
+    task_id: String,
+    lines: Option<u32>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, VoxIpcError> {
+    let conn = state
+        .db
+        .connect()
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+
+    let log_path = fetch_task_log_path(&conn, &task_id)
+        .await
+        .map_err(|e| VoxIpcError::Database(e.to_string()))?
+        .ok_or_else(|| VoxIpcError::NotFound(format!("Task {} not found", task_id)))?;
+
+    state
+        .tasks
+        .read_log_tail(
+            std::path::Path::new(&log_path),
+            lines.unwrap_or(200) as usize,
+        )
+        .await
+        .map_err(|e| VoxIpcError::Engine(format!("Failed to read task log: {}", e)))
+}
+
+/// Flattens grouped timeline entries into the declaration-ordered call list.
+fn flatten_calls(groups: &[ActivityStepGroup]) -> Vec<ActivityCallSummary> {
+    groups
+        .iter()
+        .flat_map(|group| group.calls.iter().cloned())
+        .collect()
+}
+
+/// Waits until every persistence event queued before this call is durably written.
+///
+/// Hydration commands run off the hot path and must observe a consistent
+/// snapshot, so they flush the worker queue before reading the database.
+async fn flush_persistence(state: &AppState) {
+    let tx = state.persist_tx.lock().clone();
+    flush_pending(tx.as_ref()).await;
 }

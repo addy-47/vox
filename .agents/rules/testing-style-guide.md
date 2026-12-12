@@ -141,9 +141,16 @@ Every fallible seam asserts both directions: the failure is surfaced, and the ha
 
 ### 5.4 Time
 
-- Every async test wraps its body in a timeout. A deadlock must fail, not hang.
+> 🛑 **MANDATORY PER-STAGE FIRST-OUTPUT CEILING: 5 SECONDS.**
+> This is a **time-to-first-output** budget, not a total test duration. A model-backed stage that produces no first output within 5 seconds has failed; the test must fail immediately and name the stage. A full E2E pass may take longer once all stages have produced their first output.
+
+- **LLM:** first streamed token within $5\text{s}$ of dispatch (TTFT). Assert the first-token event, not the full answer.
+- **STT:** first partial transcript within $5\text{s}$ of the first bound audio chunk (or the final transcript when partials are disabled).
+- **TTS:** first non-silent audio chunk within $5\text{s}$ of clause dispatch.
+- Each stage with a generator must carry one bounded `wait_for_first_*` assertion with the 5s ceiling. Produce the event through the production seam; never synthesize it in the test.
+- Every async test still wraps its body in an overall timeout so a deadlock fails rather than hangs. The overall timeout may exceed 5s for full E2E scenes; it must not be used as a substitute for the per-stage first-output assertion.
 - Synchronous channel loops use a deadline or timeout primitive.
-- No wall-clock latency assertion belongs in the default tier. `< 15 ms` on a shared machine measures the scheduler and environment, not the product. Latency belongs in benchmarks or an explicitly marked benchmark subtest.
+- No wall-clock **total duration** assertion belongs in the default tier. The per-stage first-output ceilings above are contract assertions, not scheduler benchmarks. Latency measurement belongs in benchmarks or an explicitly marked benchmark subtest.
 - `sleep` may not be used to reach a state. Wait on the state transition or the event.
 
 ### 5.5 Ground truth
@@ -196,51 +203,41 @@ cargo nextest run --test <seam> -E 'test(<subtest>)' --release --nocapture --tes
 cargo nextest run -- --ignored
 ```
 
-Tier wrapper: `app/src-tauri/scripts/test.sh`.
-
-```bash
-./scripts/test.sh default          # unit + structural seams, no models, no network
-./scripts/test.sh models           # seams that load ONNX/GGUF weights
-./scripts/test.sh all              # every non-remote binary, sequential, non-ignored
-./scripts/test.sh remote           # gated remote control binaries
-./scripts/test.sh seam <binary>    # one seam binary
-```
-
-`tests/tier-default.txt` is the default-tier allowlist. It deliberately excludes
-`llm_to_tts_test`, `playback_test`, `vad_segmentation_test`, `audio_capture_aec_test`,
-and `e2e_voice_pipeline_test` because they need model weights or a full voice rig.
+Use the tier wrapper in the crate scripts directory with tiers `default`, `models`, `all`, `remote`, and `seam <binary>`. The default tier is the allowlist of seams that need neither model weights nor a full voice rig; maintain that allowlist in the test-support tree, not in this standard.
 
 ### 7.3 Vox project profile
 
-| Item | Value |
+| Item | Stable location |
 | :--- | :--- |
-| Integration tests | `app/src-tauri/tests/<seam>_test.rs` |
-| Shared harness | `app/src-tauri/tests/common/harness.rs` |
-| Assets | `app/src-tauri/tests/assets/` |
-| Unit tests | `#[cfg(test)] mod tests` inside `app/src-tauri/src/` |
-| Benchmarks | `app/src-tauri/benches/` |
+| Integration tests | crate `tests/` tree, one binary per seam |
+| Shared harness and assets | test-support subtree under `tests/` |
+| Unit tests | beside production code in the crate `src/` tree |
+| Benchmarks | crate benchmarks directory |
 | Model root | `$HOME/.vox/models` (override with `VOX_MODELS_DIR`) |
-| Findings | `docs/tests/test-findings.md` |
-| Audit baseline | `docs/tests/test-audit-actual-issues-2026-11.md` |
-| Pipeline trace | `docs/plans/phase14/voice_pipeline_scenarios_trace.md` |
-| Timer/threshold audit | `docs/plans/phase14/dynamic_logic_and_magic_numbers_audit.md` |
-| Test plan | `docs/plans/phase14/test-suite-hardening-plan.md` |
-| Work log | `docs/plans/phase14/work_log.md` |
+| All test reports | `docs/tests/` only |
+| Behavioral contracts | `docs/specs/` |
+| Active plan and work log | `docs/plans/<curr_phase>/` |
 
-Do not infer timer horizons (AEC3 ~6.0 s, early-utterance 1.25 s, hangover) from
-memory. Read the phase14 trace and timer audit first.
+### 7.4 `docs/tests/` layout — closed set
+
+All test reports live in `docs/tests/` and nowhere else. The directory holds exactly one report for each of these stable purposes: benchmark results, the rubric test review, production findings, the mutation campaign, and the suite baseline. Any other file there is legacy and is deleted, not archived. Do not encode the phase or a transient file name in a rule.
+
+Do not infer timer horizons (AEC3 ~6.0 s, early-utterance 1.25 s, hangover) from memory. No separate timer-audit document exists. Read the production constants in the VAD and audio modules first.
 
 **CI is compile-only by deliberate choice.** Never report a suite as passing because
 CI is green. Report the local command and its result, or report `unverified`.
 
 ---
 
-## 8. External Dependencies
+## 8. External Dependencies & Ignored Tests
+
+> 🛑 **ZERO UNGROUNDED IGNORED TESTS POLICY:**
+> **No test may be marked `#[ignore]` unless it strictly requires an external cloud provider API key (`GEMINI_API_KEY`, `DEEPGRAM_API_KEY`) or an external remote GPU server. Offline transports, local models (GGUF, Kokoro, Silero, Nemotron), and loopback network interfaces (WebSocket, localhost UDS) MUST NEVER be ignored. A local test that fails is a defect or broken contract—it must be fixed or pruned, never swept under an `#[ignore]` marker.**
 
 - Cloud provider keys are not required by the default suite. Live keys buy contract verification; they cost determinism, money, rate-limit flakes, and secret handling.
 - Offline transport tests intercept at the HTTP boundary and assert method, URL, headers, body shape, auth presence, timeout, retry count, and error mapping.
 - Recorded cassettes cover parser drift.
-- Live provider tests are `#[ignore]` or framework equivalents, run manually, and must carry owner, reason, and expiry date.
+- Live provider tests requiring external cloud credentials or remote hardware are `#[ignore]` or framework equivalents, run manually, and must carry owner, reason, and expiry date.
 - An ignored test with no owner, no reason, and no expiry is deleted, not ignored.
 
 ---
@@ -248,7 +245,10 @@ CI is green. Report the local command and its result, or report `unverified`.
 ## 9. Mutation
 
 - `MUTANT` in the intent block is the seed. It must be a concrete one-line edit to production code.
-- Mutation runs are batched. Run mutation once per revamp campaign over the changed files and record the result.
+- Mutation runs are batched per campaign, not per test.
+- **Remote Build Server Priority:** When remote credentials exist outside version control, execute mutation runs on the remote server using the generalized mutation runner in local or remote mode. The remote server has ample cores and zero local cargo lock contention. Never name credential files or runner scripts in this standard.
+- **Local Fallback (Orthogonal Batching):** If remote is unavailable, never run sequential 16-recompile loops of individual mutants on the primary working tree. Batch orthogonal, non-overlapping mutants across separate modules simultaneously and verify failures in a single test binary run.
+- **Why Worktrees Fail with Cargo:** Cargo acquires exclusive file locks on the target directory; multiple worktrees sharing `target/` block each other and corrupt incremental compiler cache.
 - A test whose predicted mutant survives is not done. Either the test is weak or the mutant was wrong; resolve before merge.
 - Production code is reverted after every mutation run. A mutant must never be committed.
 

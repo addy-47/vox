@@ -2,7 +2,7 @@
 //! session_lifecycle_test.rs — the assistant session starts, continues, pauses, resumes and ends with the state, ownership, VAD mode, persistence and working memory all in agreement
 //! ============================================================================
 //! Category  : Integration (Seam 11 — voice session lifecycle)
-//! Component : src/pipeline/assistant/session.rs, src/pipeline/router.rs, src/persistence/worker.rs, src/services/harness/session.rs
+//! Component : src/pipeline/assistant/session.rs, src/pipeline/router.rs, src/persistence/worker.rs, src/harness/session.rs
 //! Binary    : session_lifecycle_test
 //! Prereqs   : none (isolated temporary VOX_HOME, Turso database and mock audio engine per test)
 //! Run       : cargo nextest run --test session_lifecycle_test --release --test-threads=1
@@ -670,12 +670,10 @@ async fn empty_compaction_output_falls_back_to_the_raw_turns() {
 ///           assistant talk over the user's dictation.
 /// SCENARIO: Dispatch `PauseSession` through the router and read the state,
 ///           the cancel flag, the turn token and the owner.
-/// ASSERTS:  The state is `Paused`, the cancel flag is set, the turn token is
-///           cancelled and the owner is `Dictation`.
+/// ASSERTS:  The state is `Paused`, the turn token is cancelled, and the owner is `Dictation`.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Skip `state.pipeline.cancel_flag.store(true)` in the pause
-///           handler — the cancel-flag assertion would fail.
+/// MUTANT:   Skip `state.pipeline.cancel_active_turn()` in the pause handler — the token assertion would fail.
 #[tokio::test]
 async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -695,7 +693,7 @@ async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
             .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Ready);
 
-        let token_before_pause = state.pipeline.turn_token();
+        let token_before_pause = state.pipeline.turn_cancel_token();
         assert!(!token_before_pause.is_cancelled());
 
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
@@ -708,7 +706,7 @@ async fn pause_transitions_to_paused_cancels_the_turn_and_yields_ownership() {
 
         wait_for_state(&state, InteractionState::Paused, Duration::from_secs(5)).await;
 
-        assert!(state.pipeline.cancel_flag.load(Ordering::Relaxed));
+        assert!(state.pipeline.turn_cancel_token().is_cancelled());
         assert!(
             token_before_pause.is_cancelled(),
             "Turn token must be cancelled on pause"
@@ -794,7 +792,7 @@ async fn pause_switches_the_vad_to_the_dictation_mode() {
 ///           is cleared and the turn token is not cancelled.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Skip `state.pipeline.rearm_turn_token()` in the resume handler —
+/// MUTANT:   Skip `state.pipeline.rearm_turn_cancel_token()` in the resume handler —
 ///           the token assertion would fail.
 #[tokio::test]
 async fn resume_restores_ready_and_the_assistant_ownership() {
@@ -841,8 +839,8 @@ async fn resume_restores_ready_and_the_assistant_ownership() {
             InteractionOwner::Assistant as u32,
             "Owner must be restored to Assistant on resume"
         );
-        assert!(!state.pipeline.turn_token().is_cancelled());
-        assert!(!state.pipeline.cancel_flag.load(Ordering::Relaxed));
+        assert!(!state.pipeline.turn_cancel_token().is_cancelled());
+        assert!(!state.pipeline.turn_cancel_token().is_cancelled());
 
         // The VAD must be restored to the assistant's passive mode.
         let vad_cmd_resume = vad_cmd_rx
@@ -1007,7 +1005,7 @@ async fn session_end_keeps_the_audio_engine_while_dictation_is_ready() {
             spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
 
         event_tx
-            .send(VoxEvent::EndSession)
+            .send(VoxEvent::EndSession { force: false })
             .expect("Failed to send EndSession");
 
         wait_for_state(&state, InteractionState::Idle, Duration::from_secs(5)).await;
@@ -1081,7 +1079,7 @@ async fn session_end_stops_the_audio_engine_when_dictation_is_idle() {
             spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
 
         event_tx
-            .send(VoxEvent::EndSession)
+            .send(VoxEvent::EndSession { force: false })
             .expect("Failed to send EndSession");
 
         wait_for_state(&state, InteractionState::Idle, Duration::from_secs(5)).await;
@@ -1144,7 +1142,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
             settings.interaction.pipeline_mode = PipelineMode::Realtime;
         }
 
-        let harness = vox_lib::services::harness::Harness::new_realtime(
+        let harness = vox_lib::harness::Harness::new_realtime(
             Some(conv_id as i64),
             "System prompt".to_string(),
             None,
@@ -1169,7 +1167,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
             spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
 
         event_tx
-            .send(VoxEvent::EndSession)
+            .send(VoxEvent::EndSession { force: false })
             .expect("Failed to dispatch EndSession");
 
         wait_for_state(&state, InteractionState::Idle, Duration::from_secs(5)).await;
@@ -1211,11 +1209,10 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
 ///           abandoned.
 /// SCENARIO: Dispatch `EndSession` and inspect the turn token and the cancel
 ///           flag.
-/// ASSERTS:  The turn token is cancelled and the cancel flag is set.
+/// ASSERTS:  The turn token is cancelled.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Skip the token cancellation in the end handler — the token
-///           assertion would fail.
+/// MUTANT:   Skip `cancel_active_turn()` in the session-end handler — the token assertion would fail.
 #[tokio::test]
 async fn session_end_cancels_the_in_flight_turn() {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1237,13 +1234,13 @@ async fn session_end_cancels_the_in_flight_turn() {
             spawn_router(app.clone(), event_rx).expect("Failed to spawn router thread");
 
         event_tx
-            .send(VoxEvent::EndSession)
+            .send(VoxEvent::EndSession { force: false })
             .expect("Failed to dispatch EndSession");
 
         wait_for_state(&state, InteractionState::Idle, Duration::from_secs(5)).await;
 
-        assert!(state.pipeline.turn_token().is_cancelled());
-        assert!(state.pipeline.cancel_flag.load(Ordering::Relaxed));
+        assert!(state.pipeline.turn_cancel_token().is_cancelled());
+        assert!(state.pipeline.turn_cancel_token().is_cancelled());
 
         shutdown_router(event_tx, router_handle).await;
     })

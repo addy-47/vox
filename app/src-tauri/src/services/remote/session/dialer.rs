@@ -142,20 +142,18 @@ pub(crate) async fn perform_dial_handshake(
 
 pub(crate) async fn handle_dial_peer_rejection(
     manager: &RemoteSessionManager,
-    db: &VoxDb,
-    device_id: &str,
+    _db: &VoxDb,
+    _device_id: &str,
     rejection: &PeerRejection,
 ) {
     match rejection {
         PeerRejection::UnknownPeer(_) => {
-            if let Ok(conn) = db.connect() {
-                let _ = paired_devices::delete_paired_device(&conn, device_id).await;
-            }
+            // Tier 2 rejection never mutates Tier 1 pairing trust.
             manager.set_peer_identity(None);
             *manager.event_forwarder.lock() = None;
             manager.set_state(RemoteLinkState::failed(
-                "Device pairing was revoked.".to_string(),
-                RemoteFailureKind::Revoked,
+                "Peer is not paired with this host.".to_string(),
+                RemoteFailureKind::UnknownPeer,
             ));
         }
         PeerRejection::LinkRefused(reason) => {

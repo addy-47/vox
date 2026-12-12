@@ -5,18 +5,26 @@ pub mod playback;
 pub mod ptt;
 pub mod session;
 pub mod speech;
+pub mod tasks;
 pub mod text;
 pub mod transcript;
 
 use std::mem::take;
 
+use tauri::Runtime;
+
 use crate::{
     core::{
-        events::VoxEvent,
-        state::{AppState, InteractionOwner},
+        events::{
+            emit_ipc_to, IpcEvent, PendingQuestion, QuestionItem, QuestionPromptedPayload,
+            QuestionResolvedPayload, QuestionResponder, ToolActivityPayload, UserAnswerResolution,
+            UserQuestionAnswer, VoxEvent,
+        },
+        state::{AppState, InteractionOwner, InteractionState},
     },
-    pipeline::router::RoutingContext,
-    services::harness::stages::streaming::ClauseChunker,
+    harness::stages::{speech::dispatch_tts_response, streaming::ClauseChunker},
+    pipeline::{router::RoutingContext, target_window, transition},
+    services::audio::aec::AecCommand,
 };
 
 /// Canonical turn-level textual accumulator and TTS clause chunker.
@@ -32,6 +40,8 @@ pub struct TurnAccumulator {
     /// `TranscriptFinal` arrived from the STT worker, allowing `on_transcript_final` to
     /// capture the late-arriving segment into `continuation_prefix` while in `Listening`.
     pub awaiting_continuation: bool,
+    /// Physical speech segment bound at Stage 1, used for utterance-based late-final detection.
+    pub bound_utterance_id: Option<u32>,
     next_clause_seq: u32,
 }
 
@@ -50,6 +60,7 @@ impl TurnAccumulator {
             user_transcript: String::new(),
             continuation_prefix: String::new(),
             awaiting_continuation: false,
+            bound_utterance_id: None,
             next_clause_seq: 0,
         }
     }
@@ -61,6 +72,7 @@ impl TurnAccumulator {
         self.user_transcript.clear();
         self.continuation_prefix.clear();
         self.awaiting_continuation = false;
+        self.bound_utterance_id = None;
         self.next_clause_seq = 0;
     }
 
@@ -113,7 +125,10 @@ impl TurnAccumulator {
     pub fn resolve_merged_transcript(&mut self, new_segment: &str) -> String {
         self.awaiting_continuation = false;
         let trimmed_new = new_segment.trim();
-        let prefix = take(&mut self.continuation_prefix);
+        let mut prefix = take(&mut self.continuation_prefix);
+        if prefix.is_empty() {
+            prefix = take(&mut self.user_transcript);
+        }
 
         let merged = match (!prefix.is_empty(), !trimmed_new.is_empty()) {
             (true, true) => format!("{} {}", prefix, trimmed_new),
@@ -149,11 +164,6 @@ impl TurnAccumulator {
         self.user_transcript = text;
     }
 
-    /// Extracts the recognized user transcript, leaving an empty string in place.
-    pub fn take_user_transcript(&mut self) -> String {
-        take(&mut self.user_transcript)
-    }
-
     /// Extracts the full assistant response, leaving an empty string in place.
     pub fn take_assistant_response(&mut self) -> String {
         take(&mut self.assistant_response)
@@ -178,7 +188,8 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
         }
         VoxEvent::PauseSession => session::on_pause(app, state, ctx),
         VoxEvent::ResumeSession => session::on_resume(app, state, ctx),
-        VoxEvent::EndSession => session::on_end(app, state, ctx),
+        VoxEvent::EndSession { force } => session::on_end(app, state, ctx, force),
+        VoxEvent::StopTurn => session::on_stop_turn(app, state, ctx),
 
         VoxEvent::PttStart {
             owner: InteractionOwner::Assistant,
@@ -225,13 +236,221 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
         VoxEvent::LlmFinished { turn_id } => {
             llm::on_llm_finished(turn_id, Some(app), state, ctx);
         }
-        VoxEvent::PlaybackStarted { turn_id, intent } => {
-            playback::on_playback_started(turn_id, intent, app, state, ctx);
+        VoxEvent::PlaybackStarted { turn_id } => {
+            playback::on_playback_started(turn_id, app, state, ctx);
         }
-        VoxEvent::PlaybackFinished { turn_id, intent } => {
-            playback::on_playback_finished(turn_id, intent, app, state, ctx);
+        VoxEvent::PlaybackFinished { turn_id } => {
+            playback::on_playback_finished(turn_id, app, state, ctx);
+        }
+        VoxEvent::TaskFinished {
+            task_id,
+            session_id,
+            status,
+        } => {
+            tasks::on_task_finished(task_id, session_id, status, app, state, ctx);
+        }
+        VoxEvent::QuestionPrompted {
+            turn_id,
+            call_id,
+            questions,
+            responder,
+        } => {
+            on_question_prompted(app, state, ctx, turn_id, call_id, questions, responder);
+        }
+        VoxEvent::UserAnswerSubmitted {
+            turn_id,
+            call_id,
+            answers,
+            skipped,
+            ..
+        } => {
+            on_user_answer_submitted(app, state, ctx, turn_id, call_id, answers, skipped);
         }
         _ => {}
+    }
+}
+
+/// Stores the pending question's responder, enters `AwaitingInput`, and emits the prompt.
+fn on_question_prompted<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &AppState,
+    ctx: &RoutingContext,
+    turn_id: u32,
+    call_id: String,
+    questions: Vec<QuestionItem>,
+    responder: QuestionResponder,
+) {
+    let Some(sender) = responder.lock().take() else {
+        return;
+    };
+    let pending = PendingQuestion {
+        turn_id,
+        call_id: call_id.clone(),
+        questions: questions.clone(),
+        responder: sender,
+        claimed: false,
+    };
+    // Publish the question before emitting or transitioning: observers that react to the
+    // prompt must always find the pending question already stored.
+    *state.pipeline.pending_question.lock() = Some(pending);
+    state.pipeline.pending_question_notify.notify_waiters();
+
+    emit_activity(
+        app,
+        ctx,
+        ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
+            turn_id,
+            call_id,
+            questions: questions.clone(),
+        }),
+    );
+
+    dispatch_prompt_tts(state, turn_id, &questions);
+    transition(InteractionState::AwaitingInput, None, ctx, app, state);
+}
+
+/// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
+fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[QuestionItem]) {
+    let Some(first) = questions.first() else {
+        return;
+    };
+    let text = if questions.len() == 1 {
+        first.question.clone()
+    } else {
+        format!(
+            "I have {} questions. First: {}",
+            questions.len(),
+            first.question
+        )
+    };
+
+    if let Ok(guard) = state.engine.try_lock() {
+        if let Some(ref engine) = *guard {
+            if let Some(ref tts_tx) = engine.tts_tx {
+                if let Err(e) =
+                    dispatch_tts_response(tts_tx, turn_id, text, &state.pipeline.pending_tts_jobs)
+                {
+                    log::warn!("[Pipeline::Assistant] Failed to dispatch prompt TTS: {}", e);
+                }
+            }
+        }
+    }
+}
+
+/// Resolves the pending question exactly once (first responder wins).
+fn on_user_answer_submitted<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &AppState,
+    ctx: &RoutingContext,
+    turn_id: u32,
+    call_id: String,
+    answers: Vec<UserQuestionAnswer>,
+    skipped: bool,
+) {
+    let current = state.pipeline.state();
+    let accepts =
+        current == InteractionState::AwaitingInput || current == InteractionState::Speaking;
+
+    // Take under one guard: no take/restore dance, and a foreign or late call is a no-op.
+    let question = {
+        let mut guard = state.pipeline.pending_question.lock();
+        match guard.as_ref() {
+            Some(q) if q.turn_id == turn_id && q.call_id == call_id => {
+                if !accepts && !q.claimed {
+                    log::debug!(
+                        "[Pipeline::Assistant] UserAnswerSubmitted dropped in {:?}",
+                        current
+                    );
+                    return;
+                }
+                guard.take()
+            }
+            _ => {
+                log::debug!(
+                    "[Pipeline::Assistant] UserAnswerSubmitted for unknown call {} in {:?}",
+                    call_id,
+                    current
+                );
+                return;
+            }
+        }
+    };
+    let Some(question) = question else {
+        return;
+    };
+    state.pipeline.pending_question_notify.notify_waiters();
+
+    // RULE-EVT-14 order: mute TTS, emit, transition, then resolve the oneshot.
+    if accepts {
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                engine.playback_engine.cancel();
+                if let Some(ref aec_tx) = engine.aec_tx {
+                    let _ = aec_tx.send(AecCommand::ClearRenderQueue);
+                }
+            }
+        }
+    }
+
+    let status = if skipped { "skipped" } else { "answered" };
+    emit_activity(
+        app,
+        ctx,
+        ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+            turn_id,
+            call_id,
+            status: status.to_string(),
+            answers: answers.clone(),
+        }),
+    );
+
+    if accepts && current != InteractionState::Working {
+        transition(InteractionState::Working, None, ctx, app, state);
+    }
+
+    let resolution = if skipped {
+        UserAnswerResolution::Skipped
+    } else {
+        UserAnswerResolution::Answered { answers }
+    };
+    let _ = question.responder.send(resolution);
+}
+
+/// Dismisses any pending question, emitting a dismissed resolution.
+pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    ctx: &RoutingContext,
+    state: &AppState,
+) {
+    let pending = state.pipeline.pending_question.lock().take();
+    state.pipeline.pending_question_notify.notify_waiters();
+    if let Some(pending) = pending {
+        emit_activity(
+            app,
+            ctx,
+            ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+                turn_id: pending.turn_id,
+                call_id: pending.call_id,
+                status: "dismissed".to_string(),
+                answers: Vec::new(),
+            }),
+        );
+        let _ = pending.responder.send(UserAnswerResolution::Dismissed);
+    }
+}
+
+/// Emits a tool_activity payload to the main window.
+fn emit_activity<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    ctx: &RoutingContext,
+    payload: ToolActivityPayload,
+) {
+    if let Err(e) = emit_ipc_to(
+        app,
+        target_window(ctx.owner),
+        IpcEvent::ToolActivity(payload),
+    ) {
+        log::warn!("[Pipeline::Assistant] Failed to emit tool_activity: {}", e);
     }
 }
 

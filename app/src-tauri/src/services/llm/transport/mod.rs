@@ -3,6 +3,7 @@ pub mod config;
 pub mod ollama;
 pub mod responses;
 pub mod sse;
+pub mod think_tags;
 
 use std::{
     sync::{mpsc, Arc},
@@ -90,6 +91,46 @@ pub fn canonical_tools_json(tools: &[CanonicalToolDefinition]) -> serde_json::Va
             })
             .collect(),
     )
+}
+
+/// Emits at most one manifest-declared reasoning wire control for `mode`, or
+/// omits reasoning fields entirely when `ReasoningMode::Omit` is active.
+pub fn apply_reasoning_control(
+    body: &mut serde_json::Map<String, serde_json::Value>,
+    policy: &crate::services::llm::catalog::ProviderPresetMeta,
+    mode: ReasoningMode,
+    transport_label: &str,
+) {
+    use crate::services::llm::catalog::WireValue;
+    let to_json = |v: WireValue| match v {
+        WireValue::Bool(flag) => serde_json::json!(flag),
+        WireValue::Str(level) => serde_json::json!(level),
+    };
+    match mode {
+        ReasoningMode::Omit => {}
+        ReasoningMode::Disabled => {
+            if let Some(off) = &policy.reasoning_off {
+                insert_dotted(body, off.path, to_json(off.value));
+            } else {
+                log::debug!(
+                    "[{}] Reasoning disable requested but preset '{}' declares no reasoning-off control; omitting",
+                    transport_label,
+                    policy.id
+                );
+            }
+        }
+        ReasoningMode::Enabled => {
+            if let Some(on) = &policy.reasoning_on {
+                insert_dotted(body, on.path, to_json(on.value));
+            } else {
+                log::debug!(
+                    "[{}] Reasoning enable requested but preset '{}' declares no reasoning-on control; provider default applies",
+                    transport_label,
+                    policy.id
+                );
+            }
+        }
+    }
 }
 
 /// Inserts a value at a dotted path, creating intermediate objects as needed.
@@ -223,13 +264,15 @@ fn is_token_field_rejection(msg_lower: &str) -> bool {
 
 /// Strips provider-rejected format controls, returning true when the request was degraded.
 fn degrade_request_on_unsupported(request: &mut GenerationRequest, msg_lower: &str) -> bool {
-    if request.options.reasoning == ReasoningMode::Disabled
-        && (msg_lower.contains("reasoning") || msg_lower.contains("think"))
+    if request.options.reasoning != ReasoningMode::Omit
+        && (msg_lower.contains("reasoning")
+            || msg_lower.contains("think")
+            || msg_lower.contains("enable_thinking"))
     {
         log::warn!(
-            "[RemoteTransport] Provider rejected reasoning controls; retrying without them."
+            "[RemoteTransport] Provider rejected reasoning controls; retrying with reasoning omitted."
         );
-        request.options.reasoning = ReasoningMode::Enabled;
+        request.options.reasoning = ReasoningMode::Omit;
         return true;
     }
     if msg_lower.contains("response_format")

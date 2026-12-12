@@ -249,7 +249,9 @@ export function useSessionPanel(active: boolean = true): UseSessionPanelReturn {
     sortedProjectsRef.current = sortedProjects;
   }, [sortedProjects]);
 
-  const prevGroupsRef = useRef<Map<string, ProjectGroup>>(new Map());
+  // Referential-stability cache for ProjectGroup objects, held in state so
+  // the useMemo below never reads/writes a ref during render.
+  const [prevGroupsCache] = useState(() => new Map<string, ProjectGroup>());
 
   const { projectsWithSessions, uncategorizedSessions } = useMemo(() => {
     const projectSet = new Set<string>();
@@ -271,7 +273,7 @@ export function useSessionPanel(active: boolean = true): UseSessionPanelReturn {
     const nextGroupsMap = new Map<string, ProjectGroup>();
     const groups: ProjectGroup[] = sortedProjects.map((project) => {
       const nextSlice = byProject.get(project.id) ?? [];
-      const prevGroup = prevGroupsRef.current.get(project.id);
+      const prevGroup = prevGroupsCache.get(project.id);
       if (
         prevGroup &&
         prevGroup.project === project &&
@@ -286,9 +288,10 @@ export function useSessionPanel(active: boolean = true): UseSessionPanelReturn {
       return fresh;
     });
 
-    prevGroupsRef.current = nextGroupsMap;
+    prevGroupsCache.clear();
+    for (const [key, value] of nextGroupsMap) prevGroupsCache.set(key, value);
     return { projectsWithSessions: groups, uncategorizedSessions: uncategorized };
-  }, [sortedProjects, nonPinnedSessions]);
+  }, [sortedProjects, nonPinnedSessions, prevGroupsCache]);
 
   const createNewSession = useCallback(async (projectId?: string) => {
     try {

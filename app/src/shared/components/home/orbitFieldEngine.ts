@@ -1,13 +1,16 @@
 /**
- * Orbit field — a state-driven "living background" behind (and slightly in front of) the orb.
- * Large tilted elliptical orbits, travelling glowing nodes with trails, dotted dust tracks and
- * faint concentric waves. Framework-free canvas-2D engine; <OrbitField> is the thin React wrapper.
+ * Orbit field — a state-driven "living background" around the orb.
  *
- * Depth model: every orbit is a tilted circle seen from the front. Its near half (lower half in
- * the ring's own frame) is drawn on the FRONT canvas where it crosses the orb face; the far half
- * is simply never drawn inside the orb silhouette (back canvas has the disc cut out).
+ * GPU rendering: one unified WebGL canvas layered over the orb. Ellipse
+ * tracks are rebuilt per frame into preallocated buffers and rasterized as
+ * LINES; nodes, comet trails, and dust tracks are POINTS with a radial
+ * falloff sprite. Depth is encoded per-vertex (near half of each orbit has
+ * z >= 0, far half z < 0) and the vertex shader discards far-side fragments
+ * inside the orb disc, giving true 3D occlusion without 2D clipping,
+ * dashed-ellipse CPU tessellation, rgba() string churn, or sprite blits.
  *
- * Every numeric parameter is lerped toward the active preset, so state changes never pop.
+ * Every numeric parameter is lerped toward the active preset, so state
+ * changes never pop.
  */
 
 export interface FieldPreset {
@@ -100,14 +103,127 @@ const ORBITS: Orbit[] = [
 ];
 const MAX_NODES = 3;
 const TAU = Math.PI * 2;
-// Hoisted static dash patterns — avoids array allocation in 60fps render loop
-const EMPTY_DASH: number[] = [];
-const DUST_DASH: number[] = [0.4, 6];
-const DASH_DASH: number[] = [26, 16];
+const RING_SEGMENTS = 96;
+const MAX_LINE_VERTS = 8192;
+const MAX_POINT_VERTS = 2048;
+const TRAIL_POINTS = 12;
+const DASH_ON_PX = 26;
+const DASH_OFF_PX = 16;
+
+const VERTEX_HEAD = `
+attribute vec3 aPos;
+attribute float aAlpha;
+uniform vec2 uResolution;
+varying float vAlpha;
+varying vec3 vPos;
+`;
+
+const LINE_VERTEX = VERTEX_HEAD + `
+void main() {
+  vPos = aPos;
+  vAlpha = aAlpha;
+  vec2 clip = vec2((aPos.x / uResolution.x) * 2.0 - 1.0, 1.0 - (aPos.y / uResolution.y) * 2.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
+}
+`;
+
+const POINT_VERTEX = VERTEX_HEAD + `
+attribute float aSize;
+uniform float uDpr;
+void main() {
+  vPos = aPos;
+  vAlpha = aAlpha;
+  vec2 clip = vec2((aPos.x / uResolution.x) * 2.0 - 1.0, 1.0 - (aPos.y / uResolution.y) * 2.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
+  gl_PointSize = aSize * uDpr;
+}
+`;
+
+const FRAGMENT_HEAD = `
+precision mediump float;
+uniform vec3 uColor;
+uniform vec2 uOrbCenter;
+uniform float uOrbRadius;
+varying float vAlpha;
+varying vec3 vPos;
+void discardOccluded() {
+  if (distance(vPos.xy, uOrbCenter) < uOrbRadius && vPos.z < 0.0) discard;
+}
+`;
+
+const LINE_FRAGMENT = FRAGMENT_HEAD + `
+void main() {
+  discardOccluded();
+  gl_FragColor = vec4(uColor, vAlpha);
+}
+`;
+
+const POINT_FRAGMENT = FRAGMENT_HEAD + `
+void main() {
+  discardOccluded();
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float falloff = smoothstep(0.5, 0.0, length(uv));
+  gl_FragColor = vec4(uColor, vAlpha * falloff);
+}
+`;
+
+function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error("OrbitField: shader allocation failed");
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const detail = gl.getShaderInfoLog(shader) ?? "unknown compile error";
+    gl.deleteShader(shader);
+    throw new Error(`OrbitField: shader compile failed: ${detail}`);
+  }
+  return shader;
+}
+
+function linkProgram(
+  gl: WebGLRenderingContext,
+  vertexSource: string,
+  fragmentSource: string
+): WebGLProgram {
+  const program = gl.createProgram();
+  if (!program) throw new Error("OrbitField: program allocation failed");
+  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
+  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
+  gl.linkProgram(program);
+  gl.deleteShader(vertex);
+  gl.deleteShader(fragment);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const detail = gl.getProgramInfoLog(program) ?? "unknown link error";
+    gl.deleteProgram(program);
+    throw new Error(`OrbitField: program link failed: ${detail}`);
+  }
+  return program;
+}
 
 export class OrbitFieldEngine {
-  private bctx: CanvasRenderingContext2D;
-  private fctx: CanvasRenderingContext2D;
+  private gl: WebGLRenderingContext;
+  private lineProgram: WebGLProgram;
+  private pointProgram: WebGLProgram;
+  private lineBuffer: WebGLBuffer;
+  private pointBuffer: WebGLBuffer;
+  private linePosLoc: number;
+  private lineAlphaLoc: number;
+  private lineResLoc: WebGLUniformLocation | null;
+  private lineOrbCenterLoc: WebGLUniformLocation | null;
+  private lineOrbRadiusLoc: WebGLUniformLocation | null;
+  private lineColorLoc: WebGLUniformLocation | null;
+  private pointPosLoc: number;
+  private pointAlphaLoc: number;
+  private pointSizeLoc: number;
+  private pointResLoc: WebGLUniformLocation | null;
+  private pointOrbCenterLoc: WebGLUniformLocation | null;
+  private pointOrbRadiusLoc: WebGLUniformLocation | null;
+  private pointColorLoc: WebGLUniformLocation | null;
+  private pointDprLoc: WebGLUniformLocation | null;
+  private lineData = new Float32Array(MAX_LINE_VERTS * 4);
+  private pointData = new Float32Array(MAX_POINT_VERTS * 5);
   private cur: FieldPreset = { ...FIELD_PRESETS.thinking, intensity: 0 };
   private tgt: FieldPreset = { ...FIELD_PRESETS.thinking, intensity: 0 };
   private activeKey: string | null = null;
@@ -115,17 +231,45 @@ export class OrbitFieldEngine {
   private motion: number[] = ORBITS.map(() => 0);
   private t = 0; private dust = 0; private flowPhase = 0; private smoothedAudio = 0;
   private accent: [number, number, number] = [0, 219, 233];
-  private accentPrefix = 'rgba(0,219,233,';
   private light = false;
-  private sprite: HTMLCanvasElement | null = null;
-  // geometry (css px)
-  private bw = 0; private bh = 0; private cx = 0; private cy = 0; private R = 100; private box = 200; private dpr = 1;
+  // geometry (css px, canvas-relative)
+  private bw = 0; private bh = 0; private cx = 0; private cy = 0; private R = 100; private dpr = 1;
   private cleared = true;
 
-  constructor(private back: HTMLCanvasElement, private front: HTMLCanvasElement, private wrap: HTMLElement) {
-    this.bctx = back.getContext('2d')!;
-    this.fctx = front.getContext('2d')!;
-    this.buildSprite();
+  constructor(private canvas: HTMLCanvasElement, private wrap: HTMLElement) {
+    const gl =
+      (canvas.getContext('webgl2', { alpha: true, antialias: true, depth: false, stencil: false }) as WebGLRenderingContext | null) ||
+      canvas.getContext('webgl', { alpha: true, antialias: true, depth: false, stencil: false });
+    if (!gl) throw new Error("OrbitField: WebGL unavailable");
+    this.gl = gl;
+    this.lineProgram = linkProgram(gl, LINE_VERTEX, LINE_FRAGMENT);
+    this.pointProgram = linkProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
+
+    const lineBuffer = gl.createBuffer();
+    const pointBuffer = gl.createBuffer();
+    if (!lineBuffer || !pointBuffer) throw new Error("OrbitField: buffer allocation failed");
+    this.lineBuffer = lineBuffer;
+    this.pointBuffer = pointBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.lineData.byteLength, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.pointData.byteLength, gl.DYNAMIC_DRAW);
+    this.linePosLoc = gl.getAttribLocation(this.lineProgram, 'aPos');
+    this.lineAlphaLoc = gl.getAttribLocation(this.lineProgram, 'aAlpha');
+    this.lineResLoc = gl.getUniformLocation(this.lineProgram, 'uResolution');
+    this.lineOrbCenterLoc = gl.getUniformLocation(this.lineProgram, 'uOrbCenter');
+    this.lineOrbRadiusLoc = gl.getUniformLocation(this.lineProgram, 'uOrbRadius');
+    this.lineColorLoc = gl.getUniformLocation(this.lineProgram, 'uColor');
+    this.pointPosLoc = gl.getAttribLocation(this.pointProgram, 'aPos');
+    this.pointAlphaLoc = gl.getAttribLocation(this.pointProgram, 'aAlpha');
+    this.pointSizeLoc = gl.getAttribLocation(this.pointProgram, 'aSize');
+    this.pointResLoc = gl.getUniformLocation(this.pointProgram, 'uResolution');
+    this.pointOrbCenterLoc = gl.getUniformLocation(this.pointProgram, 'uOrbCenter');
+    this.pointOrbRadiusLoc = gl.getUniformLocation(this.pointProgram, 'uOrbRadius');
+    this.pointColorLoc = gl.getUniformLocation(this.pointProgram, 'uColor');
+    this.pointDprLoc = gl.getUniformLocation(this.pointProgram, 'uDpr');
+    gl.enable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
   }
 
   /** Orb silhouette radius as a fraction of the orb box (camera z=6.95, fov 45, sphere 2.30). */
@@ -142,9 +286,7 @@ export class OrbitFieldEngine {
 
   setColors(accent: [number, number, number], light: boolean) {
     this.accent = accent;
-    this.accentPrefix = `rgba(${accent[0]},${accent[1]},${accent[2]},`;
     this.light = light;
-    this.buildSprite();
   }
 
   /** True when fully faded out — the host may stop its frame loop. */
@@ -154,37 +296,34 @@ export class OrbitFieldEngine {
     const r = this.wrap.getBoundingClientRect();
     this.dpr = Math.min(dprIn, 1.5);
     this.bw = window.innerWidth; this.bh = window.innerHeight;
-    this.box = r.width;
     this.R = r.width * OrbitFieldEngine.ORB_FRAC;
+    // Canvas covers the viewport (like the old back canvas) so large orbits
+    // are not clipped to the orb box; vertex positions are canvas-relative.
     this.cx = r.left + r.width / 2; this.cy = r.top + r.height / 2;
-    const b = this.back.style;
-    b.left = `${-r.left}px`; b.top = `${-r.top}px`; b.width = `${this.bw}px`; b.height = `${this.bh}px`;
-    this.back.width = Math.round(this.bw * this.dpr); this.back.height = Math.round(this.bh * this.dpr);
-    this.front.width = Math.round(r.width * this.dpr); this.front.height = Math.round(r.height * this.dpr);
-  }
-
-  private buildSprite() {
-    const s = document.createElement('canvas'); s.width = s.height = 64;
-    const g = s.getContext('2d')!, [r, gg, b] = this.accent;
-    const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grd.addColorStop(0, `rgba(${r},${gg},${b},0.95)`);
-    grd.addColorStop(0.25, `rgba(${r},${gg},${b},0.35)`);
-    grd.addColorStop(1, `rgba(${r},${gg},${b},0)`);
-    g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
-    this.sprite = s;
+    const s = this.canvas.style;
+    s.left = `${-r.left}px`; s.top = `${-r.top}px`; s.width = `${this.bw}px`; s.height = `${this.bh}px`;
+    this.canvas.width = Math.round(this.bw * this.dpr); this.canvas.height = Math.round(this.bh * this.dpr);
+    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
   }
 
   frame(dt: number, rawAudioEnergy = 0) {
+    const gl = this.gl;
     const k = 1 - Math.exp(-dt * 2.2);
     const c = this.cur, g = this.tgt;
-    (Object.keys(c) as (keyof FieldPreset)[]).forEach((key) => { c[key] += (g[key] - c[key]) * k; });
+    c.intensity += (g.intensity - c.intensity) * k;
+    c.speed += (g.speed - c.speed) * k;
+    c.orbits += (g.orbits - c.orbits) * k;
+    c.nodes += (g.nodes - c.nodes) * k;
+    c.trail += (g.trail - c.trail) * k;
+    c.flow += (g.flow - c.flow) * k;
+    c.scale += (g.scale - c.scale) * k;
+    c.orbScale += (g.orbScale - c.orbScale) * k;
     if (this.isIdle()) {
-      if (!this.cleared) { this.bctx.clearRect(0, 0, this.back.width, this.back.height); this.fctx.clearRect(0, 0, this.front.width, this.front.height); this.cleared = true; }
+      if (!this.cleared) { gl.clear(gl.COLOR_BUFFER_BIT); this.cleared = true; }
       return;
     }
     this.cleared = false;
 
-    // Smooth voice energy envelope (fast attack, gentle release) so orbits resonate with speech
     const clampedAudio = Math.min(1, Math.max(0, rawAudioEnergy));
     const audioRate = clampedAudio > this.smoothedAudio ? 1 - Math.exp(-dt * 10) : 1 - Math.exp(-dt * 2.8);
     this.smoothedAudio += (clampedAudio - this.smoothedAudio) * audioRate;
@@ -195,44 +334,47 @@ export class OrbitFieldEngine {
       for (let j = 0; j < MAX_NODES; j++) this.phase[i][j] += o.w * c.speed * dt;
     });
 
-    // Subtle synchronized thinking pulse bob — locked to orb's breathing phase Math.sin(t * 2.3)
     const thinkBob = this.activeKey === 'thinking' ? 0.022 * Math.sin(this.t * 2.3) : 0;
-    // Cutout disc tracks VoxOrb's state scale (0.94 Listening / 1.10 Speaking) so orbits never gap or guillotine
     const effOrbR = this.R * (c.orbScale + thinkBob);
- 
-    const d = this.dpr;
-    // back canvas: everything, with the orb disc cut out
-    const b = this.bctx; b.setTransform(d, 0, 0, d, 0, 0); b.clearRect(0, 0, this.bw, this.bh);
-    b.save(); b.beginPath(); b.rect(0, 0, this.bw, this.bh); b.arc(this.cx, this.cy, effOrbR, 0, TAU); b.clip('evenodd');
-    this.draw(b, false, this.cx, this.cy, thinkBob); b.restore();
-    // front canvas: near halves only, inside the disc
-    const f = this.fctx; f.setTransform(d, 0, 0, d, 0, 0); f.clearRect(0, 0, this.box, this.box);
-    f.save(); f.beginPath(); f.arc(this.box / 2, this.box / 2, effOrbR + 1, 0, TAU); f.clip();
-    this.draw(f, true, this.box / 2, this.box / 2, thinkBob); f.restore();
-  }
-
-  private rgba(a: number): string {
-    const clamped = a > 1 ? 1 : a < 0 ? 0 : Math.round(a * 1000) / 1000;
-    return `${this.accentPrefix}${clamped})`;
-  }
-
-  private draw(ctx: CanvasRenderingContext2D, frontOnly: boolean, cx: number, cy: number, thinkBob: number) {
-    const c = this.cur, R = this.R, lw = this.light ? 1.3 : 1;
     const gain = (this.light ? 1.25 : 1) * (1 + this.smoothedAudio * 0.22);
-    ctx.lineCap = 'round';
 
-    // concentric waves (back only — they never reach the orb face)
-    if (!frontOnly) {
-      ctx.lineWidth = lw; ctx.setLineDash(EMPTY_DASH);
-      [1.9, 3.1, 4.6, 6.4].forEach((m) => {
-        ctx.strokeStyle = this.rgba(0.05 * c.intensity * gain);
-        ctx.beginPath(); ctx.arc(cx, cy, m * R * (c.scale + thinkBob), 0, TAU); ctx.stroke();
-      });
-      const fa = Math.min(1, Math.abs(c.flow));
-      if (fa > 0.02) for (let q = 0; q < 3; q++) {
+    let lineCount = 0;
+    let pointCount = 0;
+    const pushLine = (x0: number, y0: number, z0: number, a0: number, x1: number, y1: number, z1: number, a1: number) => {
+      if (lineCount + 2 > MAX_LINE_VERTS) return;
+      const o = lineCount * 4;
+      this.lineData[o] = x0; this.lineData[o + 1] = y0; this.lineData[o + 2] = z0; this.lineData[o + 3] = a0;
+      this.lineData[o + 4] = x1; this.lineData[o + 5] = y1; this.lineData[o + 6] = z1; this.lineData[o + 7] = a1;
+      lineCount += 2;
+    };
+    const pushPoint = (x: number, y: number, z: number, alpha: number, size: number) => {
+      if (pointCount + 1 > MAX_POINT_VERTS) return;
+      const o = pointCount * 5;
+      this.pointData[o] = x; this.pointData[o + 1] = y; this.pointData[o + 2] = z; this.pointData[o + 3] = alpha; this.pointData[o + 4] = size;
+      pointCount += 1;
+    };
+
+    const cx = this.cx, cy = this.cy, R = this.R;
+    const ring = (radius: number, alpha: number, z: number) => {
+      for (let sIdx = 0; sIdx < RING_SEGMENTS; sIdx++) {
+        const t0 = (sIdx / RING_SEGMENTS) * TAU;
+        const t1 = ((sIdx + 1) / RING_SEGMENTS) * TAU;
+        pushLine(
+          cx + radius * Math.cos(t0), cy + radius * Math.sin(t0), z, alpha,
+          cx + radius * Math.cos(t1), cy + radius * Math.sin(t1), z, alpha
+        );
+      }
+    };
+
+    // Concentric waves — always behind the orb plane (z < 0 discards inside the disc).
+    [1.9, 3.1, 4.6, 6.4].forEach((m) => {
+      ring(m * R * (c.scale + thinkBob), Math.min(1, 0.05 * c.intensity * gain), -0.5);
+    });
+    const fa = Math.min(1, Math.abs(c.flow));
+    if (fa > 0.02) {
+      for (let q = 0; q < 3; q++) {
         const u = (((this.flowPhase + q / 3) % 1) + 1) % 1;
-        ctx.strokeStyle = this.rgba(Math.sin(Math.PI * u) * 0.16 * fa * c.intensity * gain);
-        ctx.beginPath(); ctx.arc(cx, cy, R * (1.3 + 5.5 * u), 0, TAU); ctx.stroke();
+        ring(R * (1.3 + 5.5 * u), Math.min(1, Math.sin(Math.PI * u) * 0.16 * fa * c.intensity * gain), -0.5);
       }
     }
 
@@ -240,79 +382,147 @@ export class OrbitFieldEngine {
       const vis = Math.max(0, Math.min(1, c.orbits - i)) * c.intensity;
       if (vis < 0.01) return;
       const m = this.motion[i];
-      // ── geometry: a tilted circle (tilt ψ), seen from the front ──
       let a = o.a * R * (c.scale + thinkBob), kk = o.k, phi = (o.phi * Math.PI) / 180;
       if (o.motion === 'precess') phi += m;
       if (o.motion === 'breathe') { a *= 1 + 0.07 * Math.sin(m); kk = Math.min(0.95, o.k * (1 + 0.3 * Math.sin(m * 0.7 + 1))); }
       const psi = o.motion === 'tumble' ? Math.acos(Math.min(0.99, o.k)) + m : Math.acos(Math.min(0.99, kk));
       const cosP = Math.cos(psi), sinP = Math.sin(psi);
       const ry = Math.max(0.02 * a, a * Math.abs(cosP));
-      const ns = sinP * (cosP >= 0 ? 1 : -1) >= 0 ? 1 : -1;   // which half of the ellipse is nearest the viewer
-      const lo = ns > 0 ? 0 : Math.PI;                          // near arc = [lo, lo+π], far arc = the rest
+      const ns = sinP * (cosP >= 0 ? 1 : -1) >= 0 ? 1 : -1;
       const ox = cx + o.ox * R, oy = cy + o.oy * R;
       const cos = Math.cos(phi), sin = Math.sin(phi), dir = o.w >= 0 ? 1 : -1;
       const shim = 1 - o.shimmer + o.shimmer * (0.5 + 0.5 * Math.sin(this.t * 0.5 + i * 2.1));
       const base = o.alpha * vis * gain * shim;
 
-      // ── track ──
-      const pass = (aa: number, lwm: number, dash: number[], off: number, sc: number) => {
-        ctx.lineWidth = lw * lwm; ctx.setLineDash(dash); ctx.lineDashOffset = off;
-        if (!frontOnly) {
-          ctx.strokeStyle = this.rgba(base * 0.7 * aa);
-          ctx.beginPath(); ctx.ellipse(ox, oy, a * sc, ry * sc, phi, lo + Math.PI, lo + TAU); ctx.stroke();
-        }
-        ctx.strokeStyle = this.rgba(base * aa);
-        ctx.beginPath(); ctx.ellipse(ox, oy, a * sc, ry * sc, phi, lo, lo + Math.PI); ctx.stroke();
+      const pointOnOrbit = (theta: number): [number, number, number] => {
+        const xr = a * Math.cos(theta), yr = ry * Math.sin(theta);
+        return [ox + xr * cos - yr * sin, oy + xr * sin + yr * cos, Math.sin(theta) * ns];
       };
-      switch (o.style) {
-        case 'dust':   pass(1.1, 1.5, DUST_DASH, -this.dust * dir, 1); break;
-        case 'dash':   pass(1, 1, DASH_DASH, -this.dust * 3 * dir, 1); break;
-        case 'band':   pass(0.45, 4.5, EMPTY_DASH, 0, 1); pass(0.9, 1, EMPTY_DASH, 0, 1); break;
-        case 'double': pass(1, 1, EMPTY_DASH, 0, 1); pass(0.6, 1, EMPTY_DASH, 0, 1.045); break;
-        default:       pass(1, 1, EMPTY_DASH, 0, 1);
-      }
-      ctx.setLineDash(EMPTY_DASH);
 
-      // ── nodes + comet trails ──
+      if (o.style === 'dust') {
+        // Dotted track: points travelling along the ellipse.
+        const dustAlpha = Math.min(1, base * 1.1);
+        for (let sIdx = 0; sIdx < RING_SEGMENTS; sIdx++) {
+          const theta = (sIdx / RING_SEGMENTS) * TAU + this.dust * dir;
+          const [x, y, z] = pointOnOrbit(theta);
+          pushPoint(x, y, z, dustAlpha, 3.2);
+        }
+      } else {
+        const passes: Array<{ scale: number; alphaMul: number }> =
+          o.style === 'band'
+            ? [{ scale: 1, alphaMul: 0.45 }, { scale: 1, alphaMul: 0.9 }]
+            : o.style === 'double'
+              ? [{ scale: 1, alphaMul: 1 }, { scale: 1.045, alphaMul: 0.6 }]
+              : [{ scale: 1, alphaMul: 1 }];
+        const circumference = TAU * a;
+        for (const pass of passes) {
+          const segAlpha = Math.min(1, base * pass.alphaMul);
+          const scaled = (p: [number, number, number]): [number, number, number] =>
+            pass.scale === 1
+              ? p
+              : [ox + (p[0] - ox) * pass.scale, oy + (p[1] - oy) * pass.scale, p[2]];
+          let prev = scaled(pointOnOrbit(0));
+          for (let sIdx = 1; sIdx <= RING_SEGMENTS; sIdx++) {
+            const theta = (sIdx / RING_SEGMENTS) * TAU;
+            const cur = scaled(pointOnOrbit(theta));
+            if (o.style === 'dash') {
+              const arcPos = ((theta / TAU) * circumference - this.dust * 3 * dir) % (DASH_ON_PX + DASH_OFF_PX);
+              const wrapped = arcPos < 0 ? arcPos + DASH_ON_PX + DASH_OFF_PX : arcPos;
+              if (wrapped < DASH_ON_PX) {
+                pushLine(prev[0], prev[1], prev[2], segAlpha, cur[0], cur[1], cur[2], segAlpha);
+              }
+            } else {
+              pushLine(prev[0], prev[1], prev[2], segAlpha, cur[0], cur[1], cur[2], segAlpha);
+            }
+            prev = cur;
+          }
+        }
+      }
+
+      // Nodes + comet trails as points.
       const slots = o.nodes > 0 ? Math.min(MAX_NODES, Math.ceil(o.nodes * c.nodes)) : 0;
       for (let j = 0; j < slots; j++) {
         const na = Math.max(0, Math.min(1, o.nodes * c.nodes - j)) * vis * (0.55 + 0.45 * shim) * (1 + this.smoothedAudio * 0.25);
         if (na < 0.02) continue;
         const th = this.phase[i][j];
-        const T = 11, step = 0.03 * c.trail;
-        for (let s = T; s >= 0; s--) {
-          const t2 = th - dir * s * step;
-          const sy = Math.sin(t2);
-          const near = sy * ns >= 0;
-          if (frontOnly && !near) continue;
-          const xr = a * Math.cos(t2), yr = ry * sy;
-          const x = ox + xr * cos - yr * sin, y = oy + xr * sin + yr * cos;
-          if (s === 0) {
-            const gs = 15 + (near ? 3 : 0);
-            ctx.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
-            ctx.globalAlpha = na * (near ? 1 : 0.7);
-            ctx.drawImage(this.sprite!, x - gs, y - gs, gs * 2, gs * 2);
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.fillStyle = this.rgba(na * (this.light ? 1 : 0.95));
-            ctx.beginPath(); ctx.arc(x, y, 1.7, 0, TAU); ctx.fill();
-            ctx.globalAlpha = 1;
+        const step = 0.03 * c.trail;
+        for (let sTrail = 0; sTrail < TRAIL_POINTS; sTrail++) {
+          const theta = th - dir * sTrail * step;
+          const [x, y, z] = pointOnOrbit(theta);
+          const near = z >= 0;
+          const fade = 1 - sTrail / TRAIL_POINTS;
+          if (sTrail === 0) {
+            pushPoint(x, y, z, Math.min(1, na * (near ? 1 : 0.7)), near ? 30 : 26);
           } else {
-            const f = 1 - s / T;
-            ctx.fillStyle = this.rgba(na * f * f * 0.85 * (near ? 1 : 0.7));
-            ctx.beginPath(); ctx.arc(x, y, 1.1 * (0.5 + 0.5 * f), 0, TAU); ctx.fill();
+            pushPoint(x, y, z, Math.min(1, na * fade * fade * 0.85 * (near ? 1 : 0.7)), 4 + 5 * fade);
           }
         }
       }
     });
+
+    this.drawGpu(lineCount, pointCount, effOrbR);
+  }
+
+  private drawGpu(lineCount: number, pointCount: number, orbRadius: number) {
+    const gl = this.gl;
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (this.light) {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    }
+    const [r, g, b] = this.accent;
+    const color: [number, number, number] = [r / 255, g / 255, b / 255];
+
+    if (lineCount > 0) {
+      gl.useProgram(this.lineProgram);
+      gl.uniform2f(this.lineResLoc, this.bw, this.bh);
+      gl.uniform2f(this.lineOrbCenterLoc, this.cx, this.cy);
+      gl.uniform1f(this.lineOrbRadiusLoc, orbRadius);
+      gl.uniform3f(this.lineColorLoc, color[0], color[1], color[2]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.lineData.subarray(0, lineCount * 4));
+      gl.enableVertexAttribArray(this.linePosLoc);
+      gl.enableVertexAttribArray(this.lineAlphaLoc);
+      gl.vertexAttribPointer(this.linePosLoc, 3, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(this.lineAlphaLoc, 1, gl.FLOAT, false, 16, 12);
+      gl.drawArrays(gl.LINES, 0, lineCount);
+      gl.disableVertexAttribArray(this.linePosLoc);
+      gl.disableVertexAttribArray(this.lineAlphaLoc);
+    }
+
+    if (pointCount > 0) {
+      gl.useProgram(this.pointProgram);
+      gl.uniform2f(this.pointResLoc, this.bw, this.bh);
+      gl.uniform2f(this.pointOrbCenterLoc, this.cx, this.cy);
+      gl.uniform1f(this.pointOrbRadiusLoc, orbRadius);
+      gl.uniform3f(this.pointColorLoc, color[0], color[1], color[2]);
+      gl.uniform1f(this.pointDprLoc, this.dpr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.pointData.subarray(0, pointCount * 5));
+      gl.enableVertexAttribArray(this.pointPosLoc);
+      gl.enableVertexAttribArray(this.pointAlphaLoc);
+      gl.enableVertexAttribArray(this.pointSizeLoc);
+      gl.vertexAttribPointer(this.pointPosLoc, 3, gl.FLOAT, false, 20, 0);
+      gl.vertexAttribPointer(this.pointAlphaLoc, 1, gl.FLOAT, false, 20, 12);
+      gl.vertexAttribPointer(this.pointSizeLoc, 1, gl.FLOAT, false, 20, 16);
+      gl.drawArrays(gl.POINTS, 0, pointCount);
+      gl.disableVertexAttribArray(this.pointPosLoc);
+      gl.disableVertexAttribArray(this.pointAlphaLoc);
+      gl.disableVertexAttribArray(this.pointSizeLoc);
+    }
   }
 
   dispose(): void {
-    if (this.sprite) {
-      this.sprite.width = 1;
-      this.sprite.height = 1;
-      this.sprite = null;
-    }
-    this.bctx.clearRect(0, 0, this.back.width, this.back.height);
-    this.fctx.clearRect(0, 0, this.front.width, this.front.height);
+    // Shrink the backing store before context teardown (WebKitGTK invariant).
+    this.canvas.width = 1;
+    this.canvas.height = 1;
+    const gl = this.gl;
+    gl.deleteBuffer(this.lineBuffer);
+    gl.deleteBuffer(this.pointBuffer);
+    gl.deleteProgram(this.lineProgram);
+    gl.deleteProgram(this.pointProgram);
+    const ext = gl.getExtension('WEBGL_lose_context');
+    ext?.loseContext();
   }
 }

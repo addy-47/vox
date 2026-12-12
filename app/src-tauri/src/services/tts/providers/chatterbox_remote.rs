@@ -10,14 +10,11 @@ use std::{
 use anyhow::{anyhow, Result};
 
 use super::{speed_range, SynthesisContext, TtsProvider};
-use crate::{
-    core::events::AudioIntent,
-    services::{
-        audio::PlaybackEngine,
-        tts::{
-            ParamRange, ProviderCaps, TtsVoiceSource, MAX_SPEED, MIN_SPEED, TTS_CHUNK_SIZE,
-            TTS_SAMPLE_RATE,
-        },
+use crate::services::{
+    audio::PlaybackEngine,
+    tts::{
+        ParamRange, ProviderCaps, TtsVoiceSource, MAX_SPEED, MIN_SPEED, TTS_CHUNK_SIZE,
+        TTS_SAMPLE_RATE,
     },
 };
 
@@ -150,7 +147,6 @@ fn stream_pcm_response(
     mut response: reqwest::blocking::Response,
     speed: f32,
     turn_id: u32,
-    intent: AudioIntent,
     cancel: &Arc<AtomicBool>,
     playback: &Arc<PlaybackEngine>,
 ) -> Result<usize> {
@@ -199,7 +195,7 @@ fn stream_pcm_response(
                         chunk_samples
                     };
 
-                    playback.ingest_chunk_with_intent(&stretched_chunk, intent);
+                    playback.ingest_synthesis_chunk(&stretched_chunk);
                 }
             }
             Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
@@ -215,7 +211,7 @@ fn stream_pcm_response(
             raw_pcm_samples
         };
 
-        playback.ingest_chunk_with_intent(&stretched_chunk, intent);
+        playback.ingest_synthesis_chunk(&stretched_chunk);
     }
 
     Ok(total_samples_received)
@@ -288,14 +284,8 @@ impl TtsProvider for ChatterboxRemoteProvider {
         }
 
         let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
-        let total_samples = stream_pcm_response(
-            response,
-            speed,
-            ctx.turn_id,
-            ctx.intent,
-            &ctx.cancel,
-            ctx.playback,
-        )?;
+        let total_samples =
+            stream_pcm_response(response, speed, ctx.turn_id, &ctx.cancel, ctx.playback)?;
 
         let elapsed = start.elapsed().as_secs_f32();
         let audio_duration = total_samples as f32 / TTS_SAMPLE_RATE as f32;

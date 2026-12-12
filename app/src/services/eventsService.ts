@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "./transport";
+import { recordIpcEvent } from "@/shared/lib/voxPerf";
 import type { PersonalMemoryRecord } from "./memoryService";
 
 /**
@@ -14,7 +15,8 @@ export type InteractionState =
   | "Paused"
   | "Error"
   | "Sleeping"
-  | "Working";
+  | "Working"
+  | "AwaitingInput";
 
 export const VALID_INTERACTION_STATES = new Set<InteractionState>([
   "Idle",
@@ -26,6 +28,7 @@ export const VALID_INTERACTION_STATES = new Set<InteractionState>([
   "Error",
   "Sleeping",
   "Working",
+  "AwaitingInput",
 ]);
 
 /** Canonical Rust `InteractionOwner` enum (core/state.rs). */
@@ -138,6 +141,159 @@ export interface TurnMetricsPayload {
   context_window: number;
 }
 
+// ── Domain 6: tool activity & artifacts (core/events.rs) ────────────────────
+
+/** Canonical lifecycle status of one tool call in the activity timeline. */
+export type ActivityCallStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "backgrounded";
+
+/** Persisted summary of a single tool call for timeline hydration. */
+export interface ActivityCallSummary {
+  callId: string;
+  toolName: string;
+  status: ActivityCallStatus;
+  parallelGroupId?: string;
+  outputPreview?: string;
+  error?: string;
+  durationMs: number;
+  metadata?: string;
+}
+
+/** Metadata summary of a durable Markdown artifact stored under `brain/artifacts/`. */
+export interface SessionArtifactSummary {
+  artifactId: string;
+  sessionId: number;
+  turnId: number;
+  callId?: string;
+  title: string;
+  kind: string;
+  filename: string;
+  version: number;
+  byteSize: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A durable artifact with its full Markdown body loaded on demand. */
+export interface ArtifactDocument {
+  summary: SessionArtifactSummary;
+  content: string;
+}
+
+/** A pre-grouped parallel step batch as persisted by the backend. */
+export interface ActivityGroupSummary {
+  groupId: string;
+  turnId: number;
+  stepIndex: number;
+  calls: ActivityCallSummary[];
+}
+
+/** Read-only activity and artifact history for a session. */
+export interface SessionTimelineResult {
+  /** Flat call list (D6-10 contract, always present). */
+  activities: ActivityCallSummary[];
+  /** Pre-grouped calls; absent on older payloads that only carry `activities`. */
+  activityGroups?: ActivityGroupSummary[];
+  artifacts: SessionArtifactSummary[];
+}
+
+/** A selectable answer offered for a single question. */
+export interface QuestionOption {
+  label: string;
+  description?: string;
+}
+
+/** A single question presented to the user by the `ask_user` tool. */
+export interface QuestionItem {
+  header: string;
+  question: string;
+  options: QuestionOption[];
+  multiple: boolean;
+}
+
+/** A user's structured answer to one question. */
+export interface UserQuestionAnswer {
+  questionIndex: number;
+  header: string;
+  selected: string[];
+  customText?: string;
+}
+
+/** Payload announcing a new parallel step group. */
+export interface StepGroupStartedPayload {
+  type: "step_group_started";
+  turnId: number;
+  stepIndex: number;
+  groupId: string;
+  calls: ActivityCallSummary[];
+}
+
+/** Payload announcing a single tool call has started. */
+export interface CallStartedPayload {
+  type: "call_started";
+  turnId: number;
+  stepIndex: number;
+  groupId: string;
+  callId: string;
+  toolName: string;
+  args: unknown;
+  startedAt: number;
+}
+
+/** Payload reporting a single tool call has finished. */
+export interface CallFinishedPayload {
+  type: "call_finished";
+  turnId: number;
+  stepIndex: number;
+  callId: string;
+  status: ActivityCallStatus;
+  durationMs: number;
+  summary?: string;
+  outputPreview?: string;
+  spilloverPath?: string;
+  error?: string;
+  metadata?: unknown;
+}
+
+/** Payload announcing that the user must answer one or more questions. */
+export interface QuestionPromptedPayload {
+  type: "question_prompted";
+  turnId: number;
+  callId: string;
+  questions: QuestionItem[];
+}
+
+/** Payload reporting that a pending question was answered, skipped, or dismissed. */
+export interface QuestionResolvedPayload {
+  type: "question_resolved";
+  turnId: number;
+  callId: string;
+  status: string;
+  answers: UserQuestionAnswer[];
+}
+
+/** Payload announcing a durable artifact is ready to view. */
+export interface ArtifactReadyPayload {
+  type: "artifact_ready";
+  turnId: number;
+  callId: string;
+  artifact: SessionArtifactSummary;
+}
+
+/** Granular agent activity emitted on the `tool_activity` IPC channel. */
+export type ToolActivityPayload =
+  | StepGroupStartedPayload
+  | CallStartedPayload
+  | CallFinishedPayload
+  | QuestionPromptedPayload
+  | QuestionResolvedPayload
+  | ArtifactReadyPayload;
+
 /**
  * Canonical IPC Event Map mirroring Rust `IpcEvent` registry in `core/events.rs`.
  */
@@ -150,6 +306,7 @@ export interface IpcEventMap {
   telemetry: TelemetryData;
   system_stats: SystemStatsPayload;
   turn_metrics: TurnMetricsPayload;
+  tool_activity: ToolActivityPayload;
   "settings-updated": void;
   toggle_tray: void;
   notification_created: NotificationRecord;
@@ -203,7 +360,10 @@ export function on<K extends keyof IpcEventMap>(
 
   activeListeners.add(cleanup);
 
-  listen<IpcEventMap[K]>(eventName, (event) => handler(event.payload))
+  listen<IpcEventMap[K]>(eventName, (event) => {
+    recordIpcEvent(eventName);
+    handler(event.payload);
+  })
     .then((u) => {
       if (cancelled) {
         u();
@@ -336,6 +496,10 @@ export function onSessionsChanged(handler: () => void): () => void {
 
 export function onTurnMetrics(handler: (payload: TurnMetricsPayload) => void): () => void {
   return on("turn_metrics", handler);
+}
+
+export function onToolActivity(handler: (payload: ToolActivityPayload) => void): () => void {
+  return on("tool_activity", handler);
 }
 
 export function onMemoryIngestionUpdated(handler: () => void): () => void {

@@ -9,6 +9,7 @@ export const HOME_CONTROLS_COPY = {
   engage: {
     ariaLabel: "Engage Vox",
     stopAriaLabel: "Stop Vox",
+    stopTurnAriaLabel: "Stop current turn (Esc)",
   },
   passive: {
     pauseAriaLabel: "Pause Vox",
@@ -75,5 +76,33 @@ export const DIALOGUE_COPY = {
   readLess: "Show less",
   toolCallInputs: "Inputs:",
   toolCallOutputs: "Output:",
+} as const;
+
+export const ASK_USER_COPY = {
+  awaitingBanner: "Question awaiting answer",
+  inputPlaceholder: "Or type / speak your answer...",
+  inputAriaLabel: "Answer to the current question",
+  skip: "Skip",
+  submit: "Submit",
+  submitFailed: "Could not submit your answer.",
+  progress: (index: number, total: number) => `${index + 1} / ${total}`,
+} as const;
+
+export const ARTIFACT_COPY = {
+  viewerAria: "Artifact viewer",
+  markdownBadge: "Markdown",
+  close: "Close artifact",
+  copy: "Copy",
+} as const;
+
+export const ACTIVITY_COPY = {
+  step: (index: number) => `Step ${index}`,
+  toolSingular: "tool",
+  toolPlural: "tools",
+  viewLog: "View log",
+  retry: "Retry",
+  lineRange: (start: number, end: number) => `lines ${start}–${end}`,
+  artifactLoadFailed: "Could not open the artifact.",
+  taskLogFailed: "Could not load the task log.",
 } as const;
 

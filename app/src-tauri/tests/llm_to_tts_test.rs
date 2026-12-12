@@ -2,7 +2,7 @@
 //! llm_to_tts_test.rs — LLM to TTS chunking seam
 //! ============================================================================
 //! Category  : Integration (Seam 8 — token stream → clauses → TTS commands)
-//! Component : services/harness/stages/streaming/chunker.rs + services/harness/steps.rs
+//! Component : harness/stages/streaming/chunker.rs + harness/steps.rs
 //!             + services/tts/actor.rs + pipeline/assistant/llm.rs
 //! Binary    : llm_to_tts_test
 //! Prereqs   : the deterministic scripted tests need no model; the Qwen scenario
@@ -25,12 +25,12 @@ use std::{
 
 use vox_lib::{
     core::{
-        events::{AudioIntent, InteractionMode, PipelineMode, VoxEvent},
+        events::{InteractionMode, PipelineMode, VoxEvent},
         state::{InteractionOwner, InteractionState},
     },
+    harness::{Harness, Role, TurnExecutionRequest, TurnOutcome},
     pipeline::{router::spawn_router, RoutingContext},
     services::{
-        harness::{Harness, TurnExecutionRequest, TurnOutcome},
         llm::{
             actor::{spawn_llm_worker, LlmCommand},
             EmbeddedProvider,
@@ -38,7 +38,6 @@ use vox_lib::{
         tts::TtsCommand,
     },
 };
-
 
 /// Builds the modular harness rig shared by the deterministic tests and the real-model
 /// test: scripted or real LLM worker, router consuming the pipeline channel.
@@ -66,7 +65,9 @@ impl SeamRig {
             settings.interaction.pipeline_mode = PipelineMode::Modular;
             settings.memory.context_retrieval_enabled = false;
         }
-        state.owner.store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
+        state
+            .owner
+            .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Thinking);
 
         // Single shared pipeline channel, exactly like production: workers and the
@@ -91,20 +92,21 @@ impl SeamRig {
 
         {
             let settings = state.settings.read().unwrap().clone();
-            let prompt = "You are a concise voice assistant. Reply in exactly two short sentences.".to_string();
+            let prompt = "You are a concise voice assistant. Reply in exactly two short sentences."
+                .to_string();
             *state.harness.lock() = Some(Harness::new_modular(
                 Some(1),
                 prompt,
                 None,
                 &settings,
-                vox_lib::services::harness::LlmExecutionParams {
+                vox_lib::harness::LlmExecutionParams {
                     context_window: 8192,
-                    max_output_tokens: 300,
-                    temperature: 0.7,
+                    max_output_tokens: Some(300),
                     reasoning_enabled: false,
+                    temperature: 0.7,
                 },
                 llm_tx.clone(),
-                true,
+                false,
             ));
         }
 
@@ -143,10 +145,15 @@ impl SeamRig {
     }
 
     fn turn_request(&self, query: &str, turn_id: u32) -> TurnExecutionRequest {
+        self.state
+            .pipeline
+            .turn_id
+            .store(turn_id, std::sync::atomic::Ordering::Relaxed);
         TurnExecutionRequest {
             query: query.to_string(),
             turn_id,
-            cancel: self.state.pipeline.turn_token(),
+            cancel: self.state.pipeline.turn_cancel_token(),
+            stream_cancel: self.state.pipeline.stream_cancel_token(),
             owner: InteractionOwner::Assistant,
             llm_tx: Some(self.llm_tx.clone()),
             tts_tx: Some(self.tts_tx.clone()),
@@ -154,7 +161,7 @@ impl SeamRig {
             db: Arc::clone(&self.state.db),
             pipeline_tx: Some(self.pipeline_tx.clone()),
             accumulator: Arc::clone(&self.state.pipeline_accumulator),
-            pending_synthesis_jobs: Arc::clone(&self.state.pipeline.pending_synthesis_jobs),
+            pending_synthesis_jobs: Arc::clone(&self.state.pipeline.pending_tts_jobs),
             emitter: Arc::new(self.app.clone()),
             routing_ctx: self.routing_ctx(),
             app_state: Arc::clone(&self.state),
@@ -164,23 +171,18 @@ impl SeamRig {
     fn routing_ctx(&self) -> RoutingContext {
         RoutingContext::from_app_state(&self.state)
     }
-
 }
 
 /// Collects every `TtsCommand::Generate` received within `timeout`.
 fn drain_tts_generate(
     tts_rx: &mpsc::Receiver<TtsCommand>,
     timeout: Duration,
-) -> Vec<(u32, String, AudioIntent)> {
+) -> Vec<(u32, String)> {
     let deadline = std::time::Instant::now() + timeout;
     let mut clauses = Vec::new();
     loop {
         match tts_rx.try_recv() {
-            Ok(TtsCommand::Generate {
-                turn_id,
-                text,
-                intent,
-            }) => clauses.push((turn_id, text, intent)),
+            Ok(TtsCommand::Generate { turn_id, text }) => clauses.push((turn_id, text)),
             Ok(_) => {}
             Err(mpsc::TryRecvError::Empty) => {
                 if std::time::Instant::now() >= deadline {
@@ -197,16 +199,16 @@ fn drain_tts_generate(
 /// PURPOSE:  Deterministic streaming through a scripted provider must produce TTS clauses.
 /// SCENARIO: "Hello there. How are you today?" streams through Harness::execute_turn.
 /// ASSERTS:  The turn completes with the scripted text, clause dispatches reach the TTS
-///           channel with the right turn_id and TurnResponse intent, and LlmFinished is
+///           channel with the right turn_id, and LlmFinished is
 ///           delivered to the real router before Shutdown.
 /// CLASS:    happy-path
 /// REQUIRES: none
 /// MUTANT:   Drop the clause dispatch in StreamRoutingStage.
 #[tokio::test]
 async fn scripted_stream_dispatches_clauses_to_tts() {
-    let rig = SeamRig::new(Arc::new(
-        common::harness::ScriptedLlmProvider::tokens("Hello there. How are you today?"),
-    ))
+    let rig = SeamRig::new(Arc::new(common::harness::ScriptedLlmProvider::tokens(
+        "Hello there. How are you today?",
+    )))
     .await;
     let turn_id = 202;
 
@@ -231,22 +233,34 @@ async fn scripted_stream_dispatches_clauses_to_tts() {
     assert!(
         clauses.len() >= 2,
         "a two-sentence scripted stream must produce at least two TTS clauses, got {:?}",
-        clauses.iter().map(|(_, t, _)| t).collect::<Vec<_>>()
+        clauses.iter().map(|(_, t)| t).collect::<Vec<_>>()
     );
-    for (tid, _, intent) in &clauses {
+    for (tid, _) in &clauses {
         assert_eq!(*tid, turn_id, "clauses must carry the request turn_id");
-        assert_eq!(*intent, AudioIntent::TurnResponse, "clauses must carry TurnResponse intent");
     }
-    let texts: Vec<&str> = clauses.iter().map(|(_, t, _)| t.as_str()).collect();
+    let texts: Vec<&str> = clauses.iter().map(|(_, t)| t.as_str()).collect();
     assert!(
         texts.iter().any(|t| t.contains("Hello")),
         "first clause must land in TTS, got {:?}",
         texts
     );
     assert!(
-        texts.iter().any(|t| t.contains("How are you") || t.contains("today")),
+        texts
+            .iter()
+            .any(|t| t.contains("How are you") || t.contains("today")),
         "second clause must land in TTS, got {:?}",
         texts
+    );
+
+    // LlmFinished is delivered through the real router. The router marks llm_done
+    // for the active turn; observe that terminal latch before shutdown.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !rig.state.pipeline.is_llm_done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        rig.state.pipeline.is_llm_done(),
+        "the real router must process LlmFinished and latch llm_done"
     );
 
     rig.shutdown();
@@ -260,9 +274,9 @@ async fn scripted_stream_dispatches_clauses_to_tts() {
 /// MUTANT:   Dispatch no clauses for a complete sentence.
 #[tokio::test]
 async fn scripted_complete_sentence_reaches_tts() {
-    let rig = SeamRig::new(Arc::new(
-        common::harness::ScriptedLlmProvider::tokens("Everything is ready for the demo."),
-    ))
+    let rig = SeamRig::new(Arc::new(common::harness::ScriptedLlmProvider::tokens(
+        "Everything is ready for the demo.",
+    )))
     .await;
     let turn_id = 203;
 
@@ -293,9 +307,9 @@ async fn scripted_complete_sentence_reaches_tts() {
 /// MUTANT:   Drop the dispatch for tool-less sentences.
 #[tokio::test]
 async fn tools_registered_but_unused_stream_completes() {
-    let rig = SeamRig::new(Arc::new(
-        common::harness::ScriptedLlmProvider::tokens("Understood, no tools needed."),
-    ))
+    let rig = SeamRig::new(Arc::new(common::harness::ScriptedLlmProvider::tokens(
+        "Understood, no tools needed.",
+    )))
     .await;
     let turn_id = 204;
 
@@ -318,10 +332,9 @@ async fn tools_registered_but_unused_stream_completes() {
 /// PURPOSE:  A real generated turn must stream its clauses to the TTS and commit both
 ///           messages to the harness history.
 /// SCENARIO: The local Qwen model answers a prompt through the real harness turn.
-/// ASSERTS:  The turn completes, `LlmFinished` is delivered to the real router, at least
-///           one clause reaches the TTS as a turn response, the pending job count equals
-///           the clause count, and production committed the query and the answer to the
-///           history.
+/// ASSERTS:  The turn completes, at least one clause reaches the TTS as a turn response,
+///           and production committed both the user query and the assistant answer to
+///           harness history.
 /// CLASS:    happy-path
 /// REQUIRES: the Qwen GGUF model + the production UDS LLM sidecar (F-002 fixed)
 /// MUTANT:   Remove `harness.history.push_assistant_turn(...)` from the completion path.
@@ -371,6 +384,27 @@ async fn harness_turn_streams_clauses_to_tts_and_commits_history() {
             !clauses.is_empty(),
             "Real LLM token streaming must produce at least one TTS clause"
         );
+
+        // The named MUTANT deletes this commit. Assert the persisted conversation pair
+        // rather than trusting a non-empty accumulator.
+        let harness_guard = rig.state.harness.lock();
+        let harness = harness_guard
+            .as_ref()
+            .expect("harness must stay mounted after a completed turn");
+        let messages = harness.messages();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.role == Role::User && m.content.contains("Hello!")),
+            "production must commit the staged user query to history"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.role == Role::Assistant && !m.content.trim().is_empty()),
+            "production must commit the generated assistant answer to history"
+        );
+        drop(harness_guard);
 
         rig.shutdown();
     })

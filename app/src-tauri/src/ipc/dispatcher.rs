@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Manager, State};
 
 use crate::{
-    core::{error::VoxIpcError, state::AppState},
+    core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState},
     ipc::{
         catalog,
         memory::{self, ResolveRevisionsRequest},
@@ -16,8 +16,8 @@ use crate::{
 };
 
 /// Unified command executor servicing both local webview calls and remote network requests.
-pub async fn dispatch_command(
-    app: &AppHandle<Wry>,
+pub async fn dispatch_command<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     _state: &AppState,
     command: &str,
     args: &serde_json::Value,
@@ -40,7 +40,8 @@ pub async fn dispatch_command(
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "end_session" => {
-            pipeline::end_session(app.clone(), st).await?;
+            let force = args.get("force").and_then(|v| v.as_bool());
+            pipeline::end_session(app.clone(), st, force).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "pause_session" => {
@@ -126,7 +127,10 @@ pub async fn dispatch_command(
         }
         "set_appearance" => {
             let theme = args.get("theme").and_then(|v| v.as_str()).map(String::from);
-            let preset = args.get("preset").and_then(|v| v.as_str()).map(String::from);
+            let preset = args
+                .get("preset")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             let dark_accent = args
                 .get("dark_accent")
                 .and_then(|v| v.as_str())
@@ -135,8 +139,14 @@ pub async fn dispatch_command(
                 .get("light_accent")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let dark_bg = args.get("dark_bg").and_then(|v| v.as_str()).map(String::from);
-            let light_bg = args.get("light_bg").and_then(|v| v.as_str()).map(String::from);
+            let dark_bg = args
+                .get("dark_bg")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            let light_bg = args
+                .get("light_bg")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             let result = settings::set_appearance(
                 theme,
                 preset,
@@ -226,6 +236,40 @@ pub async fn dispatch_command(
         "get_transcript_history" => {
             let result = persistence::get_transcript_history(st).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
+        }
+        "submit_user_answer" => {
+            let session_id = required_i64(args, "sessionId")?;
+            let turn_id = required_u32(args, "turnId")?;
+            let call_id = required_string(args, "callId")?;
+            let skipped = args
+                .get("skipped")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let answers = parse_answers(args, skipped)?;
+            pipeline::submit_user_answer(session_id, turn_id, call_id, answers, skipped, st)
+                .await?;
+            Ok(serde_json::json!({ "status": "ok" }))
+        }
+        "get_session_timeline" => {
+            let session_id = required_i64(args, "sessionId")?;
+            let result = pipeline::get_session_timeline(session_id, st).await?;
+            serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
+        }
+        "read_artifact" => {
+            let artifact_id = required_string(args, "artifactId")?;
+            let result = persistence::read_artifact(artifact_id, st).await?;
+            serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
+        }
+        "list_session_artifacts" => {
+            let session_id = required_i64(args, "sessionId")?;
+            let result = persistence::list_session_artifacts(session_id, st).await?;
+            serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
+        }
+        "get_task_log_tail" => {
+            let task_id = required_string(args, "taskId")?;
+            let lines = args.get("lines").and_then(|v| v.as_u64()).map(|u| u as u32);
+            let result = pipeline::get_task_log_tail(task_id, lines, st).await?;
+            Ok(serde_json::json!(result))
         }
 
         // ─── Projects ────────────────────────────────────────────────────────
@@ -653,4 +697,41 @@ pub async fn dispatch_command(
             "Unknown command: {command}"
         ))),
     }
+}
+
+fn required_i64(args: &serde_json::Value, key: &str) -> Result<i64, VoxIpcError> {
+    args.get(key)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| VoxIpcError::InvalidArgument(format!("missing or invalid '{key}'")))
+}
+
+fn required_u32(args: &serde_json::Value, key: &str) -> Result<u32, VoxIpcError> {
+    let value = required_i64(args, key)?;
+    u32::try_from(value)
+        .map_err(|_| VoxIpcError::InvalidArgument(format!("'{key}' is out of range")))
+}
+
+fn required_string(args: &serde_json::Value, key: &str) -> Result<String, VoxIpcError> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .map(String::from)
+        .ok_or_else(|| VoxIpcError::InvalidArgument(format!("missing or invalid '{key}'")))
+}
+
+fn parse_answers(
+    args: &serde_json::Value,
+    skipped: bool,
+) -> Result<Vec<UserQuestionAnswer>, VoxIpcError> {
+    let raw = match args.get("answers") {
+        Some(value) => value.clone(),
+        // A skip needs no answers; any other submission must carry the key.
+        None if skipped => serde_json::json!([]),
+        None => {
+            return Err(VoxIpcError::InvalidArgument(
+                "missing 'answers'".to_string(),
+            ))
+        }
+    };
+    serde_json::from_value(raw)
+        .map_err(|e| VoxIpcError::InvalidArgument(format!("invalid 'answers': {e}")))
 }

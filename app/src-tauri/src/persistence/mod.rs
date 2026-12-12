@@ -6,7 +6,7 @@ use std::{
 
 use turso::{Builder, Connection, Database};
 
-use crate::{core::error::PersistenceError, services::llm::ToolFlow};
+use crate::core::error::PersistenceError;
 
 pub const PERSISTENCE_CHANNEL_CAPACITY: usize = 128;
 pub const WORKER_EVENT_POLL_TIMEOUT: Duration = Duration::from_millis(100);
@@ -14,6 +14,7 @@ pub const PERSISTENCE_RATE_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_QUEUE_RETRY_ATTEMPTS: u32 = 3;
 pub const SQLITE_BUSY_TIMEOUT_MS: u32 = 5000;
 
+pub mod artifacts;
 pub mod compactions;
 pub mod facts;
 pub mod models;
@@ -24,10 +25,15 @@ pub mod projects;
 pub mod queue;
 pub mod schema;
 pub mod sessions;
+pub mod steps;
+pub mod tasks;
 pub mod tool_calls;
 pub mod voices;
 pub mod worker;
 
+pub use artifacts::{
+    fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
+};
 pub use compactions::{
     commit_compaction_output, has_in_progress_compaction, record_compaction_start,
     resolve_uncompacted_range, CompactionRecord,
@@ -65,7 +71,29 @@ pub use sessions::{
     ensure_session_exists, fetch_session_project_id, search_history, set_session_title,
     HistorySearchHit, SessionRow, TurnRow,
 };
-pub use tool_calls::persist_tool_call;
+pub use steps::persist_step;
+pub use tool_calls::{fetch_session_activity_groups, persist_tool_call};
+
+/// Fully-detailed tool-call persistence record carrying real status and group metadata.
+#[derive(Debug, Clone)]
+pub struct ToolCallRecord {
+    pub id: String,
+    pub session_id: i64,
+    pub turn_id: u32,
+    pub step_id: Option<String>,
+    pub step_index: u32,
+    pub tool_name: String,
+    pub arguments: serde_json::Value,
+    pub result: String,
+    pub is_error: bool,
+    pub duration_ms: u64,
+    pub truncated: bool,
+    pub spillover_path: Option<String>,
+    pub parallel_group_id: Option<String>,
+    pub status: String,
+    pub metadata: Option<String>,
+    pub created_at: u64,
+}
 
 /// Asynchronous pipeline events offloaded from the voice hot-path to the persistence worker.
 #[derive(Debug, Clone)]
@@ -84,22 +112,50 @@ pub enum PersistenceEvent {
         user_text: String,
         assistant_text: String,
     },
+    StepCompleted {
+        id: String,
+        session_id: i64,
+        turn_id: u32,
+        step_index: u32,
+        content: Option<String>,
+        tool_count: u32,
+        duration_ms: Option<u64>,
+        prompt_tokens: Option<u32>,
+        completion_tokens: Option<u32>,
+        guardrail_strike: u32,
+        created_at: u64,
+    },
     ToolCallExecuted {
         id: String,
         session_id: i64,
         turn_id: u32,
+        step_id: Option<String>,
+        step_index: u32,
         tool_name: String,
-        tool_flow: ToolFlow,
         arguments: serde_json::Value,
         result: String,
         is_error: bool,
         duration_ms: u64,
+        truncated: bool,
+        spillover_path: Option<String>,
         created_at: u64,
     },
+    /// Detailed tool-call record with real status, parallel group, and metadata.
+    ToolCallRecorded(ToolCallRecord),
     UpdateSessionMetadata {
         session_id: i64,
         key: String,
         value: String,
+    },
+    /// Compare-and-set title write; acknowledges the number of affected rows.
+    SetSessionTitle {
+        session_id: i64,
+        title: String,
+        ack: crossbeam_channel::Sender<u64>,
+    },
+    /// Barrier that acknowledges once every previously queued event has been written.
+    Flush {
+        ack: crossbeam_channel::Sender<()>,
     },
     Shutdown,
 }
@@ -184,6 +240,21 @@ impl VoxDb {
         if let Err(e) = conn.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS as u64)) {
             log::warn!(
                 "[Persistence::Db] Failed to set busy_timeout on vended connection: {}",
+                e
+            );
+        }
+        Ok(conn)
+    }
+
+    /// Vends a connection with foreign-key enforcement for cascade deletes.
+    ///
+    /// `PRAGMA foreign_keys` is per-connection, so callers that depend on
+    /// `ON DELETE CASCADE` must use this helper instead of `connect()`.
+    pub async fn connect_with_foreign_keys(&self) -> Result<Connection, PersistenceError> {
+        let conn = self.connect()?;
+        if let Err(e) = conn.pragma_update("foreign_keys", "ON").await {
+            log::warn!(
+                "[Persistence::Db] Failed to enable foreign_keys on cascade connection: {}",
                 e
             );
         }

@@ -17,8 +17,10 @@ use std::{
 };
 
 use common::harness::setup_isolated_app_state;
+use tauri::{Listener, WebviewWindowBuilder};
 use tempfile::tempdir;
 use vox_lib::{
+    core::events::{emit_ipc, CallStartedPayload, IpcEvent, ToolActivityPayload},
     persistence::{
         paired_devices::{
             get_paired_device, insert_paired_device, list_paired_devices,
@@ -87,12 +89,13 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
 // Subtests
 // ============================================================================
 
-/// PURPOSE:  A full controller-initiated pairing via pair_device must reach Paired state and persist peers in Turso DB on both sides.
-/// SCENARIO: Controller calls pair_device with valid pairing token and host public key over loopback; Host accepts, runs Noise handshake, validates proved identity through PairingCoordinator, approves, and completes pairing.
-/// ASSERTS:  Controller reaches RemoteLinkState::Paired, and each peer is inserted into their respective Turso DB paired_devices table.
+/// PURPOSE:  A controller-initiated pairing via pair_device must reach Paired and persist the proved host.
+/// SCENARIO: Controller calls pair_device with a valid token and host public key over loopback; Host runs the Noise handshake and validates identity.
+/// ASSERTS:  Controller reaches RemoteLinkState::Paired and production `pair_device` persists the host with the exact public key supplied to the handshake.
+///           The host-side DB insert is performed by the test scaffold, so it is not asserted as production behavior.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Remove insert_paired_device call in pair_device for host persistence.
+/// MUTANT:   Remove insert_paired_device in pairing_client.rs::pair_device — the controller-side persistence assertion fails.
 #[tokio::test]
 async fn remote_connection_pairing_handshake_approved_reaches_connected() {
     let dir = tempdir().expect("tempdir");
@@ -210,23 +213,17 @@ async fn remote_connection_pairing_handshake_approved_reaches_connected() {
     // 9. Assertions
     assert_eq!(controller_manager.state(), RemoteLinkState::Paired);
 
-    // Assert controller persisted host in Turso DB
+    // Observable exit produced by production `pair_device`: the controller persists
+    // the host with the exact static key proved by the Noise handshake.
     let stored_host = get_paired_device(&controller_conn, host_id.as_str())
         .await
-        .expect("query host in controller db");
-    assert!(
-        stored_host.is_some(),
-        "Host MUST be saved in controller's paired_devices"
-    );
-    assert_eq!(stored_host.unwrap().display_name, "Vox Host");
-
-    // Assert host persisted controller in Turso DB
-    let stored_controller = get_paired_device(&host_conn, &claimed_req.device_id)
-        .await
-        .expect("query controller in host db");
-    assert!(
-        stored_controller.is_some(),
-        "Controller MUST be saved in host's paired_devices"
+        .expect("query host in controller db")
+        .expect("Host MUST be saved in controller's paired_devices");
+    assert_eq!(stored_host.display_name, "Vox Host");
+    assert_eq!(
+        stored_host.public_key,
+        host_key.public_key().to_vec(),
+        "production pair_device must persist the host key supplied to the handshake"
     );
 }
 
@@ -1293,11 +1290,204 @@ async fn controller_reconnect_preserves_reconnecting_on_transient_error_and_fail
         matches!(
             controller_manager.state(),
             RemoteLinkState::Failed {
-                kind: RemoteFailureKind::Revoked,
+                kind: RemoteFailureKind::UnknownPeer,
                 ..
             }
         ),
-        "Terminal rejection must enter Failed with Revoked kind, got {:?}",
+        "Terminal rejection must enter Failed with UnknownPeer kind, got {:?}",
         controller_manager.state()
+    );
+}
+
+/// PURPOSE:  Tier 2 transport rejection (UnknownPeer) must never delete durable Tier 1 pairing trust (paired_devices DB).
+/// SCENARIO: Controller has a paired host in Turso DB; dials host, but host rejects with UnknownPeer (DHCP re-route, reset host, or stale mDNS).
+/// ASSERTS:  paired_devices table on the controller retains the host record; Tier 1 trust is preserved despite Tier 2 link failure.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   In session/dialer.rs:handle_dial_peer_rejection, call paired_devices::delete_paired_device on UnknownPeer.
+#[tokio::test]
+async fn controller_dial_unknown_peer_rejection_preserves_paired_device_trust() {
+    let dir = tempdir().expect("tempdir");
+    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+
+    let (controller_db, controller_conn) =
+        open_migrated_db(dir.path(), "ctrl_unknown_peer_trust.db").await;
+
+    let host_key = DeviceKey::generate().expect("host key");
+    let host_id = derive_device_id(host_key.public_key()).to_string();
+    let host_pk = host_key.public_key().to_vec();
+
+    let listener = within_ok(
+        "bind listener",
+        bind("127.0.0.1:0".parse().expect("valid loopback")),
+    )
+    .await;
+    let valid_port = listener.local_addr().expect("local addr").port();
+    spawn_rejecting_host_listener(listener, host_id.clone(), host_key);
+
+    // Pre-pair host in controller's paired_devices DB (Tier 1 trust)
+    insert_paired_device(
+        &controller_conn,
+        &NewPairedDevice {
+            device_id: host_id.clone(),
+            public_key: host_pk,
+            display_name: "Desktop Host".to_string(),
+            role: PairedDeviceRole::Host,
+            trust_level: "full".to_string(),
+            hints: vec![serde_json::json!({ "addr": format!("127.0.0.1:{valid_port}") })],
+        },
+    )
+    .await
+    .expect("insert paired host");
+
+    let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+
+    let res = controller_manager
+        .clone()
+        .dial_and_connect(Arc::new(controller_db), host_id.clone(), None)
+        .await;
+
+    // Transport dialing should fail because host returned UnknownPeer
+    assert!(res.is_err(), "dial_and_connect must fail on UnknownPeer");
+    assert!(
+        matches!(controller_manager.state(), RemoteLinkState::Failed { .. }),
+        "State must be Failed, got: {:?}",
+        controller_manager.state()
+    );
+
+    // ARCHITECTURAL INVARIANT (§2.1): Tier 2 transport failure must NEVER mutate Tier 1 trust.
+    // The device must remain in the controller's paired_devices table!
+    let paired = get_paired_device(&controller_conn, &host_id)
+        .await
+        .expect("query paired_devices");
+    assert!(
+        paired.is_some(),
+        "CRITICAL REGRESSION (F-07): UnknownPeer transport rejection deleted Tier 1 paired_devices row!"
+    );
+}
+
+/// PURPOSE:  Controller disconnect or link loss must never fabricate synthetic state events with turn_id 0.
+/// SCENARIO: Controller session is actively running on turn 42; controller initiates disconnect or suffers cutoff.
+/// ASSERTS:  Any state_changed event pushed via on_remote_event carries the active turn_id (42) and never fabricated turn_id: 0.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   In session/manager.rs:794-808, hardcode "turn_id": 0 in state_changed emission.
+#[tokio::test]
+async fn controller_disconnect_preserves_active_turn_identity() {
+    let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+
+    let emitted_turn_ids = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let emitted_ids_clone = Arc::clone(&emitted_turn_ids);
+    controller_manager.set_on_remote_event(Arc::new(
+        move |event: &str, payload: serde_json::Value| {
+            if event == "state_changed" {
+                if let Some(tid) = payload.get("turn_id").and_then(|v| v.as_u64()) {
+                    emitted_ids_clone.lock().push(tid);
+                }
+            }
+        },
+    ));
+
+    // Simulate an active turn in Speaking state
+    controller_manager.set_pipeline_state("Speaking");
+    controller_manager.set_state(RemoteLinkState::Connected);
+
+    // Disconnect controller
+    controller_manager
+        .disconnect_controller_initiated()
+        .await
+        .expect("disconnect");
+
+    let ids = emitted_turn_ids.lock().clone();
+    assert!(
+        !ids.is_empty(),
+        "state_changed event must be emitted on active session disconnect"
+    );
+    for id in ids {
+        assert_ne!(
+            id, 0,
+            "CRITICAL REGRESSION (F-03): Fabricated state_changed event with turn_id: 0 on disconnect!"
+        );
+    }
+}
+
+/// PURPOSE:  Catch `tool_activity` being dropped from the pipeline-event fanout, which both leaks live tool activity onto the host desktop during a remote session and starves the controller.
+/// SCENARIO: A Connected host manager with an attached loopback controller link; emit one `tool_activity` IPC event and one non-pipeline `sessions_changed` event on the real `emit_ipc` boundary.
+/// ASSERTS:  The controller receives both forwarded events in order, and the host desktop webview receives `sessions_changed` but never `tool_activity`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   (Wiring) remove `"tool_activity"` from `is_pipeline_event`; (Behavioral) return false from `should_suppress_and_forward` for tool activity while connected.
+#[tokio::test]
+async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop() {
+    let (_guard, app, state) = setup_isolated_app_state().await;
+
+    let (host_link, controller_link) = LoopbackLink::pair();
+    state
+        .remote_manager
+        .attach_link(
+            Arc::new(host_link),
+            SenderIdentity {
+                device_id: "test-ctrl".into(),
+                display_name: "Phone".into(),
+            },
+            None,
+        )
+        .await;
+    state.remote_manager.set_state(RemoteLinkState::Connected);
+
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("mock main webview");
+    let desktop = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let desktop_tool = Arc::clone(&desktop);
+    webview.listen("tool_activity", move |_| {
+        desktop_tool.lock().push("tool_activity".to_string())
+    });
+    let desktop_sessions = Arc::clone(&desktop);
+    webview.listen("sessions_changed", move |_| {
+        desktop_sessions.lock().push("sessions_changed".to_string())
+    });
+
+    emit_ipc(
+        &app,
+        IpcEvent::ToolActivity(ToolActivityPayload::CallStarted(CallStartedPayload {
+            turn_id: 3,
+            step_index: 0,
+            group_id: "group-1".to_string(),
+            call_id: "call-1".to_string(),
+            tool_name: "read_file".to_string(),
+            args: serde_json::json!({ "path": "a.txt" }),
+            started_at: 1,
+        })),
+    )
+    .expect("emit tool_activity");
+    emit_ipc(&app, IpcEvent::SessionsChanged).expect("emit sessions_changed");
+
+    let first = within("recv tool_activity", controller_link.recv_control())
+        .await
+        .expect("controller must receive tool_activity");
+    match first {
+        ControlMessage::Event(ev) => {
+            assert_eq!(ev.event_name, "tool_activity");
+            assert_eq!(
+                ev.payload.get("type").and_then(|v| v.as_str()),
+                Some("call_started")
+            );
+            assert_eq!(
+                ev.payload.get("callId").and_then(|v| v.as_str()),
+                Some("call-1")
+            );
+        }
+        other => panic!("expected forwarded tool_activity, got {other:?}"),
+    }
+    let second = within("recv sessions_changed", controller_link.recv_control())
+        .await
+        .expect("controller must receive sessions_changed");
+    assert!(matches!(second, ControlMessage::Event(ref ev) if ev.event_name == "sessions_changed"));
+
+    assert_eq!(
+        desktop.lock().clone(),
+        vec!["sessions_changed".to_string()],
+        "tool_activity must be suppressed on the host desktop while the controller is connected"
     );
 }

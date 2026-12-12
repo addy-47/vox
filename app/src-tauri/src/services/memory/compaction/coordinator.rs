@@ -11,6 +11,7 @@ use crate::{
         events::{emit_ipc, IpcEvent, Severity},
         state::{AppState, InteractionState},
     },
+    harness::{ChatMessage, PromptTag, Role},
     persistence::{
         compactions::{
             commit_compaction_output, fetch_latest_compaction_run, fetch_turns_for_compaction,
@@ -22,7 +23,6 @@ use crate::{
         TurnRow, VoxDb,
     },
     services::{
-        harness::{ChatMessage, PromptTag, Role},
         llm::{
             actor::create_llm_provider_from_llm_settings, LlmProvider, LlmProvidersConfig,
             LlmSettings, QWEN_MODEL_DIR, QWEN_MODEL_FILE,

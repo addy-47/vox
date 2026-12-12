@@ -7,7 +7,7 @@
  * `mobileTapEnabled: true`.
  */
 
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   useFloating,
   autoUpdate,
@@ -27,7 +27,7 @@ import {
 } from "@floating-ui/react";
 import { cn } from "@/shared/lib/utils";
 import { getShortcutById } from "@/data/shortcuts";
-import { isSpatialNavigating, subscribeSpatialNavigating } from "@/shared/lib/spatialNavigation";
+import { subscribeSpatialNavigating } from "@/shared/lib/spatialNavigation";
 import { isRealMobileDevice } from "@/layout/breakpoints";
 import { isCoarsePointer } from "@/lib/capabilities";
 
@@ -62,14 +62,15 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
   mobileTapEnabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const arrowRef = useRef<SVGSVGElement>(null);
+  const [arrowEl, setArrowEl] = useState<SVGSVGElement | null>(null);
+  const [spatialNavigating, setSpatialNavigating] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
     return subscribeSpatialNavigating((navigating) => {
+      setSpatialNavigating((prev) => (prev === navigating ? prev : navigating));
       if (navigating) setIsOpen(false);
     });
-  }, [isOpen]);
+  }, []);
 
   const placement = useMemo<Placement>(() => {
     if (align === "start") return `${side}-start` as Placement;
@@ -82,15 +83,15 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
       offset(8),
       flip({ fallbackAxisSideDirection: "start" }),
       shift({ padding: 8 }),
-      arrow({ element: arrowRef }),
+      arrow({ element: arrowEl }),
     ],
-    []
+    [arrowEl]
   );
 
   const { refs, floatingStyles, context } = useFloating({
-    open: isOpen && !isSpatialNavigating() && !disabled,
+    open: isOpen && !spatialNavigating && !disabled,
     onOpenChange: (open) => {
-      if (isSpatialNavigating() && open) return;
+      if (spatialNavigating && open) return;
       setIsOpen(open);
     },
     placement,
@@ -125,6 +126,21 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
     role,
   ]);
 
+  // Stable callback refs: reading `refs.setReference` during render trips
+  // the React Compiler refs lint; the callbacks run at commit time instead.
+  const setReference = useCallback(
+    (node: Element | null) => {
+      refs.setReference(node);
+    },
+    [refs]
+  );
+  const setFloating = useCallback(
+    (node: HTMLElement | null) => {
+      refs.setFloating(node);
+    },
+    [refs]
+  );
+
   const resolvedShortcut = useMemo(() => {
     if (shortcut) return shortcut;
     if (shortcutId) {
@@ -145,7 +161,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
       // deprecation error on every render that uses `asChild`.
       const existingRef = (child.props as { ref?: React.Ref<HTMLElement | SVGSVGElement> }).ref;
       const mergedRef = (node: HTMLElement | SVGSVGElement | null) => {
-        refs.setReference(node);
+        setReference(node);
         if (typeof existingRef === "function") {
           existingRef(node);
         } else if (existingRef && typeof existingRef === "object" && "current" in existingRef) {
@@ -172,7 +188,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
 
     return (
       <span
-        ref={refs.setReference}
+        ref={setReference}
         {...getReferenceProps()}
         className={cn("relative inline-flex items-center", wrapperClassName)}
         style={wrapperStyle}
@@ -185,10 +201,10 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
   return (
     <>
       {renderReference()}
-      {isOpen && !isSpatialNavigating() && (
+      {isOpen && !spatialNavigating && (
         <FloatingPortal>
           <div
-            ref={refs.setFloating}
+            ref={setFloating}
             style={floatingStyles}
             {...getFloatingProps()}
             className={cn(
@@ -201,7 +217,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
             )}
           >
             <FloatingArrow
-              ref={arrowRef}
+              ref={setArrowEl}
               context={context}
               className="fill-[rgb(var(--card))] stroke-[rgba(var(--accent),0.2)] stroke-1"
               width={10}
@@ -225,3 +241,16 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
 });
 
 Tooltip.displayName = "Tooltip";
+
+/**
+ * Tooltip that mounts no floating-ui machinery until `enabled` (typically
+ * row hover/focus). List rows render hundreds of dormantly-hidden action
+ * tooltips; LazyTooltip keeps each row's floating setup unmounted until the
+ * actions are actually reachable.
+ */
+export const LazyTooltip: React.FC<TooltipProps & { enabled: boolean }> = ({
+  enabled,
+  ...props
+}) => (enabled ? <Tooltip {...props} /> : <>{props.children}</>);
+
+LazyTooltip.displayName = "LazyTooltip";

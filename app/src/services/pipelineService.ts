@@ -1,6 +1,14 @@
 import { invoke, invokeWithTimeout } from "./transport";
 import { getRuntimeSnapshot } from "./monitoringService";
-import { type InteractionState, type InteractionOwner, VALID_INTERACTION_STATES } from "@/services/eventsService";
+import {
+  type ActivityCallSummary,
+  type ActivityGroupSummary,
+  type InteractionState,
+  type InteractionOwner,
+  type SessionArtifactSummary,
+  type UserQuestionAnswer,
+  VALID_INTERACTION_STATES,
+} from "@/services/eventsService";
 import type { SessionRow, TurnRow } from "./persistenceService";
 import { useSessionStore } from "@/store/sessionStore";
 
@@ -39,6 +47,11 @@ export interface SessionOrchestrationResult {
 export interface ContinueSessionResult {
   session: SessionRow;
   turns: TurnRow[];
+  /** Flat call list (D6-10 contract, always present). */
+  activities: ActivityCallSummary[];
+  /** Pre-grouped calls; absent on older payloads that only carry `activities`. */
+  activityGroups?: ActivityGroupSummary[];
+  artifacts: SessionArtifactSummary[];
 }
 
 // ── Engine Lifecycle ────────────────────────────────────────────────────────
@@ -57,8 +70,48 @@ export function startSession(sessionId?: number | null): Promise<void> {
   return invoke("start_session", { sessionId: sessionId ?? null });
 }
 
-export function endSession(): Promise<void> {
-  return invoke("end_session");
+export function endSession(force?: boolean): Promise<void> {
+  return invoke("end_session", { force: force ?? false });
+}
+
+export function getActiveTasksCount(sessionId?: number | null): Promise<number> {
+  return invoke("get_active_tasks_count", { sessionId: sessionId ?? null });
+}
+
+/** On-demand tail of a background task log (`get_task_log_tail`). */
+export function getTaskLogTail(taskId: string, lines?: number): Promise<string> {
+  return invoke("get_task_log_tail", { taskId, lines: lines ?? null });
+}
+
+/**
+ * Submits the user's answers (or a skip) to a suspended `ask_user` call
+ * (`submit_user_answer`, ipc/pipeline.rs).
+ */
+export function submitUserAnswer(
+  sessionId: number,
+  turnId: number,
+  callId: string,
+  answers: UserQuestionAnswer[],
+  skipped: boolean,
+): Promise<void> {
+  return invoke("submit_user_answer", { sessionId, turnId, callId, answers, skipped });
+}
+
+export interface TaskRecordDto {
+  taskId: string;
+  sessionId: number;
+  command: string;
+  status: string;
+  exitCode?: number | null;
+  error?: string | null;
+  logPath: string;
+  startedAt: number;
+  completedAt?: number | null;
+  durationMs?: number | null;
+}
+
+export function stopTurn(): Promise<void> {
+  return invoke("stop_turn");
 }
 
 export function pauseSession(): Promise<void> {
@@ -188,28 +241,31 @@ export async function engageSession(
 export async function disengageSession(
   notifyState: (state: InteractionState) => void,
   timeoutMs: number = 8000,
+  force: boolean = false,
 ): Promise<SessionOrchestrationResult> {
   try {
-    await invokeWithTimeout("end_session", undefined, timeoutMs);
+    await invokeWithTimeout("end_session", { force }, timeoutMs);
   } catch (err: unknown) {
     if (isVoxIpcError(err) && isInvalidStateError(err)) {
-      const synced = await resyncFromSnapshot();
+      // A non-Idle snapshot means the backend refused the teardown, e.g. its
+      // active-task guard rejected force=false. Do not report that as success.
+      const synced = await resyncFromSnapshot("Idle");
       return { success: synced.success, reason: synced.success ? undefined : "invalid_state" };
     }
     const isTimeout = err instanceof Error && err.message.includes("timed out");
-    await resyncFromSnapshot();
+    await resyncFromSnapshot("Idle");
     return { success: false, reason: isTimeout ? "timeout" : "error" };
   }
 
   try {
     const reached = await waitForState("Idle", notifyState, timeoutMs);
     if (!reached) {
-      const synced = await resyncFromSnapshot();
+      const synced = await resyncFromSnapshot("Idle");
       return { success: synced.success, reason: synced.success ? undefined : "timeout" };
     }
     return { success: true };
   } catch {
-    const synced = await resyncFromSnapshot();
+    const synced = await resyncFromSnapshot("Idle");
     return { success: synced.success, reason: synced.success ? undefined : "timeout" };
   }
 }
@@ -233,13 +289,13 @@ async function waitForState(
   return reached;
 }
 
-async function resyncFromSnapshot(): Promise<{ success: boolean }> {
+async function resyncFromSnapshot(confirmedState?: InteractionState): Promise<{ success: boolean }> {
   try {
     const snap = await getRuntimeSnapshot();
-    if (snap?.pipeline_state && VALID_INTERACTION_STATES.has(snap.pipeline_state as InteractionState)) {
-      return { success: true };
+    if (!snap?.pipeline_state || !VALID_INTERACTION_STATES.has(snap.pipeline_state as InteractionState)) {
+      return { success: false };
     }
-    return { success: false };
+    return { success: confirmedState === undefined || snap.pipeline_state === confirmedState };
   } catch {
     return { success: false };
   }

@@ -16,9 +16,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use vox_lib::services::{
+use vox_lib::{
     harness::{ChatMessage, Role},
-    llm::{
+    services::llm::{
         ConversationInput, GenerationOptions, GenerationPurpose, GenerationRequest, LlmProvider,
         LlmStreamEvent, OutputConstraint,
     },
@@ -185,7 +185,7 @@ pub fn benchmark_llm_provider(
                     full_response.push_str(&tok);
                     token_count += 1;
                 }
-                LlmStreamEvent::ToolCall(_) => {}
+                LlmStreamEvent::Thinking(_) | LlmStreamEvent::ToolCall(_) => {}
                 LlmStreamEvent::Finished => break,
             }
         }

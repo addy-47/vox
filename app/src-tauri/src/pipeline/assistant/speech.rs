@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use tauri::AppHandle;
 
 use crate::{
@@ -16,6 +14,7 @@ pub fn on_speech_start<R: tauri::Runtime>(
     state: &AppState,
     ctx: &RoutingContext,
 ) {
+    state.pipeline.record_user_activity();
     if ctx.interaction_mode == InteractionMode::PTT {
         log::debug!("[Pipeline::Speech] SpeechStart ignored in PTT mode");
         return;
@@ -30,6 +29,15 @@ pub fn on_speech_start<R: tauri::Runtime>(
         return;
     }
 
+    if current_state == InteractionState::AwaitingInput {
+        // Voice is a draft for the open question: keep STT running without barge-in.
+        state.pipeline.rearm_hardware_cancel_flag();
+        log::info!(
+            "[Pipeline::Speech] SpeechStart in AwaitingInput: capturing draft without interrupt"
+        );
+        return;
+    }
+
     let active_turn_id = if current_state == InteractionState::Thinking
         || current_state == InteractionState::Speaking
         || current_state == InteractionState::Working
@@ -37,14 +45,24 @@ pub fn on_speech_start<R: tauri::Runtime>(
         on_interrupt(app, state, ctx)
     } else if current_state == InteractionState::Ready {
         let (new_turn_id, _) = state.pipeline.next_turn();
+        let utterance_id = state.pipeline.next_utterance_id();
         state.pipeline_accumulator.lock().clear();
 
         if let Ok(guard) = state.engine.try_lock() {
             if let Some(ref engine) = *guard {
                 engine.playback_engine.cancel();
+                if let Err(e) =
+                    engine
+                        .vad_tx
+                        .send(crate::services::vad::VadCommand::BindUtterance {
+                            turn_id: new_turn_id,
+                            utterance_id,
+                        })
+                {
+                    log::warn!("[Pipeline::Speech] Failed to bind utterance: {}", e);
+                }
             }
         }
-        state.pipeline.cancel_flag.store(false, Ordering::Relaxed);
 
         transition(InteractionState::Listening, None, ctx, app, state);
         state.turn_metrics.start_turn(new_turn_id);
@@ -54,8 +72,9 @@ pub fn on_speech_start<R: tauri::Runtime>(
     };
 
     log::info!(
-        "[Pipeline::Speech] Speech start processed (turn: {})",
-        active_turn_id
+        "[Pipeline::Speech] Speech start processed (turn: {}, utterance: {})",
+        active_turn_id,
+        state.pipeline.peek_utterance_id()
     );
 }
 
@@ -67,6 +86,11 @@ pub fn on_speech_end<R: tauri::Runtime>(
 ) {
     if ctx.interaction_mode == InteractionMode::PTT {
         log::debug!("[Pipeline::Speech] SpeechEnd ignored in PTT mode");
+        return;
+    }
+
+    if state.pipeline.state() == InteractionState::AwaitingInput {
+        log::debug!("[Pipeline::Speech] SpeechEnd ignored while AwaitingInput");
         return;
     }
 

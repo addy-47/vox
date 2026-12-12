@@ -1,5 +1,6 @@
 import { invoke } from "./transport";
 import { SESSION_COPY } from "@/data/sessionCopy";
+import type { SessionTimelineResult } from "./eventsService";
 
 /**
  * Mirror of `SessionRow` (persistence/sessions.rs).
@@ -32,11 +33,8 @@ export interface TurnRow {
   created_at: number;
 }
 
-/** Result payload returned by `continue_session` (ipc/history.rs). */
-export interface ContinueSessionResult {
-  session: SessionRow;
-  turns: TurnRow[];
-}
+/** Result payload returned by `continue_session` (ipc/pipeline.rs). */
+export type { ContinueSessionResult } from "./pipelineService";
 
 /** Optional fields for `update_session`. All are nullable to support partial updates. */
 export interface SessionUpdate {
@@ -139,11 +137,6 @@ export function getTurnsCacheSize(): number {
   return turnsCache.size;
 };
 
-/** Returns all cached turns synchronously if already fetched. */
-export function getCachedTurns(sessionId: number): TurnRow[] | undefined {
-  return turnsCache.get(sessionId);
-}
-
 /** Returns all turns for a session, oldest first, backed by an in-memory session cache. */
 export function getTurns(sessionId: number): Promise<TurnRow[]> {
   const cached = turnsCache.get(sessionId);
@@ -169,6 +162,15 @@ export function getTurns(sessionId: number): Promise<TurnRow[]> {
     });
   turnsInFlight.set(sessionId, promise);
   return promise;
+}
+
+/**
+ * Read-only activity and artifact history for a session
+ * (`get_session_timeline`, ipc/pipeline.rs). Used by History details and boot
+ * refresh where `continue_session` cannot run because it engages audio.
+ */
+export function getSessionTimeline(sessionId: number): Promise<SessionTimelineResult> {
+  return invoke("get_session_timeline", { sessionId });
 }
 
 /**

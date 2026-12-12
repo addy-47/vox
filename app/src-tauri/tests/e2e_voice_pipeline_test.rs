@@ -17,12 +17,12 @@
 
 mod common;
 
-use ringbuf::traits::Observer;
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
+use ringbuf::traits::Observer;
 use vox_lib::{
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
@@ -31,16 +31,14 @@ use vox_lib::{
     services::vad::VadBackendOption,
 };
 
-
-
-
 fn scene_vad_config() -> vox_lib::services::vad::actor::VadActorConfig {
-
-    use vox_lib::core::defaults::{
-        DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
-        DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
+    use vox_lib::{
+        config::AudioOutputMode,
+        core::defaults::{
+            DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
+            DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
+        },
     };
-    use vox_lib::config::AudioOutputMode;
 
     vox_lib::services::vad::actor::VadActorConfig {
         initial_threshold: DEFAULT_VAD_THRESHOLD,
@@ -78,11 +76,7 @@ async fn turn_row(state: &AppState, session_id: i64) -> Option<(String, String)>
     }
 }
 
-async fn wait_for_state(
-    state: &AppState,
-    expected: InteractionState,
-    timeout: Duration,
-) -> bool {
+async fn wait_for_state(state: &AppState, expected: InteractionState, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if state.pipeline.state() == expected {
@@ -125,7 +119,9 @@ impl SceneFixture {
             settings.memory.context_retrieval_enabled = false;
             settings.interaction.web_search_enabled = false;
         }
-        state.owner.store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
+        state
+            .owner
+            .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Idle);
         state
             .conversation_id
@@ -188,7 +184,8 @@ async fn full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn(
 
         // Watch state before we touch anything — streaming + synthesis take ~10s,
         // so we must register the transient Listening/Thinking/Speaking windows.
-        let (seen_bits, watcher_join) = common::harness::spawn_state_watcher(&state, Duration::from_secs(45));
+        let (seen_bits, watcher_join) =
+            common::harness::spawn_state_watcher(&state, Duration::from_secs(45));
 
         rig.event_tx
             .send(VoxEvent::SessionStart {
@@ -217,9 +214,7 @@ async fn full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn(
         // CPAL drains the sink in 10 ms stereo slices; mirror that here.
         let mut speaker_out = [0.0f32; 960];
         let drain_deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < drain_deadline
-            && state.pipeline.state() != InteractionState::Ready
-        {
+        while Instant::now() < drain_deadline && state.pipeline.state() != InteractionState::Ready {
             rig.sink.process_output_buffer(&mut speaker_out);
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -237,9 +232,11 @@ async fn full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn(
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let (user_text, assistant_text) = persisted.expect("turn must persist to the database");
-        assert!(!user_text.trim().is_empty(), "persisted user text must be non-empty");
+        assert!(
+            !user_text.trim().is_empty(),
+            "persisted user text must be non-empty"
+        );
         assert_eq!(assistant_text, "Hello! How can I help you today?");
-        std::process::exit(0); //// ORT FastGelu teardown throws otherwise (F-004, see findings)
     })
     .await
     .expect("full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn timed out");
@@ -247,8 +244,8 @@ async fn full_conversational_turn_runs_from_idle_to_ready_and_persists_the_turn(
 
 /// PURPOSE:  True acoustic double-talk must interrupt the assistant mid-speech.
 /// SCENARIO: Assistant playback (turn 1) + user voice over speaker leakage at 120 ms skew.
-/// ASSERTS:  Speaking -> Listening on user onset; turn_id increments; the playback buffer
-///           is flushed by the interrupt discard path; the second turn completes to Ready.
+/// ASSERTS:  Speaking -> Listening on user onset; turn_id is unchanged on Stage 1; the second
+///           turn completes to Ready after the non-empty TranscriptFinal rotates the turn.
 /// CLASS:    end-to-end
 /// REQUIRES: VOX_MODELS_DIR
 /// MUTANT:   Disable the SpeechStart branch while Speaking in the router.
@@ -291,7 +288,10 @@ async fn true_acoustic_barge_in_during_speaking_cancels_and_completes() {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(seen_speaking, "turn 1 must reach Speaking before the barge-in");
+        assert!(
+            seen_speaking,
+            "turn 1 must reach Speaking before the barge-in"
+        );
         let turn_before = state.pipeline.turn_id.load(Ordering::Relaxed);
 
         // True acoustic double-talk: speaker echo (120 ms late, 0.5x attenuation) + the user's voice.
@@ -314,8 +314,13 @@ async fn true_acoustic_barge_in_during_speaking_cancels_and_completes() {
             "user speech during assistant Speaking must barge in"
         );
         assert!(
-            state.pipeline.turn_id.load(Ordering::Relaxed) > turn_before,
-            "barge-in must open a new turn"
+            state.pipeline.utterance_id.load(Ordering::Relaxed) >= 1,
+            "barge-in must allocate an utterance_id on SpeechStart"
+        );
+        assert_eq!(
+            state.pipeline.turn_id.load(Ordering::Relaxed),
+            turn_before,
+            "barge-in on SpeechStart must NOT advance turn_id before semantic resolution"
         );
 
         // The interrupt discard path must flush the playback buffer.
@@ -342,7 +347,6 @@ async fn true_acoustic_barge_in_during_speaking_cancels_and_completes() {
             InteractionState::Ready,
             "second turn must complete to Ready"
         );
-        std::process::exit(0); // ORT FastGelu teardown throws otherwise (F-004, see findings)
     })
     .await
     .expect("true_acoustic_barge_in_during_speaking_cancels_and_completes timed out");
@@ -355,18 +359,17 @@ async fn true_acoustic_barge_in_during_speaking_cancels_and_completes() {
 /// CLASS:    end-to-end
 /// REQUIRES: VOX_MODELS_DIR
 /// MUTANT:   Drop the prefix stash in on_speech_start for Thinking.
-#[ignore = "PROD-BUG: LLM-CANCEL-STARVES — cancelled sidecar inference is not aborted; the merged turn hits the 30s idle timeout; see docs/tests/test-findings.md F-005"]
+// TF-03 un-ignored: a local failure is a defect, never an #[ignore]. The sidecar
+// cancel path is fixed in ac67587d; any remaining failure is a real tool-loop defect.
 #[tokio::test]
 async fn mid_thought_continuation_combines_both_bursts() {
     // Real Qwen inference + real Kokoro synthesis of a forced 10-line reply
     // plus a second dispatched turn. Contention from previous tests' lingering
     // ON​NX/sidecar threads can stretch this to minutes; the persist deadline is
     // the binding constraint. Keep generous but bounded.
-    let test_timeout = Duration::from_secs(600);
+    let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
-        // Real Qwen GGUF generation via the production sidecar path. The system
-        // prompt forces a long (10-line) reply so the mid-thought window stays
-        // open while the assistant is generating and Kokoro synthesizes clauses.
+        // Real Qwen GGUF generation via the production sidecar path.
         let _ = env_logger::try_init();
         let (_guard2, app, state) = common::harness::setup_isolated_app_state().await;
         {
@@ -375,7 +378,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
             settings.interaction.pipeline_mode = PipelineMode::Modular;
             settings.memory.context_retrieval_enabled = false;
             settings.interaction.web_search_enabled = false;
-            settings.persona.modular_prompt = "You are Vox, a voice assistant. For every user request you must reply with exactly 10 lines of text, one line per instruction: describe the requested topic thoroughly in line 01, then provide nine more distinct lines with additional details. Never reply in fewer than 10 lines.".to_string();
+            settings.persona.modular_prompt = "You are Vox, a helpful voice assistant. Keep answers brief.".to_string();
         }
         state.owner.store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Idle);
@@ -424,7 +427,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
         );
 
         // Watch state from before session start so we catch the Thinking window.
-        let (_seen_bits, watcher_join) = common::harness::spawn_state_watcher(&state, Duration::from_secs(240));
+        let (_seen_bits, watcher_join) = common::harness::spawn_state_watcher(&state, Duration::from_secs(45));
 
         let clip_path = common::paths::get_asset_path(common::ASSET_SUPERTONIC_01_EN_FILENAME);
         let audio = common::audio::decode_wav_to_mono_16k(&clip_path)
@@ -435,7 +438,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
         common::audio::stream_audio_to_ring_buffer_paced(&audio, &mut rig.cap_prod, Some(4.0));
         common::audio::stream_silence_frames(&mut rig.cap_prod, 80);
         assert!(
-            wait_for_state(&state, InteractionState::Thinking, Duration::from_secs(30)).await,
+            wait_for_state(&state, InteractionState::Thinking, Duration::from_secs(15)).await,
             "turn 1 must reach Thinking before the resume"
         );
 
@@ -449,7 +452,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
         common::audio::stream_silence_frames(&mut rig.cap_prod, 80);
 
         // Poll for a combined turn to persist; must include both bursts.
-        let deadline = Instant::now() + Duration::from_secs(500);
+        let deadline = Instant::now() + Duration::from_secs(45);
         let mut merged: Option<(i64, String)> = None;
         while Instant::now() < deadline {
             let conn = db_connect(&state);
@@ -476,7 +479,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
             if merged.is_some() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let (turn_id, text) = merged.expect("the merged turn must persist to the database");
         // The merged transcript must contain both the English burst (from turn 1)
@@ -492,9 +495,9 @@ async fn mid_thought_continuation_combines_both_bursts() {
 
         // Drain playback like every other scene with Kokoro: pump until the
         // merged turn reaches Ready. This also lets the Kokoro worker finish
-        // in-flight jobs before process teardown (ORT teardown throws otherwise).
+        // in-flight jobs before process teardown.
         let mut speaker_out = [0.0f32; 960];
-        let drain_deadline = Instant::now() + Duration::from_secs(180);
+        let drain_deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < drain_deadline && state.pipeline.state() != InteractionState::Ready {
             rig.sink.process_output_buffer(&mut speaker_out);
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -505,9 +508,8 @@ async fn mid_thought_continuation_combines_both_bursts() {
             "merged turn must close back to Ready"
         );
         watcher_join.join().expect("state watcher panicked");
-        // Kill the real Qwen sidecar before the process-exit backstop below.
+        // Kill the real Qwen sidecar before completing.
         vox_lib::services::sidecar::global_sidecar_supervisor().shutdown_all();
-        std::process::exit(0); // ORT teardown throws otherwise (F-004, see findings)
     })
     .await
     .expect("mid_thought_continuation_combines_both_bursts timed out");
@@ -549,7 +551,10 @@ async fn sub_300ms_cough_recovers_to_ready_without_deadlock() {
         // 260 ms voiced burst lifted from the clip's high-energy window.
         const BURST_START: usize = 9_200;
         const BURST_END: usize = 13_360;
-        common::audio::stream_audio_to_ring_buffer(&audio[BURST_START..BURST_END], &mut rig.cap_prod);
+        common::audio::stream_audio_to_ring_buffer(
+            &audio[BURST_START..BURST_END],
+            &mut rig.cap_prod,
+        );
         common::audio::stream_silence_frames(&mut rig.cap_prod, 60);
 
         // Drain/pump to keep Kokoro teardown consistent with other F-004 scenes.
@@ -560,11 +565,9 @@ async fn sub_300ms_cough_recovers_to_ready_without_deadlock() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         assert!(
-            wait_for_state(&state, InteractionState::Ready, Duration::from_secs(5)).await
-                || state.pipeline.state() == InteractionState::Ready,
+            wait_for_state(&state, InteractionState::Ready, Duration::from_secs(5)).await,
             "transient must recover to Ready via the fallback empty TranscriptFinal"
         );
-        std::process::exit(0); // ORT teardown throws otherwise (F-004, see findings)
     })
     .await
     .expect("sub_300ms_cough_recovers_to_ready_without_deadlock timed out");

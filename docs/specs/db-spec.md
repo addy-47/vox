@@ -102,7 +102,7 @@ flowchart TD
 ### 4.3 Deletion & Cascade Semantics
 - **RULE-DB-09 (Session Soft-Delete)**: User-facing session deletion MUST mark the session record with a deletion timestamp (`deleted_at = now()`). Default queries MUST filter out soft-deleted sessions (`WHERE deleted_at IS NULL`).
 - **RULE-DB-10 (Hard Cascade Boundaries)**: Hard deletion of a session:
-  - MUST cascade delete its `turns`, `session_compactions`, and `session_tool_calls`.
+  - MUST cascade delete its `turns`, `session_compactions`, `session_steps`, `session_tool_calls`, and `session_artifacts` (along with purging `~/.vox/brain/artifacts/<session_id>/`). Soft deletion (`RULE-DB-09`) MUST preserve `~/.vox/brain/artifacts/<session_id>/`.
   - MUST detach provenance on `memory_facts`, `memory_ingestion_queue`, and `notifications` by setting `session_id = NULL`.
   - MUST NOT delete extracted observations, vector embeddings, or personal memory entries.
 
@@ -152,6 +152,8 @@ Finalized user and assistant dialogue exchanges.
 Tracks rolling contextual compaction runs and retains raw output for audits and context seeding.
 - `id` (INTEGER, PK AUTOINCREMENT): Compaction identifier.
 - `session_id` (INTEGER, NOT NULL, FK -> `sessions.id` ON DELETE CASCADE): Target session.
+- `turn_id` (INTEGER, NULLABLE): Turn counter during which compaction executed (NULL if session-boundary).
+- `step_id` (TEXT, NULLABLE, FK -> `session_steps.id` ON DELETE SET NULL): Associated cognitive step if triggered mid-loop.
 - `trigger_kind` (TEXT, NOT NULL): Closed enum (`critical`, `soft`, `manual`, `auto`, `boot_auto`).
 - `from_turn_id` (INTEGER, NOT NULL): Initial turn included in slice.
 - `to_turn_id` (INTEGER, NOT NULL): Final turn included in slice.
@@ -161,6 +163,7 @@ Tracks rolling contextual compaction runs and retains raw output for audits and 
 - `created_at` (INTEGER, NOT NULL): Start timestamp in milliseconds.
 - `finished_at` (INTEGER, NULLABLE): Finish timestamp in milliseconds.
 *Constraint*: Partial unique index `(status) WHERE status = 'in_progress'` enforces universal global mutual exclusion: at most one running compaction across the entire application and database at any time.
+*Index*: `(step_id)`.
 
 ### 5.5 `personal_memory` (Semantic Knowledge Profile)
 Append-only historical versions of user knowledge. The canonical representation is structured JSON (`{ "sections": [...] }`).
@@ -254,23 +257,45 @@ Durable notification feed and task receipts (governed by `notifications-spec.md`
 - `updated_at` (INTEGER, NOT NULL): Update epoch millisecond.
 *Indexes*: `(status, created_at DESC)`, `(group_key, status)`, `(session_id)`.
 
-### 5.11 `session_tool_calls` (Cognitive Scratchpad Ledger)
-Cognitive scratchpad ledger recording agentic tool invocation payloads, results, and timing.
+### 5.11 `session_steps` (Cognitive Trajectory Step Ledger)
+Relational record of iterative ReAct steps within multi-step conversational turns. All steps belong strictly to assistant cognitive execution passes; user utterances are persisted exclusively in `turns`.
+- `id` (TEXT, PK): Unique step UUID.
+- `session_id` (INTEGER, NOT NULL, FK -> `sessions.id` ON DELETE CASCADE): Associated session.
+- `turn_id` (INTEGER, NOT NULL): Associated turn counter within session.
+- `step_index` (INTEGER, NOT NULL): 0-indexed step counter within the turn.
+- `content` (TEXT, NULLABLE): Preamble, reasoning, or spoken text generated in this cognitive step.
+- `tool_count` (INTEGER, NOT NULL DEFAULT 0): Count of tool calls executed in this step.
+- `duration_ms` (INTEGER, NULLABLE): Aggregate step duration in milliseconds.
+- `prompt_tokens` (INTEGER, NULLABLE): Input prompt token count for this cognitive step.
+- `completion_tokens` (INTEGER, NULLABLE): Output completion token count for this cognitive step.
+- `guardrail_strike` (INTEGER, NOT NULL DEFAULT 0): Guardrail strike count (0, 1, or 2) triggered in this step.
+- `created_at` (INTEGER, NOT NULL): Millisecond epoch timestamp.
+*Indexes*: `(session_id, turn_id, step_index)`, `(created_at DESC)`.
+
+### 5.12 `session_tool_calls` (Cognitive Tool Invocation Ledger)
+Audit ledger recording individual tool execution parameters, outcomes, and step linkage.
 - `id` (TEXT, PK): Unique execution UUID/ULID.
 - `session_id` (INTEGER, NOT NULL, FK -> `sessions.id` ON DELETE CASCADE): Associated session.
 - `turn_id` (INTEGER, NOT NULL): Monotonic turn counter within session.
-- `tool_name` (TEXT, NOT NULL): Tool identifier.
-- `tool_kind` (TEXT, NOT NULL): Closed enum (`terminal`, `non_terminal`).
+- `step_id` (TEXT, NOT NULL, FK -> `session_steps.id` ON DELETE CASCADE): Containing cognitive step.
+- `step_index` (INTEGER, NOT NULL DEFAULT 0): Step index within turn.
+- `tool_name` (TEXT, NOT NULL): Canonical tool identifier.
 - `arguments` (TEXT, NOT NULL): Serialized JSON parameters provided by model.
-- `result` (TEXT, NULLABLE): Serialized JSON output returned by tool.
+- `result` (TEXT, NULLABLE): Serialized JSON/text output returned by tool.
 - `is_error` (BOOLEAN, NOT NULL DEFAULT FALSE): Failure indicator flag.
-- `duration_ms` (INTEGER, NULLABLE): Execution latency in milliseconds.
+- `duration_ms` (INTEGER, NULLABLE): Tool execution latency in milliseconds.
+- `truncated` (INTEGER, NOT NULL DEFAULT 0): Boolean indicator whether observation exceeded budget and was truncated.
+- `spillover_path` (TEXT, NULLABLE): Absolute filesystem path to unabridged tool observation spillover file.
+- `parallel_group_id` (TEXT, NULLABLE): Shared batch/group identifier for tools executed concurrently in the same step wave.
+- `status` (TEXT, NOT NULL DEFAULT 'completed'): Closed lifecycle status (`completed`, `failed`, `cancelled`, `backgrounded`).
+- `metadata` (TEXT, NULLABLE): Optional JSON UI replay metadata (diff hunks, read line bounds, task IDs).
 - `created_at` (INTEGER, NOT NULL): Millisecond epoch timestamp of invocation.
+*Indexes*: `(session_id, turn_id)`, `(step_id, step_index)`, `(created_at DESC)`.
 *Invariants*:
-- Self-healing parent row: Writes to `session_tool_calls` idempotently ensure the parent `sessions` row exists (`INSERT OR IGNORE`) before inserting.
-- Separation of concerns: Decoupled from spoken `turns` to allow speech-only replay while supporting full agent audit trails.
+- Self-healing parent row: Writes to `session_steps` and `session_tool_calls` ensure parent rows exist before insertion.
+- FIFO Execution Order: `PersistenceEvent::StepCompleted` MUST be dispatched before `PersistenceEvent::ToolCallExecuted` so foreign key referential integrity is preserved.
 
-### 5.12 `voices` (Voice Catalog)
+### 5.13 `voices` (Voice Catalog)
 Consolidated registry for all voice profiles across bundled, custom cloned, and remote providers.
 - `id` (TEXT, PK): Canonical voice identifier (e.g., `bella`, `en-US-AriaNeural`, or clone UUID).
 - `provider_id` (TEXT, NOT NULL DEFAULT 'kokoro'): TTS provider identifier (`kokoro`, `supertonic`, `chatterbox`, `zipvoice`, `edge_tts`, `azure_tts`, `google_tts`). Cloud rows (`azure_tts`, `google_tts`) are populated exclusively by live provider sync — no bundled manifest rows exist for them (no migration; row keying only).
@@ -343,6 +368,21 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 - No foreign keys. `paired_devices` is a standalone entity with no relationship to `projects`, `sessions` or any other table.
 - The table is named `paired_devices`, not `devices`, to avoid collision with the `AudioDevice` / `list_audio_devices` IPC domain.
 - Deleting a row is the complete and immediate revocation of a peer. There is no soft-delete or disabled flag.
+
+### 5.15 `session_artifacts` (Vox Brain Markdown Artifacts — Schema v20)
+Tracks durable Markdown reports, plans, and documents created by the `artifact` tool under `~/.vox/brain/artifacts/<session_id>/`.
+- `artifact_id` (TEXT, PK): Unique artifact identifier (`art_<session_id>_<uuid>`).
+- `session_id` (INTEGER, NOT NULL, FK -> `sessions.id` ON DELETE CASCADE): Owning conversation session.
+- `turn_id` (INTEGER, NOT NULL): Originating turn counter.
+- `call_id` (TEXT, NULLABLE): Originating tool call ID.
+- `title` (TEXT, NOT NULL): Human-readable title displayed in timeline links and the Artifact Viewer header.
+- `kind` (TEXT, NOT NULL DEFAULT 'report'): Closed enum (`report`, `plan`, `document`).
+- `filename` (TEXT, NOT NULL): Relative filename (`<artifact_id>.md`) resolved dynamically via `paths::brain_artifacts_dir(session_id)`.
+- `version` (INTEGER, NOT NULL DEFAULT 1): Monotonic edit version incremented on `artifact(action="update")`.
+- `byte_size` (INTEGER, NOT NULL): UTF-8 byte count on disk.
+- `created_at` (INTEGER, NOT NULL): Creation millisecond epoch.
+- `updated_at` (INTEGER, NOT NULL): Last update millisecond epoch.
+*Index*: `(session_id, updated_at DESC)`.
 
 ---
 

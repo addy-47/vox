@@ -3,7 +3,7 @@
 //! ============================================================================
 //! Category  : Integration (Seam 9 — TTS voice hot-swap and filler dispatch)
 //! Component : services/tts/actor.rs + services/tts/providers/supertonic.rs
-//!             + services/harness/facade.rs + services/audio/playback.rs
+//!             + harness/facade.rs + services/audio/playback.rs
 //! Binary    : tts_catalogue_test
 //! Prereqs   : the Supertonic ONNX model
 //! Run       : cargo nextest run --test tts_catalogue_test --release --test-threads=1
@@ -19,24 +19,13 @@ use std::{
 
 use ringbuf::traits::Consumer;
 use vox_lib::{
-    core::{
-        events::{AudioIntent, VoxEvent},
-        state::InteractionState,
-    },
-    pipeline::{
-        assistant::{
-            playback::{on_playback_finished, on_playback_started},
-            transcript::on_transcript_final,
-        },
-        RoutingContext,
-    },
-    services::{
-        harness::{Harness, TRANSITION_MESSAGES_EN},
-        tts::{
-            actor::{spawn_tts_worker, TtsCommand, TtsWorkerHandles},
-            providers::{supertonic::TtsEngine as SupertonicEngine, SynthesisContext, TtsProvider},
-            ProviderCaps,
-        },
+    core::{events::VoxEvent, state::InteractionState},
+    harness::{Harness, TRANSITION_MESSAGES_EN},
+    pipeline::{assistant::transcript::on_transcript_final, RoutingContext},
+    services::tts::{
+        actor::{spawn_tts_worker, TtsCommand, TtsWorkerHandles},
+        providers::{supertonic::TtsEngine as SupertonicEngine, SynthesisContext, TtsProvider},
+        ProviderCaps,
     },
 };
 
@@ -113,7 +102,7 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        let pending_jobs = Arc::clone(&state.pipeline.pending_synthesis_jobs);
+        let pending_jobs = Arc::clone(&state.pipeline.pending_tts_jobs);
         pending_jobs.store(0, Ordering::Relaxed);
 
         let (event_tx, _event_rx) = mpsc::channel::<VoxEvent>();
@@ -147,6 +136,7 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
             playback: Arc::clone(&playback_engine),
             event_tx: event_tx.clone(),
             cancel_flag: Arc::clone(&cancel_flag),
+            engine_shutdown: Arc::new(AtomicBool::new(false)),
             pending_synthesis_jobs: Some(Arc::clone(&pending_jobs)),
             telemetry_rtf: None,
             turn_metrics: None,
@@ -168,7 +158,6 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
             .send(TtsCommand::Generate {
                 turn_id,
                 text: "First sentence in voice zero.".to_string(),
-                intent: AudioIntent::TurnResponse,
             })
             .expect("Failed to send first Generate command");
 
@@ -192,7 +181,6 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
             .send(TtsCommand::Generate {
                 turn_id,
                 text: "Second sentence in voice two.".to_string(),
-                intent: AudioIntent::TurnResponse,
             })
             .expect("Failed to send second Generate command");
 
@@ -261,7 +249,8 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
             tokio::task::spawn_blocking(move || worker_handle.join()),
         )
         .await
-        .expect("TTS worker thread join timed out");
+        .expect("TTS worker thread join timed out")
+        .expect("TTS worker thread panicked");
     })
     .await
     .expect("test_tts_voice_switch_without_worker_restart timed out");
@@ -302,7 +291,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
         );
 
         state.pipeline.set_state(InteractionState::Thinking);
-        state.pipeline.pending_synthesis_jobs.store(0, Ordering::Relaxed);
+        state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
 
         // Calibrate context window to 8192 (>= MIN_LLM_CONTEXT_WINDOW = 8192)
         {
@@ -316,11 +305,11 @@ async fn compaction_filler_is_dispatched_and_counted() {
             "You are a helpful voice assistant.".to_string(),
             None,
             &settings,
-            vox_lib::services::harness::LlmExecutionParams {
+            vox_lib::harness::LlmExecutionParams {
                 context_window: 8192,
-                max_output_tokens: 512,
-                temperature: 0.7,
+                max_output_tokens: Some(512),
                 reasoning_enabled: false,
+                temperature: 0.7,
             },
             llm_tx.clone(),
             true,
@@ -365,17 +354,8 @@ async fn compaction_filler_is_dispatched_and_counted() {
 
         let cmd = filler_received.expect("tts_rx must receive filler TtsCommand::Generate from real router dispatch");
         match cmd {
-            TtsCommand::Generate {
-                turn_id: tid,
-                text,
-                intent,
-            } => {
+            TtsCommand::Generate { turn_id: tid, text } => {
                 assert_eq!(tid, turn_id, "Filler turn_id must match current turn");
-                assert_eq!(
-                    intent,
-                    AudioIntent::InterimFiller,
-                    "Filler command must have InterimFiller intent"
-                );
                 assert!(
                     TRANSITION_MESSAGES_EN.contains(&text.as_str()),
                     "Filler text '{}' must belong to TRANSITION_MESSAGES_EN",
@@ -394,39 +374,12 @@ async fn compaction_filler_is_dispatched_and_counted() {
             "State must transition to Working when critical compaction filler is dispatched"
         );
         assert!(
-            state.pipeline.pending_synthesis_jobs.load(Ordering::Relaxed) >= 1,
+            state.pipeline.pending_tts_jobs.load(Ordering::Relaxed) >= 1,
             "pending_synthesis_jobs must be incremented when filler is dispatched"
         );
 
-        // ---------------------------------------------------------------------
-        // Observable Exit 3: AudioIntent::InterimFiller Playback Gating Contracts
-        // ---------------------------------------------------------------------
-        // Interim filler playback onset must NOT transition to Speaking (must remain Working)
-        on_playback_started(turn_id, AudioIntent::InterimFiller, &app, &state, &ctx);
-        assert_eq!(
-            state.pipeline.state(),
-            InteractionState::Working,
-            "Interim filler playback started must keep pipeline locked in Working state"
-        );
-
-        // Interim filler playback finished must NOT transition to Ready (must remain Working)
-        on_playback_finished(turn_id, AudioIntent::InterimFiller, &app, &state, &ctx);
-        assert_eq!(
-            state.pipeline.state(),
-            InteractionState::Working,
-            "Interim filler playback finished must keep pipeline locked in Working state"
-        );
-
-        // Contrast with TurnResponse onset: transitions to Speaking
-        on_playback_started(turn_id, AudioIntent::TurnResponse, &app, &state, &ctx);
-        assert_eq!(
-            state.pipeline.state(),
-            InteractionState::Speaking,
-            "TurnResponse playback onset must transition state to Speaking"
-        );
-
         // Cancel turn token to cleanly abort background compaction task
-        state.pipeline.turn_token().cancel();
+        state.pipeline.turn_cancel_token().cancel();
 
         // ---------------------------------------------------------------------
         // Observable Exit 4: Under normal context (<85% utilization), zero filler dispatched
@@ -436,11 +389,11 @@ async fn compaction_filler_is_dispatched_and_counted() {
             "System prompt for new session".to_string(),
             None,
             &settings,
-            vox_lib::services::harness::LlmExecutionParams {
+            vox_lib::harness::LlmExecutionParams {
                 context_window: 8192,
-                max_output_tokens: 512,
-                temperature: 0.7,
+                max_output_tokens: Some(512),
                 reasoning_enabled: false,
+                temperature: 0.7,
             },
             llm_tx,
             true,
@@ -450,11 +403,8 @@ async fn compaction_filler_is_dispatched_and_counted() {
             normal_harness.check_critical_compaction_eligibility().is_none(),
             "Normal context must not trigger critical compaction"
         );
-
-        assert!(
-            tts_rx.try_recv().is_err(),
-            "tts_rx must not receive any command on non-critical turn"
-        );
+        // No negative channel assertion here: no non-critical turn was dispatched through
+        // the TTS producer, so a single try_recv would prove nothing (style guide §5.1).
     })
     .await
     .expect("test_compaction_filler_dispatch_and_pending_accounting timed out");

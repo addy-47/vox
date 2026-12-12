@@ -8,7 +8,7 @@ import {
   Shrink,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
-import { Tooltip } from "@/shared/ui/Tooltip";
+import { LazyTooltip } from "@/shared/ui/Tooltip";
 import { SessionContextMenu } from "@/shared/ui/SessionContextMenu";
 import {
   resolveSessionTitle,
@@ -61,6 +61,7 @@ export const SessionRowItem = memo(
     const [renameTitle, setRenameTitle] = useState("");
     const [menuOpen, setMenuOpen] = useState(false);
     const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
+    const [actionsHovered, setActionsHovered] = useState(false);
     const triggerRef = useRef<HTMLButtonElement>(null);
 
     const title = resolveSessionTitle(session);
@@ -184,6 +185,10 @@ export const SessionRowItem = memo(
       <div
         draggable={!isRenaming}
         onDragStart={handleDragStart}
+        onMouseEnter={() => setActionsHovered(true)}
+        onMouseLeave={() => setActionsHovered(false)}
+        onFocus={() => setActionsHovered(true)}
+        onBlur={() => setActionsHovered(false)}
         role="button"
         tabIndex={0}
         onClick={handleSelect}
@@ -282,7 +287,7 @@ export const SessionRowItem = memo(
             >
               {/* Compact Trigger (uncompacted sessions only) */}
               {isUncompacted && (
-                <Tooltip label={SESSION_COPY.actions.compactSession} side="top">
+                <LazyTooltip enabled={actionsHovered || menuOpen} label={SESSION_COPY.actions.compactSession} side="top">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -299,11 +304,11 @@ export const SessionRowItem = memo(
                       <Shrink size={12} />
                     )}
                   </button>
-                </Tooltip>
+                </LazyTooltip>
               )}
 
               {/* Pin Toggle */}
-              <Tooltip label={pinned ? SESSION_COPY.unpinAriaLabel : SESSION_COPY.pinAriaLabel} side="top">
+              <LazyTooltip enabled={actionsHovered || menuOpen} label={pinned ? SESSION_COPY.unpinAriaLabel : SESSION_COPY.pinAriaLabel} side="top">
                 <button
                   type="button"
                   onClick={handlePin}
@@ -318,10 +323,10 @@ export const SessionRowItem = memo(
                 >
                   <Pin size={12} fill={pinned ? "currentColor" : "none"} />
                 </button>
-              </Tooltip>
+              </LazyTooltip>
 
               {/* Vertical Three Dots Context Menu Trigger */}
-              <Tooltip label={SESSION_COPY.actions.moreOptions} side="top">
+              <LazyTooltip enabled={actionsHovered || menuOpen} label={SESSION_COPY.actions.moreOptions} side="top">
                 <button
                   ref={triggerRef}
                   type="button"
@@ -336,7 +341,7 @@ export const SessionRowItem = memo(
                 >
                   <MoreVertical size={13} />
                 </button>
-              </Tooltip>
+              </LazyTooltip>
             </div>
           </div>
         )}

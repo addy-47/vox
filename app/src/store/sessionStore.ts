@@ -1,12 +1,23 @@
 import { create } from "zustand";
-import type { InteractionState, TurnMetricsPayload, ActivityEnvelope } from "@/services/eventsService";
+import type {
+  InteractionState,
+  TurnMetricsPayload,
+  ActivityEnvelope,
+} from "@/services/eventsService";
 import { compactSession } from "@/services/persistenceService";
 import type { InteractionModeUpper } from "@/shared/lib/interactionMode";
+import type { ActivityStepGroup } from "@/store/activityTimelineStore";
 
+/** Number of most recent turns the dialogue rail renders. */
+export const DIALOGUE_RENDER_WINDOW = 10;
+
+/** Canonical dialogue turn record shared by the store, stream hook, and context. */
 export interface DialogueTurn {
   user: string;
   assistant: string;
   id: number;
+  /** Tool step groups that belong to this turn, rendered above its prose. */
+  activities?: ActivityStepGroup[];
 }
 
 export interface SessionStoreState {
@@ -62,6 +73,7 @@ export interface SessionStoreState {
   setActiveSessionId: (id: number | null) => void;
   setDialogueHistory: (history: DialogueTurn[] | ((prev: DialogueTurn[]) => DialogueTurn[])) => void;
   setTurnIdCounter: (counter: number | ((prev: number) => number)) => void;
+  attachTurnGroups: (turnId: number, groups: ActivityStepGroup[]) => void;
   setLatestTurnMetrics: (metrics: TurnMetricsPayload | null) => void;
   setIsRestoring: (restoring: boolean) => void;
   setRestoringSessionId: (id: number | null) => void;
@@ -134,6 +146,22 @@ export const useSessionStore = create<SessionStoreState>((set) => ({
           ? counterOrUpdater(state.turnIdCounter)
           : counterOrUpdater,
     })),
+  attachTurnGroups: (turnId, groups) =>
+    set((state) => {
+      const history = state.dialogueHistory.map((turn) =>
+        turn.id === turnId ? { ...turn, activities: groups } : turn
+      );
+      // Only the rendered window keeps activity; older turns drop their heavy
+      // args, previews, and diffs so long sessions stay bounded.
+      const windowStart = Math.max(history.length - DIALOGUE_RENDER_WINDOW, 0);
+      return {
+        dialogueHistory: history.map((turn, index) =>
+          index < windowStart && turn.activities
+            ? { ...turn, activities: undefined }
+            : turn
+        ),
+      };
+    }),
   setLatestTurnMetrics: (latestTurnMetrics) => set({ latestTurnMetrics }),
   setIsRestoring: (isRestoring) => set({ isRestoring }),
   setRestoringSessionId: (restoringSessionId) => set({ restoringSessionId }),

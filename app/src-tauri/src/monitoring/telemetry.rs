@@ -212,6 +212,15 @@ pub fn spawn_system_monitor(app: AppHandle) {
         loop {
             tokio::time::sleep(SYSTEM_MONITOR_INTERVAL).await;
 
+            // Demand gate: the full process-tree refresh and descendant
+            // `smaps_rollup` scan only run while a stats consumer can exist —
+            // the tray HUD is shown, or a main/wizard window is visible.
+            // With no visible consumer the loop sleeps at 1 Hz doing no OS
+            // scans and emitting no IPC.
+            if !monitoring_demand_active(&app, &state_arc) {
+                continue;
+            }
+
             refresh_resource_system(&mut sys);
 
             let system_cpu = sys.global_cpu_info().cpu_usage();
@@ -283,6 +292,20 @@ pub fn spawn_telemetry_emitter(app: AppHandle) {
 
             let (energy, low, mid, high) = get_current_audio_levels(&state);
             let vad_prob = f32::from_bits(state.telemetry.latest_vad_prob.load(Ordering::Relaxed));
+
+            // Idle zero-signal suppression: a settled Idle pipeline with no
+            // energy emits nothing new (the UI ref already holds zeros). The
+            // 33ms tick re-checks state and levels, so any transition out of
+            // Idle or a non-zero level wakes emission on the next tick.
+            if state.pipeline.state() == InteractionState::Idle
+                && energy == 0.0
+                && vad_prob == 0.0
+                && low == 0.0
+                && mid == 0.0
+                && high == 0.0
+            {
+                continue;
+            }
             let target = get_target_window(&state);
 
             if let Err(e) = emit_ipc_to(
@@ -386,6 +409,24 @@ fn get_current_audio_levels(state: &AppState) -> (f32, f32, f32, f32) {
             f32::from_bits(state.telemetry.latest_high.load(Ordering::Relaxed)),
         )
     }
+}
+
+/// Reports whether any `system_stats` consumer can currently be visible:
+/// the tray HUD shown, or a main/wizard window visible.
+fn monitoring_demand_active(app: &AppHandle, state: &AppState) -> bool {
+    if state.hud_visible.load(Ordering::Relaxed)
+        && app.get_webview_window(AppWindow::Tray.as_str()).is_some()
+    {
+        return true;
+    }
+    for label in [AppWindow::Main.as_str(), AppWindow::Wizard.as_str()] {
+        if let Some(window) = app.get_webview_window(label) {
+            if window.is_visible().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resolves the frontend window that owns the current interaction.

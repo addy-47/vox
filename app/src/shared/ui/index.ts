@@ -13,6 +13,7 @@ export * from "./TemporaryChatIcon";
 export * from "./SessionContextMenu";
 export * from "./ProjectContextMenu";
 export * from "./Markdown";
+export * from "./SmoothScrollArea";
 export * from "./TriangularLoopSelector";
 export * from "./KeyboardHotkeySkeleton";
 export * from "./ThemeToggleButton";

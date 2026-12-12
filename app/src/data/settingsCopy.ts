@@ -736,13 +736,20 @@ export const LLM_TUNING_COPY = {
   custom: "Custom",
   responseLength: {
     title: "Response length",
-    hint: "Tokens per reply. Native lets the model decide how long it answers.",
-    native: "Native",
+    hint: "Tokens per reply. Auto uses the maximum the model offers; pick a size to cap it.",
+    auto: "Auto",
+  },
+  reasoning: {
+    title: "Reasoning",
+    hint: "On by default: the model thinks before answering interactive turns. Turn off for faster, shallower replies.",
+    on: "On",
+    off: "Off",
   },
   context: {
     title: "Context window",
-    hint: "How much the model can hold at once. A hosted provider sets its own limit.",
+    hint: "How much the model can hold at once. Auto uses the largest window the model offers; a hosted provider may set its own limit.",
     serverManaged: "Server managed",
+    auto: "Auto",
   },
   creativity: {
     title: "Creativity",

@@ -204,14 +204,17 @@ export const VoiceModal = memo(
       setAccent(null);
     }, []);
 
-    const scopeFilters: Array<{ id: Scope; label: string; count: number; Icon: typeof Mic }> = [
-      { id: "all", label: VOICE_CATALOG_COPY.allVoices, count: counts.all, Icon: Mic },
-      { id: "favorites", label: VOICE_CATALOG_COPY.favorites, count: counts.favorites, Icon: Heart },
-      { id: "recent", label: VOICE_CATALOG_COPY.recent, count: counts.recent, Icon: Clock },
-      ...(canClone
-        ? [{ id: "custom" as Scope, label: VOICE_CATALOG_COPY.cloned, count: counts.custom, Icon: Sparkles }]
-        : []),
-    ];
+    const scopeFilters = useMemo<Array<{ id: Scope; label: string; count: number; Icon: typeof Mic }>>(
+      () => [
+        { id: "all", label: VOICE_CATALOG_COPY.allVoices, count: counts.all, Icon: Mic },
+        { id: "favorites", label: VOICE_CATALOG_COPY.favorites, count: counts.favorites, Icon: Heart },
+        { id: "recent", label: VOICE_CATALOG_COPY.recent, count: counts.recent, Icon: Clock },
+        ...(canClone
+          ? [{ id: "custom" as Scope, label: VOICE_CATALOG_COPY.cloned, count: counts.custom, Icon: Sparkles }]
+          : []),
+      ],
+      [counts, canClone]
+    );
 
     const toolbarNode = (
       <CatalogModalToolbar

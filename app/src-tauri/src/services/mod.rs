@@ -1,6 +1,5 @@
 pub mod audio;
 pub mod dictation;
-pub mod harness;
 pub mod health;
 pub mod llm;
 pub mod memory;
@@ -9,6 +8,7 @@ pub mod realtime;
 pub mod remote;
 pub mod sidecar;
 pub mod stt;
+pub mod tasks;
 pub mod translit;
 pub mod tts;
 pub mod vad;

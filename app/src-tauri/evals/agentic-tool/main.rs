@@ -2,7 +2,7 @@
 //! evals/agentic-tool/main.rs — Agentic Tool Evaluation Harness
 //! ============================================================================
 //! Category     : Evaluation
-//! Component    : services/harness (loop, steps, stages/tools) + services/tts + services/audio
+//! Component    : harness (loop, steps, stages/tools) + services/tts + services/audio
 //! Prerequisites: a local Kokoro model; outbound network for tool egress
 //! Execution    : cargo bench --bench agentic_tool_eval --release -- --help
 //! Metrics      : tool latency, LLM-visible context, per-stage telemetry, audio clips
@@ -97,8 +97,6 @@ struct ToolArgs {
     ranking_mode: String,
     #[arg(long, default_value_t = 5)]
     max_passages: u64,
-    #[arg(long, default_value = "Searching the web now...")]
-    spoken_filler: String,
 
     /// Depth family knob. Not in the shipped schema; inert until the tool adopts it.
     #[arg(long)]
@@ -155,8 +153,6 @@ struct BatchArgs {
     ranking_mode: String,
     #[arg(long, default_value_t = 5)]
     max_passages: u64,
-    #[arg(long, default_value = "Searching the web now...")]
-    spoken_filler: String,
     #[arg(long, default_value = "minilm-prod")]
     embedder: EmbedderArm,
 
@@ -218,7 +214,6 @@ async fn main() -> Result<()> {
                 time_filter: a.time_filter.clone(),
                 ranking_mode: a.ranking_mode.clone(),
                 max_passages: a.max_passages,
-                spoken_filler: a.spoken_filler.clone(),
                 depth: a.depth.clone(),
                 focus: a.focus.clone(),
                 sub_queries: a.sub_queries.clone(),
@@ -244,7 +239,6 @@ async fn main() -> Result<()> {
                 time_filter: a.time_filter.clone(),
                 ranking_mode: a.ranking_mode.clone(),
                 max_passages: a.max_passages,
-                spoken_filler: a.spoken_filler.clone(),
                 ..Default::default()
             };
             let scripts: Vec<WebSearchScript> = corpus
@@ -381,17 +375,17 @@ async fn run_cases(
             // constants the production path uses (single source of truth).
             "retrieval_stack": {
                 "nexus_version": nexus::NEXUS_VERSION,
-                "engines": vox_lib::services::harness::stages::tools::web_search::default_engines()
+                "engines": vox_lib::harness::tools::web_search::default_engines()
                     .iter().map(|e| e.to_string()).collect::<Vec<_>>(),
                 "deadlines_ms": {
-                    "sparse": vox_lib::services::harness::stages::tools::web_search::TIMEOUT_SPARSE_MS,
-                    "dense": vox_lib::services::harness::stages::tools::web_search::TIMEOUT_DENSE_MS,
-                    "hybrid": vox_lib::services::harness::stages::tools::web_search::TIMEOUT_HYBRID_MS,
-                    "floor": vox_lib::services::harness::stages::tools::web_search::TIMEOUT_FLOOR_MS,
-                    "ceiling": vox_lib::services::harness::stages::tools::web_search::TIMEOUT_CEILING_MS,
+                    "sparse": vox_lib::harness::tools::web_search::TIMEOUT_SPARSE_MS,
+                    "dense": vox_lib::harness::tools::web_search::TIMEOUT_DENSE_MS,
+                    "hybrid": vox_lib::harness::tools::web_search::TIMEOUT_HYBRID_MS,
+                    "floor": vox_lib::harness::tools::web_search::TIMEOUT_FLOOR_MS,
+                    "ceiling": vox_lib::harness::tools::web_search::TIMEOUT_CEILING_MS,
                 },
-                "min_score": vox_lib::services::harness::stages::tools::web_search::DEFAULT_MIN_SCORE,
-                "fetch_candidates": vox_lib::services::harness::stages::tools::web_search::DEFAULT_FETCH_CANDIDATES,
+                "min_score": vox_lib::harness::tools::web_search::DEFAULT_MIN_SCORE,
+                "fetch_candidates": vox_lib::harness::tools::web_search::DEFAULT_FETCH_CANDIDATES,
             },
         }),
     )?;
@@ -549,7 +543,7 @@ async fn run_one(
     let turn_start = Instant::now();
     let outcome = tokio::time::timeout(
         Duration::from_secs(cfg.turn_timeout_s),
-        vox_lib::services::harness::chassis::Harness::execute_turn(&harness_arc, req),
+        vox_lib::harness::chassis::Harness::execute_turn(&harness_arc, req),
     )
     .await;
     let turn_ms = turn_start.elapsed().as_millis() as u64;
@@ -613,10 +607,8 @@ async fn run_one(
         .and_then(|c| c.get("duration_ms"))
         .and_then(|d| d.as_u64())
         .unwrap_or(0);
-    let filler = render_log
-        .iter()
-        .find(|r| r.intent == "interim_filler")
-        .cloned();
+    // The first synthesized clip is the interim filler dispatched before tools run.
+    let filler = render_log.first().cloned();
     let turn_text = match &outcome {
         Ok(o) => harness_ctx::outcome_text(o),
         Err(_) => "[TIMEOUT]".to_string(),

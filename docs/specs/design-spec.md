@@ -149,9 +149,8 @@ All cards, headers, and navigation bars use a cohesive glassmorphic and matte su
 transparent page root so the animated ambient background bleeds through and unifies the
 workspace.
 
-* **Claude-Style Tactile Micro-Grain**: Depth and surface tactility are unified across the entire application
-  via a global procedural SVG micro-noise grain overlay (`#root::after`), creating a warm paper/matte finish
-  that eliminates clinical digital plastic glares (`opacity: 0.035` dark, `0.045` light with `mix-blend-mode: multiply`).
+* **Claude-Style Tactile Micro-Grain**: Depth and surface tactility use a static pre-rasterized micro-noise tile (never runtime SVG `feTurbulence` evaluation over active WebGL/canvas layers) at subtle opacity (`0.035` dark, `0.045` light), suspended during active animations and transitions on Tier 1A Linux WebKitGTK.
+* **Drawer Blur Exception**: `backdrop-filter` blur is disabled globally across UI chrome, with one explicit exception: the bottom `Drawer` sheet surface itself (`.drawer-keep-blur`, `blur(12px)`, paired with a translucent `--card` surface) retains backdrop blur; never apply `backdrop-filter` to drawer descendants.
 * **Hairline Boundaries**: Borders are drawn with `--border` at crisp hairline opacity (`rgba(var(--border), 0.06–0.08)`);
   outer fuzzy glow drops are eliminated in favor of subtle 1–2px micro-elevations (`0 1px 3px rgba(0, 0, 0, 0.12)`).
 * **Dynamic Bottom Dock Feathering**:
@@ -388,8 +387,11 @@ The pipeline status surface is a **frameless typographic line** centered above t
 | `Sleeping` | `Sleeping` | `dormant` | no |
 | `Error` | `Error` | `alert` | no |
 | `Working` (no activity) | `Working` | `live` | yes |
+| `AwaitingInput` | `Awaiting Input` | `live` | yes |
 
 Tone constrains typography only — never a colored container. The surface carries `role="status"` and `aria-live="polite"`. While `Working`, the label is overridden by the resolved **activity** (§8.2).
+
+* **Status Badge Motion**: Status shimmer MUST use GPU-composited `opacity`/`transform` only — non-composited `background-position` loops on `bg-clip-text` are prohibited.
 
 ### 8.2 Activity Resolution & Orb Motion
 
@@ -398,7 +400,7 @@ Tone constrains typography only — never a colored container. The surface carri
 2. **`activity.kind`** (`tool` or `compaction`). Catches newly added operations without frontend registry edits.
 3. **`interactionState`** default fallback.
 
-Orb motion presets map to activity state (`silk` = default noise displacement, `orbits` = orbital planes, `globe` = meridian scan, `web` = edge pulses, `morph` = particle re-boundary). Transitions use a smooth sheet-to-particle cross-dissolve (~300 ms).
+Orb motion presets map to activity state (`silk` = default noise displacement, `orbits` = orbital planes, `globe` = meridian scan, `web` = edge pulses, `morph` = particle re-boundary). Transitions use a smooth sheet-to-particle cross-dissolve (~300 ms). Orbital rings (`OrbitField`) and the central orb MUST share a GPU-efficient WebGL rendering path (or bounded, non-clipped GPU-composited layers) with zero full-viewport Canvas 2D software clipping or dashed-ellipse CPU tessellation on Tier 1A WebKitGTK.
 
 ### 8.3 Sentient Membrane (`PipelineField`)
 
@@ -410,9 +412,11 @@ Behind the central orb, a radial membrane expands and contracts with VAD probabi
 
 Rather than standard conversation logs, Vox renders a holographic dialogue stream:
 
-* User queries bubble **left**; AI voice responses align **right**.
-* No card framing — text renders directly on the ambient field.
-* The scroll zone has a vertical CSS mask gradient so older turns dissolve upward.
+* User queries render inside compact, shrink-wrapped user message bubbles (`Message from="user"`, `w-fit`, right-aligned, `rounded-xl rounded-br-xs`, readable `--foreground` text on subtle `--accent`-tinted hairline surface with zero drop shadows); **Agent Activity Timelines and final assistant spoken responses render frameless directly on the ambient field** (no card borders, background fills, or drop shadows around assistant prose or tool trace groups).
+* Activity timelines compose `ai-elements` primitives (`ChainOfThought`, `Tool`, `Artifact`, `Confirmation`) styled strictly with `Liquid Space` semantic status tokens (`--success`, `--error`, `--warning`, `--info`, `--accent`).
+* Artifact mentions in the timeline render as compact clickable document links (`title` + kind badge); clicking opens `ArtifactViewerPanel` in a responsive two-column split layout on desktop (`>= 1024px`, compressing the left ambient stage without unmounting) or Tier 2 `Drawer` on mobile (`< 1024px`).
+* Interactive `ask_user` prompts open inside the bottom Tier 2 `Drawer` (`AskUserDrawer`) with clickable option buttons, voice-bound text input, and **Skip** / **Submit** footer actions.
+* The scroll zone uses lightweight top/bottom `--background` gradient fade overlays so older turns dissolve smoothly without forcing per-frame CSS `maskImage` repaints during token streaming.
 * Words and lines float up smoothly as they stream from the STT/LLM engines.
 * **History access:** the desktop dialogue rail is the history surface on `md` and
   wider. Below `md`, where the rail is hidden, a chapter scrubber on the right

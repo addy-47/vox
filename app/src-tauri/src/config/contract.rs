@@ -6,7 +6,7 @@ use crate::{
     config::{
         classify_known, get_setting_reload_policy, mutation::supported_keys_for_domain, secret_keys,
     },
-    core::defaults::{DEFAULT_LLM_MAX_OUTPUT_TOKENS, DEFAULT_LLM_TEMPERATURE, DEFAULT_TTS_SPEED},
+    core::defaults::{DEFAULT_LLM_TEMPERATURE, DEFAULT_TTS_SPEED},
     services::llm::catalog::presets::BUNDLED_PROVIDERS_JSON,
     setup::manifest::{ModelGroup, VoxManifest},
 };
@@ -50,9 +50,11 @@ pub struct LlmCloudProviderContract {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NumericDefaultsContract {
     pub temperature: f32,
-    pub max_output_tokens: u32,
+    /// `None` means automatic maximum (provider-managed); users may still
+    /// configure an explicit per-model cap.
+    pub max_output_tokens: Option<u32>,
     #[serde(alias = "max_tokens")]
-    pub max_tokens: u32,
+    pub max_tokens: Option<u32>,
     pub speed: f32,
 }
 
@@ -172,8 +174,8 @@ pub fn build_settings_contract() -> SettingsContract {
 
     let defaults = NumericDefaultsContract {
         temperature: DEFAULT_LLM_TEMPERATURE,
-        max_output_tokens: DEFAULT_LLM_MAX_OUTPUT_TOKENS,
-        max_tokens: DEFAULT_LLM_MAX_OUTPUT_TOKENS,
+        max_output_tokens: None,
+        max_tokens: None,
         speed: DEFAULT_TTS_SPEED,
     };
 

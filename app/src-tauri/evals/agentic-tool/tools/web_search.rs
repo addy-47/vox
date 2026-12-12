@@ -36,7 +36,6 @@ pub struct WebSearchScript {
     pub time_filter: String,
     pub ranking_mode: String,
     pub max_passages: u64,
-    pub spoken_filler: String,
 
     // ── Depth / focus knobs. Not in the current schema; the harness ignores
     //    unknown properties, so these are inert until the spec is amended and the
@@ -56,7 +55,6 @@ impl Default for WebSearchScript {
             time_filter: "any".to_string(),
             ranking_mode: "hybrid".to_string(),
             max_passages: 5,
-            spoken_filler: "Searching the web now...".to_string(),
             depth: None,
             focus: None,
             sub_queries: Vec::new(),
@@ -78,7 +76,6 @@ impl WebSearchScript {
             "time_filter": self.time_filter,
             "ranking_mode": self.ranking_mode,
             "max_passages": self.max_passages,
-            "spoken_filler": self.spoken_filler,
         });
         let obj = args.as_object_mut().expect("json! literal is an object");
 
@@ -131,7 +128,6 @@ impl WebSearchScript {
             time_filter: base.time_filter.clone(),
             ranking_mode: base.ranking_mode.clone(),
             max_passages: base.max_passages,
-            spoken_filler: base.spoken_filler.clone(),
             depth: base.depth.clone(),
             focus: base.focus.clone(),
             sub_queries: base.sub_queries.clone(),

@@ -3,9 +3,9 @@ use std::sync::mpsc;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
-use crate::services::{
+use crate::{
     harness::{ChatMessage, ConversationContext},
-    llm::LlmModelInfo,
+    services::llm::LlmModelInfo,
 };
 
 /// Purpose of generation, allowing default policy selection.
@@ -17,13 +17,16 @@ pub enum GenerationPurpose {
     StructuredExtraction,
 }
 
-/// Reasoning effort switch for generation requests. Voice-native default is off.
+/// Reasoning effort switch for generation requests. The type default is
+/// Disabled; interactive turns enable it unless the user opted out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningMode {
     Enabled,
     #[default]
     Disabled,
+    /// Omit any reasoning wire control (used when a model rejects reasoning parameters).
+    Omit,
 }
 
 impl ReasoningMode {
@@ -63,21 +66,12 @@ pub enum OutputConstraint {
     },
 }
 
-/// Execution flow semantics for agentic tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolFlow {
-    Terminal,
-    NonTerminal,
-}
-
 /// Provider-neutral definition of a registered cognitive tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanonicalToolDefinition {
     pub name: String,
     pub description: String,
     pub parameters: serde_json::Value,
-    pub flow: ToolFlow,
 }
 
 /// Normalized representation of an invoked tool call from the model stream.
@@ -205,8 +199,9 @@ pub enum LlmError {
 }
 
 /// Provider streaming events emitted during generation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LlmStreamEvent {
+    Thinking(String),
     Token(String),
     ToolCall(CanonicalToolCall),
     Finished,

@@ -8,10 +8,10 @@ use crate::{
         events::{emit_ipc_to, IpcEvent, PipelineMode, Severity, TranscriptPayload},
         state::{AppState, InteractionState},
     },
+    harness::{Harness, Role, TurnExecutionRequest, TurnOutcome},
     pipeline::{target_window, transition, RoutingContext},
     services::{
         self,
-        harness::{Harness, TurnExecutionRequest, TurnOutcome},
         notifications::{Action, NotificationCategory, NotificationParams},
         translit::transliterate_if_hi,
     },
@@ -25,8 +25,9 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     state: &AppState,
     ctx: &RoutingContext,
 ) {
-    let cancel = state.pipeline.turn_token();
-    let pending_jobs = Arc::clone(&state.pipeline.pending_synthesis_jobs);
+    let cancel = state.pipeline.turn_cancel_token();
+    let stream_cancel = state.pipeline.stream_cancel_token();
+    let pending_jobs = Arc::clone(&state.pipeline.pending_tts_jobs);
     let accumulator = Arc::clone(&state.pipeline_accumulator);
     let app_clone = app.clone();
     let ctx_clone = ctx.clone();
@@ -35,7 +36,9 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     let app_state = match app.try_state::<Arc<AppState>>() {
         Some(st) => Arc::clone(st.inner()),
         None => {
-            log::warn!("[Pipeline::Transcript] AppState not managed on AppHandle; cannot spawn turn task");
+            log::warn!(
+                "[Pipeline::Transcript] AppState not managed on AppHandle; cannot spawn turn task"
+            );
             return;
         }
     };
@@ -61,6 +64,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
             query,
             turn_id,
             cancel,
+            stream_cancel,
             owner: ctx_owner,
             llm_tx,
             tts_tx,
@@ -90,16 +94,17 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
                 if let Some(ref mut harness) = *guard {
                     harness.on_turn_completed(Arc::clone(&app_state), Arc::clone(&harness_arc));
                 }
-                app_state
-                    .pipeline_accumulator
-                    .lock()
-                    .continuation_prefix
-                    .clear();
+                if turn_id == app_state.pipeline.peek_turn_id() {
+                    app_state
+                        .pipeline_accumulator
+                        .lock()
+                        .continuation_prefix
+                        .clear();
+                }
             }
             TurnOutcome::DuplicateIgnored { turn_id } => {
                 log::info!("[Pipeline::Transcript] Duplicate turn {} ignored", turn_id);
                 if turn_id == app_state.pipeline.peek_turn_id() {
-                    app_state.pipeline.reset_turn_guards();
                     transition(
                         InteractionState::Ready,
                         None,
@@ -112,14 +117,19 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
             TurnOutcome::Cancelled { turn_id } => {
                 log::info!("[Pipeline::Transcript] Turn {} cancelled", turn_id);
                 if turn_id == app_state.pipeline.peek_turn_id() {
-                    app_state.pipeline.reset_turn_guards();
-                    transition(
-                        InteractionState::Ready,
-                        None,
-                        &ctx_clone,
-                        &app_clone,
-                        &app_state,
-                    );
+                    let current = app_state.pipeline.state();
+                    if current != InteractionState::Listening
+                        && current != InteractionState::Idle
+                        && current != InteractionState::Ready
+                    {
+                        transition(
+                            InteractionState::Ready,
+                            None,
+                            &ctx_clone,
+                            &app_clone,
+                            &app_state,
+                        );
+                    }
                 }
             }
             TurnOutcome::Error { turn_id, message } => {
@@ -129,7 +139,6 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
                     message
                 );
                 if turn_id == app_state.pipeline.peek_turn_id() {
-                    app_state.pipeline.reset_turn_guards();
                     transition(
                         InteractionState::Ready,
                         None,
@@ -143,7 +152,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     });
 }
 
-/// Handles finalized speech transcripts from the STT engine, validating text and routing to the Harness.
+/// Handles finalized speech transcripts from the STT engine (Stage 2 of RULE-EVT-08).
 pub fn on_transcript_final<R: tauri::Runtime>(
     turn_id: u32,
     text: String,
@@ -160,17 +169,240 @@ pub fn on_transcript_final<R: tauri::Runtime>(
     );
 
     let current_state = state.pipeline.state();
+    let trimmed = text.trim().to_string();
+    if !trimmed.is_empty() {
+        state.pipeline.record_user_activity();
+    }
 
-    // If turn_id matches a late-arriving final while the user is already speaking the continuation (Listening),
-    // capture it directly into continuation_prefix instead of dropping it.
-    if current_state == InteractionState::Listening {
-        let mut acc = state.pipeline_accumulator.lock();
-        if acc.awaiting_continuation && turn_id + 1 == state.pipeline.peek_turn_id() {
-            acc.append_continuation_prefix(&text);
-            log::info!(
-                "[Pipeline::Transcript] Captured late-arriving final for turn {} while in Listening; prefix len={}",
+    if current_state == InteractionState::AwaitingInput {
+        // Voice draft for the open question: emit the transcript without starting a turn.
+        let payload = TranscriptPayload {
+            turn_id,
+            text: text.clone(),
+            owner: Some(ctx.owner),
+        };
+        let _ = emit_ipc_to(
+            app,
+            target_window(ctx.owner),
+            IpcEvent::TranscriptFinal(payload),
+        );
+        log::info!(
+            "[Pipeline::Transcript] AwaitingInput draft captured for turn {} ({} chars)",
+            turn_id,
+            text.chars().count()
+        );
+        return;
+    }
+
+    let is_held = {
+        let guard = state.harness.lock();
+        guard
+            .as_ref()
+            .map(|h| h.inbox().is_speech_held())
+            .unwrap_or(false)
+    };
+
+    if is_held {
+        if trimmed.is_empty() {
+            let has_continuation = !state
+                .pipeline_accumulator
+                .lock()
+                .continuation_prefix
+                .is_empty();
+            if !has_continuation {
+                // False barge-in: resume the active turn without cancelling it.
+                {
+                    let guard = state.harness.lock();
+                    if let Some(ref harness) = *guard {
+                        harness.inbox().release_speech_hold();
+                    }
+                }
+                state.pipeline.rearm_hardware_cancel_flag();
+
+                if state.pipeline.is_llm_done() {
+                    transition(InteractionState::Ready, None, ctx, app, state);
+                } else if state.pipeline.current_activity().is_some() {
+                    transition(InteractionState::Working, None, ctx, app, state);
+                } else {
+                    state.pipeline.rearm_stream_cancel_token();
+                    transition(InteractionState::Thinking, None, ctx, app, state);
+                }
+                log::info!(
+                    "[Pipeline::Transcript] False barge-in on turn {} released speech hold",
+                    turn_id
+                );
+                let app_handle = app.clone();
+                let db = state.db.clone();
+                tauri::async_runtime::spawn(async move {
+                    let params = NotificationParams {
+                        category: NotificationCategory::Pipeline,
+                        severity: Severity::Info,
+                        impact: Some(PipelineImpact::None),
+                        action: Action::Transient,
+                        title: "Voice Assistant",
+                        message: "Speech detected, but no words recognized.",
+                        group_key: Some("assistant:empty_speech"),
+                        session_id: None,
+                        metadata: None,
+                        duration_ms: None,
+                    };
+                    let _ = services::notifications::notify(&app_handle, &db, params).await;
+                });
+                return;
+            }
+
+            // Empty transcript promotes stashed continuation_prefix for turn_id without rotating.
+            {
+                let guard = state.harness.lock();
+                if let Some(ref harness) = *guard {
+                    harness.inbox().release_speech_hold();
+                }
+            }
+            let raw_query = {
+                let mut acc = state.pipeline_accumulator.lock();
+                let merged = acc.resolve_merged_transcript("");
+                acc.continuation_prefix.clear();
+                acc.awaiting_continuation = false;
+                acc.bound_utterance_id = None;
+                merged
+            };
+            let transliterate_enabled = state
+                .settings
+                .read()
+                .map(|s| s.stt.transliterate_enabled)
+                .unwrap_or(false);
+            let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
+
+            state.pipeline_accumulator.lock().clear();
+            state
+                .pipeline_accumulator
+                .lock()
+                .set_user_transcript(query.clone());
+            state.turn_metrics.start_turn(turn_id);
+            state.turn_metrics.record_transcript_final();
+            let payload = TranscriptPayload {
                 turn_id,
-                acc.continuation_prefix.len()
+                text: query.clone(),
+                owner: Some(ctx.owner),
+            };
+            let _ = emit_ipc_to(
+                app,
+                target_window(ctx.owner),
+                IpcEvent::TranscriptFinal(payload),
+            );
+            transition(InteractionState::Thinking, None, ctx, app, state);
+            spawn_harness_turn_task(turn_id, query, app, state, ctx);
+            return;
+        }
+
+        // Real barge-in during an active turn. Voice never enters StepInbox.
+        let committed_work = {
+            let guard = state.harness.lock();
+            guard
+                .as_ref()
+                .map(|h| {
+                    h.messages()
+                        .iter()
+                        .any(|m| m.role == Role::Tool || m.tool_calls.is_some())
+                })
+                .unwrap_or(false)
+        };
+        let staged = {
+            let mut guard = state.harness.lock();
+            guard.as_mut().and_then(|h| h.take_staged_query(turn_id))
+        };
+
+        // A final for a segment whose query is still in flight is stashed, not dispatched.
+        let has_stashed_text = {
+            let acc = state.pipeline_accumulator.lock();
+            !acc.user_transcript.trim().is_empty() || !acc.continuation_prefix.is_empty()
+        };
+        if !committed_work && staged.is_none() && !has_stashed_text {
+            state
+                .pipeline_accumulator
+                .lock()
+                .append_continuation_prefix(&trimmed);
+            return;
+        }
+
+        // Task notifications buffered during the hold ride along as one user turn.
+        // Voice is never re-inserted into StepInbox (RULE-EVT-08 §2b / RULE-HARN-18).
+        let held_task_text = drain_inbox_prefix(state);
+        let combined_text = if held_task_text.is_empty() {
+            trimmed.clone()
+        } else {
+            format!("{}\n{}", held_task_text, trimmed)
+        };
+
+        // RULE-EVT-08A merges only an uncommitted Step 0 query; Step K >= 1 stays standalone.
+        let raw_query = if committed_work {
+            combined_text
+        } else if let Some(prefix) = staged.filter(|p| !p.trim().is_empty()) {
+            format!("{} {}", prefix.trim(), combined_text)
+        } else {
+            let mut acc = state.pipeline_accumulator.lock();
+            let merged = acc.resolve_merged_transcript(&combined_text);
+            acc.continuation_prefix.clear();
+            acc.awaiting_continuation = false;
+            acc.bound_utterance_id = None;
+            merged
+        };
+
+        let transliterate_enabled = state
+            .settings
+            .read()
+            .map(|s| s.stt.transliterate_enabled)
+            .unwrap_or(false);
+        let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
+
+        // Non-empty transcript on barge-in cancels the prior turn and advances to a new dialogue turn (RULE-EVT-08A / RULE-EVT-08 §2b).
+        state.pipeline.cancel_active_turn();
+        {
+            let guard = state.harness.lock();
+            if let Some(ref harness) = *guard {
+                harness.inbox().release_speech_hold();
+            }
+        }
+        let (new_turn_id, _) = state.pipeline.next_turn();
+        state.pipeline_accumulator.lock().clear();
+        state
+            .pipeline_accumulator
+            .lock()
+            .set_user_transcript(query.clone());
+        state.turn_metrics.start_turn(new_turn_id);
+        state.turn_metrics.record_transcript_final();
+        let payload = TranscriptPayload {
+            turn_id: new_turn_id,
+            text: query.clone(),
+            owner: Some(ctx.owner),
+        };
+        let _ = emit_ipc_to(
+            app,
+            target_window(ctx.owner),
+            IpcEvent::TranscriptFinal(payload),
+        );
+        transition(InteractionState::Thinking, None, ctx, app, state);
+        spawn_harness_turn_task(new_turn_id, query, app, state, ctx);
+        return;
+    }
+
+    // Late final from an older physical speech segment (RULE-EVT-01A).
+    if current_state == InteractionState::Listening {
+        let is_late = {
+            let acc = state.pipeline_accumulator.lock();
+            acc.awaiting_continuation
+                && acc
+                    .bound_utterance_id
+                    .map(|bound| bound < state.pipeline.peek_utterance_id())
+                    .unwrap_or(false)
+        };
+        if is_late {
+            state
+                .pipeline_accumulator
+                .lock()
+                .append_continuation_prefix(&text);
+            log::info!(
+                "[Pipeline::Transcript] Captured late final for bound utterance while in Listening"
             );
             return;
         }
@@ -178,17 +410,26 @@ pub fn on_transcript_final<R: tauri::Runtime>(
 
     if current_state != InteractionState::Thinking {
         log::debug!(
-            "[Pipeline::Transcript] Transcript dropped: state is {:?}, expected Thinking or Listening",
+            "[Pipeline::Transcript] Transcript dropped: state is {:?}, expected Thinking",
             current_state
         );
         return;
     }
 
-    let trimmed = text.trim().to_string();
-    let mut acc = state.pipeline_accumulator.lock();
+    // Buffered task results fold into this turn, so step 6 finds nothing to drain
+    // and no second proactive turn is spawned.
+    let inbox_prefix = if trimmed.is_empty() {
+        String::new()
+    } else {
+        drain_inbox_prefix(state)
+    };
+    let combined_text = if inbox_prefix.is_empty() {
+        trimmed.clone()
+    } else {
+        format!("{}\n{}", inbox_prefix, trimmed)
+    };
 
-    // If transcript is empty but we have a stashed continuation prefix (e.g. user uttered a sigh/cough or short pause),
-    // resolve using the prefix instead of aborting to Ready.
+    let mut acc = state.pipeline_accumulator.lock();
     let raw_query = if trimmed.is_empty() {
         if !acc.continuation_prefix.is_empty() {
             log::info!(
@@ -205,7 +446,6 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             acc.clear();
             drop(acc);
             transition(InteractionState::Ready, None, ctx, app, state);
-
             let app_handle = app.clone();
             let db = state.db.clone();
             tauri::async_runtime::spawn(async move {
@@ -226,9 +466,8 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             return;
         }
     } else {
-        acc.resolve_merged_transcript(&trimmed)
+        acc.resolve_merged_transcript(&combined_text)
     };
-
     drop(acc);
 
     let transliterate_enabled = state
@@ -238,9 +477,6 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         .unwrap_or(false);
     let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
 
-    // RULE-HARN-03: reject duplicate user turns before any side effects. Emitting the
-    // TranscriptFinal IPC first would render an orphan user bubble in the UI when the
-    // Harness later drops the duplicate without generating a response.
     if ctx.pipeline_mode == PipelineMode::Modular && is_duplicate_user_turn(state, &query) {
         log::info!(
             "[Pipeline::Transcript] Duplicate turn {} suppressed pre-dispatch ('{}')",
@@ -249,7 +485,6 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         );
         state.pipeline_accumulator.lock().clear();
         if turn_id == state.pipeline.peek_turn_id() {
-            state.pipeline.reset_turn_guards();
             transition(InteractionState::Ready, None, ctx, app, state);
         }
         return;
@@ -260,14 +495,11 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         turn_id,
         query
     );
-
     state
         .pipeline_accumulator
         .lock()
         .set_user_transcript(query.clone());
-
     state.turn_metrics.record_transcript_final();
-
     let payload = TranscriptPayload {
         turn_id,
         text: query.clone(),
@@ -278,9 +510,6 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         target_window(ctx.owner),
         IpcEvent::TranscriptFinal(payload),
     );
-
-    state.pipeline.set_turn_open(true);
-    state.pipeline.clear_drained_while_open();
     transition(InteractionState::Thinking, None, ctx, app, state);
 
     match ctx.pipeline_mode {
@@ -292,6 +521,22 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             );
         }
     }
+}
+
+/// Drains buffered task notifications so they can prefix the current user turn.
+fn drain_inbox_prefix(state: &AppState) -> String {
+    let guard = state.harness.lock();
+    guard
+        .as_ref()
+        .map(|h| {
+            h.inbox()
+                .drain_immediate()
+                .into_iter()
+                .map(|m| m.text)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
 }
 
 /// Returns true when the query matches the most recent user turn recorded in Harness history.

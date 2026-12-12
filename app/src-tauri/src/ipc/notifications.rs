@@ -17,13 +17,17 @@ use crate::{
 
 /// Reports the notification permission state without prompting.
 #[tauri::command]
-pub fn notification_permission_state(app: AppHandle) -> Result<PermissionStatus, VoxIpcError> {
+pub fn notification_permission_state<R: tauri::Runtime>(
+    app: AppHandle<R>,
+) -> Result<PermissionStatus, VoxIpcError> {
     Ok(transient::permission_status(&app))
 }
 
 /// Prompts for notification permission, resolving to the resulting state.
 #[tauri::command]
-pub fn request_notification_permission(app: AppHandle) -> Result<PermissionStatus, VoxIpcError> {
+pub fn request_notification_permission<R: tauri::Runtime>(
+    app: AppHandle<R>,
+) -> Result<PermissionStatus, VoxIpcError> {
     Ok(transient::request_permission(&app))
 }
 
@@ -61,8 +65,8 @@ pub fn request_notification_permission(app: AppHandle) -> Result<PermissionStatu
 ///
 ///     adb shell touch /sdcard/Android/data/com.addy.Vox/files/dev_transient_probe
 #[tauri::command]
-pub fn debug_fire_transient(
-    app: AppHandle,
+pub fn debug_fire_transient<R: tauri::Runtime>(
+    app: AppHandle<R>,
     severity: Option<String>,
 ) -> Result<DebugTransientOutcome, VoxIpcError> {
     if !probe_is_armed() {

@@ -330,9 +330,14 @@ export function usePersonalMemoryDrawer({
     let isMounted = true;
     if (drawerOpen) {
       hasLoadedPersonalMemoryRef.current = true;
-      void refreshPersonalMemory();
+      const timer = setTimeout(() => {
+        if (isMounted) {
+          void refreshPersonalMemory();
+        }
+      }, 0);
       return () => {
         isMounted = false;
+        clearTimeout(timer);
       };
     }
 

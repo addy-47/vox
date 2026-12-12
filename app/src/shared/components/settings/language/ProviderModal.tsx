@@ -347,14 +347,22 @@ export const ProviderModal = memo(({
   }, [isTts, updateDraft]);
 
   const handleDeleteServer = useCallback(async (serverId: string) => {
-    await deleteCustomServer(isTts ? "tts" : "llm", serverId);
+    try {
+      await deleteCustomServer(isTts ? "tts" : "llm", serverId);
+    } catch (e) {
+      console.warn("[ProviderModal] Failed to delete custom server:", e);
+    }
   }, [isTts]);
 
   const handleDeleteCloudProvider = useCallback(async (providerId: string) => {
     if (editingProviderId === providerId) {
       onCancelInlineKey();
     }
-    await deleteCloudProvider(isTts ? "tts" : "llm", providerId);
+    try {
+      await deleteCloudProvider(isTts ? "tts" : "llm", providerId);
+    } catch (e) {
+      console.warn("[ProviderModal] Failed to delete cloud provider:", e);
+    }
   }, [isTts, editingProviderId, onCancelInlineKey]);
 
   const handleSelectLocalProvider = useCallback(() => {
@@ -468,7 +476,7 @@ export const ProviderModal = memo(({
       [...list].sort((a, b) => sort === "az" ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) : b.name.localeCompare(a.name, undefined, { sensitivity: "base" })),
       committedActiveProviderId
     );
-  }, [deferredSearch, filterCategory, getProviderKey, sort, committedActiveProviderId, storeTtsProviders]);
+  }, [deferredSearch, filterCategory, getProviderKey, sort, committedActiveProviderId, storeTtsProviders, isTts]);
 
   const modalFilteredProviders = useMemo(() => {
     if (filterCategory === "custom") return [];
@@ -511,21 +519,25 @@ export const ProviderModal = memo(({
 
   const localMeta = PROVIDERS_CONFIG_DESK_COPY.localMeta[category];
 
-  const localCard = showLocalCard ? (
-    <SelectableCard
-      key="local-provider-card" id="local-provider" name={localMeta.name} tagline={localMeta.tagline} logo={null}
-      isSelected={isLocalSelected} onSelect={handleSelectLocalProvider}
-      actionSlot={
-        <div className="flex items-center justify-between text-[11px] font-mono w-full">
-          <span className="text-[rgb(var(--foreground-muted))]/70">{PROVIDERS_CONFIG_DESK_COPY.badges.localHardware}</span>
+  const localCard = useMemo(
+    () =>
+      showLocalCard ? (
+        <SelectableCard
+          key="local-provider-card" id="local-provider" name={localMeta.name} tagline={localMeta.tagline} logo={null}
+          isSelected={isLocalSelected} onSelect={handleSelectLocalProvider}
+          actionSlot={
+            <div className="flex items-center justify-between text-[11px] font-mono w-full">
+              <span className="text-[rgb(var(--foreground-muted))]/70">{PROVIDERS_CONFIG_DESK_COPY.badges.localHardware}</span>
 <span className="text-[11px] font-mono text-[rgb(var(--accent))] font-medium flex items-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--accent))] shrink-0" />
                           {isLocalSelected ? "Active" : "Ready"}
                         </span>
-        </div>
-      }
-    />
-  ) : null;
+            </div>
+          }
+        />
+      ) : null,
+    [showLocalCard, localMeta, isLocalSelected, handleSelectLocalProvider]
+  );
 
   const { connectedCloudCards, unconnectedCloudCards } = useMemo(() => {
     const connected: Array<{ key: string; node: React.ReactNode }> = [];
@@ -651,7 +663,7 @@ export const ProviderModal = memo(({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleDeleteCloudProvider(provider.id);
+                              void handleDeleteCloudProvider(provider.id);
                               setConfirmDeleteProviderId(null);
                             }}
                             className="p-1 rounded-md bg-[rgba(var(--danger),0.18)] text-[rgb(var(--danger))] hover:bg-[rgba(var(--danger),0.3)] transition-colors cursor-pointer"
@@ -750,6 +762,7 @@ export const ProviderModal = memo(({
     confirmDeleteProviderId,
     handleDeleteCloudProvider,
     onStartInlineEdit,
+    editingKeyValue,
     setEditingKeyValue,
   ]);
 
@@ -817,7 +830,7 @@ export const ProviderModal = memo(({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDeleteServer(server.id);
+                          void handleDeleteServer(server.id);
                           setConfirmDeleteProviderId(null);
                         }}
                         className="p-1 rounded-md bg-[rgba(var(--danger),0.18)] text-[rgb(var(--danger))] hover:bg-[rgba(var(--danger),0.3)] transition-colors cursor-pointer"

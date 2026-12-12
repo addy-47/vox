@@ -127,21 +127,24 @@ pub async fn check_llm_health(
             base_url,
             model,
             api_key,
-            provider_name,
+            provider_id,
+            protocol,
             ..
         }
         | LlmRuntimeTarget::Cloud {
             base_url,
             model,
             api_key,
-            provider_name,
+            provider_id,
+            protocol,
             ..
         } => {
-            let conn_cfg = ConnectionConfig::new(
+            let conn_cfg = ConnectionConfig::from_protocol(
                 &base_url,
                 &model,
                 api_key.as_deref(),
-                provider_name.as_deref(),
+                provider_id.as_deref(),
+                protocol.as_deref(),
             );
             let client = match reqwest::Client::builder()
                 .timeout(Duration::from_secs(2))
@@ -428,15 +431,6 @@ pub async fn check_tts_health_with_reason(
     }
 }
 
-pub async fn check_tts_health(
-    state: &Arc<AppState>,
-    provider: Option<ProviderConfigPayload>,
-) -> Result<bool, String> {
-    check_tts_health_with_reason(state, provider)
-        .await
-        .map(|(healthy, _)| healthy)
-}
-
 /// Structured outcome of probing an arbitrary provider target.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProbeProviderTargetResult {
@@ -585,7 +579,8 @@ pub async fn probe_target(
                     base_url: effective_url,
                     model: effective_model,
                     api_key: effective_api_key,
-                    provider_name: effective_provider_name,
+                    provider_name: effective_provider_name.clone(),
+                    provider_id: effective_provider_name,
                     protocol: Some("openai".to_string()),
                 };
                 let models = catalog::list_models(state, Some(target))
