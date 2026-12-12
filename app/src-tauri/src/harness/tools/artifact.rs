@@ -233,7 +233,7 @@ impl ToolDefinition for ArtifactTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Creates, updates, reads, or lists durable Markdown artifacts for this session."
+        "Creates, updates, reads, or lists durable Markdown artifacts for this session. Always use this for detailed reports, deep analyses, plans, and long structured outputs instead of answering with the full text; then summarize the result briefly in your reply."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
@@ -242,12 +242,13 @@ impl ToolDefinition for ArtifactTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "update", "read", "list"]
+                    "enum": ["create", "update", "read", "list"],
+                    "description": "create: save a new artifact (requires title and content). update: replace the content of an existing artifact (requires artifact_id and content; title and kind optional). read: return an existing artifact's content (requires artifact_id). list: list this session's artifacts with their ids."
                 },
-                "artifact_id": { "type": "string" },
-                "title": { "type": "string" },
-                "kind": { "type": "string", "enum": ["report", "plan", "document"] },
-                "content": { "type": "string" }
+                "artifact_id": { "type": "string", "description": "Id of an existing artifact. Required for update and read; obtained from create or list." },
+                "title": { "type": "string", "description": "Artifact title. Required for create; optional replacement title for update." },
+                "kind": { "type": "string", "enum": ["report", "plan", "document"], "description": "Artifact category for create (default report) and update." },
+                "content": { "type": "string", "description": "Full Markdown content. Required for create and update." }
             },
             "required": ["action"]
         })

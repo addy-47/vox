@@ -34,7 +34,7 @@ impl ToolDefinition for MemorySearchTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Searches personal cognitive memory for user facts, preferences, background context, or past conversational details."
+        "Searches the user's long-term personal memory for stored facts, preferences, and background context, such as past projects, notes, or earlier factual details. Use when the answer depends on what the user previously told Vox, not on the current conversation alone."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {

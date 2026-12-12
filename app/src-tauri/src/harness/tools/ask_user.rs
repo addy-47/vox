@@ -133,7 +133,7 @@ impl ToolDefinition for AskUserTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Asks the user one to three questions and waits for their answers."
+        "Asks the user one to three questions and suspends the turn until they answer. Use only when missing information cannot be retrieved with a tool and the answer would change what you do."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
@@ -143,23 +143,25 @@ impl ToolDefinition for AskUserTool {
                 "questions": {
                     "type": "array",
                     "maxItems": 3,
+                    "description": "One to three questions. The turn waits for the user's answers before continuing.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "header": { "type": "string", "maxLength": 30 },
-                            "question": { "type": "string" },
+                            "header": { "type": "string", "maxLength": 30, "description": "Short label for the question (max 30 characters)." },
+                            "question": { "type": "string", "description": "The full question text shown to the user." },
                             "options": {
                                 "type": "array",
+                                "description": "Optional predefined choices shown to the user.",
                                 "items": {
                                     "type": "object",
                                     "properties": {
-                                        "label": { "type": "string" },
-                                        "description": { "type": "string" }
+                                        "label": { "type": "string", "description": "Choice text shown to the user." },
+                                        "description": { "type": "string", "description": "Optional clarification of what this choice means." }
                                     },
                                     "required": ["label"]
                                 }
                             },
-                            "multiple": { "type": "boolean" }
+                            "multiple": { "type": "boolean", "description": "Whether the user may select more than one option." }
                         },
                         "required": ["header", "question"]
                     }

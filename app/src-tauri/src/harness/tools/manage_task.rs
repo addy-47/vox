@@ -31,7 +31,7 @@ impl ToolDefinition for ManageTaskTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Inspects or manages active and completed background tasks."
+        "Lists, inspects, or stops background tasks created by bash. Use list to discover running task ids, status to check one task's state and output, and kill or kill_all to stop work that is no longer needed."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {

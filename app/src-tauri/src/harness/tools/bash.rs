@@ -36,7 +36,7 @@ impl ToolDefinition for BashTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Executes a shell command in an isolated child process group."
+        "Executes one shell command line in an isolated child process group and returns its combined output. Use for running programs, inspecting the system, and file operations that have no dedicated tool. Long-running commands promote to a managed background task unless run_in_background is false."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {

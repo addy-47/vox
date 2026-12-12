@@ -26,15 +26,15 @@ impl ToolDefinition for WriteFileTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Writes content to a file, creating missing parent directories."
+        "Writes the complete content to a file, creating missing parent directories and overwriting any existing file. Use edit_file for partial changes to an existing file; use this only for new files or full rewrites."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path to write." },
-                "content": { "type": "string", "description": "Full file content." }
+                "path": { "type": "string", "description": "Path of the file to create or overwrite, absolute or relative to the working directory." },
+                "content": { "type": "string", "description": "The complete new file content. The previous content is replaced entirely." }
             },
             "required": ["path", "content"]
         })

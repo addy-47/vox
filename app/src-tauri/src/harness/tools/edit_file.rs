@@ -178,22 +178,22 @@ impl ToolDefinition for EditFileTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Applies one or more exact-text edits to a file atomically."
+        "Applies one or more exact-text replacements to an existing file atomically: either all edits apply or none do. Each old_text must match the file content exactly (including whitespace) and be unique in the file."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path to edit." },
+                "path": { "type": "string", "description": "Path of the existing file to edit." },
                 "edits": {
                     "type": "array",
-                    "description": "Ordered list of non-overlapping replacements.",
+                    "description": "Ordered list of non-overlapping exact-text replacements, applied atomically.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "old_text": { "type": "string" },
-                            "new_text": { "type": "string" }
+                            "old_text": { "type": "string", "description": "The exact existing text to replace, copied verbatim from the file including indentation. Must occur exactly once unless it is the only match." },
+                            "new_text": { "type": "string", "description": "The replacement text that takes the place of old_text." }
                         },
                         "required": ["old_text", "new_text"]
                     }

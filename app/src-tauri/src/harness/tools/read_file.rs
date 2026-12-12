@@ -77,16 +77,16 @@ impl ToolDefinition for ReadFileTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Reads a line-numbered window of a text file."
+        "Reads a text file and returns numbered lines. Use offset and limit to page through large files instead of reading the whole file at once."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path to read." },
-                "offset": { "type": "integer", "minimum": 1, "description": "1-based first line. Defaults to 1." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "Maximum lines to return. Defaults to 500." }
+                "path": { "type": "string", "description": "Path of the file to read, absolute or relative to the working directory." },
+                "offset": { "type": "integer", "minimum": 1, "description": "1-based first line to return. Defaults to 1." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "Maximum number of lines to return. Defaults to 500." }
             },
             "required": ["path"]
         })

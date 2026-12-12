@@ -33,7 +33,7 @@ impl ToolDefinition for SetTitleTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Assigns a concise 3 to 5 word title summarizing the user's intent to initialize this new conversation session."
+        "Sets a concise 3 to 5 word title that summarizes the user's intent for this new conversation. Call once per session when a suitable title is clear from the first request."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {

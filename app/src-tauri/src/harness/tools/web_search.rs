@@ -109,7 +109,7 @@ impl ToolDefinition for WebSearchTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Searches the live web and extracts relevant, verified passages from top sources to answer questions about current events, technical facts, or documentation."
+        "Searches the live web and returns verified passages from top sources. Use for current events, breaking news, real-time facts, prices, and external documentation. Write one concrete, entity-rich query; repeat only with a materially changed query, never the same query twice."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
