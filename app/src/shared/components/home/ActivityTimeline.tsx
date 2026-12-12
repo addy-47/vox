@@ -149,6 +149,23 @@ function toolDetail(call: TimelineCall): ReactNode {
   ) : null;
 }
 
+/**
+ * Cheap predicate mirroring toolDetail's non-null cases, so the expensive
+ * detail body (metadata parsing, diff rendering) is only built on expand.
+ */
+function hasToolDetail(call: TimelineCall): boolean {
+  return (
+    call.toolName === "read_file" ||
+    call.toolName === "edit_file" ||
+    Boolean(call.outputPreview)
+  );
+}
+
+const ToolDetailBody = memo(({ call }: { call: TimelineCall }) => (
+  <>{toolDetail(call)}</>
+));
+ToolDetailBody.displayName = "ToolDetailBody";
+
 const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
   <ChainOfThought
     testId="activity-step-group"
@@ -172,7 +189,7 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
               <TaskLogTail taskId={taskId} />
             ) : undefined
           }
-          detail={toolDetail(call)}
+          detail={hasToolDetail(call) ? <ToolDetailBody call={call} /> : undefined}
         />
       );
     })}

@@ -378,12 +378,6 @@ export const AuthorizeDeviceModal = memo(
     const approvePairing = useRemoteStore((s) => s.approvePairing);
     const dismissPairingPrompt = useRemoteStore((s) => s.dismissPairingPrompt);
 
-    // The authorization modal is strictly for the Desktop Host approving or denying an inbound phone.
-    // It must NEVER render on a mobile controller.
-    if (isRealMobileDevice()) {
-      return null;
-    }
-
     const isEffectiveOpen = open !== undefined ? open : Boolean(pendingPairingPrompt);
     const effectiveDeviceName = deviceName ?? pendingPairingPrompt?.displayName;
     const effectiveDeviceId = deviceId ?? pendingPairingPrompt?.deviceId;
@@ -417,6 +411,12 @@ export const AuthorizeDeviceModal = memo(
         onClose?.();
       }
     }, [onDeny, approvePairing, dismissPairingPrompt, onClose]);
+
+    // The authorization modal is strictly for the Desktop Host approving or denying an inbound phone.
+    // It must NEVER render on a mobile controller. (After all hooks.)
+    if (isRealMobileDevice()) {
+      return null;
+    }
 
     if (!isEffectiveOpen) {
       return null;

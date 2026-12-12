@@ -201,7 +201,7 @@ export const VoicePreviewBanner = memo(
         voice
           ? getVoiceWaveform(voice.id, 46).map((h) => `${Math.round(h * 100)}%`)
           : [],
-      [voice?.id]
+      [voice]
     );
 
     if (!voice) return null;

@@ -26,25 +26,24 @@ const ShimmerComponent: React.FC<TextShimmerProps> = ({
     (motion as unknown as Partial<Record<keyof React.JSX.IntrinsicElements, React.ComponentType>>)[Component] ??
     motion.span;
 
+  // GPU-composited opacity pulse only: animating backgroundPosition on
+  // bg-clip-text forces non-composited repaints over active surfaces.
   return (
     <MotionComponent
-      animate={{ backgroundPosition: "0% center" }}
-      initial={{ backgroundPosition: "100% center" }}
+      animate={{ opacity: [1, 0.55, 1] }}
       transition={{
         duration,
         ease: "easeInOut",
         repeat: Number.POSITIVE_INFINITY,
       }}
       className={cn(
-        "relative inline-block bg-[length:200%_100%,auto] bg-clip-text text-transparent select-none",
-        "[--bg:linear-gradient(90deg,transparent_calc(50%-var(--spread)),white_50%,transparent_calc(50%+var(--spread)))]",
+        "relative inline-block bg-clip-text text-transparent select-none",
         className
       )}
       style={
         {
           "--spread": `${dynamicSpread}px`,
-          backgroundImage:
-            "var(--bg), linear-gradient(currentColor, currentColor)",
+          backgroundImage: "linear-gradient(currentColor, currentColor)",
         } as CSSProperties
       }
     >

@@ -8,7 +8,7 @@ export interface MessageProps extends HTMLAttributes<HTMLDivElement> {
 export const Message: React.FC<MessageProps> = memo(({ className, from, ...props }) => (
   <div
     className={cn(
-      "group flex w-full max-w-[95%] flex-col gap-1.5 transition-all duration-300",
+      "group flex w-full max-w-[95%] flex-col gap-1.5",
       from === "user" ? "is-user ml-auto items-end" : "is-assistant mr-auto items-start",
       className
     )}

@@ -49,7 +49,7 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
       <MessageContent
         from={role}
         className={cn(
-          "w-full break-words text-left font-medium text-[13px] leading-relaxed select-text p-3 rounded-xl transition-all duration-300",
+          "w-full break-words text-left font-medium text-[13px] leading-relaxed select-text p-3 rounded-xl",
           isUser
             ? "text-[rgb(var(--foreground-muted))] font-normal bg-[rgb(var(--card))]/80 border border-[rgba(var(--border),0.15)] shadow-md"
             : "text-[rgb(var(--foreground))] bg-transparent p-0 shadow-none"
@@ -67,7 +67,7 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
         <div
           ref={contentRef}
           className={cn(
-            "transition-all duration-300 overflow-hidden",
+            "overflow-hidden",
             !isExpanded && "line-clamp-4"
           )}
         >

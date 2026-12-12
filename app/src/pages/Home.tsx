@@ -272,14 +272,23 @@ export const Home = memo(() => {
     if (!inner || !scrollContainer) return;
     if (typeof ResizeObserver === "undefined") return;
 
+    // rAF-coalesced pinning: streaming resizes can fire many times per frame.
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      if (shouldAutoScrollRef.current) {
-        scrollContainer.scrollTop = scrollContainer.scrollHeight;
-      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (shouldAutoScrollRef.current) {
+          scrollContainer.scrollTop = scrollContainer.scrollHeight;
+        }
+      });
     });
     observer.observe(inner);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [shouldAutoScrollRef, dialogueScrollRef]);
 
   // Keyboard shortcuts (Home page): M = mute mic, Shift+M = mute speaker, P = pause/resume, T = text mode, Space = PTT hold, Ctrl+Space = engage/disengage
@@ -619,25 +628,26 @@ export const Home = memo(() => {
             pointerEvents: isSearchMode ? "none" : "auto",
           }}
         >
-          <div
-            ref={dialogueScrollRef}
-            onScroll={handleDialogueScroll}
-            className="w-full max-h-[85%] overflow-y-auto scrollbar-none flex flex-col items-center gap-4 pointer-events-auto select-text px-4 pb-6"
-            style={{
-              maskImage: "linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)",
-              WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, black 15%, black 85%, transparent 100%)",
-            }}
-          >
-            <div ref={contentInnerRef} className="w-full flex flex-col items-center gap-4">
-              <div className="flex-1 min-h-[4vh]" />
-              {/* Dialogue History */}
-              {visibleDialogueTurns.map((turn) => (
-                <DialogueTurn key={turn.id} turn={turn} />
-              ))}
+          <div className="relative w-full max-h-[85%] flex flex-col">
+            <div
+              ref={dialogueScrollRef}
+              onScroll={handleDialogueScroll}
+              className="w-full flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col items-center gap-4 pointer-events-auto select-text px-4 pb-6"
+            >
+              <div ref={contentInnerRef} className="w-full flex flex-col items-center gap-4">
+                <div className="flex-1 min-h-[4vh]" />
+                {/* Dialogue History */}
+                {visibleDialogueTurns.map((turn) => (
+                  <DialogueTurn key={turn.id} turn={turn} />
+                ))}
 
-              {/* Isolated Active Streaming Transcript */}
-              <ActiveTranscript />
+                {/* Isolated Active Streaming Transcript */}
+                <ActiveTranscript />
+              </div>
             </div>
+            {/* Edge fade overlays replace maskImage (per-frame mask repaints during streaming). */}
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 pointer-events-none bg-gradient-to-b from-[rgb(var(--background))] to-transparent" />
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-10 pointer-events-none bg-gradient-to-t from-[rgb(var(--background))] to-transparent" />
           </div>
         </motion.div>
 

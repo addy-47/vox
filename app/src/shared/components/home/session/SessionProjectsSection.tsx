@@ -73,7 +73,7 @@ export const SessionProjectsSection = memo(
         .catch((e: unknown) => {
           console.warn("[SessionProjectsSection] Failed to create project:", e);
         });
-    }, [projectName, createNewProject, refresh]);
+    }, [projectName, createNewProject, refresh, setIsCreatingProject]);
 
     // Real-time project reorder with local optimistic IDs
     const [projectIds, setProjectIds] = useState<string[]>(() =>

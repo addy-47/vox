@@ -1114,7 +1114,7 @@ export function useMemoryGraphScene({
       outerRingGeo.dispose();
       outerRingMat.dispose();
     };
-  }, [canvasContainerRef]);
+  }, [canvasContainerRef, updateLineHighlighting, updateWebGLBuffers]);
 
   // Resize Effect: guarantees distortion-free aspect ratio during maximize, restore, or window resize
   useEffect(() => {

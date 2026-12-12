@@ -76,10 +76,16 @@ const QrCard = memo(({ details, loading, onRegenerate }: QrCardProps) => {
     details ? computeRemainingSeconds(details.expiresAt) : 120
   );
 
+  // Adjust countdown when a fresh QR payload arrives (render-phase state
+  // adjustment instead of a synchronous setState inside the effect below).
+  const [prevDetails, setPrevDetails] = useState(details);
+  if (details !== prevDetails) {
+    setPrevDetails(details);
+    setTimeLeft(details ? computeRemainingSeconds(details.expiresAt) : 120);
+  }
+
   useEffect(() => {
     if (!details) return;
-    const initial = computeRemainingSeconds(details.expiresAt);
-    setTimeLeft(initial);
 
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
@@ -246,13 +252,16 @@ export const PairingModal = memo(({ open, onClose }: PairingModalProps) => {
 
     if (cachedQrDetails && computeRemainingSeconds(cachedQrDetails.expiresAt) > 0) {
       const cached = cachedQrDetails;
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         setDetails(cached);
         setLoading(false);
       }, 0);
-    } else {
-      void generatePairing();
+      return () => clearTimeout(timer);
     }
+    const timer = setTimeout(() => {
+      void generatePairing();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [effectiveOpen, generatePairing]);
 
   const wasOpenRef = useRef(false);
