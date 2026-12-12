@@ -486,6 +486,9 @@ export class OrbitFieldEngine {
   }
 
   dispose(): void {
+    // Shrink the backing store before context teardown (WebKitGTK invariant).
+    this.canvas.width = 1;
+    this.canvas.height = 1;
     const gl = this.gl;
     gl.deleteBuffer(this.lineBuffer);
     gl.deleteBuffer(this.pointBuffer);
