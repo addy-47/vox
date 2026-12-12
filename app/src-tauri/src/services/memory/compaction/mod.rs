@@ -8,7 +8,6 @@ use anyhow::Result;
 pub use coordinator::{CompactionCoordinator, CompactionExecutionSummary};
 pub use prompt::{build_compaction_request, COMPACTION_SYSTEM_PROMPT};
 pub use runner::{run_compaction, strip_citation, AttributionFlag, CompactionResult};
-use tauri::AppHandle;
 
 use crate::{
     core::state::AppState,
@@ -21,7 +20,6 @@ use crate::{
 /// Runs a startup sweep across all past sessions to detect any sessions that ended with
 /// uncompacted turns (e.g. from an OS crash, hard reboot, or sudden termination).
 pub async fn reconcile_uncompacted_sessions_on_boot(
-    app: &AppHandle,
     state: &Arc<AppState>,
 ) -> Result<u32> {
     let conn = state.db.connect()?;
@@ -52,11 +50,9 @@ pub async fn reconcile_uncompacted_sessions_on_boot(
         }
 
         if auto_compaction {
-            let app_handle = app.clone();
             let app_state = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = CompactionCoordinator::run_compaction_slice(
-                    &app_handle,
                     &app_state,
                     item.session_id,
                     "boot_auto",
@@ -102,7 +98,6 @@ pub async fn reconcile_uncompacted_sessions_on_boot(
                 let _ =
                     update_interactive_notification(&conn, &existing.id, &new_msg, &new_meta).await;
             } else if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
-                app,
                 &state.event_sink,
                 &state.alert_sink,
                 &state.db,

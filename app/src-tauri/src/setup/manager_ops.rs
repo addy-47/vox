@@ -5,7 +5,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tauri::AppHandle;
 
 use crate::{
     core::state::AppState,
@@ -166,13 +165,12 @@ pub fn delete_model_file(file: &ModelEntry, models_dir: &Path) {
     }
 }
 
-pub async fn execute_model_setup_task<R: tauri::Runtime>(
+pub async fn execute_model_setup_task(
     manager: Arc<ModelManager>,
     target_models: Vec<ModelEntry>,
     base_url: String,
     models_dir: PathBuf,
     state: Arc<AppState>,
-    _app: AppHandle<R>,
 ) {
     let total_count = target_models.len();
     if total_count == 0 {
@@ -285,8 +283,7 @@ pub async fn download_single_model(
     Ok(())
 }
 
-pub async fn start_batch_setup<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+pub async fn start_batch_setup(
     state: Arc<AppState>,
     selected_ids: Option<Vec<String>>,
 ) -> Result<(), String> {
@@ -330,7 +327,6 @@ pub async fn start_batch_setup<R: tauri::Runtime + 'static>(
         base_url,
         models_dir,
         state,
-        app,
     ));
 
     Ok(())

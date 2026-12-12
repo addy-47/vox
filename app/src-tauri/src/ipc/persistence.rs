@@ -181,12 +181,11 @@ pub struct CompactionIpcResult {
 /// Triggers manual compaction for a session, directly awaiting execution and returning the final status.
 #[tauri::command]
 pub async fn compact_session<R: tauri::Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     session_id: i64,
     state: State<'_, Arc<AppState>>,
 ) -> Result<CompactionIpcResult, VoxIpcError> {
     match crate::services::memory::compaction::coordinator::CompactionCoordinator::run_compaction_slice(
-        &app,
         &state,
         session_id,
         "manual",

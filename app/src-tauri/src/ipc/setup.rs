@@ -163,7 +163,7 @@ pub async fn complete_setup_wizard(
 /// Unified model manager command handling downloads, cancellations, presence checks, and deletion.
 #[tauri::command]
 pub async fn manage_models<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     state: State<'_, Arc<AppState>>,
     payload: ManageModelsPayload,
 ) -> Result<ManageModelsResult, VoxIpcError> {
@@ -181,7 +181,7 @@ pub async fn manage_models<R: tauri::Runtime + 'static>(
             Ok(ManageModelsResult::Done)
         }
         "start_setup" | "setup" => {
-            manager_ops::start_batch_setup(app, state.inner().clone(), payload.selected_ids)
+            manager_ops::start_batch_setup(state.inner().clone(), payload.selected_ids)
                 .await
                 .map_err(VoxIpcError::Engine)?;
             Ok(ManageModelsResult::Done)

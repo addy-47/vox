@@ -11,8 +11,8 @@ pub mod output_router;
 pub use hotkey::init_dictation_hotkey_listener;
 
 #[cfg(not(desktop))]
-pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
-    _app: &tauri::AppHandle<R>,
+pub fn init_dictation_hotkey_listener(
+    _state: std::sync::Arc<crate::core::state::AppState>,
     _hotkey: &str,
     _runtime_handle: tokio::runtime::Handle,
     _hotkey_driver: std::sync::Arc<dyn crate::core::events::HotkeyDriver>,

@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use tauri::AppHandle;
 
 use super::{INACTIVITY_PAUSED_TIMEOUT, INACTIVITY_READY_TIMEOUT};
 use crate::{
@@ -13,18 +12,12 @@ use crate::{
 
 /// Spawns an idle observer for the assistant pipeline that auto-pauses after 7 minutes of Ready
 /// and reclaims model RAM after 5 minutes of sustained Paused state.
-pub fn spawn_idle_monitor<R: tauri::Runtime>(app: AppHandle<R>, state: Arc<AppState>) {
-    spawn_idle_monitor_with_timeouts(
-        app,
-        state,
-        INACTIVITY_READY_TIMEOUT,
-        INACTIVITY_PAUSED_TIMEOUT,
-    );
+pub fn spawn_idle_monitor(state: Arc<AppState>) {
+    spawn_idle_monitor_with_timeouts(state, INACTIVITY_READY_TIMEOUT, INACTIVITY_PAUSED_TIMEOUT);
 }
 
 /// Spawns an idle observer for the assistant pipeline with configurable inactivity timeouts.
-pub fn spawn_idle_monitor_with_timeouts<R: tauri::Runtime>(
-    _app: AppHandle<R>,
+pub fn spawn_idle_monitor_with_timeouts(
     state: Arc<AppState>,
     ready_timeout: Duration,
     paused_timeout: Duration,

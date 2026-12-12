@@ -3,16 +3,15 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Manager, State};
 
 use crate::{
     config::types::ActiveSelection,
     core::{
         engine::{ensure_memory_embedder, start_audio_engine, stop_audio_engine},
-        events::{EngineRestartStatePayload, InteractionMode, IpcEvent},
+        events::{EngineRestartStatePayload, InteractionMode, IpcEvent, TrayWindowAction},
         state::{AppState, InteractionOwner, InteractionState},
     },
-    ipc::pipeline::{launch_engine, restart_engine_inner, stop_engine},
+    ipc::pipeline::restart_engine_inner,
     persistence::models::upsert_model_active,
     pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
     services::{
@@ -25,7 +24,7 @@ use crate::{
         tts::{voice::resolve_voice_index_for_provider, TtsCommand},
         vad::{VadCommand, VadOperationalMode},
     },
-    tray::{destroy_tray_window, ensure_tray_window, update_tray_menu_state},
+    tray::update_tray_menu_state,
 };
 
 /// Disk write is deferred by this duration after the last setting change.
@@ -34,8 +33,7 @@ pub const SETTINGS_SAVE_DEBOUNCE_MS: u64 = 1500;
 
 pub const RESTART_COALESCE_MS: u64 = 150;
 
-pub fn request_engine_restart<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub fn request_engine_restart(
     state: &Arc<AppState>,
     reason: &str,
 ) -> bool {
@@ -59,7 +57,6 @@ pub fn request_engine_restart<R: tauri::Runtime>(
         return true;
     }
 
-    let app = app.clone();
     let state = Arc::clone(state);
     let reason = reason.to_string();
     state.runtime_handle.clone().spawn(async move {
@@ -88,7 +85,7 @@ pub fn request_engine_restart<R: tauri::Runtime>(
                     target: Some("engine".to_string()),
                 }),
             );
-            let outcome = restart_engine_inner(&app, &state, true).await;
+            let outcome = restart_engine_inner(&state, true).await;
             state.restart_in_flight.store(false, Ordering::Release);
 
             match outcome {
@@ -107,9 +104,8 @@ pub fn request_engine_restart<R: tauri::Runtime>(
     true
 }
 
-async fn handle_dictation_side_effects<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+async fn handle_dictation_side_effects(
+    state: &Arc<AppState>,
     key: &str,
     value: &serde_json::Value,
 ) {
@@ -122,7 +118,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
         } else {
             InteractionState::Idle
         };
-        transition_dictation(new_dict_state, app, state);
+        transition_dictation(new_dict_state, state);
 
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();
         if enabled && owner == InteractionOwner::Dictation {
@@ -159,10 +155,10 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
             .unwrap_or(false);
 
         if !enabled {
-            destroy_tray_window(app);
+            let _ = state.event_sink.tray_window_action(TrayWindowAction::Destroy);
 
             if state.pipeline.state() == InteractionState::Idle {
-                let state_clone = app.state::<Arc<AppState>>().inner().clone();
+                let state_clone = Arc::clone(state);
                 state.runtime_handle.clone().spawn(async move {
                     if let Err(e) = stop_audio_engine(&state_clone).await {
                         log::warn!("[Settings::Mutation] Failed to stop audio engine: {}", e);
@@ -171,14 +167,11 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
             }
         } else {
             if is_tray_mode {
-                if let Err(e) = ensure_tray_window(app) {
-                    log::warn!("[Settings::Mutation] Failed to ensure tray window: {}", e);
-                }
+                let _ = state.event_sink.tray_window_action(TrayWindowAction::Ensure);
             }
-            let app_clone = app.clone();
-            let state_clone = app.state::<Arc<AppState>>().inner().clone();
+            let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
-                if let Err(e) = start_audio_engine(&app_clone, &state_clone).await {
+                if let Err(e) = start_audio_engine(&state_clone).await {
                     log::error!("[Settings] Failed to launch engine for dictation: {}", e);
                 }
             });
@@ -193,11 +186,9 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
         update_tray_menu_state(state);
 
         if enabled && is_tray_mode {
-            if let Err(e) = ensure_tray_window(app) {
-                log::warn!("[Settings::Mutation] Failed to ensure tray window: {}", e);
-            }
+            let _ = state.event_sink.tray_window_action(TrayWindowAction::Ensure);
         } else if !is_tray_mode {
-            destroy_tray_window(app);
+            let _ = state.event_sink.tray_window_action(TrayWindowAction::Destroy);
         }
     } else if key == "interaction_mode" {
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();
@@ -225,7 +216,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
                 "[Dictation::Trace] Settings mutation: re-registering global dictation hotkey: '{}'",
                 new_shortcut
             );
-            if let Err(e) = init_dictation_hotkey_listener(app, new_shortcut, state.runtime_handle.clone(), std::sync::Arc::clone(&state.hotkey_driver)) {
+            if let Err(e) = init_dictation_hotkey_listener(Arc::clone(state), new_shortcut, state.runtime_handle.clone(), std::sync::Arc::clone(&state.hotkey_driver)) {
                 log::warn!(
                     "[Dictation::Trace] Failed to re-register dictation hotkey: {:?}",
                     e
@@ -235,9 +226,8 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
     }
 }
 
-async fn handle_interaction_side_effects<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+async fn handle_interaction_side_effects(
+    state: &Arc<AppState>,
     key: &str,
     value: &serde_json::Value,
 ) {
@@ -252,16 +242,16 @@ async fn handle_interaction_side_effects<R: tauri::Runtime>(
             && state.pipeline.state() == InteractionState::Idle
             && interaction_mode == InteractionMode::PTT
         {
-            let app_clone = app.clone();
+            let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
-                if let Err(e) = stop_engine(app_clone).await {
+                if let Err(e) = stop_audio_engine(&state_clone).await {
                     log::warn!("[Settings::Mutation] Failed to stop engine: {}", e);
                 }
             });
         } else if interaction_mode == InteractionMode::Passive {
-            let app_clone = app.clone();
+            let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
-                if let Err(e) = launch_engine(app_clone).await {
+                if let Err(e) = start_audio_engine(&state_clone).await {
                     log::warn!("[Settings::Mutation] Failed to launch engine: {}", e);
                 }
             });
@@ -280,9 +270,8 @@ async fn handle_interaction_side_effects<R: tauri::Runtime>(
     }
 }
 
-async fn handle_memory_side_effects<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+async fn handle_memory_side_effects(
+    state: &Arc<AppState>,
     key: &str,
     value: &serde_json::Value,
 ) {
@@ -293,8 +282,8 @@ async fn handle_memory_side_effects<R: tauri::Runtime>(
             .map(|s| s.memory.consolidation_cadence.clone())
             .unwrap_or_default();
         if cadence == "daily" {
-            let state_arc = app.state::<Arc<AppState>>().inner().clone();
-            start_consolidation_scheduler(app.clone(), state_arc);
+            let state_arc = Arc::clone(state);
+            start_consolidation_scheduler(state_arc);
         } else {
             stop_consolidation_scheduler(state);
         }
@@ -322,8 +311,8 @@ async fn handle_memory_side_effects<R: tauri::Runtime>(
     } else if key == "pipeline_processing_enabled" {
         let enabled = value.as_bool().unwrap_or(false);
         if enabled {
-            let state_arc = app.state::<Arc<AppState>>().inner().clone();
-            spawn_ingestion_sweep(state_arc, Some(app.clone()), None);
+            let state_arc = Arc::clone(state);
+            spawn_ingestion_sweep(state_arc, None);
             log::info!("[Settings] Pipeline processing enabled; spawned ingestion sweep");
         } else if let Some(token) = state.ingestion_cancel.lock().take() {
             token.cancel();
@@ -367,9 +356,8 @@ async fn handle_active_model_side_effects(
     }
 }
 
-pub async fn handle_setting_side_effects<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+pub async fn handle_setting_side_effects(
+    state: &Arc<AppState>,
     domain: &str,
     key: &str,
     value: &serde_json::Value,
@@ -382,9 +370,9 @@ pub async fn handle_setting_side_effects<R: tauri::Runtime>(
             .store(is_private, Ordering::Relaxed);
         log::info!("[Settings] Privacy Mode updated: enabled={}", is_private);
     } else if domain == "dictation" {
-        handle_dictation_side_effects(app, state, key, value).await;
+        handle_dictation_side_effects(state, key, value).await;
     } else if domain == "interaction" {
-        handle_interaction_side_effects(app, state, key, value).await;
+        handle_interaction_side_effects(state, key, value).await;
         if key == "web_search_enabled" {
             let enabled = value.as_bool().unwrap_or(false);
             if let Some(ref mut h) = *state.harness.lock() {
@@ -396,7 +384,7 @@ pub async fn handle_setting_side_effects<R: tauri::Runtime>(
             );
         }
     } else if domain == "memory" {
-        handle_memory_side_effects(app, state, key, value).await;
+        handle_memory_side_effects(state, key, value).await;
     } else if (domain == "llm" || domain == "tts" || domain == "stt") && key == "active" {
         handle_active_model_side_effects(state, domain, value).await;
     } else if domain == "remote" && key == "accepts_controllers" {
@@ -417,13 +405,12 @@ pub async fn handle_setting_side_effects<R: tauri::Runtime>(
 
 /// Dispatches a hot-update command to the appropriate worker thread.
 /// Called only for `WorkerCommand` policy settings.
-pub async fn dispatch_worker_command<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub async fn dispatch_worker_command(
+    state: &Arc<AppState>,
     domain: &str,
     key: &str,
     value: &serde_json::Value,
 ) {
-    let state: State<'_, Arc<AppState>> = app.state();
     let engine_lock = state.engine.lock().await;
 
     if let Some(engine) = engine_lock.as_ref() {

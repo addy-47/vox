@@ -40,7 +40,7 @@ pub struct ContinueSessionResult {
 #[tauri::command]
 pub async fn launch_engine<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), VoxIpcError> {
     let state: State<'_, Arc<AppState>> = app.state();
-    start_audio_engine(&app, &state)
+    start_audio_engine(&state)
         .await
         .map_err(VoxIpcError::Engine)
 }
@@ -53,9 +53,8 @@ pub async fn stop_engine<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), Vox
 }
 
 /// Restarts the 3-tier audio engine, preserving the active session if one was running.
-pub async fn restart_engine_inner<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+pub async fn restart_engine_inner(
+    state: &Arc<AppState>,
     reengage_session: bool,
 ) -> Result<(), VoxIpcError> {
     let active_session_id = if state.pipeline.state() != InteractionState::Idle {
@@ -72,7 +71,7 @@ pub async fn restart_engine_inner<R: tauri::Runtime>(
     stop_audio_engine(state)
         .await
         .map_err(VoxIpcError::Engine)?;
-    start_audio_engine(app, state)
+    start_audio_engine(state)
         .await
         .map_err(VoxIpcError::Engine)?;
 
@@ -106,7 +105,7 @@ pub async fn restart_engine_inner<R: tauri::Runtime>(
 #[tauri::command]
 pub async fn start_session<R: tauri::Runtime>(
     session_id: Option<i64>,
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
     let current_state = state.pipeline.state();
@@ -117,7 +116,7 @@ pub async fn start_session<R: tauri::Runtime>(
         )));
     }
 
-    start_audio_engine(&app, &state)
+    start_audio_engine(&state)
         .await
         .map_err(VoxIpcError::Engine)?;
 

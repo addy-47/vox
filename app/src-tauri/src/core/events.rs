@@ -600,6 +600,17 @@ pub enum DeliveryOutcome {
     Failed,
 }
 
+/// Tray HUD window action dispatched through [`EventSink`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayWindowAction {
+    /// Create the tray HUD window if missing (it stays hidden).
+    Ensure,
+    /// Ensure the window, position it, show it, then emit `ToggleTray` to it.
+    ShowAndNotify,
+    /// Close and destroy the tray HUD window.
+    Destroy,
+}
+
 /// Host port for delivering canonical IPC events to the hosting surface
 /// (Tauri webviews, CLI console, or a test mock). Implementations live
 /// in the shell (`adapters/`).
@@ -610,6 +621,10 @@ pub enum DeliveryOutcome {
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: IpcEvent) -> Result<(), String>;
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
+    /// Performs a tray-window action on the host. Implementations dispatch
+    /// window work asynchronously (RULE-ARCH-07) and never block the caller
+    /// on window construction; failures are logged in the implementation.
+    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String>;
 }
 
 /// Actions triggered by the global dictation shortcut.

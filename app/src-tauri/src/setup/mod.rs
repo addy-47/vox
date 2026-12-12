@@ -59,11 +59,11 @@ pub mod remote_server {
 
     /// Always fails. Remote provisioning requires an `ssh` client, which stock
     /// Android does not ship.
-    pub fn start_remote_setup<R: tauri::Runtime + 'static>(
-        _app: tauri::AppHandle<R>,
+    pub fn start_remote_setup(
         _event_sink: std::sync::Arc<dyn crate::core::events::EventSink>,
         _runtime_handle: tokio::runtime::Handle,
         _config: RemoteSetupConfig,
+        _resource_dir: std::path::PathBuf,
     ) -> Result<(), String> {
         log::warn!(
             "[SetupRemote] Remote server provisioning is unavailable on this platform (no ssh client)."

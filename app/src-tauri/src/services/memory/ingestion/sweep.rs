@@ -4,7 +4,6 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use tauri::{async_runtime, AppHandle, Runtime};
 use tokio_util::sync::CancellationToken;
 
 use super::{drain_ingestion_queue_with_progress, INGESTION_THROTTLE_DURATION};
@@ -17,9 +16,8 @@ use crate::{
 };
 
 /// Spawns an asynchronous background task to drain pending and failed ingestion items.
-pub fn spawn_ingestion_sweep<R: Runtime>(
+pub fn spawn_ingestion_sweep(
     state: Arc<AppState>,
-    _app: Option<AppHandle<R>>,
     cancel_token: Option<CancellationToken>,
 ) {
     let is_enabled = state
@@ -41,7 +39,7 @@ pub fn spawn_ingestion_sweep<R: Runtime>(
     let db = state.db.clone();
     let state_arc = Arc::clone(&state);
 
-    async_runtime::spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let conn = match db.connect() {
             Ok(c) => c,
             Err(e) => {

@@ -262,7 +262,7 @@ impl AppState {
         let trust_store = Arc::new(TrustStore::new());
         // The engine slot and the manager's audio-link slot are pre-built
         // shared Arcs: the state-change callback captures clones of both
-        // before the manager exists in shared form, so no AppHandle
+        // before the manager exists in shared form, so no handle
         // re-resolution is needed (B0-P4 two-step wiring).
         let engine: Arc<TokioMutex<Option<VoxEngine>>> = Arc::new(TokioMutex::new(None));
         let remote_manager = {

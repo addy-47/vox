@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use tauri::AppHandle;
 
 use super::ActionPayload;
 use crate::{
@@ -17,8 +16,7 @@ use crate::{
 
 /// Executes the backend remediation action associated with an interactive notification.
 /// On completion, updates the interactive task card in-place to resolved state without duplicating cards.
-pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
-    app: &AppHandle<R>,
+pub async fn execute_notification_action(
     state: &Arc<AppState>,
     id: &str,
 ) -> Result<()> {
@@ -39,13 +37,11 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
                 session_id
             );
 
-            let app_handle = app.clone();
             let app_state = Arc::clone(state);
             let db = state.db.clone();
 
             state.runtime_handle.clone().spawn(async move {
                 match CompactionCoordinator::run_compaction_slice(
-                    &app_handle,
                     &app_state,
                     session_id,
                     "manual",
@@ -111,12 +107,11 @@ pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
         ActionPayload::ConsolidateMemory => {
             log::info!("[Notifications::Action] Executing ConsolidateMemory");
 
-            let app_handle = app.clone();
             let app_state = Arc::clone(state);
             let db = state.db.clone();
 
             state.runtime_handle.clone().spawn(async move {
-                match run_consolidation_once(&app_handle, &app_state).await {
+                match run_consolidation_once(&app_state).await {
                     Ok(()) => {
                         log::info!("[Notifications::Action] Consolidation completed successfully");
                         if let Ok(conn) = db.connect() {

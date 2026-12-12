@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use std::{sync::mpsc, time::Duration};
 
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -18,7 +19,7 @@ use crate::{
 };
 
 /// Starts Push-To-Talk dictation recording on hotkey press.
-pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+pub fn on_ptt_start(state: &Arc<AppState>) {
     let assistant_state = state.pipeline.state();
     if matches!(
         assistant_state,
@@ -31,14 +32,14 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
             "[Dictation] Hotkey pressed while Assistant engaged ({:?}); dropping",
             assistant_state
         );
-        let notify_app = app.clone();
+        let notify_settings = std::sync::Arc::clone(&state.settings);
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
-                &notify_app,
+                &notify_settings,
                 &notify_event_sink,
                 &notify_alert_sink,
                 &notify_db,
@@ -69,7 +70,6 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
                     source: "DictationPtt".to_string(),
                     impact: PipelineImpact::TurnAborted,
                 },
-                app,
                 state,
             );
             return;
@@ -80,14 +80,14 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
         }
         InteractionState::Thinking => {
             log::debug!("[Dictation] Already Thinking (transcribing previous speech); ignoring overlapping PttStart");
-            let notify_app = app.clone();
+            let notify_settings = std::sync::Arc::clone(&state.settings);
 
             let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
             let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let notify_db = state.db.clone();
             state.runtime_handle.clone().spawn(async move {
                 lifecycle::dictation_terminal(
-                    &notify_app,
+                    &notify_settings,
                     &notify_event_sink,
                     &notify_alert_sink,
                     &notify_db,
@@ -146,7 +146,7 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
         }
     }
 
-    transition_dictation(InteractionState::Listening, app, state);
+    transition_dictation(InteractionState::Listening, state);
     log::info!(
         "[Dictation::Trace] PTT recording started (turn: {}) -> dictation state: Listening",
         turn_id
@@ -154,14 +154,13 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
 }
 
 /// Finalizes Push-To-Talk dictation recording on hotkey release and dispatches to STT.
-pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
-    on_ptt_stop_with_sender(app, state, None);
+pub fn on_ptt_stop(state: &Arc<AppState>) {
+    on_ptt_stop_with_sender(state, None);
 }
 
 /// Finalizes Push-To-Talk dictation recording with optional direct STT command sender override for testing.
-pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+pub fn on_ptt_stop_with_sender(
+    state: &Arc<AppState>,
     stt_tx: Option<&mpsc::Sender<SttCommand>>,
 ) {
     if state.pipeline.dictation_state() != InteractionState::Listening {
@@ -220,14 +219,14 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
             "[Dictation] Non-speech/short audio (<100ms) discarded (turn: {}) -> notifying user and returning to Ready",
             turn_id
         );
-        let notify_app = app.clone();
+        let notify_settings = std::sync::Arc::clone(&state.settings);
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
-                &notify_app,
+                &notify_settings,
                 &notify_event_sink,
                 &notify_alert_sink,
                 &notify_db,
@@ -240,7 +239,7 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
             )
             .await;
         });
-        transition_dictation(InteractionState::Ready, app, state);
+        transition_dictation(InteractionState::Ready, state);
         return;
     }
 
@@ -250,17 +249,17 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
         audio.len() as f32 / 16000.0
     );
 
-    let notify_app = app.clone();
+    let notify_settings = std::sync::Arc::clone(&state.settings);
 
 
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
     state.runtime_handle.clone().spawn(async move {
-        lifecycle::dictation_transcribing(&notify_app, &notify_event_sink, &notify_alert_sink, &notify_db).await;
+        lifecycle::dictation_transcribing(&notify_settings, &notify_event_sink, &notify_alert_sink, &notify_db).await;
     });
 
-    transition_dictation(InteractionState::Thinking, app, state);
+    transition_dictation(InteractionState::Thinking, state);
 
     if let Some(tx) = stt_tx {
         if let Err(e) = tx.send(SttCommand::Final {
@@ -305,7 +304,7 @@ pub fn on_ptt_stop_with_sender<R: tauri::Runtime>(
 }
 
 /// Cancels in-flight PTT dictation recording and discards audio.
-pub fn on_ptt_cancel<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+pub fn on_ptt_cancel(state: &Arc<AppState>) {
     if state.pipeline.dictation_state() != InteractionState::Listening {
         return;
     }
@@ -325,15 +324,15 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
         }
     }
 
-    transition_dictation(InteractionState::Ready, app, state);
-    let notify_app = app.clone();
+    transition_dictation(InteractionState::Ready, state);
+    let notify_settings = std::sync::Arc::clone(&state.settings);
 
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
     state.runtime_handle.clone().spawn(async move {
         lifecycle::dictation_terminal(
-            &notify_app,
+            &notify_settings,
             &notify_event_sink,
             &notify_alert_sink,
             &notify_db,

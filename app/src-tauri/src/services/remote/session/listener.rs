@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Runtime};
 
 use crate::{
     core::{
@@ -54,10 +53,10 @@ use crate::{
 };
 
 /// Spawns the background host listener loop accepting incoming controller connections.
-pub fn spawn_host_listener<R: Runtime>(app_handle: AppHandle<R>, state: Arc<AppState>) {
+pub fn spawn_host_listener(state: Arc<AppState>) {
     spawn_mdns_advertiser(Arc::clone(&state));
     state.runtime_handle.clone().spawn(async move {
-        run_host_listener_loop(app_handle, state).await;
+        run_host_listener_loop(state).await;
     });
 }
 
@@ -165,7 +164,7 @@ async fn sync_host_link_state(state: &AppState, accepts: bool) {
     }
 }
 
-async fn run_host_listener_loop<R: Runtime>(app_handle: AppHandle<R>, state: Arc<AppState>) {
+async fn run_host_listener_loop(state: Arc<AppState>) {
     let bind_addr: SocketAddr = match format!("0.0.0.0:{REMOTE_LISTEN_PORT}").parse() {
         Ok(a) => a,
         Err(e) => {
@@ -191,9 +190,8 @@ async fn run_host_listener_loop<R: Runtime>(app_handle: AppHandle<R>, state: Arc
             match listener.accept().await {
                 Ok(link) => {
                     let state_arc = Arc::clone(&state);
-                    let app_handle_clone = app_handle.clone();
                     tokio::spawn(async move {
-                        handle_inbound_connection(link, state_arc, app_handle_clone).await;
+                        handle_inbound_connection(link, state_arc).await;
                     });
                 }
                 Err(e) => {
@@ -206,10 +204,9 @@ async fn run_host_listener_loop<R: Runtime>(app_handle: AppHandle<R>, state: Arc
     }
 }
 
-async fn handle_inbound_connection<R: Runtime>(
+async fn handle_inbound_connection(
     ws_link: WsLink,
     state: Arc<AppState>,
-    app_handle: AppHandle<R>,
 ) {
     let initial_bytes =
         match tokio::time::timeout(Duration::from_secs(10), ws_link.recv_handshake_message()).await
@@ -229,7 +226,7 @@ async fn handle_inbound_connection<R: Runtime>(
         decode_control(&initial_bytes)
     {
         // Tier 1 path: pairing request claim, followed by Noise_XX, user prompt, and DB storage
-        handle_inbound_pairing(ws_link, claimed_req, state, app_handle).await;
+        handle_inbound_pairing(ws_link, claimed_req, state).await;
     } else {
         // Tier 2 path: initial_bytes is Noise_XX message 1 from the connecting controller
         handle_inbound_tier2(ws_link, initial_bytes, state).await;
@@ -715,14 +712,13 @@ async fn drive_tier1_handshake(ws_link: &WsLink, device_key: &DeviceKey) -> Opti
     Some(handshake_static)
 }
 
-async fn settle_pairing_coordinator<R: Runtime>(
+async fn settle_pairing_coordinator(
     ws_link: WsLink,
     pending: pairing::PendingPairing,
     claimed_req: PairRequest,
     handshake_static: [u8; 32],
     host_id: DeviceId,
     state: Arc<AppState>,
-    app_handle: AppHandle<R>,
 ) {
     match pending.settle().await {
         PairingOutcome::Approved { peer: _ } => {
@@ -732,7 +728,6 @@ async fn settle_pairing_coordinator<R: Runtime>(
                 handshake_static.to_vec(),
                 host_id,
                 state,
-                app_handle,
             )
             .await;
         }
@@ -755,11 +750,10 @@ async fn settle_pairing_coordinator<R: Runtime>(
     }
 }
 
-async fn handle_inbound_pairing<R: Runtime>(
+async fn handle_inbound_pairing(
     ws_link: WsLink,
     claimed_req: PairRequest,
     state: Arc<AppState>,
-    app_handle: AppHandle<R>,
 ) {
     let device_key = match KeyStore::default_path().and_then(|ks| ks.load_or_create()) {
         Ok(k) => k,
@@ -847,20 +841,18 @@ async fn handle_inbound_pairing<R: Runtime>(
         handshake_static,
         host_id,
         state,
-        app_handle,
     )
     .await;
 }
 
 /// Tier 1 completion: write DB, send PairApproved, CLOSE socket.
 /// No exchange_hello, no attach_link — spec §4.4 + §5.3.
-async fn complete_pairing<R: Runtime>(
+async fn complete_pairing(
     ws_link: WsLink,
     claimed_req: PairRequest,
     pubkey_bytes: Vec<u8>,
     _host_id: DeviceId,
     state: Arc<AppState>,
-    _app_handle: AppHandle<R>,
 ) {
     let hints = if let Some(addr) = ws_link.peer_addr() {
         vec![serde_json::json!({ "addr": addr.to_string() })]

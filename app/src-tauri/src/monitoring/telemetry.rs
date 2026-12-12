@@ -9,7 +9,6 @@ use std::{
 use crossbeam_channel::{bounded, Receiver, Sender};
 use serde::Serialize;
 use sysinfo::System;
-use tauri::{AppHandle, Manager};
 
 use crate::{
     core::{
@@ -198,8 +197,7 @@ impl TelemetryAggregator {
 }
 
 /// Spawns the background system monitor task to collect and broadcast CPU and RAM statistics.
-pub fn spawn_system_monitor(app: AppHandle) {
-    let state_arc: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
+pub fn spawn_system_monitor(state_arc: Arc<AppState>) {
     let telemetry_tx = state_arc.telemetry.telemetry_tx.clone();
     let sampler = sysinfo::get_current_pid()
         .ok()
@@ -217,7 +215,7 @@ pub fn spawn_system_monitor(app: AppHandle) {
             // the tray HUD is shown, or a main/wizard window is visible.
             // With no visible consumer the loop sleeps at 1 Hz doing no OS
             // scans and emitting no IPC.
-            if !monitoring_demand_active(&app, &state_arc) {
+            if !monitoring_demand_active(&state_arc) {
                 continue;
             }
 
@@ -279,8 +277,7 @@ pub fn spawn_system_monitor(app: AppHandle) {
 }
 
 /// Spawns periodic background task pushing audio and VAD telemetry to active window.
-pub fn spawn_telemetry_emitter(app: AppHandle) {
-    let state = app.state::<Arc<AppState>>().inner().clone();
+pub fn spawn_telemetry_emitter(state: Arc<AppState>) {
 
     state.runtime_handle.clone().spawn(async move {
         loop {
@@ -411,20 +408,11 @@ fn get_current_audio_levels(state: &AppState) -> (f32, f32, f32, f32) {
 
 /// Reports whether any `system_stats` consumer can currently be visible:
 /// the tray HUD shown, or a main/wizard window visible.
-fn monitoring_demand_active(app: &AppHandle, state: &AppState) -> bool {
-    if state.hud_visible.load(Ordering::Relaxed)
-        && app.get_webview_window(AppWindow::Tray.as_str()).is_some()
-    {
-        return true;
-    }
-    for label in [AppWindow::Main.as_str(), AppWindow::Wizard.as_str()] {
-        if let Some(window) = app.get_webview_window(label) {
-            if window.is_visible().unwrap_or(false) {
-                return true;
-            }
-        }
-    }
-    false
+fn monitoring_demand_active(state: &AppState) -> bool {
+    // Shell-maintained atomics stand in for window visibility queries
+    // (shell window queries): errs toward emitting, the safe direction.
+    state.hud_visible.load(Ordering::Relaxed)
+        || !state.main_window_destroyed.load(Ordering::Relaxed)
 }
 
 /// Resolves the frontend window that owns the current interaction.

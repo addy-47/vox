@@ -245,12 +245,12 @@ pub async fn dismiss_notifications(
 /// Polymorphic action executor for actionable notification cards.
 #[tauri::command]
 pub async fn execute_notification_action<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     id: String,
     _action: Option<String>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), VoxIpcError> {
-    svc_execute_action(&app, state.inner(), &id)
+    svc_execute_action(state.inner(), &id)
         .await
         .map_err(|e| VoxIpcError::Internal(format!("Execute notification action failed: {}", e)))
 }

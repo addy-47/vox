@@ -180,16 +180,16 @@ pub async fn update_setting<R: tauri::Runtime>(
     }
 
     let policy = get_setting_reload_policy(&domain, &key);
-    handle_setting_side_effects(&app, &state, &domain, &key, &value).await;
+    handle_setting_side_effects(&state, &domain, &key, &value).await;
 
     if policy == SettingReloadPolicy::WorkerCommand {
-        dispatch_worker_command(&app, &domain, &key, &value).await;
+        dispatch_worker_command(&state, &domain, &key, &value).await;
     }
 
     let restart_scheduled = if policy == SettingReloadPolicy::Restart {
         let logged = redact_setting_value(&domain, &key, &value);
         let reason = format!("{}.{} = {}", domain, key, logged);
-        request_engine_restart(&app, state.inner(), &reason)
+        request_engine_restart(state.inner(), &reason)
     } else {
         false
     };
@@ -334,11 +334,11 @@ pub async fn apply_settings_patch<R: tauri::Runtime>(
             .and_then(|d| d.get(key))
             .cloned()
             .unwrap_or(serde_json::Value::Null);
-        handle_setting_side_effects(&app, &state, domain, key, &value).await;
+        handle_setting_side_effects(&state, domain, key, &value).await;
 
         let policy = get_setting_reload_policy(domain, key);
         if policy == SettingReloadPolicy::WorkerCommand {
-            dispatch_worker_command(&app, domain, key, &value).await;
+            dispatch_worker_command(&state, domain, key, &value).await;
             worker_needed = true;
         } else if policy == SettingReloadPolicy::Restart {
             restart_needed = true;
@@ -347,7 +347,7 @@ pub async fn apply_settings_patch<R: tauri::Runtime>(
 
     let restart_scheduled = if restart_needed {
         let reason = "apply_settings_patch".to_string();
-        request_engine_restart(&app, state.inner(), &reason)
+        request_engine_restart(state.inner(), &reason)
     } else {
         false
     };
@@ -391,25 +391,19 @@ pub async fn reset_settings<R: tauri::Runtime>(
     }
 
     // Push subsystems that inspect live settings back into sync with defaults
-    handle_setting_side_effects(
-        &app,
-        &state,
+    handle_setting_side_effects(&state,
         "memory",
         "private_mode",
         &serde_json::json!(defaults.memory.private_mode),
     )
     .await;
-    handle_setting_side_effects(
-        &app,
-        &state,
+    handle_setting_side_effects(&state,
         "memory",
         "context_retrieval_enabled",
         &serde_json::json!(defaults.memory.context_retrieval_enabled),
     )
     .await;
-    handle_setting_side_effects(
-        &app,
-        &state,
+    handle_setting_side_effects(&state,
         "interaction",
         "web_search_enabled",
         &serde_json::json!(defaults.interaction.web_search_enabled),
@@ -426,7 +420,7 @@ pub async fn reset_settings<R: tauri::Runtime>(
     schedule_debounced_save(state.inner().clone()).await;
 
     let restart_scheduled =
-        request_engine_restart(&app, state.inner(), "reset_settings -> defaults");
+        request_engine_restart(state.inner(), "reset_settings -> defaults");
 
     Ok(ResetSettingsResult {
         settings: defaults,

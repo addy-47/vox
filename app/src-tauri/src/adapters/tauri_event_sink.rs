@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::core::{
-    events::{is_pipeline_event, EventSink, IpcEvent},
+    events::{is_pipeline_event, EventSink, IpcEvent, TrayWindowAction},
     state::{AppState, AppWindow},
 };
 use crate::services::remote::session::RemoteLinkState;
@@ -55,6 +55,44 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
             return Ok(());
         }
         dispatch_targeted(&self.app, target, event).map_err(|e| e.to_string())
+    }
+
+    fn tray_window_action(&self, action: TrayWindowAction) -> Result<(), String> {
+        let app = self.app.clone();
+        self.runtime_handle.spawn(async move {
+            match action {
+                TrayWindowAction::Ensure => {
+                    if let Err(e) = crate::tray::ensure_tray_window(&app) {
+                        log::warn!("[EventSink::Tray] Failed to ensure tray window: {}", e);
+                    }
+                }
+                TrayWindowAction::ShowAndNotify => {
+                    match crate::tray::ensure_tray_window(&app) {
+                        Ok(window) => {
+                            crate::tray::setup_linux_virtual_layer(&app, AppWindow::Tray.as_str());
+                            let _ = window.show();
+                            if let Err(e) = dispatch_targeted(
+                                &app,
+                                AppWindow::Tray,
+                                IpcEvent::ToggleTray,
+                            ) {
+                                log::warn!(
+                                    "[EventSink::Tray] Failed to emit toggle_tray: {}",
+                                    e
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!("[EventSink::Tray] Failed to ensure tray window: {}", e);
+                        }
+                    }
+                }
+                TrayWindowAction::Destroy => {
+                    crate::tray::destroy_tray_window(&app);
+                }
+            }
+        });
+        Ok(())
     }
 }
 

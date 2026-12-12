@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use tauri::AppHandle;
+use std::sync::RwLock;
 
 use crate::{
+    config::VoxSettings,
     core::{
         error::DictationError,
         events::{AlertSink, EventSink, Severity},
@@ -19,8 +20,8 @@ use crate::{
 };
 
 /// Routes a completed transcript to the configured OS output destination (Clipboard or OS Paste).
-pub async fn route_transcript<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub async fn route_transcript(
+    settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     text: &str,
@@ -40,14 +41,14 @@ pub async fn route_transcript<R: tauri::Runtime>(
             );
             Ok(())
         }
-        DictationOutputMode::Clipboard => dispatch_to_clipboard(app, event_sink, alert_sink, db, text).await,
-        DictationOutputMode::Paste => dispatch_to_paste(app, event_sink, alert_sink, db, text).await,
+        DictationOutputMode::Clipboard => dispatch_to_clipboard(settings, event_sink, alert_sink, db, text).await,
+        DictationOutputMode::Paste => dispatch_to_paste(settings, event_sink, alert_sink, db, text).await,
     }
 }
 
 /// Sets transcript directly on system clipboard and notifies user.
-async fn dispatch_to_clipboard<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn dispatch_to_clipboard(
+    settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
@@ -64,7 +65,7 @@ async fn dispatch_to_clipboard<R: tauri::Runtime>(
     let snippet = format_paste_snippet(text);
     let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
     lifecycle::dictation_terminal(
-        app,
+        settings,
         event_sink,
         alert_sink,
         db,
@@ -80,20 +81,20 @@ async fn dispatch_to_clipboard<R: tauri::Runtime>(
 }
 
 /// Simulates OS paste into active window with fallback clipboard preservation on failure.
-async fn dispatch_to_paste<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+async fn dispatch_to_paste(
+    settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     text: &str,
 ) -> Result<(), DictationError> {
     let input_adapter = create_input_adapter();
-    dispatch_to_paste_with_adapter(app, event_sink, alert_sink, db, text, input_adapter.as_ref()).await
+    dispatch_to_paste_with_adapter(settings, event_sink, alert_sink, db, text, input_adapter.as_ref()).await
 }
 
 /// Simulates OS paste using the provided adapter.
-pub async fn dispatch_to_paste_with_adapter<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub async fn dispatch_to_paste_with_adapter(
+    settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
@@ -116,7 +117,7 @@ pub async fn dispatch_to_paste_with_adapter<R: tauri::Runtime>(
             );
             let msg = format!("\"{}\"", snippet);
             lifecycle::dictation_terminal(
-                app,
+                settings,
                 event_sink,
                 alert_sink,
                 db,
@@ -138,7 +139,7 @@ pub async fn dispatch_to_paste_with_adapter<R: tauri::Runtime>(
             );
             let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
             lifecycle::dictation_terminal(
-                app,
+                settings,
                 event_sink,
                 alert_sink,
                 db,

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 use turso::Connection;
 
@@ -47,8 +46,7 @@ pub struct CompactionCoordinator;
 
 impl CompactionCoordinator {
     /// Executes a compaction slice for a session, checking lock mutual exclusion and updating persistent state.
-    pub async fn run_compaction_slice<R: tauri::Runtime>(
-        app: &AppHandle<R>,
+    pub async fn run_compaction_slice(
         state: &Arc<AppState>,
         session_id: i64,
         trigger_kind: &str,
@@ -218,7 +216,7 @@ impl CompactionCoordinator {
                         record_err
                     );
                 }
-                emit_session_compaction_failure_receipt(app, &state.event_sink, &state.alert_sink, &state.db, session_id, &err_str).await;
+                emit_session_compaction_failure_receipt(&state.event_sink, &state.alert_sink, &state.db, session_id, &err_str).await;
                 return Err(e);
             }
         };
@@ -233,7 +231,7 @@ impl CompactionCoordinator {
         )
         .await?;
 
-        emit_session_compaction_success_receipt(app, &state.event_sink, &state.alert_sink, &state.db, &conn, session_id, facts_count)
+        emit_session_compaction_success_receipt(&state.event_sink, &state.alert_sink, &state.db, &conn, session_id, facts_count)
             .await;
 
         let _ = state.event_sink.emit(IpcEvent::SessionsChanged);
@@ -254,8 +252,7 @@ impl CompactionCoordinator {
     }
 
     /// Emits a new notification alerting the user that a session has uncompacted turns.
-    pub async fn notify_uncompacted_session<R: tauri::Runtime>(
-        _app: &AppHandle<R>,
+    pub async fn notify_uncompacted_session(
         event_sink: &Arc<dyn EventSink>,
         alert_sink: &Arc<dyn AlertSink>,
         db: &VoxDb,
@@ -366,8 +363,7 @@ fn resolve_llm_provider(
 }
 
 /// Resolves any interactive card in-place and always creates a receipt notification on compaction success.
-async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+async fn emit_session_compaction_success_receipt(
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
@@ -428,8 +424,7 @@ async fn emit_session_compaction_success_receipt<R: tauri::Runtime>(
 }
 
 /// Resolves any interactive card in-place and always creates a receipt notification on compaction failure.
-async fn emit_session_compaction_failure_receipt<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+async fn emit_session_compaction_failure_receipt(
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,

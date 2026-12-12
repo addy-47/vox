@@ -797,25 +797,25 @@ pub fn run() {
             }
 
             spawn_monitoring_collector(Arc::clone(&state_arc));
-            spawn_system_monitor(app.handle().clone());
-            spawn_telemetry_emitter(app.handle().clone());
+            spawn_system_monitor(Arc::clone(&state_arc));
+            spawn_telemetry_emitter(Arc::clone(&state_arc));
             if let Ok(conn) = state_arc.db.connect() {
                 tauri::async_runtime::spawn(async move {
                     let _ = reconcile_crashed_queue_on_boot(&conn).await;
                 });
             }
-            spawn_ingestion_sweep(Arc::clone(&state_arc), Some(app.handle().clone()), None);
+            spawn_ingestion_sweep(Arc::clone(&state_arc), None);
             let is_daily_cadence = state_arc
                 .settings
                 .read()
                 .map(|s| s.memory.consolidation_cadence == "daily")
                 .unwrap_or(false);
             if is_daily_cadence {
-                spawn_consolidation_scheduler(app.handle().clone(), Arc::clone(&state_arc));
+                spawn_consolidation_scheduler(Arc::clone(&state_arc));
             }
             ipc::remote::spawn_remote_host_listener(app.handle().clone(), Arc::clone(&state_arc));
             {
-                use crate::services::remote::control::RealCommandGateway;
+                use crate::adapters::remote_gateway::RealCommandGateway;
                 let gw = Arc::new(RealCommandGateway {
                     app_handle: app.handle().clone(),
                     state: Arc::clone(&state_arc),
@@ -864,7 +864,7 @@ pub fn run() {
                     });
                 if s.dictation.enabled {
                     if let Err(e) = init_dictation_hotkey_listener(
-                        app.handle(),
+                        Arc::clone(&state_arc),
                         &s.dictation.hotkey,
                         state_arc.runtime_handle.clone(),
                         Arc::clone(&state_arc.hotkey_driver),
@@ -1024,14 +1024,13 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state: tauri::State<'_, Arc<AppState>> = boot_handle.state();
                 if let Err(e) = reconcile_uncompacted_sessions_on_boot(
-                    &boot_handle,
                     state.inner(),
                 )
                 .await
                 {
                     log::warn!("[BOOTSTRAP] Boot memory compaction reconciliation failed: {}", e);
                 }
-                check_missed_consolidation_on_boot(&boot_handle, state.inner()).await;
+                check_missed_consolidation_on_boot(state.inner()).await;
             });
 
             Ok(())

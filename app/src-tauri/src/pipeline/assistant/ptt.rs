@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use std::{sync::mpsc, time::Duration};
 
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -16,7 +17,7 @@ use crate::{
 };
 
 /// Handles Push-To-Talk key press event, evaluating barge-in and opening the VAD validation window.
-pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+pub fn on_ptt_start(state: &Arc<AppState>, ctx: &RoutingContext) {
     state.pipeline.record_user_activity();
     if ctx.interaction_mode == InteractionMode::Passive {
         log::debug!("[Pipeline::Ptt] PttStart dropped in Passive mode");
@@ -68,7 +69,7 @@ pub fn on_ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx
         || current_state == InteractionState::Speaking
         || current_state == InteractionState::Working
     {
-        on_interrupt(app, state, ctx)
+        on_interrupt(state, ctx)
     } else {
         let (new_turn_id, _) = state.pipeline.next_turn();
         state.pipeline_accumulator.lock().clear();
@@ -106,7 +107,7 @@ fn dispatch_ptt_final(
     turn_id: u32,
     audio: Vec<f32>,
     stt_tx: &mpsc::Sender<SttCommand>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) -> bool {
     log::info!(
@@ -144,12 +145,11 @@ fn dispatch_ptt_final(
 }
 
 /// Transitions to Thinking and dispatches validated PTT speech for a normal turn.
-fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
+fn dispatch_ptt_speech_audio(
     turn_id: u32,
     audio: Vec<f32>,
     stt_tx: &mpsc::Sender<SttCommand>,
-    _app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
@@ -159,7 +159,7 @@ fn dispatch_ptt_speech_audio<R: tauri::Runtime>(
 }
 
 /// Handles Push-To-Talk key release event, querying VAD validation and dispatching audio if confirmed.
-pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+pub fn on_ptt_stop(state: &Arc<AppState>, ctx: &RoutingContext) {
     if ctx.interaction_mode == InteractionMode::Passive {
         log::debug!("[Pipeline::Ptt] PttStop dropped in Passive mode");
         return;
@@ -239,7 +239,7 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
         return;
     }
 
-    dispatch_ptt_speech_audio(turn_id, audio, &stt_tx, app, state, ctx);
+    dispatch_ptt_speech_audio(turn_id, audio, &stt_tx, state, ctx);
 
     log::info!(
         "[Pipeline::Ptt] PTT stop processed (turn {}, validated_samples {}, {:.2}s)",
@@ -250,9 +250,8 @@ pub fn on_ptt_stop<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, ctx:
 }
 
 /// Cancels an in-progress Push-To-Talk recording without speech dispatch and restores Ready state.
-pub fn on_ptt_cancel<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
-    state: &AppState,
+pub fn on_ptt_cancel(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     if ctx.interaction_mode == InteractionMode::Passive {
@@ -326,25 +325,22 @@ pub fn on_ptt_cancel<R: tauri::Runtime>(
 }
 
 /// Convenience test and invocation wrapper for starting PTT recording.
-pub fn ptt_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) -> Result<(), String> {
+pub fn ptt_start(state: &Arc<AppState>) -> Result<(), String> {
     let ctx = RoutingContext::from_app_state(state);
-    on_ptt_start(app, state, &ctx);
+    on_ptt_start(state, &ctx);
     Ok(())
 }
 
 /// Convenience test and invocation wrapper for stopping PTT recording.
-pub async fn ptt_stop<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
-) -> Result<(), String> {
+pub async fn ptt_stop(state: &Arc<AppState>) -> Result<(), String> {
     let ctx = RoutingContext::from_app_state(state);
-    on_ptt_stop(app, state, &ctx);
+    on_ptt_stop(state, &ctx);
     Ok(())
 }
 
 /// Convenience test and invocation wrapper for cancelling PTT recording.
-pub fn ptt_cancel<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) -> Result<(), String> {
+pub fn ptt_cancel(state: &Arc<AppState>) -> Result<(), String> {
     let ctx = RoutingContext::from_app_state(state);
-    on_ptt_cancel(app, state, &ctx);
+    on_ptt_cancel(state, &ctx);
     Ok(())
 }

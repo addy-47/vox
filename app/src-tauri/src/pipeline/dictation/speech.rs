@@ -1,4 +1,5 @@
-use tauri::AppHandle;
+use std::sync::Arc;
+
 
 use crate::{
     core::state::{AppState, InteractionState},
@@ -6,7 +7,7 @@ use crate::{
 };
 
 /// Handles user speech onset for background passive dictation.
-pub fn on_speech_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+pub fn on_speech_start(state: &Arc<AppState>) {
     let current = state.pipeline.dictation_state();
     match current {
         InteractionState::Idle => return,
@@ -33,7 +34,7 @@ pub fn on_speech_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) 
             }
         }
     }
-    transition_dictation(InteractionState::Listening, app, state);
+    transition_dictation(InteractionState::Listening, state);
     log::info!(
         "[Dictation::Speech] Passive speech started (turn: {}, utterance: {})",
         turn_id,
@@ -42,13 +43,13 @@ pub fn on_speech_start<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) 
 }
 
 /// Handles user speech completion for background passive dictation.
-pub fn on_speech_end<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState) {
+pub fn on_speech_end(state: &Arc<AppState>) {
     if state.pipeline.dictation_state() != InteractionState::Listening {
         return;
     }
 
     let turn_id = state.pipeline.peek_turn_id();
-    transition_dictation(InteractionState::Thinking, app, state);
+    transition_dictation(InteractionState::Thinking, state);
     log::info!(
         "[Dictation::Speech] Passive speech ended -> Thinking (turn: {})",
         turn_id

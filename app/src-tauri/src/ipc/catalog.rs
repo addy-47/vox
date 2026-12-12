@@ -307,8 +307,11 @@ pub async fn setup_remote_server<R: tauri::Runtime>(
     remote_path: String,
     server_port: u16,
 ) -> Result<(), VoxIpcError> {
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|e| VoxIpcError::Network(e.to_string()))?;
     remote_server::start_remote_setup(
-        app,
         Arc::clone(&state.event_sink),
         state.runtime_handle.clone(),
         remote_server::RemoteSetupConfig {
@@ -318,6 +321,7 @@ pub async fn setup_remote_server<R: tauri::Runtime>(
             remote_path,
             server_port,
         },
+        resource_dir,
     )
     .map_err(VoxIpcError::Network)
 }

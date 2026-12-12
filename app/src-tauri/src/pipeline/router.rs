@@ -3,7 +3,6 @@ use std::{
     thread::{Builder, JoinHandle},
 };
 
-use tauri::{AppHandle, Manager};
 
 use super::ROUTER_THREAD_NAME;
 use crate::{
@@ -170,7 +169,7 @@ pub fn transition_harness_phase(
 }
 
 /// Routes an incoming pipeline event to canonical handlers based on snapshot context.
-fn route_event<R: tauri::Runtime + 'static>(app: &AppHandle<R>, state: &AppState, event: VoxEvent) {
+fn route_event(state: &Arc<AppState>, event: VoxEvent) {
     let ctx = RoutingContext::from_app_state(state);
     log::debug!("[Router] Routing {:?}", event);
     log::info!(
@@ -191,7 +190,7 @@ fn route_event<R: tauri::Runtime + 'static>(app: &AppHandle<R>, state: &AppState
                 || ctx.owner == InteractionOwner::Dictation
                 || state.pipeline.dictation_state() == InteractionState::Listening =>
         {
-            super::dictation::handle_event(app, state, event);
+            super::dictation::handle_event(state, event);
         }
         VoxEvent::SpeechStart {
             owner: InteractionOwner::Dictation,
@@ -207,29 +206,29 @@ fn route_event<R: tauri::Runtime + 'static>(app: &AppHandle<R>, state: &AppState
             owner: InteractionOwner::Dictation,
             ..
         } => {
-            super::dictation::handle_event(app, state, event);
+            super::dictation::handle_event(state, event);
         }
 
         // System
         VoxEvent::Error(err) => {
             if err.source.starts_with("Dictation") {
-                super::dictation::handle_event(app, state, VoxEvent::Error(err));
+                super::dictation::handle_event(state, VoxEvent::Error(err));
             } else {
-                super::assistant::error::on_error(err, app, state, &ctx);
+                super::assistant::error::on_error(err, state, &ctx);
             }
         }
         VoxEvent::Shutdown => {}
 
         // Assistant Domain Dispatch
         _ => {
-            super::assistant::handle_event(app, state, &ctx, event);
+            super::assistant::handle_event(state, &ctx, event);
         }
     }
 }
 
 /// Spawns the central non-blocking event pump thread for VoxEvent routing.
-pub fn spawn_router<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+pub fn spawn_router(
+    state: Arc<AppState>,
     event_rx: mpsc::Receiver<VoxEvent>,
 ) -> Result<JoinHandle<()>, String> {
     Builder::new()
@@ -241,7 +240,6 @@ pub fn spawn_router<R: tauri::Runtime + 'static>(
                 log::debug!("[Router] Could not elevate thread priority: {:?}", e);
             }
 
-            let app_state: tauri::State<'_, Arc<AppState>> = app.state();
             log::info!("[Router] Central VoxEvent router pump started");
 
             while let Ok(event) = event_rx.recv() {
@@ -249,7 +247,7 @@ pub fn spawn_router<R: tauri::Runtime + 'static>(
                     log::info!("[Router] Shutdown event received. Exiting router pump.");
                     break;
                 }
-                route_event(&app, &app_state, event);
+                route_event(&state, event);
             }
 
             log::info!("[Router] Central VoxEvent router pump terminated");

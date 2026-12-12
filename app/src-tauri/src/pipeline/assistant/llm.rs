@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use std::{sync::atomic::Ordering, time::Duration};
 
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -14,7 +15,7 @@ use crate::{
 const PERSIST_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Commits finalized assistant turn to persistence event queue.
-fn persist_assistant_turn(turn_id: u32, full_text: String, user_text: String, state: &AppState) {
+fn persist_assistant_turn(turn_id: u32, full_text: String, user_text: String, state: &Arc<AppState>) {
     let conv_id = state.conversation_id.load(Ordering::Relaxed);
 
     let persist_lock = state.persist_tx.lock();
@@ -37,7 +38,7 @@ fn persist_assistant_turn(turn_id: u32, full_text: String, user_text: String, st
 }
 
 /// Flushes audio pre-roll buffer in the playback engine based on pipeline mode.
-fn flush_pre_roll(state: &AppState, mode: &PipelineMode) {
+fn flush_pre_roll(state: &Arc<AppState>, mode: &PipelineMode) {
     if *mode == PipelineMode::Realtime {
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
     }
@@ -49,10 +50,9 @@ fn flush_pre_roll(state: &AppState, mode: &PipelineMode) {
 }
 
 /// Finalizes LLM output generation, flushes audio pre-roll, and evaluates the synthesis latch.
-pub fn on_llm_finished<R: tauri::Runtime>(
+pub fn on_llm_finished(
     turn_id: u32,
-    app: Option<&AppHandle<R>>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let active_turn_id = state.pipeline.peek_turn_id();
@@ -101,14 +101,13 @@ pub fn on_llm_finished<R: tauri::Runtime>(
         );
     }
 
-    evaluate_synthesis_latch(turn_id, app, state, ctx);
+    evaluate_synthesis_latch(turn_id, state, ctx);
 }
 
 /// Marks the turn complete and resolves quiescence once its audio has drained.
-fn evaluate_synthesis_latch<R: tauri::Runtime>(
+fn evaluate_synthesis_latch(
     turn_id: u32,
-    app: Option<&AppHandle<R>>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     state.pipeline.mark_llm_finished(turn_id);
@@ -137,7 +136,5 @@ fn evaluate_synthesis_latch<R: tauri::Runtime>(
         turn_id
     );
 
-    if let Some(app_handle) = app {
-        super::tasks::check_and_dispatch_inbox_tasks(app_handle, state, ctx);
-    }
+    super::tasks::check_and_dispatch_inbox_tasks(state, ctx);
 }

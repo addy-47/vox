@@ -8,7 +8,6 @@ use std::{
 };
 
 use ringbuf::traits::Split;
-use tauri::{AppHandle, Manager};
 
 use crate::{
     config::VoxSettings,
@@ -126,10 +125,7 @@ fn create_stt_instance(state: &AppState) -> Result<Box<dyn SttProvider>, String>
 }
 
 /// Resolves and instantiates the active VAD backend engine.
-async fn create_vad_instance<R: tauri::Runtime + 'static>(
-    _app: &AppHandle<R>,
-    state: &AppState,
-) -> Result<VadBackend, String> {
+async fn create_vad_instance(state: &AppState) -> Result<VadBackend, String> {
     let settings = state
         .settings
         .read()
@@ -242,10 +238,7 @@ fn init_audio_stream(
 }
 
 /// Starts the global Vox native audio engine, initializes hardware streams, and spawns worker threads.
-pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
-    app: &AppHandle<R>,
-    state: &AppState,
-) -> Result<(), String> {
+pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let mut lock = state.engine.lock().await;
     if lock.is_some() {
         log::info!("[Core::Engine] Audio Engine is already running");
@@ -262,7 +255,7 @@ pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
     let (vox_event_tx, vox_event_rx) = mpsc::channel();
 
     let stt_provider = create_stt_instance(state)?;
-    let vad = create_vad_instance(app, state).await?;
+    let vad = create_vad_instance(state).await?;
 
     let (threshold, noise_gate, silence_duration_ms, speech_onset_ms, mode, audio_mode) = {
         let s = state
@@ -376,10 +369,10 @@ pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
         )
     };
 
-    let app_handle = app.clone();
+    let partial_owner = Arc::clone(&state.owner);
+    let partial_sink = Arc::clone(&state.event_sink);
     let partial_emitter = Some(Arc::new(move |turn_id: u32, text: String| {
-        let app_state_ref = app_handle.state::<Arc<AppState>>();
-        let owner: InteractionOwner = app_state_ref.owner.load(Ordering::Relaxed).into();
+        let owner: InteractionOwner = partial_owner.load(Ordering::Relaxed).into();
 
         let target = target_window(owner);
         log::debug!(
@@ -389,7 +382,7 @@ pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
             target,
             text.chars().count()
         );
-        if let Err(e) = app_state_ref.event_sink.emit_to(target,
+        if let Err(e) = partial_sink.emit_to(target,
             IpcEvent::TranscriptPartial(TranscriptPayload {
                 turn_id,
                 text: text.clone(),
@@ -423,7 +416,7 @@ pub async fn start_audio_engine<R: tauri::Runtime + 'static>(
     let audio_stream = init_audio_stream(state, cap_prod, vox_event_tx.clone(), stt_tx.clone())?;
 
     let playback_engine = create_playback_engine(state, vox_event_tx.clone(), reference_tap)?;
-    let orchestrator_handle = spawn_router(app.clone(), vox_event_rx)?;
+    let orchestrator_handle = spawn_router(Arc::clone(state), vox_event_rx)?;
     let route_watcher_handle =
         spawn_audio_route_watcher(vad_tx.clone(), Arc::clone(&state.pipeline.engine_shutdown));
 

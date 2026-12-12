@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 pub mod error;
 pub mod interrupt;
 pub mod llm;
@@ -11,7 +13,6 @@ pub mod transcript;
 
 use std::mem::take;
 
-use tauri::Runtime;
 
 use crate::{
     core::{
@@ -176,78 +177,77 @@ impl TurnAccumulator {
 }
 
 /// Main event dispatcher for the assistant domain.
-pub fn handle_event<R: tauri::Runtime + 'static>(
-    app: &tauri::AppHandle<R>,
-    state: &AppState,
+pub fn handle_event(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
     event: VoxEvent,
 ) {
     match event {
         VoxEvent::SessionStart { owner, session_id } => {
-            session::on_session_start(owner, session_id, app, state, ctx);
+            session::on_session_start(owner, session_id, state, ctx);
         }
-        VoxEvent::PauseSession => session::on_pause(app, state, ctx),
-        VoxEvent::ResumeSession => session::on_resume(app, state, ctx),
-        VoxEvent::EndSession { force } => session::on_end(app, state, ctx, force),
-        VoxEvent::StopTurn => session::on_stop_turn(app, state, ctx),
+        VoxEvent::PauseSession => session::on_pause(state, ctx),
+        VoxEvent::ResumeSession => session::on_resume(state, ctx),
+        VoxEvent::EndSession { force } => session::on_end(state, ctx, force),
+        VoxEvent::StopTurn => session::on_stop_turn(state, ctx),
 
         VoxEvent::PttStart {
             owner: InteractionOwner::Assistant,
         } => {
-            ptt::on_ptt_start(app, state, ctx);
+            ptt::on_ptt_start(state, ctx);
         }
         VoxEvent::PttStop {
             owner: InteractionOwner::Assistant,
         } => {
-            ptt::on_ptt_stop(app, state, ctx);
+            ptt::on_ptt_stop(state, ctx);
         }
         VoxEvent::PttCancel {
             owner: InteractionOwner::Assistant,
         } => {
-            ptt::on_ptt_cancel(app, state, ctx);
+            ptt::on_ptt_cancel(state, ctx);
         }
         VoxEvent::SpeechStart {
             owner: InteractionOwner::Assistant,
         } => {
-            speech::on_speech_start(app, state, ctx);
+            speech::on_speech_start(state, ctx);
         }
         VoxEvent::SpeechEnd {
             owner: InteractionOwner::Assistant,
         } => {
-            speech::on_speech_end(app, state, ctx);
+            speech::on_speech_end(state, ctx);
         }
         VoxEvent::TranscriptFinal {
             owner: InteractionOwner::Assistant,
             turn_id,
             text,
         } => {
-            transcript::on_transcript_final(turn_id, text, app, state, ctx);
+            transcript::on_transcript_final(turn_id, text, state, ctx);
         }
         VoxEvent::Cancelled {
             owner: InteractionOwner::Assistant,
             turn_id,
         } => {
-            error::on_cancelled(turn_id, app, state, ctx);
+            error::on_cancelled(turn_id, state, ctx);
         }
 
         VoxEvent::TextInput { text } => {
-            text::on_text_input(text, app, state, ctx);
+            text::on_text_input(text, state, ctx);
         }
         VoxEvent::LlmFinished { turn_id } => {
-            llm::on_llm_finished(turn_id, Some(app), state, ctx);
+            llm::on_llm_finished(turn_id, state, ctx);
         }
         VoxEvent::PlaybackStarted { turn_id } => {
-            playback::on_playback_started(turn_id, app, state, ctx);
+            playback::on_playback_started(turn_id, state, ctx);
         }
         VoxEvent::PlaybackFinished { turn_id } => {
-            playback::on_playback_finished(turn_id, app, state, ctx);
+            playback::on_playback_finished(turn_id, state, ctx);
         }
         VoxEvent::TaskFinished {
             task_id,
             session_id,
             status,
         } => {
-            tasks::on_task_finished(task_id, session_id, status, app, state, ctx);
+            tasks::on_task_finished(task_id, session_id, status, state, ctx);
         }
         VoxEvent::QuestionPrompted {
             turn_id,
@@ -255,7 +255,7 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
             questions,
             responder,
         } => {
-            on_question_prompted(app, state, ctx, turn_id, call_id, questions, responder);
+            on_question_prompted(state, ctx, turn_id, call_id, questions, responder);
         }
         VoxEvent::UserAnswerSubmitted {
             turn_id,
@@ -264,16 +264,15 @@ pub fn handle_event<R: tauri::Runtime + 'static>(
             skipped,
             ..
         } => {
-            on_user_answer_submitted(app, state, ctx, turn_id, call_id, answers, skipped);
+            on_user_answer_submitted(state, ctx, turn_id, call_id, answers, skipped);
         }
         _ => {}
     }
 }
 
 /// Stores the pending question's responder, enters `AwaitingInput`, and emits the prompt.
-fn on_question_prompted<R: Runtime>(
-    _app: &tauri::AppHandle<R>,
-    state: &AppState,
+fn on_question_prompted(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
@@ -309,7 +308,7 @@ fn on_question_prompted<R: Runtime>(
 }
 
 /// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
-fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[QuestionItem]) {
+fn dispatch_prompt_tts(state: &Arc<AppState>, turn_id: u32, questions: &[QuestionItem]) {
     let Some(first) = questions.first() else {
         return;
     };
@@ -337,9 +336,8 @@ fn dispatch_prompt_tts(state: &AppState, turn_id: u32, questions: &[QuestionItem
 }
 
 /// Resolves the pending question exactly once (first responder wins).
-fn on_user_answer_submitted<R: Runtime>(
-    _app: &tauri::AppHandle<R>,
-    state: &AppState,
+fn on_user_answer_submitted(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
     turn_id: u32,
     call_id: String,
@@ -415,10 +413,9 @@ fn on_user_answer_submitted<R: Runtime>(
 }
 
 /// Dismisses any pending question, emitting a dismissed resolution.
-pub(crate) fn mod_dismiss_pending_question<R: Runtime>(
-    _app: &tauri::AppHandle<R>,
+pub(crate) fn mod_dismiss_pending_question(
     ctx: &RoutingContext,
-    state: &AppState,
+    state: &Arc<AppState>,
 ) {
     let pending = state.pipeline.pending_question.lock().take();
     state.pipeline.pending_question_notify.notify_waiters();

@@ -286,6 +286,6 @@ pub async fn get_command_routing() -> Result<HashMap<String, CommandClass>, VoxI
 }
 
 /// Spawns the background listener for incoming controller connections on desktop.
-pub fn spawn_remote_host_listener<R: Runtime>(app_handle: AppHandle<R>, state: Arc<AppState>) {
-    crate::services::remote::session::spawn_host_listener(app_handle, state);
+pub fn spawn_remote_host_listener<R: Runtime>(_app_handle: AppHandle<R>, state: Arc<AppState>) {
+    crate::services::remote::session::spawn_host_listener(state);
 }

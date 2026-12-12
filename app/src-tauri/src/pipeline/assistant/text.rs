@@ -1,4 +1,5 @@
-use tauri::AppHandle;
+use std::sync::Arc;
+
 
 use crate::{
     core::{
@@ -10,10 +11,9 @@ use crate::{
 };
 
 /// Orchestrates typed user query submission into modular or realtime conversational pipelines.
-pub fn on_text_input<R: tauri::Runtime + 'static>(
+pub fn on_text_input(
     text: String,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let current_state = state.pipeline.state();
@@ -61,7 +61,7 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
             "[Pipeline::Text] TextInput while {:?}: auto-resuming before dispatch",
             current_state
         );
-        super::session::on_resume(app, state, ctx);
+        super::session::on_resume(state, ctx);
     }
 
     let current_state = state.pipeline.state();
@@ -132,7 +132,7 @@ pub fn on_text_input<R: tauri::Runtime + 'static>(
 
     match ctx.pipeline_mode {
         PipelineMode::Modular => {
-            super::transcript::spawn_harness_turn_task(active_turn_id, query, app, state, ctx);
+            super::transcript::spawn_harness_turn_task(active_turn_id, query, state, ctx);
         }
         PipelineMode::Realtime => {
             let rt_guard = state.realtime_engine.blocking_lock();

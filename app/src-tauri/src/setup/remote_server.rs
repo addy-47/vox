@@ -1,10 +1,9 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use tauri::Manager;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -25,15 +24,8 @@ impl Drop for RemoteSetupGuard {
     }
 }
 
-pub fn resolve_setup_script<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<PathBuf, String> {
-    let resource_path = app
-        .path()
-        .resource_dir()
-        .map_err(|e| format!("Failed to resolve resource dir: {}", e))?
-        .join("resources")
-        .join("setup_server.sh");
+pub fn resolve_setup_script(resource_dir: &Path) -> Result<PathBuf, String> {
+    let resource_path = resource_dir.join("resources").join("setup_server.sh");
 
     let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("resources")
@@ -298,11 +290,11 @@ pub struct RemoteSetupConfig {
     pub server_port: u16,
 }
 
-pub fn start_remote_setup<R: tauri::Runtime + 'static>(
-    app: tauri::AppHandle<R>,
+pub fn start_remote_setup(
     event_sink: std::sync::Arc<dyn EventSink>,
     runtime_handle: tokio::runtime::Handle,
     config: RemoteSetupConfig,
+    resource_dir: PathBuf,
 ) -> Result<(), String> {
     let RemoteSetupConfig {
         connection_string,
@@ -325,7 +317,7 @@ pub fn start_remote_setup<R: tauri::Runtime + 'static>(
         server_port
     );
 
-    let script_path = match resolve_setup_script(&app) {
+    let script_path = match resolve_setup_script(&resource_dir) {
         Ok(p) => p,
         Err(e) => {
             REMOTE_SETUP_RUNNING.store(false, Ordering::SeqCst);

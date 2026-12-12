@@ -1,4 +1,5 @@
-use tauri::AppHandle;
+use std::sync::Arc;
+
 
 use crate::{
     core::{
@@ -14,7 +15,7 @@ use crate::{
 };
 
 /// Logs dictation errors, updates tray state, and handles recovery per 2D Error Classification.
-pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state: &AppState) {
+pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
     log::error!(
         "[Dictation::Error] Error on turn {} (impact: {:?}): {}",
         err.turn_id,
@@ -31,13 +32,13 @@ pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state
         PipelineImpact::TurnAborted => {
             // Transient STT recovery: if dictation remains enabled, transition back to Ready.
             if was_idle {
-                transition_dictation(InteractionState::Idle, app, state);
+                transition_dictation(InteractionState::Idle, state);
             } else {
-                transition_dictation(InteractionState::Ready, app, state);
+                transition_dictation(InteractionState::Ready, state);
             }
         }
         PipelineImpact::SessionHalted => {
-            transition_dictation(InteractionState::Error, app, state);
+            transition_dictation(InteractionState::Error, state);
         }
     }
 
@@ -80,10 +81,10 @@ pub fn on_error<R: tauri::Runtime>(err: PipelineError, app: &AppHandle<R>, state
 }
 
 /// Handles cancellation event and resets state machine to Ready.
-pub fn on_cancelled<R: tauri::Runtime>(turn_id: u32, app: &AppHandle<R>, state: &AppState) {
+pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>) {
     log::info!(
         "[Dictation::Error] Interaction cancelled on turn {}",
         turn_id
     );
-    transition_dictation(InteractionState::Ready, app, state);
+    transition_dictation(InteractionState::Ready, state);
 }

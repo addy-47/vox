@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager};
 
 use crate::{
     core::{
@@ -18,11 +17,10 @@ use crate::{
 };
 
 /// Spawns the background asynchronous task to execute a modular conversational turn through the Harness.
-pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
+pub(crate) fn spawn_harness_turn_task(
     turn_id: u32,
     query: String,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let cancel = state.pipeline.turn_cancel_token();
@@ -32,15 +30,7 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
     let ctx_clone = ctx.clone();
     let ctx_owner = ctx.owner;
 
-    let app_state = match app.try_state::<Arc<AppState>>() {
-        Some(st) => Arc::clone(st.inner()),
-        None => {
-            log::warn!(
-                "[Pipeline::Transcript] AppState not managed on AppHandle; cannot spawn turn task"
-            );
-            return;
-        }
-    };
+    let app_state = Arc::clone(state);
     let harness_arc = Arc::clone(&state.harness);
     let provider_arc = Arc::clone(&state.llm_provider);
 
@@ -152,11 +142,10 @@ pub(crate) fn spawn_harness_turn_task<R: tauri::Runtime + 'static>(
 }
 
 /// Handles finalized speech transcripts from the STT engine (Stage 2 of RULE-EVT-08).
-pub fn on_transcript_final<R: tauri::Runtime>(
+pub fn on_transcript_final(
     turn_id: u32,
     text: String,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     log::info!(
@@ -287,7 +276,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
                 IpcEvent::TranscriptFinal(payload),
             );
             transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
-            spawn_harness_turn_task(turn_id, query, app, state, ctx);
+            spawn_harness_turn_task(turn_id, query, state, ctx);
             return;
         }
 
@@ -376,7 +365,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             IpcEvent::TranscriptFinal(payload),
         );
         transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
-        spawn_harness_turn_task(new_turn_id, query, app, state, ctx);
+        spawn_harness_turn_task(new_turn_id, query, state, ctx);
         return;
     }
 
@@ -506,7 +495,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
     transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     match ctx.pipeline_mode {
-        PipelineMode::Modular => spawn_harness_turn_task(turn_id, query, app, state, ctx),
+        PipelineMode::Modular => spawn_harness_turn_task(turn_id, query, state, ctx),
         PipelineMode::Realtime => {
             log::info!(
                 "[Pipeline::Transcript] Turn {} voice transcript processed in Realtime mode",
@@ -517,7 +506,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
 }
 
 /// Drains buffered task notifications so they can prefix the current user turn.
-fn drain_inbox_prefix(state: &AppState) -> String {
+fn drain_inbox_prefix(state: &Arc<AppState>) -> String {
     let guard = state.harness.lock();
     guard
         .as_ref()
@@ -533,7 +522,7 @@ fn drain_inbox_prefix(state: &AppState) -> String {
 }
 
 /// Returns true when the query matches the most recent user turn recorded in Harness history.
-pub(super) fn is_duplicate_user_turn(state: &AppState, query: &str) -> bool {
+pub(super) fn is_duplicate_user_turn(state: &Arc<AppState>, query: &str) -> bool {
     let guard = state.harness.lock();
     guard
         .as_ref()

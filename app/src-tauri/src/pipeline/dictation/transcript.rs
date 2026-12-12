@@ -1,10 +1,11 @@
+use std::sync::Arc;
+
 use std::{
     fs::OpenOptions,
     io::Write,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tauri::{AppHandle, Manager};
 
 use crate::{
     core::{
@@ -21,25 +22,24 @@ use crate::{
 };
 
 /// Routes finalized transcript directly to OS input simulation without invoking LLM or TTS.
-pub fn on_transcript_final<R: tauri::Runtime>(
+pub fn on_transcript_final(
     turn_id: u32,
     text: String,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
 ) {
     if state.pipeline.dictation_state() == InteractionState::Idle {
         log::debug!(
             "[Dictation::Transcript] Dropping transcript — dictation disabled (turn: {})",
             turn_id
         );
-        let notify_app = app.clone();
+        let notify_settings = std::sync::Arc::clone(&state.settings);
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
-                &notify_app,
+                &notify_settings,
                 &notify_event_sink,
                 &notify_alert_sink,
                 &notify_db,
@@ -60,14 +60,14 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             "[Dictation] Empty speech transcript received (turn: {}) -> notifying user",
             turn_id
         );
-        let notify_app = app.clone();
+        let notify_settings = std::sync::Arc::clone(&state.settings);
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
-                &notify_app,
+                &notify_settings,
                 &notify_event_sink,
                 &notify_alert_sink,
                 &notify_db,
@@ -81,7 +81,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             .await;
         });
         if state.pipeline.dictation_state() != InteractionState::Listening {
-            transition_dictation(InteractionState::Ready, app, state);
+            transition_dictation(InteractionState::Ready, state);
         }
         return;
     }
@@ -117,7 +117,7 @@ pub fn on_transcript_final<R: tauri::Runtime>(
         .push_back(processed_text.clone());
     append_to_cache_history(&processed_text);
 
-    let app_handle = app.clone();
+    let settings_handle = std::sync::Arc::clone(&state.settings);
     let event_sink = std::sync::Arc::clone(&state.event_sink);
     let alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db_handle = state.db.clone();
@@ -128,21 +128,19 @@ pub fn on_transcript_final<R: tauri::Runtime>(
             "[Dictation::Trace] Spawning output router task for mode: {:?}",
             output_mode
         );
-        if let Err(e) = route_transcript(&app_handle, &event_sink, &alert_sink, &text_clone, output_mode, &db_handle).await {
+        if let Err(e) = route_transcript(&settings_handle, &event_sink, &alert_sink, &text_clone, output_mode, &db_handle).await {
             log::warn!("[Dictation::Trace] Output routing failed: {}", e);
         }
     });
 
     if state.pipeline.dictation_state() != InteractionState::Listening {
-        transition_dictation(InteractionState::Ready, app, state);
+        transition_dictation(InteractionState::Ready, state);
     }
 
     log::info!(
-        "[Dictation::Trace] Emitting transcript_final turn={} owner=Dictation target={} tray_exists={} main_exists={} chars={}",
+        "[Dictation::Trace] Emitting transcript_final turn={} owner=Dictation target={} chars={}",
         turn_id,
         AppWindow::Tray,
-        app.get_webview_window(AppWindow::Tray.as_str()).is_some(),
-        app.get_webview_window(AppWindow::Main.as_str()).is_some(),
         processed_text.chars().count()
     );
     if let Err(e) = state.event_sink.emit_to(AppWindow::Tray,

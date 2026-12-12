@@ -1,7 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{anyhow, Result};
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -59,8 +58,7 @@ fn resolve_provider(state: &Arc<AppState>) -> Option<Arc<dyn LlmProvider>> {
 }
 
 /// Runs one consolidation pass and mirrors the IPC post-steps (prompt refresh + event).
-pub async fn run_consolidation_once<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub async fn run_consolidation_once(
     state: &Arc<AppState>,
 ) -> Result<()> {
     let current = state.pipeline.state();
@@ -150,8 +148,7 @@ fn is_deferral(err: &anyhow::Error) -> bool {
 }
 
 /// Boot check for daily runs missed while the app was down. Never runs silently.
-pub async fn check_missed_consolidation_on_boot<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
+pub async fn check_missed_consolidation_on_boot(
     state: &Arc<AppState>,
 ) {
     let (cadence, time_str) = state
@@ -236,8 +233,7 @@ fn duration_until_next(hour: u32, minute: u32) -> Duration {
 
 /// Spawns the daily consolidation timer. Checks cadence before spawning, sleeps until the
 /// next scheduled time, and records its JoinHandle in AppState for lifecycle management.
-pub fn start_consolidation_scheduler<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+pub fn start_consolidation_scheduler(
     state: Arc<AppState>,
 ) {
     stop_consolidation_scheduler(&state);
@@ -277,7 +273,6 @@ pub fn start_consolidation_scheduler<R: tauri::Runtime + 'static>(
         total_mins % 60
     );
 
-    let app_clone = app.clone();
     let state_clone = Arc::clone(&state);
 
     let handle = state.runtime_handle.clone().spawn(async move {
@@ -317,7 +312,7 @@ pub fn start_consolidation_scheduler<R: tauri::Runtime + 'static>(
                 break;
             }
 
-            match run_consolidation_once(&app_clone, &state_clone).await {
+            match run_consolidation_once(&state_clone).await {
                 Ok(()) => {
                     log::info!("[Memory::Scheduler] Daily consolidation completed.");
                 }
@@ -370,9 +365,8 @@ pub fn stop_consolidation_scheduler(state: &AppState) {
 }
 
 /// Backward-compatible alias for `start_consolidation_scheduler`.
-pub fn spawn_consolidation_scheduler<R: tauri::Runtime + 'static>(
-    app: AppHandle<R>,
+pub fn spawn_consolidation_scheduler(
     state: Arc<AppState>,
 ) {
-    start_consolidation_scheduler(app, state);
+    start_consolidation_scheduler(state);
 }

@@ -1,4 +1,5 @@
-use tauri::AppHandle;
+use std::sync::Arc;
+
 
 use crate::{
     core::{
@@ -9,9 +10,8 @@ use crate::{
 };
 
 /// Handles user speech onset for passive domains, evaluating barge-in vs continuation vs direct onset.
-pub fn on_speech_start<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    state: &AppState,
+pub fn on_speech_start(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     state.pipeline.record_user_activity();
@@ -42,7 +42,7 @@ pub fn on_speech_start<R: tauri::Runtime>(
         || current_state == InteractionState::Speaking
         || current_state == InteractionState::Working
     {
-        on_interrupt(app, state, ctx)
+        on_interrupt(state, ctx)
     } else if current_state == InteractionState::Ready {
         let (new_turn_id, _) = state.pipeline.next_turn();
         let utterance_id = state.pipeline.next_utterance_id();
@@ -79,9 +79,8 @@ pub fn on_speech_start<R: tauri::Runtime>(
 }
 
 /// Handles user speech completion boundary for passive domains, transitioning to Thinking.
-pub fn on_speech_end<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
-    state: &AppState,
+pub fn on_speech_end(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     if ctx.interaction_mode == InteractionMode::PTT {

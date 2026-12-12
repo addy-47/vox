@@ -6,7 +6,6 @@ use std::{
 };
 
 use serde_json::from_str;
-use tauri::{async_runtime::spawn as spawn_task, AppHandle, Manager, Runtime, State};
 use tokio::time::{sleep, timeout};
 
 use crate::{
@@ -22,7 +21,6 @@ use crate::{
     paths::get,
     persistence::{
         compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
-        get_tokio_handle,
         models::get_model_parameters,
         personal_memory::get_personal_memory,
         sessions::fetch_session_continuation,
@@ -53,7 +51,7 @@ use crate::{
 };
 
 /// Configures and arms the modular speech-to-text, LLM, and TTS worker pipelines.
-fn start_modular_session(state: &AppState, ctx: &RoutingContext) -> Result<(), String> {
+fn start_modular_session(state: &Arc<AppState>, ctx: &RoutingContext) -> Result<(), String> {
     ensure_modular_workers_sync(state)?;
 
     let vad_mode = match ctx.interaction_mode {
@@ -85,9 +83,8 @@ fn start_modular_session(state: &AppState, ctx: &RoutingContext) -> Result<(), S
 }
 
 /// Connects to the real-time speech-to-speech provider and configures bidirectional audio streaming.
-fn start_realtime_session<R: Runtime + 'static>(
-    app: &AppHandle<R>,
-    state: &AppState,
+fn start_realtime_session(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) -> Result<(), String> {
     let (vad_tx, pipeline_tx, playback_engine) = {
@@ -109,15 +106,14 @@ fn start_realtime_session<R: Runtime + 'static>(
     }
 
     let provider = create_realtime_provider(state)?;
-    let tokio_handle = get_tokio_handle();
-    let mut rt_actor = RealtimeActor::new(provider, tokio_handle);
+    let mut rt_actor = RealtimeActor::new(provider, state.runtime_handle.clone());
 
     rt_actor
         .start(
             ctx.interaction_mode,
             playback_engine,
             pipeline_tx,
-            app.clone(),
+            Arc::clone(state),
             Arc::clone(&state.event_sink),
         )
         .map_err(|e| format!("[Pipeline::Session] Realtime actor start failed: {}", e))?;
@@ -149,9 +145,8 @@ fn start_realtime_session<R: Runtime + 'static>(
 }
 
 /// Restarts real-time provider session and wires audio streaming on resume.
-fn resume_realtime<R: Runtime + 'static>(
-    app: &AppHandle<R>,
-    state: &AppState,
+fn resume_realtime(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) -> Result<(), String> {
     let (vad_tx, playback_engine, pipeline_tx) = {
@@ -172,7 +167,7 @@ fn resume_realtime<R: Runtime + 'static>(
                 ctx.interaction_mode,
                 playback_engine,
                 pipeline_tx,
-                app.clone(),
+                Arc::clone(state),
                 Arc::clone(&state.event_sink),
             )
             .map_err(|e| format!("Realtime actor restart failed: {}", e))?;
@@ -195,16 +190,15 @@ fn resume_realtime<R: Runtime + 'static>(
         Ok(())
     } else {
         drop(rt_guard);
-        start_realtime_session(app, state, ctx)
+        start_realtime_session(state, ctx)
     }
 }
 
 /// Starts or continues an assistant voice conversation session.
-pub fn on_session_start<R: Runtime + 'static>(
+pub fn on_session_start(
     owner: InteractionOwner,
     session_id: Option<i64>,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     _ctx: &RoutingContext,
 ) {
     // During an engine restart, ignore implicit session starts (session_id == None)
@@ -257,7 +251,7 @@ pub fn on_session_start<R: Runtime + 'static>(
 
     let start_res = match session_ctx.pipeline_mode {
         PipelineMode::Modular => start_modular_session(state, &session_ctx),
-        PipelineMode::Realtime => start_realtime_session(app, state, &session_ctx),
+        PipelineMode::Realtime => start_realtime_session(state, &session_ctx),
     };
 
     if let Err(e) = start_res {
@@ -269,7 +263,7 @@ pub fn on_session_start<R: Runtime + 'static>(
         let db = state.db.clone();
         let error_msg = format!("Session start failed: {}. Please check settings.", e);
 
-        spawn_task(async move {
+        state.runtime_handle.clone().spawn(async move {
             let params = NotificationParams {
                 category: NotificationCategory::Pipeline,
                 severity: Severity::Critical,
@@ -302,11 +296,10 @@ pub fn on_session_start<R: Runtime + 'static>(
         .clone();
     let prompt = state.resolve_base_prompt();
 
-    let tokio_handle = get_tokio_handle();
     let conn = state.db.connect().ok();
     let (personal_memory, summary, turns, max_turn_id, title_is_set) =
         if let (Some(sid), Some(conn)) = (session_id, conn.as_ref()) {
-            match tokio_handle.block_on(fetch_session_continuation(conn, sid)) {
+            match state.runtime_handle.block_on(fetch_session_continuation(conn, sid)) {
                 Ok(data) => (
                     data.personal_memory_markdown,
                     data.latest_summary,
@@ -320,7 +313,7 @@ pub fn on_session_start<R: Runtime + 'static>(
                 }
             }
         } else if let Some(conn) = conn.as_ref() {
-            let mem = tokio_handle
+            let mem = state.runtime_handle
                 .block_on(get_personal_memory(conn, None))
                 .ok()
                 .filter(|r| !r.markdown.trim().is_empty())
@@ -347,9 +340,9 @@ pub fn on_session_start<R: Runtime + 'static>(
                 .and_then(|g| g.as_ref().and_then(|e| e.llm_tx.clone()));
             if let Some(llm_tx) = llm_tx_opt {
                 let llm_params =
-                    tokio_handle.block_on(resolve_llm_execution_params(&state.db, &settings));
+                    state.runtime_handle.block_on(resolve_llm_execution_params(&state.db, &settings));
 
-                let supports_tools = resolve_model_tool_support(app, state, &settings);
+                let supports_tools = resolve_model_tool_support(state, &settings);
                 let mut harness = Harness::new_modular(
                     session_id,
                     prompt,
@@ -382,9 +375,7 @@ pub fn on_session_start<R: Runtime + 'static>(
         }
     }
 
-    if let Some(state_arc) = app.try_state::<Arc<AppState>>() {
-        spawn_idle_monitor(app.clone(), Arc::clone(state_arc.inner()));
-    }
+    spawn_idle_monitor(Arc::clone(state));
 
     state.pipeline_accumulator.lock().clear();
     transition(InteractionState::Ready, None, &session_ctx, &state.event_sink, state);
@@ -396,7 +387,7 @@ pub fn on_session_start<R: Runtime + 'static>(
 }
 
 /// Transitions the assistant pipeline to Paused and mutes real-time audio streams.
-pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+pub fn on_pause(state: &Arc<AppState>, ctx: &RoutingContext) {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle
         || current_state == InteractionState::Paused
@@ -426,7 +417,7 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
         }
     }
 
-    super::mod_dismiss_pending_question(app, ctx, state);
+    super::mod_dismiss_pending_question(ctx, state);
 
     // Unconditionally yield owner to Dictation without reading settings for ownership.
     // dictation_state (Ready vs Idle) governs whether dictation actually reacts.
@@ -467,7 +458,7 @@ pub fn on_pause<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingC
 }
 
 /// Resumes a paused, sleeping, or error-state voice session, re-arming VAD and provider pipelines.
-pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &RoutingContext) {
+pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
     let current_state = state.pipeline.state();
     if current_state != InteractionState::Paused
         && current_state != InteractionState::Sleeping
@@ -514,7 +505,7 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
                 Ok(())
             }
         }
-        PipelineMode::Realtime => resume_realtime(app, state, &assistant_ctx),
+        PipelineMode::Realtime => resume_realtime(state, &assistant_ctx),
     };
 
     if let Err(e) = resume_res {
@@ -529,7 +520,7 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
             e
         );
 
-        spawn_task(async move {
+        state.runtime_handle.clone().spawn(async move {
             let params = NotificationParams {
                 category: NotificationCategory::Pipeline,
                 severity: Severity::Critical,
@@ -560,7 +551,7 @@ pub fn on_resume<R: Runtime>(app: &AppHandle<R>, state: &AppState, _ctx: &Routin
 }
 
 /// Aborts the active turn and transitions the pipeline to Ready without unmounting the harness or ending the session.
-pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext) {
+pub fn on_stop_turn(state: &Arc<AppState>, ctx: &RoutingContext) {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle || current_state == InteractionState::Ready {
         log::debug!("[Pipeline::Session] StopTurn called while Idle or Ready; no-op");
@@ -578,7 +569,7 @@ pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &Rout
 
     state.pipeline.cancel_active_turn();
     state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
-    super::mod_dismiss_pending_question(app, ctx, state);
+    super::mod_dismiss_pending_question(ctx, state);
 
     let has_assistant_response = !state
         .pipeline_accumulator
@@ -603,7 +594,7 @@ pub fn on_stop_turn<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &Rout
 }
 
 /// Ends active conversation session, persists final metadata, and triggers background compaction.
-pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingContext, force: bool) {
+pub fn on_end(state: &Arc<AppState>, ctx: &RoutingContext, force: bool) {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle {
         log::debug!("[Pipeline::Session] EndSession called while already Idle; no-op");
@@ -626,7 +617,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
     state.pipeline.cancel_active_turn();
     state.pipeline_accumulator.lock().clear();
     state.harness.lock().take();
-    super::mod_dismiss_pending_question(app, ctx, state);
+    super::mod_dismiss_pending_question(ctx, state);
 
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
@@ -722,11 +713,11 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
         .map(|s| s.memory.auto_compaction)
         .unwrap_or(false);
 
-    let app_handle = app.clone();
     let session_id = conv_id as i64;
     let db = state.db.clone();
+    let state_arc = Arc::clone(state);
 
-    spawn_task(async move {
+    state.runtime_handle.clone().spawn(async move {
         sleep(Duration::from_millis(500)).await;
 
         let conn = match db.connect() {
@@ -750,10 +741,8 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
             let uncompacted_count = turns.len() as u32;
             if uncompacted_count > 0 {
                 if auto_compaction {
-                    let state_handle: State<'_, Arc<AppState>> = app_handle.state();
-                    let app_state: &Arc<AppState> = state_handle.inner();
+                    let app_state = Arc::clone(&state_arc);
                     if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
-                        &app_handle,
                         &app_state.event_sink,
                         &app_state.alert_sink,
                         &db,
@@ -768,8 +757,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
                         );
                     }
                     if let Err(e) = CompactionCoordinator::run_compaction_slice(
-                        &app_handle,
-                        app_state,
+                        &app_state,
                         session_id,
                         "auto",
                         None,
@@ -783,9 +771,8 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
                         );
                     }
                 } else if let Err(e) = CompactionCoordinator::notify_uncompacted_session(
-                    &app_handle,
-                    &app_handle.state::<Arc<AppState>>().inner().event_sink,
-                    &app_handle.state::<Arc<AppState>>().inner().alert_sink,
+                    &state_arc.event_sink,
+                    &state_arc.alert_sink,
                     &db,
                     session_id,
                     uncompacted_count,
@@ -801,12 +788,7 @@ pub fn on_end<R: Runtime>(app: &AppHandle<R>, state: &AppState, ctx: &RoutingCon
         }
 
         // Trigger background ingestion sweep to drain all facts enqueued during session
-        let state_handle: State<'_, Arc<AppState>> = app_handle.state();
-        spawn_ingestion_sweep(
-            Arc::clone(state_handle.inner()),
-            Some(app_handle.clone()),
-            None,
-        );
+        spawn_ingestion_sweep(state_arc, None);
     });
 }
 
@@ -977,9 +959,8 @@ impl AutoMaxCeilings {
 }
 
 /// Resolves tool calling capability for the active model from capability cache or 4s probe.
-fn resolve_model_tool_support<R: Runtime + 'static>(
-    app: &AppHandle<R>,
-    state: &AppState,
+fn resolve_model_tool_support(
+    state: &Arc<AppState>,
     settings: &VoxSettings,
 ) -> bool {
     let active_model = settings.llm.active_model();
@@ -1000,7 +981,7 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
                     "[Pipeline::Session] Cached capability for {}: tools unsupported",
                     key
                 );
-                emit_tool_unsupported_notification(app, state, active_model);
+                emit_tool_unsupported_notification(state, active_model);
                 return false;
             }
             Support::Unknown => {
@@ -1017,12 +998,10 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
         "[Pipeline::Session] Model {} unprobed; spawning async background probe",
         key
     );
-    let state_arc = app.state::<Arc<AppState>>().inner().clone();
-    let app_handle = app.clone();
+    let state_arc = Arc::clone(state);
     let model_name = active_model.to_string();
 
-    let tokio_handle = get_tokio_handle();
-    tokio_handle.spawn(async move {
+    state.runtime_handle.clone().spawn(async move {
         let probe_res = timeout(
             Duration::from_secs(4),
             probe_capabilities(&state_arc, None, None, None),
@@ -1076,7 +1055,7 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
                 harness.supports_tools = enabled;
             }
             if !enabled {
-                emit_tool_unsupported_notification(&app_handle, &state_arc, &model_name);
+                emit_tool_unsupported_notification(&state_arc, &model_name);
             }
         }
     });
@@ -1085,9 +1064,8 @@ fn resolve_model_tool_support<R: Runtime + 'static>(
 }
 
 /// Dispatches a warning notification when tool calling is unavailable on the active model.
-fn emit_tool_unsupported_notification<R: Runtime + 'static>(
-    _app: &AppHandle<R>,
-    state: &AppState,
+fn emit_tool_unsupported_notification(
+    state: &Arc<AppState>,
     model: &str,
 ) {
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
@@ -1095,7 +1073,7 @@ fn emit_tool_unsupported_notification<R: Runtime + 'static>(
     let db = state.db.clone();
     let model_name = model.to_string();
 
-    spawn_task(async move {
+    state.runtime_handle.clone().spawn(async move {
         let msg = format!(
             "Active model '{}' does not support tool calling. Advanced agentic tools disabled.",
             model_name

@@ -1,3 +1,4 @@
+pub mod remote_gateway;
 pub mod tauri_alert_sink;
 pub mod tauri_event_sink;
 pub mod tauri_hotkey_driver;

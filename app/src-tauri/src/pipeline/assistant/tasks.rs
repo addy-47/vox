@@ -3,7 +3,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tauri::{AppHandle, Manager, Runtime};
 
 use crate::{
     core::{
@@ -17,12 +16,11 @@ use crate::{
 };
 
 /// Handles incoming background task finished notifications according to the 9-state matrix.
-pub fn on_task_finished<R: Runtime + 'static>(
+pub fn on_task_finished(
     task_id: String,
     session_id: i64,
     status: TaskStatus,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let now = SystemTime::now()
@@ -139,17 +137,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
                 return;
             }
 
-            let state_arc = match app.try_state::<Arc<AppState>>() {
-                Some(st) => Arc::clone(st.inner()),
-                None => {
-                    state
-                        .pipeline
-                        .proactive_turn_in_flight
-                        .store(false, Ordering::Release);
-                    return;
-                }
-            };
-            let app_clone = app.clone();
+            let state_arc = Arc::clone(state);
             let ctx_clone = ctx.clone();
             let should_coalesce = state.tasks.active_tasks_count(session_id) > 0;
 
@@ -213,8 +201,7 @@ pub fn on_task_finished<R: Runtime + 'static>(
                     super::transcript::spawn_harness_turn_task(
                         new_turn_id,
                         final_query,
-                        &app_clone,
-                        &state_arc,
+                                                &state_arc,
                         &ctx_clone,
                     );
                 } else {
@@ -267,9 +254,8 @@ pub fn on_task_finished<R: Runtime + 'static>(
 }
 
 /// Drains any pending task notifications buffered in StepInbox and dispatches a proactive turn if active.
-pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
-    app: &AppHandle<R>,
-    state: &AppState,
+pub fn check_and_dispatch_inbox_tasks(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     // Realtime sessions converse through the provider peer; never start a modular harness turn.
@@ -320,14 +306,7 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
         return;
     }
 
-    let state_arc = match app.try_state::<Arc<AppState>>() {
-        Some(st) => Arc::clone(st.inner()),
-        None => {
-            release_latch();
-            return;
-        }
-    };
-    let app_clone = app.clone();
+    let state_arc = Arc::clone(state);
     let ctx_clone = ctx.clone();
 
     let combined_query = inbox_msgs
@@ -363,8 +342,7 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
             super::transcript::spawn_harness_turn_task(
                 new_turn_id,
                 combined_query,
-                &app_clone,
-                &state_arc,
+                                &state_arc,
                 &ctx_clone,
             );
         }
@@ -376,7 +354,7 @@ pub fn check_and_dispatch_inbox_tasks<R: Runtime + 'static>(
 }
 
 /// Forwards a task completion notice to the realtime provider peer.
-fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &AppState) {
+fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &Arc<AppState>) {
     if let Ok(guard) = state.realtime_engine.try_lock() {
         if let Some(ref rt) = *guard {
             let notice = format!(
@@ -395,7 +373,7 @@ fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &A
 }
 
 /// Buffers a task completion for the next inbox drain without spawning a turn.
-fn buffer_task_notification(task_id: &str, status: &TaskStatus, now: u64, state: &AppState) {
+fn buffer_task_notification(task_id: &str, status: &TaskStatus, now: u64, state: &Arc<AppState>) {
     let guard = state.harness.lock();
     if let Some(ref harness) = *guard {
         let msg = InboxMessage::new(

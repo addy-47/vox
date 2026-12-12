@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 pub mod config;
 #[cfg(desktop)]
 pub mod error;
@@ -9,7 +11,6 @@ pub mod speech;
 pub mod transcript;
 
 pub use config::*;
-use tauri::AppHandle;
 
 use crate::core::{
     events::{IpcEvent, StateChangedPayload, VoxEvent},
@@ -17,10 +18,9 @@ use crate::core::{
 };
 
 /// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Tray.
-pub fn transition_dictation<R: tauri::Runtime>(
+pub fn transition_dictation(
     new_state: InteractionState,
-    _app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
 ) {
     if state.pipeline.dictation_state() == new_state {
         return;
@@ -52,21 +52,21 @@ pub fn transition_dictation<R: tauri::Runtime>(
 
 /// Main event dispatcher for the unified dictation domain.
 #[cfg(desktop)]
-pub fn handle_event<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, event: VoxEvent) {
+pub fn handle_event(state: &Arc<AppState>, event: VoxEvent) {
     match event {
-        VoxEvent::SpeechStart { .. } => speech::on_speech_start(app, state),
-        VoxEvent::SpeechEnd { .. } => speech::on_speech_end(app, state),
-        VoxEvent::PttStart { .. } => ptt::on_ptt_start(app, state),
-        VoxEvent::PttStop { .. } => ptt::on_ptt_stop(app, state),
-        VoxEvent::PttCancel { .. } => ptt::on_ptt_cancel(app, state),
+        VoxEvent::SpeechStart { .. } => speech::on_speech_start(state),
+        VoxEvent::SpeechEnd { .. } => speech::on_speech_end(state),
+        VoxEvent::PttStart { .. } => ptt::on_ptt_start(state),
+        VoxEvent::PttStop { .. } => ptt::on_ptt_stop(state),
+        VoxEvent::PttCancel { .. } => ptt::on_ptt_cancel(state),
         VoxEvent::TranscriptFinal { turn_id, text, .. } => {
-            transcript::on_transcript_final(turn_id, text, app, state)
+            transcript::on_transcript_final(turn_id, text, state)
         }
-        VoxEvent::Cancelled { turn_id, .. } => error::on_cancelled(turn_id, app, state),
-        VoxEvent::Error(err) => error::on_error(err, app, state),
+        VoxEvent::Cancelled { turn_id, .. } => error::on_cancelled(turn_id, state),
+        VoxEvent::Error(err) => error::on_error(err, state),
         _ => {}
     }
 }
 
 #[cfg(not(desktop))]
-pub fn handle_event<R: tauri::Runtime>(_app: &AppHandle<R>, _state: &AppState, _event: VoxEvent) {}
+pub fn handle_event(_state: &Arc<AppState>, _event: VoxEvent) {}

@@ -4,7 +4,6 @@ use std::{
 };
 
 use anyhow::Result;
-use tauri::Manager;
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -61,12 +60,12 @@ impl RealtimeActor {
     }
 
     /// Initializes playback, connects to the realtime provider, and spawns the event routing loop.
-    pub fn start<R: tauri::Runtime + 'static>(
+    pub fn start(
         &mut self,
         interaction_mode: InteractionMode,
         playback_engine: Arc<PlaybackEngine>,
         event_tx: Sender<VoxEvent>,
-        app: tauri::AppHandle<R>,
+        state: Arc<AppState>,
         event_sink: Arc<dyn EventSink>,
     ) -> Result<()> {
         log::info!("[RealtimeActor] Starting realtime voice actor...");
@@ -89,8 +88,7 @@ impl RealtimeActor {
         let loop_playback_tx = playback_tx.clone();
         let loop_event_tx = event_tx.clone();
         let tool_registry = Arc::new(ToolRegistry::with_default_tools());
-        let state_arc: Option<Arc<AppState>> =
-            app.try_state::<Arc<AppState>>().map(|s| s.inner().clone());
+        let state_arc: Option<Arc<AppState>> = Some(state);
         let sessions_callback = make_sessions_changed_callback(&event_sink);
         let event_sink_loop = Arc::clone(&event_sink);
         let event_loop_task = self.tokio_handle.spawn(async move {

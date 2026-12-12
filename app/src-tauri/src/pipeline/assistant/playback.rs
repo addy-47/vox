@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use std::sync::atomic::Ordering;
 
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -11,10 +12,9 @@ use crate::{
 };
 
 /// Handles onset of audio playback and transitions to Speaking (RULE-EVT-09 §1).
-pub fn on_playback_started<R: tauri::Runtime>(
+pub fn on_playback_started(
     turn_id: u32,
-    _app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let active_turn_id = state.pipeline.peek_turn_id();
@@ -61,10 +61,9 @@ pub fn on_playback_started<R: tauri::Runtime>(
 }
 
 /// Handles audio drain and resolves the duplex quiescence law (RULE-EVT-09 §2).
-pub fn on_playback_finished<R: tauri::Runtime>(
+pub fn on_playback_finished(
     turn_id: u32,
-    app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let active_turn_id = state.pipeline.peek_turn_id();
@@ -140,7 +139,7 @@ pub fn on_playback_finished<R: tauri::Runtime>(
     };
     transition(target, None, ctx, &state.event_sink, state);
     if target == InteractionState::Ready {
-        super::tasks::check_and_dispatch_inbox_tasks(app, state, ctx);
+        super::tasks::check_and_dispatch_inbox_tasks(state, ctx);
     }
     state.turn_metrics.record_playback_finished(turn_id);
     log::info!(

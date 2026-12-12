@@ -1,4 +1,5 @@
-use tauri::AppHandle;
+use std::sync::Arc;
+
 
 use crate::{
     core::{
@@ -9,9 +10,8 @@ use crate::{
 };
 
 /// Executes Stage 1 of the two-stage interruption protocol (RULE-EVT-08 §1).
-pub fn on_interrupt<R: tauri::Runtime>(
-    _app: &AppHandle<R>,
-    state: &AppState,
+pub fn on_interrupt(
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) -> u32 {
     let prior_state = state.pipeline.state();

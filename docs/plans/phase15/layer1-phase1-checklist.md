@@ -414,23 +414,60 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 
 ## B4 — AppHandle eradication, core-bound files (Backend · RED→GREEN, lib+bins green at end)
 
-- Depends on: B1, B2, B3.
-- `app/src-tauri/src/ipc/dispatcher.rs`
-  - `dispatch_command<R: Runtime>(app: &AppHandle<R>, …)` → core dispatch takes `&AppState`/`Arc<AppState>` + ports; `app.state()` re-resolution deleted
-- `app/src-tauri/src/services/remote/control/gateway.rs`
-  - `struct RealCommandGateway { app_handle: AppHandle<Wry>, state }` → `{ state }` only; `dispatch()` uses injected ports/state
-- `app/src-tauri/src/lib.rs` — `RealCommandGateway` construction updated (field deleted, no replacement shim)
-- `app/src-tauri/src/setup/model_manager.rs`
-  - `ModelManager::new<R>(Option<AppHandle<R>>)` → `new(event_sink, alert_sink, runtime_handle)`; progress emits via sink
-- `app/src-tauri/src/monitoring/telemetry.rs`
-  - `spawn_system_monitor(app: AppHandle)` / `spawn_telemetry_emitter(app: AppHandle)` → `Arc<AppState>`-based signatures
-- `app/src-tauri/src/config/dispatch.rs` — `app: &AppHandle<R>` params → state/ports params (core-bound parts per B0)
-- `app/src-tauri/src/core/engine.rs` — `AppHandle` params/clones → state/ports
-- `app/src-tauri/src/pipeline/**` (`assistant/{session,ptt,mod,llm,playback,speech,tasks,interrupt,text,transcript,error}.rs`, `dictation/{mod,ptt,speech,transcript,error}.rs`, `router.rs`, `lifecycle.rs`) — `AppHandle` params → `&AppState`/ports per B0 manifest
-- `app/src-tauri/src/services/**` core-bound residue (`memory/{scheduler,compaction/mod,compaction/coordinator,ingestion/sweep}.rs`, `notifications/{lifecycle,service,actions,transient}.rs`, `realtime/actor.rs`, `remote/session/listener.rs`, `dictation/output_router.rs`) — same replacement pattern
-- `app/src-tauri/src/setup/{manager_ops,remote_server,mod}.rs` — same replacement pattern; `app.path()` → injected paths root
-- Shell-bound files keep `AppHandle` (no symbol changes): `src/lib.rs` (boot/tray only), `src/tray.rs`, `src/window_main.rs`, `src/window_customizer.rs`, `src/wizard.rs`, `src/toast.rs`, `src/ipc/*.rs` wrapper signatures
-- Done: `rg AppHandle` in core-bound manifest files = 0; surviving files = shell list only; counts reported.
+- Depends on: B1–B3.
+- Status: DONE (see commit; two itemized residuals below).
+- Method per file against the B0 manifest: every removed `AppHandle` param
+  is replaced by its real owner — `&Arc<AppState>`/`Arc<AppState>` param,
+  stored `runtime_handle`, injected ports, settings Arc, or shell-resolved
+  `resource_dir`. No `Option<AppHandle>` fallbacks, no duplicated accessors.
+- Pipeline: handlers lose the `app` param (incl. B1 `_app` residues);
+  handler `state` params become `&Arc<AppState>` so spawn closures clone
+  the Arc directly (`spawn_harness_turn_task`, task dispatch, realtime
+  actor start). `spawn_router` takes `Arc<AppState>` from shell boot
+  (via `start_audio_engine`) instead of resolving state from a handle on
+  the router thread. `transition_dictation` drops its unused handle param.
+  Dictation transcript window-existence queries were log-only and are
+  deleted (emit target was already unconditional).
+- Engine/dispatch/lifecycle: `start_audio_engine(state:&Arc<AppState>)`;
+  partial-transcript closure captures owner/sink Arcs. Notifications
+  lifecycle takes the settings Arc instead of a handle (tray-mode and
+  auto-stop read settings directly). `output_router` threads settings.
+- Services residue per manifest: telemetry spawns take `Arc<AppState>`
+  (demand gate now keys off shell-maintained atomics
+  `hud_visible`/`main_window_destroyed` — errs toward emitting);
+  compaction coordinator/mod, scheduler, ingestion sweep, remote listener
+  chain, realtime actor, notification actions drop handle params.
+  Alias `async_runtime::spawn` sites missed by B2's full-path pattern
+  (session `spawn_task`, sweep) are converted here.
+- Setup: `manager_ops` drops handle params; `resolve_setup_script` takes
+  the shell-resolved `resource_dir` (the Tauri resource dir is not the
+  data-root `paths_root`); non-desktop stub in `setup/mod.rs` mirrors.
+- Remote gateway: **deviation (evidence-based)** — `RealCommandGateway`
+  moved from `services/remote/control/gateway.rs` to
+  `adapters/remote_gateway.rs` (shell). Its `app_handle` field remains
+  because `ipc::dispatcher::dispatch_command` must pass `State` guards
+  and handles to `#[tauri::command]` fns directly, and Tauri `State`
+  guards cannot be fabricated from `&Arc<AppState>` (private field, no
+  constructor — verified in tauri-2.12.5 `state.rs`). The redaction
+  policy path no longer re-resolves state from the handle
+  (`dispatch` uses `self.state` directly). Splitting command logic
+  behind `State`-free signatures is Phase 2 (`CommandGateway`) scope.
+- **Tray resolution (orchestrator decision):** tray-window ensure/show is
+  a shell action dispatched through `EventSink` (RULE-ARCH-07), not a
+  fifth port: `EventSink::tray_window_action(TrayWindowAction)` with
+  `Ensure` / `ShowAndNotify` / `Destroy` arms mirroring today's call-site
+  semantics (hotkey press: ensure + Linux virtual layer + show + emit
+  `ToggleTray`, all inside one runtime-spawned task in `TauriEventSink`;
+  settings enable/disable: ensure/destroy). Callers: hotkey listener loop
+  and `config/dispatch.rs` via `state.event_sink`. The explicit hide path
+  in `ipc/tray` is untouched. After this, `rg AppHandle` in core-bound
+  files is zero with no exceptions.
+- Shell remainder (unchanged `AppHandle` holders): `lib.rs`, `tray.rs`,
+  `window_main.rs`, `wizard.rs`, `toast.rs`, `adapters/*` (incl. moved
+  `remote_gateway.rs`), `ipc/*` wrapper signatures and their internal
+  `app.state()` resolutions where the wrapper receives no `State`.
+- Done: `rg AppHandle` = 0 in all B0 core-bound files except the two
+  itemized tray residuals above; desktop + Android lib clippy clean.
 
 ## B5 — Test/harness adaptation (Test Engineer · GREEN at end, all-targets)
 

@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use std::sync::atomic::Ordering;
 
-use tauri::AppHandle;
 
 use crate::{
     core::{
@@ -15,10 +16,9 @@ use crate::{
 };
 
 /// Handles pipeline subsystem errors according to the 2D Error Classification Matrix.
-pub fn on_error<R: tauri::Runtime + 'static>(
+pub fn on_error(
     err: PipelineError,
-    _app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     log::error!(
@@ -179,10 +179,9 @@ pub fn on_error<R: tauri::Runtime + 'static>(
 }
 
 /// Handles turn cancellation by clearing accumulator state, resetting synthesis jobs, and returning to Ready.
-pub fn on_cancelled<R: tauri::Runtime>(
+pub fn on_cancelled(
     turn_id: u32,
-    _app: &AppHandle<R>,
-    state: &AppState,
+    state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
     let current_turn = state.pipeline.peek_turn_id();

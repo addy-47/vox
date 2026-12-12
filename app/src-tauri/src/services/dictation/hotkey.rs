@@ -1,18 +1,16 @@
 use std::sync::{atomic::Ordering, Arc};
 
-use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     core::{
         engine::start_audio_engine,
         error::DictationError,
-        events::{HotkeyDriver, VoxEvent},
-        state::{AppState, AppWindow, InteractionOwner, InteractionState},
+        events::{HotkeyDriver, TrayWindowAction, VoxEvent},
+        state::{AppState, InteractionOwner, InteractionState},
     },
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     services::notifications::lifecycle,
-    tray::{ensure_tray_window, setup_linux_virtual_layer},
 };
 
 pub use crate::core::events::HotkeyAction;
@@ -25,14 +23,13 @@ static HOTKEY_SENDER: parking_lot::RwLock<Option<UnboundedSender<HotkeyAction>>>
     parking_lot::RwLock::new(None);
 
 /// Spawns the async dictation hotkey listener loop and registers global shortcut with OS.
-pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
-    app: &AppHandle<R>,
+pub fn init_dictation_hotkey_listener(
+    state: Arc<AppState>,
     shortcut_str: &str,
     runtime_handle: tokio::runtime::Handle,
     hotkey_driver: Arc<dyn HotkeyDriver>,
 ) -> Result<(), DictationError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyAction>();
-    let app_handle = app.clone();
 
     #[cfg(target_os = "linux")]
     {
@@ -44,9 +41,6 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
         let mut last_trigger_instant: Option<std::time::Instant> = None;
         let mut listening_start_instant: Option<std::time::Instant> = None;
         while let Some(action) = rx.recv().await {
-            use tauri::Manager;
-            let state: tauri::State<'_, Arc<AppState>> = app_handle.state();
-
             let (dictation_enabled, is_ptt) = state
                 .settings
                 .read()
@@ -107,13 +101,13 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
                     } else {
                         log::info!("[Dictation] Toggle hotkey -> Starting dictation");
                         listening_start_instant = Some(now);
-                        let notify_app = app_handle.clone();
+                        let notify_settings = Arc::clone(&state.settings);
                         let notify_event_sink = Arc::clone(&state.event_sink);
                         let notify_alert_sink = Arc::clone(&state.alert_sink);
                         let notify_db = state.db.clone();
                         runtime_handle.spawn(async move {
                             lifecycle::dictation_listening(
-                                &notify_app,
+                                &notify_settings,
                                 &notify_event_sink,
                                 &notify_alert_sink,
                                 &notify_db,
@@ -132,7 +126,7 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
                 log::info!(
                     "[Dictation] Audio engine inactive on hotkey press. Booting on-demand..."
                 );
-                if let Err(e) = start_audio_engine(&app_handle, &state).await {
+                if let Err(e) = start_audio_engine(&state).await {
                     log::error!("[Dictation] On-demand engine launch failed: {}", e);
                     continue;
                 }
@@ -148,11 +142,9 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
                             .map(|s| s.dictation.output_mode == DictationOutputMode::Tray)
                             .unwrap_or(false);
                         if is_tray {
-                            if let Ok(window) = ensure_tray_window(&app_handle) {
-                                setup_linux_virtual_layer(&app_handle, AppWindow::Tray.as_str());
-                                let _ = window.show();
-                                let _ = window.emit("toggle_tray", ());
-                            }
+                            let _ = state
+                                .event_sink
+                                .tray_window_action(TrayWindowAction::ShowAndNotify);
                         }
 
                         log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStart to central pipeline router");

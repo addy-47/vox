@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Wry};
 
 use crate::{
     core::state::AppState,
@@ -17,6 +17,7 @@ use crate::{
     },
 };
 
+/// Shell adapter: forwards remote requests to the local dispatcher.
 pub struct RealCommandGateway {
     pub app_handle: AppHandle<Wry>,
     pub state: Arc<AppState>,
@@ -26,7 +27,6 @@ pub struct RealCommandGateway {
 impl CommandGateway for RealCommandGateway {
     async fn dispatch(&self, req: Req) -> ControlMessage {
         let app = self.app_handle.clone();
-        let st: State<'_, Arc<AppState>> = app.state();
 
         let domain = req.args.get("domain").and_then(|v| v.as_str());
         let key = req.args.get("key").and_then(|v| v.as_str());
@@ -60,7 +60,7 @@ impl CommandGateway for RealCommandGateway {
             });
         }
 
-        match ipc::dispatcher::dispatch_command(&app, st.inner(), &req.command, &req.args).await {
+        match ipc::dispatcher::dispatch_command(&app, &self.state, &req.command, &req.args).await {
             Ok(mut val) => {
                 if req.command == "get_settings" {
                     if let Some(settings) = val.get_mut("settings") {
