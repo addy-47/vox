@@ -57,39 +57,67 @@ fn extract_mono_f32_samples(buf_ref: GenericAudioBufferRef<'_>, raw_samples: &mu
     match buf_ref {
         GenericAudioBufferRef::F32(buf) => {
             let channels = buf.spec().channels().count();
-            for f in 0..buf.frames() {
-                let sum: f32 = (0..channels).map(|c| buf[c][f]).sum();
-                raw_samples.push(sum / channels as f32);
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap();
+                    }
+                    raw_samples.push(sum / channels as f32);
+                }
             }
         }
         GenericAudioBufferRef::U8(buf) => {
             let channels = buf.spec().channels().count();
-            for f in 0..buf.frames() {
-                let sum: f32 = (0..channels).map(|c| buf[c][f] as f32 / 128.0 - 1.0).sum();
-                raw_samples.push(sum / channels as f32);
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / 128.0 - 1.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / 128.0 - 1.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
+                }
             }
         }
         GenericAudioBufferRef::U16(buf) => {
             let channels = buf.spec().channels().count();
-            for f in 0..buf.frames() {
-                let sum: f32 = (0..channels)
-                    .map(|c| buf[c][f] as f32 / 32768.0 - 1.0)
-                    .sum();
-                raw_samples.push(sum / channels as f32);
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / 32768.0 - 1.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / 32768.0 - 1.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
+                }
             }
         }
         GenericAudioBufferRef::S16(buf) => {
             let channels = buf.spec().channels().count();
-            for f in 0..buf.frames() {
-                let sum: f32 = (0..channels).map(|c| buf[c][f] as f32 / 32768.0).sum();
-                raw_samples.push(sum / channels as f32);
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / 32768.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / 32768.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
+                }
             }
         }
         GenericAudioBufferRef::S32(buf) => {
             let channels = buf.spec().channels().count();
-            for f in 0..buf.frames() {
-                let sum: f32 = (0..channels).map(|c| buf[c][f] as f32 / 2147483648.0).sum();
-                raw_samples.push(sum / channels as f32);
+            let mut iters: Vec<_> = (0..channels).map(|c| buf[c].iter()).collect();
+            if let Some(first) = iters.first().cloned() {
+                for first_sample in first {
+                    let mut sum = *first_sample as f32 / 2147483648.0;
+                    for it in iters.iter_mut().skip(1) {
+                        sum += *it.next().unwrap() as f32 / 2147483648.0;
+                    }
+                    raw_samples.push(sum / channels as f32);
+                }
             }
         }
         _ => log::warn!("[Voice] Skipping unsupported sample buffer format"),

@@ -1,6 +1,6 @@
 import { useCallback, useContext } from "react";
 import { useNavigate, type NavigateOptions } from "react-router-dom";
-import { RouteNavigationContext } from "./routeNavigationContext";
+import { RouteNavigationContext } from "./navigationContext";
 
 export function useNavigateWithFeedback() {
   const routerNavigate = useNavigate();

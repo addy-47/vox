@@ -1,0 +1,7 @@
+# Pinned toolchain for the tested turso 0.9.0-pre.9 + rustc 1.100.1
+# combination. Do not float on latest: turso 0.8.x breaks on newer
+# rustc (allocator API), and new rustc versions add clippy lints.
+# Revisit when turso 0.9.x stable is adopted. Keep in sync with
+# workflow `toolchain:` inputs.
+[toolchain]
+channel = "1.100.1"

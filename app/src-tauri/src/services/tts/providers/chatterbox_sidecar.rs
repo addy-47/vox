@@ -92,11 +92,11 @@ impl TtsProvider for ChatterboxSidecarProvider {
                 let pcm_bytes = resp.bytes().await?;
                 let mut pending = Vec::with_capacity(pcm_bytes.len() / 2);
 
-                for chunk in pcm_bytes.chunks_exact(2) {
+                for chunk in pcm_bytes.as_chunks::<2>().0.iter() {
                     if cancel.load(Ordering::Relaxed) {
                         return Ok(());
                     }
-                    let s16 = i16::from_le_bytes([chunk[0], chunk[1]]);
+                    let s16 = i16::from_le_bytes(*chunk);
                     pending.push(s16 as f32 / 32768.0);
 
                     if pending.len() >= TTS_CHUNK_SIZE {

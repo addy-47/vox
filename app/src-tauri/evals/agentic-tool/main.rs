@@ -807,11 +807,7 @@ fn retrieval_gate(query: &str, passages: u64, sources: u64, observation: &str) -
         || q_lower.contains("sum of")
         || q_lower.contains("range")
         || q_lower.contains("frequency");
-    if is_numeric_lookup && !observation.chars().any(|c| c.is_ascii_digit()) {
-        return false;
-    }
-
-    true
+    !(is_numeric_lookup && !observation.chars().any(|c| c.is_ascii_digit()))
 }
 
 impl CaseSummary {

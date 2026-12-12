@@ -324,8 +324,8 @@ async fn aec_suppresses_the_synthetic_tts_echo() {
         let erle = common::audio::erle_db(&mic[eval_start..eval_end], &clean_output[eval_start..eval_end]);
 
         for (i, (m, c)) in mic
-            .chunks_exact(1_600)
-            .zip(clean_output.chunks_exact(1_600))
+            .as_chunks::<1600>().0.iter()
+            .zip(clean_output.as_chunks::<1600>().0.iter())
             .enumerate()
         {
             eprintln!(

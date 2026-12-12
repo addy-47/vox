@@ -233,7 +233,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
                     sink.process_output_buffer(&mut stereo_out);
                 }
                 let mut mono = captured_for_thread.lock();
-                for frame in stereo_out.chunks_exact(2) {
+                for frame in stereo_out.as_chunks::<2>().0.iter() {
                     mono.push(frame[0]);
                 }
             }

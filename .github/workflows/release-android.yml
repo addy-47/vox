@@ -1,0 +1,113 @@
+name: Build and Release Android App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  ANDROID_NDK_VERSION: "29.0.13846066"
+  ANDROID_API: "24"
+
+jobs:
+  release-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.22.1'
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;${ANDROID_NDK_VERSION}"
+          # setup-android also installs the latest NDK (floating); Tauri/gradle
+          # may pick it over NDK_HOME. Keep ONLY the pinned NDK on disk.
+          find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -not -name "${ANDROID_NDK_VERSION}" -exec rm -rf {} +
+          ls "$ANDROID_HOME/ndk"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install Native Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang libclang-dev
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+          key: android-aarch64-v2
+
+      - name: Install Frontend Dependencies
+        run: |
+          cd app
+          pnpm install
+
+      - name: Build Tauri Android Debug APK
+        run: |
+          source app/src-tauri/scripts/android-env.sh
+          cd app
+          pnpm tauri android build --debug --apk -t aarch64
+
+      - name: Locate APK
+        id: apk_info
+        run: |
+          APK_PATH=$(find app/src-tauri/gen/android/app/build/outputs/apk -iname "*.apk" -path "*debug*" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No debug APK found under app/src-tauri/gen/android/app/build/outputs/apk"
+            find app/src-tauri/gen/android/app/build/outputs -name "*.apk" || true
+            exit 1
+          fi
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+          echo "APK_NAME=$(basename "$APK_PATH")" >> "$GITHUB_ENV"
+          echo "Found APK: $APK_PATH"
+
+      - name: Upload APK to Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vox-android-${{ github.ref_name }}
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+
+      - name: Upload APK to GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.APK_PATH }}
+          draft: false
+          prerelease: false
+          token: ${{ secrets.GITHUB_TOKEN }}

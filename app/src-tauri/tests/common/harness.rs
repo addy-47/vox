@@ -168,7 +168,7 @@ pub fn pump_playback_sink_until_finished(
 
     for _ in 0..max_frames {
         sink.process_output_buffer(&mut stereo_out);
-        for pair in stereo_out.chunks_exact(2) {
+        for pair in stereo_out.as_chunks::<2>().0.iter() {
             rendered_mono.push(pair[0]);
         }
         if !sink.turn_armed.load(std::sync::atomic::Ordering::Relaxed)
