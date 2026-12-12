@@ -1,0 +1,106 @@
+# Layer 1 · Phase 2 Checklist
+
+> Checklist only — rationale in `layer1-phase2-plan.md`.
+> Pattern: Backend batches E1–E7 sequential. Tests/lint rewrite = Phase 3.
+
+## E1 — Reviewer entry fixes, in-place (GREEN at end)
+
+- Depends on: Phase 1 review PASS (`d56e4d6ae`).
+- `app/src-tauri/src/core/state.rs`
+  - `AppState` +`main_visible: Arc<AtomicBool>`, +`wizard_visible: Arc<AtomicBool>` (shell-maintained; init false)
+- `app/src-tauri/src/lib.rs`
+  - `on_window_event` / lifecycle handlers: maintain `main_visible`/`wizard_visible` on Show/Hide/Destroyed for main + wizard windows
+- `app/src-tauri/src/window_main.rs` — visibility updates on ensure/show/hide paths (per trace)
+- `app/src-tauri/src/monitoring/telemetry.rs`
+  - `monitoring_demand_active` → `hud_visible || main_visible || wizard_visible`; delete `main_window_destroyed` read
+- `app/src-tauri/src/persistence/mod.rs`
+  - delete `TOKIO_HANDLE` static + `get_tokio_handle()` fn (incl. fallback runtime)
+- `app/src-tauri/src/persistence/worker.rs` — `spawn_persistence_worker` takes explicit `Handle` (callers updated)
+- `app/src-tauri/src/core/engine.rs` — two `get_tokio_handle()` sites → `state.runtime_handle`
+- `app/src-tauri/src/lib.rs` — delete `TOKIO_HANDLE.set` spawn (571) and `get_tokio_handle()` read (714); thread handle
+- `app/src-tauri/src/adapters/tauri_event_sink.rs` — ToggleTray arms emit directly (spawn deleted)
+- `app/src-tauri/src/core/events.rs` — `EventSink::tray_window_action(...) -> ()` (Result removed)
+- `app/src-tauri/src/adapters/tauri_event_sink.rs` — `tray_window_action` returns `()`, failures logged in-task
+- `app/src-tauri/src/config/dispatch.rs` — callers drop `let _ =`
+- `app/src-tauri/src/ipc/remote.rs` — drop `_app_handle` params (`pair_device`, `spawn_remote_host_listener`)
+- `app/src-tauri/src/lib.rs` — `spawn_remote_host_listener(state)` caller updated
+- `app/src-tauri/src/services/notifications/lifecycle.rs` — replaceable-toast calls → `alert_sink` methods
+- `app/src-tauri/src/core/events.rs` — `AlertSink` +replaceable show/update (server-id semantics pinned from `toast.rs`)
+- `app/src-tauri/src/adapters/tauri_alert_sink.rs` — implement replaceable via shell `toast.rs`
+- `app/src-tauri/tests/common/harness.rs` — mock `AlertSink` second impl for trait extension (named exception, compile-only)
+- Done: lint-arch green; desktop + Android lib clippy clean; `rg TOKIO_HANDLE app/src-tauri/src` = 0.
+
+## E2 — Verbatim extraction to `crates/vox-core` (RED→GREEN)
+
+- Depends on: E1.
+- `Cargo.toml` (root) — members +`crates/vox-core`
+- `crates/vox-core/Cargo.toml` — NEW: deps/target-tables mirrored from shell (minus tauri/plugins/gtk/webkit/cairo/positioner)
+- `crates/vox-core/src/lib.rs` — NEW: `#![recursion_limit]`, `pub mod` for moved dirs
+- `git mv app/src-tauri/src/{config,core,harness,monitoring,persistence,pipeline,services,setup,utils}` → `crates/vox-core/src/`
+- `app/src-tauri/Cargo.toml` — remove moved deps; +`vox-core = { path = "../../crates/vox-core" }`
+- `app/src-tauri/src/lib.rs` — delete moved `pub mod` lines; imports → `vox_core::…`
+- `app/src-tauri/src/adapters/*.rs`, `ipc/*.rs`, `tray.rs`, `window_main.rs`, `window_customizer.rs`, `wizard.rs`, `toast.rs` — imports → `vox_core::…`
+- Done: `verify-targets.sh` exit 0; `cargo tree -p vox-core` zero tauri/gtk/webkit2gtk/clap; `git log --follow` spot-check ok.
+
+## E3 — Owned `VoxPaths` (RED→GREEN)
+
+- Depends on: E2.
+- `crates/vox-core/src/utils/paths.rs`
+  - delete `static PATHS`, `get`, `try_get`, `init`, `init_from_app_data_dir`, `init_with_root` (test helper replaced by resolve-with-config in Phase 3)
+  - +`HostPathsConfig { root, runtime_dir: Option<PathBuf> }`, `from_env()`, `from_app_data_dir(PathBuf)`, `resolve()` → `VoxPaths`
+  - +`VoxPaths.runtime_dir`, `VoxPaths.pid` fields; `socket` from `runtime_dir`
+  - +`resolve_runtime_dir()` — RULE-ARCH-08A 3-tier (unix full; Android sandbox; Windows pid-dir + pipe-name helper, transport deferred R3)
+  - `ensure_dirs` (unix `0700` runtime dir), `migrate_legacy_layout` — method/param forms
+  - free helpers (`logs_dir`, `cache_dir`, …) → `&VoxPaths` params or methods
+- `crates/vox-core/src/core/state.rs` — `AppStatePorts.paths_root: PathBuf` → `paths: Arc<VoxPaths>`; `AppState.paths` field
+- All 49 `paths::get()/try_get()` sites (enumerate per file in batch record) → `state.paths` or explicit `&VoxPaths` param:
+  `lib.rs` (shell), `core/engine.rs`, `setup/manager_ops.rs` (5), `ipc/settings.rs`→(moves E6; interim shell `vox_core` Paths methods), `services/memory/scheduler.rs`, `setup/model_manager.rs` users, settings load paths in `config/`, voice/model/setup dirs (full list frozen at batch start from grep, appended here verbatim before edits)
+- `VoxSettings::load` — gains `&VoxPaths` (callers: `AppState::new` via ports)
+- `app/src-tauri/src/lib.rs` — step 0: build `HostPathsConfig` (desktop `from_env`; mobile `from_app_data_dir(app.path().app_data_dir())`), `VoxPaths::resolve`, pass `Arc<VoxPaths>`; delete singleton init calls
+- Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; verify-targets exit 0.
+
+## E4 — `VoxRuntime::boot` + modes + menu-to-shell (RED→GREEN)
+
+- Depends on: E3.
+- `crates/vox-core/src/core/runtime.rs` — NEW: `RuntimeProfile`, `HostMode`, `VoxPorts`, `BootError::ExclusiveLockHeld`, `InstanceLock` (`File::try_lock`), `VoxRuntime { state(), .. }`, `VoxRuntime::boot(profile, mode, ports)`
+- `crates/vox-core/src/core/state.rs`
+  - `AppState::new` → `pub(crate)`; +manager-builder extraction (`build_remote_manager` pub(crate) for E5 ordering)
+  - delete `hud_menu_item`, `restart_menu_item` fields
+- Boot steps (from `lib.rs` trace): ensure_dirs/migrate → lock (Exclusive) → logging init → DB open/migrations (`handle.block_on`) → persistence worker → state construct → profile branch spawns (VoiceHost list in plan §E4; HeadlessTextAgent skips all voice spawns) → remote hydrate/pause-fn (core captures `Arc<AppState>`)
+- `app/src-tauri/src/lib.rs`
+  - `ShellState { hud_menu_item, restart_menu_item }` struct (desktop types / `()` non-desktop)
+  - boot: adapters → `HostPathsConfig` → Android `ensure_channels` → `VoxRuntime::boot(VoiceHost, Exclusive, ports)` → `app.manage(state)` + `app.manage(ShellState)` → post-boot shell wiring only (`set_on_remote_event`, `set_gateway`, tray sync, wizard/tray ensures)
+  - delete inlined boot sequence (paths/DB/worker/state/spawns moved to runtime.rs)
+- `app/src-tauri/src/tray.rs` — `sync_live_menu_item`/`sync_restart_menu_item`/`refresh_tray_menu` take `&ShellState`
+- `app/src-tauri/src/ipc/tray.rs` — handlers +`State<'_, ShellState>` param (hud lock access moved off `AppState`)
+- Done: verify-targets exit 0; `rg 'CheckMenuItem|MenuItem|AppState::new' crates/vox-core/src app/src-tauri/src/lib.rs` itemized = 0 in core/lib (tray.rs/shell-state definitions excepted, listed).
+
+## E5 — `CoreEventBus` (RED→GREEN)
+
+- Depends on: E4.
+- `crates/vox-core/src/core/bus.rs` — NEW: `CoreEventBus { sink: Arc<dyn EventSink>, remote_manager: Arc<RemoteSessionManager> }`
+  - `emit`/`emit_to` — §9.2 policy (forward when Connected via `forward_event`; pipeline suppress; RemoteState/Pairing local-only per `event_to_value` None rule)
+  - `tray_window_action` — delegate to inner sink
+- `crates/vox-core/src/core/runtime.rs` — boot wraps ports sink in `CoreEventBus` (manager built before state)
+- `app/src-tauri/src/adapters/tauri_event_sink.rs` — delete `should_suppress_and_forward`, `event_to_value`; dumb dispatch remains
+- Done: verify-targets exit 0; `rg 'try_state|forward_event' app/src-tauri/src/adapters` = 0; policy exists once in `vox-core`.
+
+## E6 — `CommandGateway` absorption (RED→GREEN, atomic)
+
+- Depends on: E5.
+- `crates/vox-core/src/commands/mod.rs` — NEW: module decls + re-exports
+- `crates/vox-core/src/commands/gateway.rs` — NEW: `CommandGateway::dispatch(&Arc<AppState>, &str, &Value) -> Result<Value, VoxIpcError>` (former dispatcher match)
+- `crates/vox-core/src/commands/{pipeline,settings,memory,catalog,persistence,projects,notifications,voices,setup,monitoring,audio,remote}.rs` — handler bodies moved from shell `ipc/*.rs`, signatures state-only (no `AppHandle`/`State` params)
+- `app/src-tauri/src/ipc/*.rs` — thin `#[tauri::command]` wrappers (deserialize → core fn/gateway → serialize); GUI carve-out fns remain shell implementations (`show_main_window`, `hide_tray_window`, `set_window_click_through`, `reveal_wizard`, `complete_setup_wizard`)
+- `app/src-tauri/src/ipc/dispatcher.rs` — DELETED
+- `app/src-tauri/src/adapters/remote_gateway.rs` — drop `app_handle` field; dispatch via `CommandGateway::dispatch(&self.state, …)` (M2 closed)
+- `app/src-tauri/src/lib.rs` — `RealCommandGateway { state }` construction; invoke registrations unchanged
+- Done: verify-targets exit 0; `rg 'fn dispatch_command' app/src-tauri/src crates/vox-core/src` = exactly the core gateway fn; no `app.state()` re-resolution on dispatch paths (itemized exceptions = shell wrapper State params only).
+
+## E7 — Phase 2 gate (evidence only)
+
+- Depends on: E6.
+- `verify-targets.sh` full run, exit 0 (Backend executes once)
+- Evidence: `cargo tree -p vox-core` zero tauri/gtk/webkit2gtk/clap; `rg 'paths::get|TOKIO_HANDLE|IpcEmitter' crates app/src-tauri/src` = 0; `rg 'AppHandle|async_runtime' crates/vox-core/src` = 0; `rg 'MenuItem|CheckMenuItem' crates/vox-core/src` = 0
+- `docs/plans/phase15/work_log.md` — orchestrator entry (separate docs commit)
+- Done: evidence pack reported; Phase 3 starts after user HITL at Layer 1 exit planning checkpoint.
