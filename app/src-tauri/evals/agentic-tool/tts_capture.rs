@@ -130,7 +130,7 @@ pub fn start(settings: &TtsSettings, event_tx: mpsc::Sender<VoxEvent>) -> Result
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
         None, // no audio device
-        vox_lib::persistence::get_tokio_handle(),
+        crate::harness_ctx::eval_runtime_handle(),
     ));
 
     let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();

@@ -75,6 +75,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         run_migrations(&conn).await.expect("Failed to run migrations");
 
         let persist_tx = spawn_persistence_worker(
+            state.runtime_handle.clone(),
             Arc::clone(&state.db),
             state.telemetry.is_db_healthy.clone(),
             state.telemetry.latest_persistence_rate.clone(),

@@ -1870,6 +1870,7 @@ impl HarnessRig {
             .store(session_id as u64, std::sync::atomic::Ordering::Relaxed);
 
         let real_persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+            state.runtime_handle.clone(),
             Arc::clone(&state.db),
             state.telemetry.is_db_healthy.clone(),
             state.telemetry.latest_persistence_rate.clone(),

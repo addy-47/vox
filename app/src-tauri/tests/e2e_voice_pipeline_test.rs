@@ -89,6 +89,7 @@ async fn wait_for_state(state: &AppState, expected: InteractionState, timeout: D
 
 fn spawn_persistence_worker_for_state(state: &AppState) {
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+        state.runtime_handle.clone(),
         Arc::clone(&state.db),
         state.telemetry.is_db_healthy.clone(),
         state.telemetry.latest_persistence_rate.clone(),

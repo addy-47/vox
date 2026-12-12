@@ -16,7 +16,7 @@ use vox_lib::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver,
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
             InteractionMode, IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
         state::{AppState, AppStatePorts, AppWindow, TelemetryState, VoxEngine},
@@ -132,9 +132,7 @@ impl EventSink for BenchEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
-        Ok(())
-    }
+    fn tray_window_action(&self, _action: TrayWindowAction) {}
 }
 
 struct BenchAlertSink;
@@ -143,6 +141,42 @@ impl AlertSink for BenchAlertSink {
     fn deliver_transient(&self, _alert: &TransientAlert<'_>) -> DeliveryOutcome {
         DeliveryOutcome::Shown
     }
+
+    fn show_replaceable(
+        &self,
+        _title: &str,
+        _message: &str,
+        _severity: Severity,
+        _duration_ms: u64,
+    ) -> u32 {
+        0
+    }
+
+    fn update_replaceable(
+        &self,
+        _server_id: u32,
+        _title: &str,
+        _message: &str,
+        _severity: Severity,
+        _duration_ms: u64,
+    ) {
+    }
+}
+
+/// Shared multi-thread bench runtime, replacing the deleted persistence
+/// `get_tokio_handle()` global: leaked for the bench process lifetime so
+/// `block_on` setup and spawned workers stay driven.
+pub fn bench_runtime_handle() -> tokio::runtime::Handle {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to build shared bench runtime")
+        })
+        .handle()
+        .clone()
 }
 
 struct BenchHotkeyDriver;
@@ -201,7 +235,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
 
     // RAII isolated bench paths guard: copies benches/assets/bench_vox.db to temp VOX_HOME
     let _bench_guard = BenchPathsGuard::new();
-    let rt_handle = vox_lib::persistence::get_tokio_handle();
+    let rt_handle = bench_runtime_handle();
     let db_conn = rt_handle
         .block_on(vox_lib::persistence::VoxDb::open(
             &vox_lib::utils::paths::db_path(),

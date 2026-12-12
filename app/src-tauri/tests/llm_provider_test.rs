@@ -549,9 +549,7 @@ impl EventSink for CapturingEmitter {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
-        Ok(())
-    }
+    fn tray_window_action(&self, _action: TrayWindowAction) {}
 }
 
 /// PURPOSE:  Per-token IPC emissions flood the UI at model token rate; the

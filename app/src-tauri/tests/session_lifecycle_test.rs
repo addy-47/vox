@@ -31,6 +31,7 @@ use vox_lib::{
 /// Helper: Wires the real persistence worker to write lifecycle events directly into Turso SQLite.
 fn wire_persistence_worker(state: &AppState) {
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+        state.runtime_handle.clone(),
         Arc::clone(&state.db),
         state.telemetry.is_db_healthy.clone(),
         state.telemetry.latest_persistence_rate.clone(),
@@ -1266,11 +1267,6 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
 
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
-        // Initialize TOKIO_HANDLE so background probe tasks spawned from the
-        // router thread execute on the test's tokio runtime (not the undriven
-        // fallback current-thread runtime).
-        let _ = vox_lib::persistence::TOKIO_HANDLE.set(tokio::runtime::Handle::current());
-
         let db_path = vox_lib::utils::paths::db_path();
         seed_test_identity_facts(&db_path)
             .await
@@ -1388,8 +1384,6 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
 
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
-        let _ = vox_lib::persistence::TOKIO_HANDLE.set(tokio::runtime::Handle::current());
-
         wire_persistence_worker(&state);
 
         let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
@@ -1496,8 +1490,6 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
         common::log_capture::install();
 
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
-
-        let _ = vox_lib::persistence::TOKIO_HANDLE.set(tokio::runtime::Handle::current());
 
         wire_persistence_worker(&state);
 

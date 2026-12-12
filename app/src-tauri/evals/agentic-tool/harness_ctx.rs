@@ -23,7 +23,7 @@ use vox_lib::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver,
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
         state::{AppState, AppStatePorts, AppWindow},
@@ -52,9 +52,7 @@ impl EventSink for EvalEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) -> Result<(), String> {
-        Ok(())
-    }
+    fn tray_window_action(&self, _action: TrayWindowAction) {}
 }
 
 struct EvalAlertSink;
@@ -63,6 +61,42 @@ impl AlertSink for EvalAlertSink {
     fn deliver_transient(&self, _alert: &TransientAlert<'_>) -> DeliveryOutcome {
         DeliveryOutcome::Shown
     }
+
+    fn show_replaceable(
+        &self,
+        _title: &str,
+        _message: &str,
+        _severity: Severity,
+        _duration_ms: u64,
+    ) -> u32 {
+        0
+    }
+
+    fn update_replaceable(
+        &self,
+        _server_id: u32,
+        _title: &str,
+        _message: &str,
+        _severity: Severity,
+        _duration_ms: u64,
+    ) {
+    }
+}
+
+/// Shared multi-thread eval runtime, replacing the deleted persistence
+/// `get_tokio_handle()` global: leaked for the eval process lifetime so
+/// spawned workers stay driven.
+pub fn eval_runtime_handle() -> tokio::runtime::Handle {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to build shared eval runtime")
+        })
+        .handle()
+        .clone()
 }
 
 struct EvalHotkeyDriver;
@@ -212,7 +246,7 @@ pub async fn setup_isolated_eval_context(
     let ports = AppStatePorts {
         event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
         alert_sink: Arc::new(EvalAlertSink) as Arc<dyn AlertSink>,
-        runtime_handle: vox_lib::persistence::get_tokio_handle(),
+        runtime_handle: eval_runtime_handle(),
         hotkey_driver: Arc::new(EvalHotkeyDriver) as Arc<dyn HotkeyDriver>,
         paths_root: paths::get().root.clone(),
     };
@@ -226,6 +260,7 @@ pub async fn setup_isolated_eval_context(
     // it `persist_tx` stays `None` and `ToolCallExecuted` events are silently
     // dropped, leaving `session_tool_calls` empty and the latency ledger blind.
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+        state.runtime_handle.clone(),
         Arc::clone(&db),
         Arc::clone(&telemetry.is_db_healthy),
         Arc::clone(&telemetry.latest_persistence_rate),

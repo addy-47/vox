@@ -642,6 +642,7 @@ async fn concurrent_readers_and_persistence_worker_complete_without_db_errors() 
         let private_mode = Arc::new(AtomicBool::new(false));
 
         let persistence_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
             db.clone(),
             is_healthy.clone(),
             rate.clone(),
@@ -757,6 +758,7 @@ async fn persistence_worker_writes_every_queued_turn() {
         let private_mode = Arc::new(AtomicBool::new(false));
 
         let persistence_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
             db.clone(),
             is_healthy.clone(),
             rate.clone(),
@@ -986,7 +988,7 @@ async fn tool_call_event_self_heals_a_missing_session() {
         let is_private = Arc::new(AtomicBool::new(false));
 
         let persist_tx =
-            spawn_persistence_worker(Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+            spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
 
         let orphan_sid = 999111222i64;
         let call_id = "call_test_123".to_string();
@@ -1072,7 +1074,7 @@ async fn tool_call_is_not_persisted_in_private_mode() {
         let is_private = Arc::new(AtomicBool::new(false));
 
         let persist_tx =
-            spawn_persistence_worker(Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+            spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
 
         let orphan_sid = 999111222i64;
 
@@ -1454,6 +1456,7 @@ async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_call
         let is_private = Arc::new(AtomicBool::new(false));
 
         let persist_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
             Arc::new(db),
             is_healthy,
             rate,
@@ -1767,6 +1770,7 @@ async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_m
         let private_mode = Arc::new(AtomicBool::new(false));
 
         let persist_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
             Arc::new(db),
             is_healthy,
             rate,
@@ -1934,7 +1938,7 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
         let rate = Arc::new(AtomicU32::new(0));
         let private_mode = Arc::new(AtomicBool::new(false));
 
-        let persist_tx = spawn_persistence_worker(Arc::new(db), is_healthy, rate, private_mode);
+        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, private_mode);
 
         let _ = persist_tx.send(PersistenceEvent::Shutdown);
 
@@ -2136,7 +2140,7 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         let is_healthy = Arc::new(AtomicBool::new(true));
         let rate = Arc::new(AtomicU32::new(0));
         let private_mode = Arc::new(AtomicBool::new(false));
-        let persist_tx = spawn_persistence_worker(Arc::new(db), is_healthy, rate, private_mode);
+        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, private_mode);
         let _ = persist_tx.send(PersistenceEvent::Shutdown);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
