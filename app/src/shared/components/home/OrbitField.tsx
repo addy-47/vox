@@ -21,14 +21,14 @@ function readAccent(): [number, number, number] {
 }
 
 /**
- * Wraps the orb. Draws the orbit field on a viewport-sized canvas BEHIND the orb (so it is not
- * clipped by the stage) and a small canvas IN FRONT of the orb for the near halves of the orbits.
- * AdvancedOrb is untouched. Replaces the earlier OrbHalo.
+ * Wraps the orb and draws the orbit field on ONE WebGL canvas layered over
+ * the orb. Far orbit halves inside the orb disc are discarded in-shader
+ * (per-vertex depth), near halves render over the orb face. When WebGL is
+ * unavailable (jsdom, exotic webviews) the field is skipped entirely.
  */
 export const OrbitField = memo(({ interactionState, activity, telemetryRef, paused, children }: OrbitFieldProps) => {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const backRef = useRef<HTMLCanvasElement>(null);
-  const frontRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<OrbitFieldEngine | null>(null);
   const loopRef = useRef<{ start: () => void } | null>(null);
   const pausedRef = useRef(!!paused);
@@ -43,13 +43,17 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
   }, [telemetryRef]);
 
   useEffect(() => {
-    const backEl = backRef.current;
-    const frontEl = frontRef.current;
+    const canvasEl = canvasRef.current;
     const wrapEl = wrapRef.current;
-    if (!backEl || !frontEl || !wrapEl) return;
-    // No 2D canvas (jsdom / unsupported webview): skip the field entirely.
-    if (!backEl.getContext("2d") || !frontEl.getContext("2d")) return;
-    const engine = new OrbitFieldEngine(backEl, frontEl, wrapEl);
+    if (!canvasEl || !wrapEl) return;
+
+    let engine: OrbitFieldEngine;
+    try {
+      engine = new OrbitFieldEngine(canvasEl, wrapEl);
+    } catch {
+      // No WebGL (jsdom / unsupported webview): skip the field entirely.
+      return;
+    }
     engineRef.current = engine;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const syncTheme = () => engine.setColors(readAccent(), document.documentElement.dataset.theme === 'light');
@@ -92,11 +96,9 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
       mo.disconnect();
       window.removeEventListener('resize', relayout);
       document.removeEventListener('visibilitychange', onVis);
-      backEl.width = 1;
-      backEl.height = 1;
-      frontEl.width = 1;
-      frontEl.height = 1;
       engine.dispose();
+      canvasEl.width = 1;
+      canvasEl.height = 1;
       engineRef.current = null;
       loopRef.current = null;
     };
@@ -112,9 +114,8 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
 
   return (
     <div ref={wrapRef} className="relative w-full h-full flex items-center justify-center" style={{ overflow: 'visible' }}>
-      <canvas ref={backRef} aria-hidden="true" style={{ position: 'absolute', zIndex: 0, pointerEvents: 'none' }} />
       <div className="relative w-full h-full flex items-center justify-center" style={{ zIndex: 1 }}>{children}</div>
-      <canvas ref={frontRef} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 2, pointerEvents: 'none' }} />
+      <canvas ref={canvasRef} aria-hidden="true" style={{ position: 'absolute', zIndex: 2, pointerEvents: 'none' }} />
     </div>
   );
 });

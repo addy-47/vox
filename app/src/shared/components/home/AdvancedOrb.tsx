@@ -814,11 +814,20 @@ export const VoxOrb = React.memo(({
     }
   }, [telemetryRef]);
 
+  // State-calibrated frame targets: calm states need far fewer frames.
+  // The hook's adaptive downscale handles slow-frame devices on top.
+  const orbFpsActive =
+    interactionState === 'Ready'
+      ? 15
+      : interactionState === 'Thinking' || interactionState === 'Working'
+        ? 33
+        : 60;
+
   useDynamicFPS({
     onFrame: tickFn,
     isVisible,
     isPageVisible,
-    fpsActive: 60,
+    fpsActive: orbFpsActive,
     fpsIdle: 12,
     isActive,
     isPaused: paused || lowPowerPause || isSettledIdle,
@@ -890,7 +899,7 @@ export const VoxOrb = React.memo(({
     const discAnims: DiscAnim[] = [];
 
     // Share a single BufferGeometry across all silk-sheet meshes
-    const sharedDiscGeo = createDiscGeometry(DISC_R, 28, 9);
+    const sharedDiscGeo = createDiscGeometry(DISC_R, 24, 7);
 
     const baseWave: number[] = [];
     const baseOpac: number[] = [];
@@ -936,7 +945,7 @@ export const VoxOrb = React.memo(({
       });
     }
 
-    const outerGeo = new THREE.SphereGeometry(SHELL_R, 48, 48);
+    const outerGeo = new THREE.SphereGeometry(SHELL_R, 32, 24);
     const outerMat = new THREE.ShaderMaterial({
       uniforms: {
         u_colorGlow: { value: initGlow.clone() },

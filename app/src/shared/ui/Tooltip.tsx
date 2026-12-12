@@ -7,7 +7,7 @@
  * `mobileTapEnabled: true`.
  */
 
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   useFloating,
   autoUpdate,
@@ -62,7 +62,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
   mobileTapEnabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const arrowRef = useRef<SVGSVGElement>(null);
+  const [arrowEl, setArrowEl] = useState<SVGSVGElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,9 +82,9 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
       offset(8),
       flip({ fallbackAxisSideDirection: "start" }),
       shift({ padding: 8 }),
-      arrow({ element: arrowRef }),
+      arrow({ element: arrowEl }),
     ],
-    []
+    [arrowEl]
   );
 
   const { refs, floatingStyles, context } = useFloating({
@@ -201,7 +201,7 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
             )}
           >
             <FloatingArrow
-              ref={arrowRef}
+              ref={setArrowEl}
               context={context}
               className="fill-[rgb(var(--card))] stroke-[rgba(var(--accent),0.2)] stroke-1"
               width={10}

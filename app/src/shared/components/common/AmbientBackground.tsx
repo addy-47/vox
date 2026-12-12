@@ -48,6 +48,18 @@ export const AmbientBackground = React.memo(({
 
   const effectiveRippleDuration = RIPPLE_DURATION * rippleSpeedMultiplier;
   const telemetryRef = useTelemetry();
+
+  // Hidden-document gate: CSS ripple animations park while the page is
+  // hidden, on top of the caller-provided `paused` prop.
+  const [documentHidden, setDocumentHidden] = React.useState(
+    () => typeof document !== "undefined" && document.hidden
+  );
+  React.useEffect(() => {
+    const onVisibility = () => setDocumentHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  const containerPaused = paused || documentHidden;
   const glowRef = React.useRef<HTMLDivElement>(null);
   const rippleRef = React.useRef<HTMLDivElement>(null);
 
@@ -201,7 +213,7 @@ export const AmbientBackground = React.memo(({
 
   return (
     <div
-      className={cn("amb-background-container", paused && "is-paused")}
+      className={cn("amb-background-container", containerPaused && "is-paused")}
       style={{
         "--origin-x": originX,
         "--origin-y": originY,

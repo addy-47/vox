@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 
 interface DynamicFPSOptions {
-  /** Callback receives deltaTime in ms since last non-skipped frame */
+  /** Callback receives deltaTime in ms since last delivered frame */
   onFrame: (deltaTime: number) => void;
   /** Whether the component is visible (caller-provided boolean) */
   isVisible?: boolean;
@@ -9,8 +9,7 @@ interface DynamicFPSOptions {
   isPageVisible?: boolean;
   /**
    * Element to observe for visibility. When provided, the hook builds its own
-   * IntersectionObserver and ANDs it with `isVisible` — previously the hook's
-   * contract claimed this and no observer was ever constructed.
+   * IntersectionObserver and ANDs it with `isVisible`.
    */
   observeRef?: React.RefObject<Element | null>;
   /**
@@ -26,20 +25,24 @@ interface DynamicFPSOptions {
   isActive?: boolean;
   /** Whether to fully pause (0fps, e.g. sleeping) */
   isPaused?: boolean;
+  /**
+   * Step the effective FPS down when delivered frames consistently overrun
+   * their budget (default: true). Recovers upward when headroom returns.
+   */
+  adaptiveDownscale?: boolean;
 }
 
+const FPS_NOTCHES = [60, 45, 33, 24, 15] as const;
+const SLOW_STREAK_TO_STEP_DOWN = 20;
+const FAST_STREAK_TO_STEP_UP = 240;
+
 /**
- * Manages a requestAnimationFrame loop with dynamic frame-rate targeting.
+ * Manages an animation loop with dynamic frame-rate targeting.
  *
- * Frame-skipping algorithm:
- *   frameInterval = 1000 / targetFps
- *   On each RAF: if elapsed < frameInterval → skip call to onFrame
- *   else → call onFrame(delta), reset timer
- *
- * Edge cases:
- *   - isPaused=true OR isPageVisible=false → cancels RAF entirely
- *   - isVisible=false (component scrolled out) → pauses rendering
- *   - Cleans up RAF on unmount
+ * Scheduling: targets >= 55fps ride a plain rAF chain. Lower targets sleep
+ * on a timer and wake through rAF, so a 15fps loop costs ~15 wakeups/sec
+ * instead of 60 empty rAF polls. Adaptive downscale steps the effective
+ * target down the notch ladder when frames overrun their budget.
  */
 export function useDynamicFPS({
   onFrame,
@@ -51,9 +54,9 @@ export function useDynamicFPS({
   fpsIdle = 15,
   isActive = true,
   isPaused = false,
+  adaptiveDownscale = true,
 }: DynamicFPSOptions) {
   // ── Self-managed visibility: IntersectionObserver + page visibility ──
-  // Both default to true so consumers that don't opt in keep exact behaviour.
   const [observedVisible, setObservedVisible] = useState(true);
   const [pageVisibleState, setPageVisibleState] = useState(
     typeof document === "undefined" ? true : document.visibilityState === "visible"
@@ -82,100 +85,168 @@ export function useDynamicFPS({
   const effectiveVisible = isVisible && observedVisible;
   const effectivePageVisible = isPageVisible && pageVisibleState;
 
-  // ── Store all changing values in refs so the RAF loop never stalls ──
-  const onFrameRef = useRef(onFrame);
-  const isActiveRef = useRef(isActive);
-  const isPausedRef = useRef(isPaused);
-  const isVisibleRef = useRef(effectiveVisible);
-  const isPageVisibleRef = useRef(effectivePageVisible);
-  const fpsActiveRef = useRef(fpsActive);
-  const fpsIdleRef = useRef(fpsIdle);
-
-  onFrameRef.current = onFrame;
-  isActiveRef.current = isActive;
-  isPausedRef.current = isPaused;
-  isVisibleRef.current = effectiveVisible;
-  isPageVisibleRef.current = effectivePageVisible;
-  fpsActiveRef.current = fpsActive;
-  fpsIdleRef.current = fpsIdle;
-
-  // ── RAF state ──
-  const rafRef = useRef<number | null>(null);
-  const lastFrameTimeRef = useRef<number>(0);
-
-  const loop = useCallback((timestamp: number) => {
-    loopRef.current(timestamp);
-  }, []);
-
-  const loopRef = useRef<(timestamp: number) => void>((timestamp: number) => {
-    if (
-      isPausedRef.current ||
-      !isVisibleRef.current ||
-      !isPageVisibleRef.current
-    ) {
-      rafRef.current = null;
-      return;
-    }
-
-    const targetFps = isActiveRef.current
-      ? fpsActiveRef.current
-      : fpsIdleRef.current;
-
-    if (targetFps <= 0) {
-      rafRef.current = null;
-      return;
-    }
-
-    const frameInterval = 1000 / targetFps;
-    const delta = timestamp - lastFrameTimeRef.current;
-    if (delta >= frameInterval) {
-      lastFrameTimeRef.current =
-        timestamp - (delta % frameInterval);
-      onFrameRef.current(delta);
-    }
-
-    rafRef.current = requestAnimationFrame(loop);
+  // ── Latest config in a ref, synced after every render (never in render) ──
+  const configRef = useRef({
+    onFrame,
+    isActive,
+    isPaused,
+    effectiveVisible,
+    effectivePageVisible,
+    fpsActive,
+    fpsIdle,
+    adaptiveDownscale,
+  });
+  useEffect(() => {
+    configRef.current = {
+      onFrame,
+      isActive,
+      isPaused,
+      effectiveVisible,
+      effectivePageVisible,
+      fpsActive,
+      fpsIdle,
+      adaptiveDownscale,
+    };
   });
 
-  // ── Lifecycle: start/stop loop based on control flags ──
-  // Uses the effective flags (caller props ANDed with self-managed observers)
-  // so a scrolled-out element or hidden tab cancels the RAF entirely.
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastDeliveredRef = useRef(0);
+  const effectiveFpsRef = useRef(fpsActive);
+  const slowStreakRef = useRef(0);
+  const fastStreakRef = useRef(0);
+  const lastTargetRef = useRef(fpsActive);
+
+  const cancelPending = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const resolveTargetFps = useCallback((): number => {
+    const config = configRef.current;
+    const target = config.isActive ? config.fpsActive : config.fpsIdle;
+    if (target !== lastTargetRef.current) {
+      lastTargetRef.current = target;
+      effectiveFpsRef.current = target;
+      slowStreakRef.current = 0;
+      fastStreakRef.current = 0;
+    }
+    if (!config.adaptiveDownscale) return target;
+    return Math.min(target, effectiveFpsRef.current);
+  }, []);
+
+  const adapt = useCallback((overrunMs: number, targetFps: number) => {
+    const config = configRef.current;
+    if (!config.adaptiveDownscale || targetFps <= 0) return;
+    if (overrunMs > 8) {
+      slowStreakRef.current += 1;
+      fastStreakRef.current = 0;
+      if (slowStreakRef.current >= SLOW_STREAK_TO_STEP_DOWN) {
+        slowStreakRef.current = 0;
+        const current = effectiveFpsRef.current;
+        const next = [...FPS_NOTCHES].reverse().find((notch) => notch < current);
+        if (next !== undefined) effectiveFpsRef.current = next;
+      }
+    } else if (overrunMs <= 2) {
+      fastStreakRef.current += 1;
+      slowStreakRef.current = 0;
+      if (fastStreakRef.current >= FAST_STREAK_TO_STEP_UP) {
+        fastStreakRef.current = 0;
+        const current = effectiveFpsRef.current;
+        const ceiling = config.isActive ? config.fpsActive : config.fpsIdle;
+        const next = FPS_NOTCHES.find((notch) => notch > current && notch <= ceiling);
+        if (next !== undefined) effectiveFpsRef.current = next;
+      }
+    } else {
+      slowStreakRef.current = 0;
+      fastStreakRef.current = 0;
+    }
+  }, []);
+
+  const loopRef = useRef<(timestamp: number) => void>(() => {});
+  const scheduleRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    scheduleRef.current = () => {
+    const config = configRef.current;
+    if (
+      config.isPaused ||
+      !config.effectiveVisible ||
+      !config.effectivePageVisible
+    ) {
+      return;
+    }
+    const targetFps = resolveTargetFps();
+    if (targetFps <= 0) return;
+    const intervalMs = 1000 / targetFps;
+    if (intervalMs <= 1000 / 55) {
+      rafRef.current = requestAnimationFrame(loopRef.current);
+    } else {
+      // Sleep until the frame is due, then align delivery to the next paint.
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        rafRef.current = requestAnimationFrame(loopRef.current);
+      }, intervalMs);
+    }
+  };
+
+  loopRef.current = (timestamp: number) => {
+    const config = configRef.current;
+    if (
+      config.isPaused ||
+      !config.effectiveVisible ||
+      !config.effectivePageVisible
+    ) {
+      return;
+    }
+    const targetFps = resolveTargetFps();
+    if (targetFps <= 0) return;
+    const intervalMs = 1000 / targetFps;
+    const delta = timestamp - lastDeliveredRef.current;
+    if (delta >= intervalMs) {
+      lastDeliveredRef.current = timestamp;
+      adapt(delta - intervalMs, targetFps);
+      config.onFrame(delta);
+    }
+    scheduleRef.current();
+  };
+  });
+
+  // ── Lifecycle: start/stop based on control flags ──
   useEffect(() => {
     const targetFps = isActive ? fpsActive : fpsIdle;
     const shouldRun = !isPaused && effectiveVisible && effectivePageVisible && targetFps > 0;
 
     if (shouldRun) {
-      if (rafRef.current === null) {
-        lastFrameTimeRef.current = performance.now();
-        rafRef.current = requestAnimationFrame(loop);
+      if (rafRef.current === null && timerRef.current === null) {
+        lastDeliveredRef.current = performance.now();
+        scheduleRef.current();
       }
-    } else if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    } else {
+      cancelPending();
     }
 
     return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      cancelPending();
     };
-  }, [isPaused, effectiveVisible, effectivePageVisible, isActive, fpsActive, fpsIdle, loop]);
+  }, [isPaused, effectiveVisible, effectivePageVisible, isActive, fpsActive, fpsIdle, cancelPending]);
 
-  // ── Manual start/stop for imperative control ──
   const start = useCallback(() => {
-    if (rafRef.current === null) {
-      lastFrameTimeRef.current = performance.now();
-      rafRef.current = requestAnimationFrame(loop);
-    }
-  }, [loop]);
-
-  const stop = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    if (rafRef.current === null && timerRef.current === null) {
+      lastDeliveredRef.current = performance.now();
+      scheduleRef.current();
     }
   }, []);
+
+  const stop = useCallback(() => {
+    cancelPending();
+  }, [cancelPending]);
 
   return { start, stop };
 }

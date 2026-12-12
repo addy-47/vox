@@ -703,7 +703,7 @@ export const ResponsiveLayout: React.FC<ResponsiveLayoutProps> = ({ children }) 
                   duration: isMobile ? 0.22 : 0.15,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className="flex-1 w-full min-h-0 overflow-hidden flex flex-col transform-gpu"
+                className="flex-1 w-full min-h-0 overflow-hidden flex flex-col"
               >
                 {children ?? outlet}
               </motion.div>
