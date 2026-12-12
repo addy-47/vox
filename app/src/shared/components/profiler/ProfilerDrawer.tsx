@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { Activity, RefreshCw, CheckCircle2 } from "lucide-react";
 import { useMemoryProfiler } from "@/shared/hooks/useMemoryProfiler";
 import { useMemoryProfilerContext } from "@/shared/context/MemoryProfilerContext";
@@ -58,7 +58,13 @@ const ProfilerDrawer: React.FC<ProfilerDrawerProps> = ({ open, onClose }) => {
     captureSnapshot,
   } = useMemoryProfiler(open);
 
-  const { componentTraces } = useMemoryProfilerContext();
+  const { componentTraces, setIsProfilerActive } = useMemoryProfilerContext();
+
+  // Mount traces are dormant unless this drawer is open.
+  useEffect(() => {
+    setIsProfilerActive(open);
+    return () => setIsProfilerActive(false);
+  }, [open, setIsProfilerActive]);
 
   return (
     <Drawer

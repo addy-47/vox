@@ -168,6 +168,10 @@ export const Home = memo(() => {
     return () => clearTimeout(timer);
   }, []);
 
+  const handleStopTurn = useCallback(() => {
+    void stopTurn();
+  }, []);
+
   const enterSearchMode = useCallback(() => {
     const t0 = performance.now();
     console.info(`[trace-search] enterSearchMode triggered @${t0.toFixed(1)}ms`);
@@ -707,7 +711,7 @@ export const Home = memo(() => {
               handlePttStop={handlePttStop}
               setTextModeOpen={setTextModeOpen}
               disengage={disengage}
-              stopTurn={() => void stopTurn()}
+              stopTurn={handleStopTurn}
               engage={engage}
               cancelLaunch={cancelLaunch}
             />

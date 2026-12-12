@@ -225,3 +225,16 @@ export const Tooltip: React.FC<TooltipProps> = React.memo(({
 });
 
 Tooltip.displayName = "Tooltip";
+
+/**
+ * Tooltip that mounts no floating-ui machinery until `enabled` (typically
+ * row hover/focus). List rows render hundreds of dormantly-hidden action
+ * tooltips; LazyTooltip keeps each row's floating setup unmounted until the
+ * actions are actually reachable.
+ */
+export const LazyTooltip: React.FC<TooltipProps & { enabled: boolean }> = ({
+  enabled,
+  ...props
+}) => (enabled ? <Tooltip {...props} /> : <>{props.children}</>);
+
+LazyTooltip.displayName = "LazyTooltip";

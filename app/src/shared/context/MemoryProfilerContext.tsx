@@ -27,7 +27,8 @@ const MemoryProfilerActionsContext = createContext<MemoryProfilerActions | null>
 const MemoryProfilerDataContext = createContext<MemoryProfilerData | null>(null);
 
 export const MemoryProfilerProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [isProfilerActive, setIsProfilerActive] = useState<boolean>(true);
+  // Dormant by default: mount tracing only runs while ProfilerDrawer opens.
+  const [isProfilerActive, setIsProfilerActive] = useState<boolean>(false);
   const [componentTraces, setComponentTraces] = useState<Record<string, ComponentTraceData>>({});
   const tracesRef = useRef<Record<string, ComponentTraceData>>({});
   const updatePendingRef = useRef<boolean>(false);

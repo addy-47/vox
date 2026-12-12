@@ -12,6 +12,7 @@ import { MemoryProfilerProvider } from "@/shared/context/MemoryProfilerContext";
 import { VoiceSessionProvider } from "@/shared/context/VoiceSessionContext";
 import { ProfilerDrawerProvider } from "@/shared/components/profiler/ProfilerDrawer";
 import { PanelStateProvider } from "@/shared/context/PanelStateContext";
+import { PerfProfiler } from "@/shared/lib/voxPerf";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useRemoteStore } from "@/store/remoteStore";
 import { installOverlayStack } from "@/shared/lib/overlayStack";
@@ -403,7 +404,7 @@ const App: React.FC = () => {
                                 path="/"
                                 element={
                                   <RouteReady pathname="/">
-                                    <ErrorBoundary name="Home"><Home /></ErrorBoundary>
+                                    <ErrorBoundary name="Home"><PerfProfiler id="Home"><Home /></PerfProfiler></ErrorBoundary>
                                   </RouteReady>
                                 }
                               />

@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "./transport";
+import { recordIpcEvent } from "@/shared/lib/voxPerf";
 import type { PersonalMemoryRecord } from "./memoryService";
 
 /**
@@ -359,7 +360,10 @@ export function on<K extends keyof IpcEventMap>(
 
   activeListeners.add(cleanup);
 
-  listen<IpcEventMap[K]>(eventName, (event) => handler(event.payload))
+  listen<IpcEventMap[K]>(eventName, (event) => {
+    recordIpcEvent(eventName);
+    handler(event.payload);
+  })
     .then((u) => {
       if (cancelled) {
         u();

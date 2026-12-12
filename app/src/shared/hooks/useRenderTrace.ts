@@ -3,24 +3,24 @@ import { useEffect, useRef } from "react";
 let MOUNT_SEQ = 0;
 
 /**
- * Render tracing is ON in dev by default. It is the RCA instrument for the
- * "session panel re-renders / lags" investigation.
+ * Render tracing is OFF unless explicitly opted in. It is the RCA instrument
+ * for the "session panel re-renders / lags" investigation.
  *
- * Disable it (clean perf run) with either:
- *   - the dev URL:  ?trace=0
- *   - the console:  localStorage.setItem("vox.trace", "0")  then reload
+ * Enable it with either:
+ *   - the dev URL:  ?trace=1
+ *   - the console:  localStorage.setItem("vox.trace", "1")  then reload
  */
 export const RENDER_TRACE_ENABLED: boolean = (() => {
   if (!import.meta.env.DEV) return false;
   try {
-    if (localStorage.getItem("vox.trace") === "0") return false;
+    if (localStorage.getItem("vox.trace") === "1") return true;
   } catch {
     /* storage unavailable */
   }
   if (typeof window !== "undefined") {
-    if (/[?&]trace=0(&|$)/.test(window.location.search)) return false;
+    if (/[?&]trace=1(&|$)/.test(window.location.search)) return true;
   }
-  return true;
+  return false;
 })();
 
 export interface RenderTraceOptions {

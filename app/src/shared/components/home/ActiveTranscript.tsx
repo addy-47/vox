@@ -4,6 +4,7 @@ import { ActivityTimeline } from "./ActivityTimeline";
 import { useSessionStore } from "@/store/sessionStore";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 import { ASK_USER_COPY } from "@/data/homeCopy";
+import { PerfProfiler } from "@/shared/lib/voxPerf";
 
 interface ActiveTranscriptProps {
   transcript?: string;
@@ -28,6 +29,7 @@ export const ActiveTranscript: React.FC<ActiveTranscriptProps> = memo(({ transcr
   if (!transcript && !assistantText && !hasActivity && !showQuestionBanner) return null;
 
   return (
+    <PerfProfiler id="ActiveTranscript">
     <div className="w-full flex flex-col gap-4 items-center select-text">
       {transcript && (
         <DialogueBubble role="user" content={transcript} />
@@ -50,6 +52,7 @@ export const ActiveTranscript: React.FC<ActiveTranscriptProps> = memo(({ transcr
         <DialogueBubble role="assistant" content={assistantText} />
       )}
     </div>
+    </PerfProfiler>
   );
 });
 

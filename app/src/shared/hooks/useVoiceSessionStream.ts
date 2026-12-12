@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   onLlmToken,
   onSettingsUpdated,
@@ -59,13 +59,12 @@ export interface VoiceSessionStreamHandlers {
  * commit throttling, and first-mount state hydration.
  */
 export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
-  transcript: string;
-  assistantText: string;
   commitTurn: () => void;
   clearTranscript: () => void;
 } {
-  const [transcript, setTranscript] = useState("");
-  const [assistantText, setAssistantText] = useState("");
+  // Streaming text lives only in sessionStore (written below at the same
+  // throttle cadence). Local useState copies forced the root provider to
+  // re-render the whole tree on every 30ms commit for values it never read.
 
   const mounted = useRef(true);
   const handlersRef = useRef(handlers);
@@ -113,8 +112,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
-    setTranscript("");
-    setAssistantText("");
     useSessionStore.getState().setTranscript("");
     useSessionStore.getState().setAssistantText("");
   }, [clearTimers]);
@@ -124,8 +121,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
     activeTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
-    setTranscript("");
-    setAssistantText("");
     useSessionStore.getState().setTranscript("");
     useSessionStore.getState().setAssistantText("");
   }, [clearTimers]);
@@ -166,7 +161,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
           activeTurnIdRef.current = payload.turn_id;
           activeUserTextRef.current = payload.text;
           activeAiTextRef.current = "";
-          setAssistantText("");
           useSessionStore.getState().setAssistantText("");
         } else {
           activeUserTextRef.current = payload.text;
@@ -175,7 +169,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (!partialThrottleTimer.current) {
           partialThrottleTimer.current = setTimeout(() => {
             if (!mounted.current) return;
-            setTranscript(activeUserTextRef.current);
             useSessionStore.getState().setTranscript(activeUserTextRef.current);
             partialThrottleTimer.current = null;
           }, 30);
@@ -202,11 +195,9 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (payload.turn_id !== undefined && payload.turn_id !== activeTurnIdRef.current) {
           activeTurnIdRef.current = payload.turn_id;
           activeAiTextRef.current = "";
-          setAssistantText("");
           useSessionStore.getState().setAssistantText("");
         }
         activeUserTextRef.current = payload.text;
-        setTranscript(payload.text);
         useSessionStore.getState().setTranscript(payload.text);
       }),
       onLlmToken((payload: LlmTokenPayload) => {
@@ -229,7 +220,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
         if (!tokenThrottleTimer.current) {
           tokenThrottleTimer.current = setTimeout(() => {
             if (!mounted.current) return;
-            setAssistantText(activeAiTextRef.current);
             useSessionStore.getState().setAssistantText(activeAiTextRef.current);
             tokenThrottleTimer.current = null;
           }, 30);
@@ -323,8 +313,6 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
   }, []);
 
   return {
-    transcript,
-    assistantText,
     commitTurn,
     clearTranscript,
   };

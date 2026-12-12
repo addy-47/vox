@@ -11,7 +11,7 @@ import { cn } from "@/shared/lib/utils";
 import { type ProjectGroup } from "@/shared/hooks/useSessionPanel";
 import { type ProjectRow } from "@/services/projectsService";
 import { SESSION_COPY } from "@/data/sessionCopy";
-import { Tooltip } from "@/shared/ui/Tooltip";
+import { LazyTooltip } from "@/shared/ui/Tooltip";
 import { ProjectContextMenu } from "@/shared/ui/ProjectContextMenu";
 import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
 import { SessionRowItem } from "./SessionRowItem";
@@ -82,6 +82,7 @@ export const ProjectRowItem = memo(
     const [menuOpen, setMenuOpen] = useState(false);
     const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
     const [showAllSessions, setShowAllSessions] = useState(false);
+    const [actionsHovered, setActionsHovered] = useState(false);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const dragControls = useDragControls();
     const isDraggingRef = useRef(false);
@@ -220,6 +221,10 @@ export const ProjectRowItem = memo(
         <div
           role="button"
           tabIndex={0}
+          onMouseEnter={() => setActionsHovered(true)}
+          onMouseLeave={() => setActionsHovered(false)}
+          onFocus={() => setActionsHovered(true)}
+          onBlur={() => setActionsHovered(false)}
           onPointerDown={(e) => {
             if (e.button === 0 && !(e.target as HTMLElement).closest("button") && !isRenaming) {
               dragControls.start(e);
@@ -279,7 +284,7 @@ export const ProjectRowItem = memo(
             <div className="flex items-center gap-1 shrink-0 relative justify-end">
 
               {/* + button to start conversation in this project */}
-              <Tooltip label={SESSION_COPY.newInProjectAriaLabel} side="left" asChild>
+              <LazyTooltip enabled={actionsHovered || expanded || menuOpen} label={SESSION_COPY.newInProjectAriaLabel} side="left" asChild>
                 <button
                   type="button"
                   onClick={handleCreateInProject}
@@ -293,10 +298,10 @@ export const ProjectRowItem = memo(
                 >
                   <Plus size={12} />
                 </button>
-              </Tooltip>
+              </LazyTooltip>
 
               {/* 3-dot action button */}
-              <Tooltip label={SESSION_COPY.actions.moreOptions} side="top">
+              <LazyTooltip enabled={actionsHovered || expanded || menuOpen} label={SESSION_COPY.actions.moreOptions} side="top">
                 <button
                   ref={triggerRef}
                   type="button"
@@ -311,7 +316,7 @@ export const ProjectRowItem = memo(
                 >
                   <MoreVertical size={13} />
                 </button>
-              </Tooltip>
+              </LazyTooltip>
             </div>
           )}
         </div>

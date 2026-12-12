@@ -42,7 +42,7 @@ import type { TurnRow } from "@/services/persistenceService";
  *   → throttle timers (30ms) → transcript / assistantText state
  *   → turn_id boundary → commitTurn → onTurnComplete
  *
- * Observable Exit: hook state (transcript, assistantText), handler calls
+ * Observable Exit: sessionStore transcript/assistantText, handler calls
  * (onStateChanged / onTurnComplete / onSettingsUpdated / onTurnMetrics /
  * onHydrated), and the hydration payload assembled from three IPC reads.
  *
@@ -73,7 +73,7 @@ beforeEach(() => {
   eventHandlers = new Map();
   calls = [];
   responses = {};
-  useSessionStore.setState({ interactionState: "Idle" });
+  useSessionStore.setState({ interactionState: "Idle", transcript: "", assistantText: "" });
   const stub: Transport = {
     invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
       calls.push({ cmd, args });
@@ -157,26 +157,26 @@ function mount(): {
 
 describe("transcript_partial — dictation isolation and throttling", () => {
   it("NEGATIVE: dictation-owned partials must never reach the voice transcript", async () => {
-    const h = mount();
+    mount();
     emit("transcript_partial", { turn_id: 7, text: "dictated words", owner: DICTATION });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(35);
     });
-    expect(h.result.current.transcript).toBe("");
+    expect(useSessionStore.getState().transcript).toBe("");
   });
 
   it("staff-owned partials land in transcript after the 30ms commitment window", async () => {
-    const h = mount();
+    mount();
     emit("transcript_partial", { turn_id: 7, text: "you hear me", owner: ASSISTANT });
-    expect(h.result.current.transcript).toBe(""); // not committed yet
+    expect(useSessionStore.getState().transcript).toBe(""); // not committed yet
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30);
     });
-    expect(h.result.current.transcript).toBe("you hear me");
+    expect(useSessionStore.getState().transcript).toBe("you hear me");
   });
 
   it("NEGATIVE: 30ms throttle — bursts of partials commit one render at the window edge", async () => {
-    const h = mount();
+    mount();
     emit("transcript_partial", { turn_id: 7, text: "a", owner: ASSISTANT });
     for (const t of ["ab", "abc", "abcd"]) {
       emit("transcript_partial", { turn_id: 7, text: t, owner: ASSISTANT });
@@ -184,7 +184,7 @@ describe("transcript_partial — dictation isolation and throttling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30);
     });
-    expect(h.result.current.transcript).toBe("abcd");
+    expect(useSessionStore.getState().transcript).toBe("abcd");
     expect(eventHandlers.get("transcript_partial")?.size).toBe(1);
   });
 });
@@ -215,7 +215,7 @@ describe("turn boundaries — commit flush on turn_id change", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30);
     });
-    expect(h.result.current.assistantText).toBe("Hello, world");
+    expect(useSessionStore.getState().assistantText).toBe("Hello, world");
 
     emit("llm_token", { turn_id: 4, token: "next" });
     expect(h.onTurnComplete).toHaveBeenCalledWith({
@@ -234,8 +234,8 @@ describe("turn boundaries — commit flush on turn_id change", () => {
       h.result.current.commitTurn();
     });
     expect(h.onTurnComplete).toHaveBeenCalledTimes(1);
-    expect(h.result.current.transcript).toBe("");
-    expect(h.result.current.assistantText).toBe("");
+    expect(useSessionStore.getState().transcript).toBe("");
+    expect(useSessionStore.getState().assistantText).toBe("");
   });
 
   it("clearTranscript drops the active turn without flushing it", () => {
@@ -246,7 +246,7 @@ describe("turn boundaries — commit flush on turn_id change", () => {
       h.result.current.clearTranscript();
     });
     expect(h.onTurnComplete).not.toHaveBeenCalled();
-    expect(h.result.current.transcript).toBe("");
+    expect(useSessionStore.getState().transcript).toBe("");
   });
 });
 
@@ -341,7 +341,7 @@ describe("unmount discipline", () => {
       const handlers = eventHandlers.get("transcript_partial");
       handlers?.forEach((fn) => fn({ payload: { turn_id: 9, text: "late", owner: ASSISTANT } }));
     }
-    expect(h.result.current.transcript).toBe("");
+    expect(useSessionStore.getState().transcript).toBe("");
   });
 
   it("NEGATIVE: a throttle timer pending at unmount must not fire into a dead component", async () => {
@@ -352,6 +352,6 @@ describe("unmount discipline", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(40);
     });
-    expect(h.result.current.transcript).toBe("");
+    expect(useSessionStore.getState().transcript).toBe("");
   });
 });

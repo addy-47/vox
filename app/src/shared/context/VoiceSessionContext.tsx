@@ -26,7 +26,7 @@ import { getRuntimeSnapshot } from "@/services/monitoringService";
 import { getSettings, updateSetting } from "@/services/settingsService";
 import { useSettingsStore } from "@/store/settingsStore";
 import { SESSION_COPY } from "@/data/sessionCopy";
-import type { InteractionState, StateChangedPayload } from "@/services/eventsService";
+import type { InteractionState, StateChangedPayload, TurnMetricsPayload } from "@/services/eventsService";
 import { type InteractionModeUpper, normalizeToInteractionModeUpper } from "@/shared/lib/interactionMode";
 
 export type InteractionMode = InteractionModeUpper;
@@ -260,12 +260,14 @@ export const VoiceSessionProvider: React.FC<{ children: ReactNode }> = ({ childr
     [],
   );
 
+  const handleTurnMetrics = useCallback((payload: TurnMetricsPayload) => {
+    storeApi().setLatestTurnMetrics(payload);
+  }, []);
+
   const { commitTurn, clearTranscript } = useVoiceSessionStream({
     onStateChanged: handleStateChanged,
     onSettingsUpdated: handleSettingsUpdated,
-    onTurnMetrics: (payload) => {
-      storeApi().setLatestTurnMetrics(payload);
-    },
+    onTurnMetrics: handleTurnMetrics,
     onTurnComplete: handleTurnComplete,
     onHydrated: handleHydrated,
   });

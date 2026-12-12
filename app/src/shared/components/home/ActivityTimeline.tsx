@@ -10,6 +10,7 @@ import { readArtifact } from "@/services/artifactService";
 import { getTaskLogTail } from "@/services/pipelineService";
 import { ACTIVITY_COPY } from "@/data/homeCopy";
 import type { SessionArtifactSummary } from "@/services/eventsService";
+import { PerfProfiler } from "@/shared/lib/voxPerf";
 
 const SUMMARY_MAX_CHARS = 120;
 
@@ -213,6 +214,7 @@ export const ActivityTimeline = memo(() => {
   if (stepGroups.length === 0 && artifacts.length === 0) return null;
 
   return (
+    <PerfProfiler id="ActivityTimeline">
     <div
       data-testid="activity-timeline"
       className="flex w-full flex-col gap-3 bg-transparent text-left"
@@ -245,6 +247,7 @@ export const ActivityTimeline = memo(() => {
         </div>
       )}
     </div>
+    </PerfProfiler>
   );
 });
 
