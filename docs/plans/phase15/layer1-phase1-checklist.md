@@ -373,15 +373,44 @@ Total src line hits=48 in 21 files (recount: `rg -n 'paths::(try_)?get\(\)' app/
 ## B3 — HotkeyDriver port (Backend · RED→GREEN, desktop + Android green at end)
 
 - Depends on: B1, B2.
-- `app/src-tauri/src/core/mod.rs` (or B0-pinned home) — `trait HotkeyDriver` (register/unregister; `HotkeyAction` delivery semantics unchanged)
+- Status: DONE (see commit).
+- `core/events.rs` — `trait HotkeyDriver { fn register(&self, shortcut_str: &str, hotkey_tx: UnboundedSender<HotkeyAction>) -> Result<(), DictationError> }`
+  (B0-P3 pin); `HotkeyAction` enum moves here beside the trait and is
+  re-exported from `services/dictation/hotkey.rs` (existing paths preserved).
+  Re-exported from `core/mod.rs`.
 - `app/src-tauri/src/services/dictation/hotkey.rs`
-  - `register_global_hotkey<R: Runtime>(app, …)` → core logic takes `Arc<dyn HotkeyDriver>`; Tauri registration removed from core file
-  - `init_dictation_hotkey_listener<R: Runtime>(app, …)` → driver-based signature; `vox.sock` listener logic unchanged
-- `app/src-tauri/src/services/dictation/mod.rs` — re-export/signature updates
-- `app/src-tauri/src/adapters/tauri_hotkey_driver.rs` — NEW, `#[cfg(desktop)]`: `tauri-plugin-global-shortcut` registration impl
-- `app/src-tauri/src/adapters/mod.rs` — non-desktop no-op driver type (Android: no registration, as today)
-- `app/src-tauri/src/lib.rs` — construct driver at boot; pass into dictation init + core state wiring
-- Done: `rg AppHandle app/src-tauri/src/services/dictation` = 0 (core-bound files); desktop + Android `--lib` clippy clean in one sweep.
+  - `register_global_hotkey` deleted from core (body moved verbatim to the
+    shell adapter, including unregister-all-then-bind semantics, parse and
+    bind error mapping to `DictationError::HotkeyRegistrationFailed`, and
+    press/release channel delivery).
+  - `init_dictation_hotkey_listener(app, shortcut_str, runtime_handle, hotkey_driver: Arc<dyn HotkeyDriver>)`;
+    tail call is now `hotkey_driver.register(shortcut_str, tx)`. The
+    `vox.sock` Wayland listener (linux cfg) and the listener loop are
+    unchanged core logic.
+- `app/src-tauri/src/adapters/tauri_hotkey_driver.rs` — NEW:
+  `TauriHotkeyDriver<R>` (`#[cfg(desktop)]`) wraps
+  `tauri-plugin-global-shortcut`; `NoopHotkeyDriver` (`#[cfg(not(desktop))]`)
+  registers nothing (Android has no registration today — preserved, not
+  invented). The no-op type lives in this file's cfg arm rather than in
+  `adapters/mod.rs` so `mod.rs` stays declarations/re-exports only.
+- `app/src-tauri/src/adapters/mod.rs` — declares module; cfg-gated re-exports.
+- `app/src-tauri/src/core/state.rs` — `AppState` gains
+  `hotkey_driver: Arc<dyn HotkeyDriver>`; the five boot ports are bundled
+  into `AppStatePorts` (argument bundling per backend guide; `new` would
+  otherwise exceed clippy's argument limit).
+- `app/src-tauri/src/lib.rs` — boot constructs the platform driver
+  (desktop: `TauriHotkeyDriver::new(app.handle().clone())`; non-desktop:
+  `NoopHotkeyDriver`), passes it to `AppState::new` and to
+  `init_dictation_hotkey_listener`. `config/dispatch.rs` hotkey-change
+  re-registration passes `state.runtime_handle.clone()` +
+  `Arc::clone(&state.hotkey_driver)`.
+- Evidence: `rg 'global_shortcut|register_global_hotkey' services/dictation core`
+  = 0; `rg AppHandle services/dictation` residual = hotkey.rs (listener-loop
+  state resolution + tray window — B4 items), output_router.rs (app/db params
+  — B4), dictation/mod.rs (non-desktop stub signature — B4/cfg parity).
+  No registration-path AppHandle remains in core.
+- Done: desktop lib clippy clean + Android lib clippy clean in one batch
+  (gate outputs in commit report).
 
 ## B4 — AppHandle eradication, core-bound files (Backend · RED→GREEN, lib+bins green at end)
 

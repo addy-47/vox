@@ -596,7 +596,7 @@ pub fn run() {
             // Notification channels must exist before any transient alert can be
             // posted; a notification naming an absent channel is silently dropped.
             #[cfg(target_os = "android")]
-            services::notifications::transient::ensure_channels(app.handle());
+            crate::adapters::tauri_alert_sink::ensure_channels(app.handle());
 
             // Pre-warm BPE tokenizer vocabulary to eliminate Turn 1 dispatch latency
             ThreadBuilder::new()
@@ -746,12 +746,25 @@ pub fn run() {
             );
             let alert_sink: Arc<dyn crate::core::events::AlertSink> =
                 Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone()));
+            let hotkey_driver: Arc<dyn crate::core::events::HotkeyDriver> = {
+                #[cfg(desktop)]
+                {
+                    Arc::new(crate::adapters::TauriHotkeyDriver::new(app.handle().clone()))
+                }
+                #[cfg(not(desktop))]
+                {
+                    Arc::new(crate::adapters::NoopHotkeyDriver)
+                }
+            };
 
             let mut app_state = AppState::new(
-                event_sink,
-                alert_sink,
-                runtime_handle,
-                crate::utils::paths::get().root,
+                crate::core::state::AppStatePorts {
+                    event_sink,
+                    alert_sink,
+                    runtime_handle,
+                    hotkey_driver,
+                    paths_root: crate::utils::paths::get().root,
+                },
                 Some(log_guard),
                 Arc::clone(&telemetry_state),
                 db,
@@ -854,6 +867,7 @@ pub fn run() {
                         app.handle(),
                         &s.dictation.hotkey,
                         state_arc.runtime_handle.clone(),
+                        Arc::clone(&state_arc.hotkey_driver),
                     ) {
                         log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
                     }

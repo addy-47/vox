@@ -225,7 +225,7 @@ async fn handle_dictation_side_effects<R: tauri::Runtime>(
                 "[Dictation::Trace] Settings mutation: re-registering global dictation hotkey: '{}'",
                 new_shortcut
             );
-            if let Err(e) = init_dictation_hotkey_listener(app, new_shortcut, state.runtime_handle.clone()) {
+            if let Err(e) = init_dictation_hotkey_listener(app, new_shortcut, state.runtime_handle.clone(), std::sync::Arc::clone(&state.hotkey_driver)) {
                 log::warn!(
                     "[Dictation::Trace] Failed to re-register dictation hotkey: {:?}",
                     e

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::core::state::InteractionOwner;
 use crate::{
     core::{
-        error::PipelineError,
+        error::{DictationError, PipelineError},
         state::AppWindow,
     },
     persistence::PersonalMemoryRecord,
@@ -610,6 +610,27 @@ pub enum DeliveryOutcome {
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: IpcEvent) -> Result<(), String>;
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
+}
+
+/// Actions triggered by the global dictation shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    Press,
+    Release,
+    Toggle,
+}
+
+/// Host port for registering OS-level global shortcuts. Implementations
+/// unregister previous bindings before binding the new shortcut's press
+/// and release events to the given channel (today's registration
+/// semantics). Implementations live in the shell (`adapters/`); the
+/// `vox.sock` listener that feeds the same channel stays core-owned.
+pub trait HotkeyDriver: Send + Sync {
+    fn register(
+        &self,
+        shortcut_str: &str,
+        hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    ) -> Result<(), DictationError>;
 }
 
 /// Host port for delivering ephemeral user alerts (desktop native

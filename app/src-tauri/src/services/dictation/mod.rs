@@ -15,6 +15,7 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
     _app: &tauri::AppHandle<R>,
     _hotkey: &str,
     _runtime_handle: tokio::runtime::Handle,
+    _hotkey_driver: std::sync::Arc<dyn crate::core::events::HotkeyDriver>,
 ) -> Result<(), String> {
     Ok(())
 }

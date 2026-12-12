@@ -47,15 +47,23 @@ pub mod remote_server;
 /// shape used by `ipc/tray.rs`.
 #[cfg(not(desktop))]
 pub mod remote_server {
+    /// Mirrors `super::remote_server::RemoteSetupConfig` (desktop module);
+    /// only one arm compiles per target.
+    pub struct RemoteSetupConfig {
+        pub connection_string: String,
+        pub ssh_port: Option<u16>,
+        pub identity_key_path: Option<String>,
+        pub remote_path: String,
+        pub server_port: u16,
+    }
+
     /// Always fails. Remote provisioning requires an `ssh` client, which stock
     /// Android does not ship.
     pub fn start_remote_setup<R: tauri::Runtime + 'static>(
         _app: tauri::AppHandle<R>,
-        _connection_string: String,
-        _ssh_port: Option<u16>,
-        _identity_key_path: Option<String>,
-        _remote_path: String,
-        _server_port: u16,
+        _event_sink: std::sync::Arc<dyn crate::core::events::EventSink>,
+        _runtime_handle: tokio::runtime::Handle,
+        _config: RemoteSetupConfig,
     ) -> Result<(), String> {
         log::warn!(
             "[SetupRemote] Remote server provisioning is unavailable on this platform (no ssh client)."

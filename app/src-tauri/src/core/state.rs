@@ -21,7 +21,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use crate::{
     config::VoxSettings,
     core::{
-        events::{AlertSink, EventSink, IpcEvent, PipelineMode, VoxEvent},
+        events::{AlertSink, EventSink, HotkeyDriver, IpcEvent, PipelineMode, VoxEvent},
         metrics::TurnMetricsCollector,
     },
     harness::{
@@ -169,6 +169,15 @@ impl From<InteractionState> for u32 {
     }
 }
 
+/// Host ports and boot plumbing injected into `AppState` by the shell.
+pub struct AppStatePorts {
+    pub event_sink: Arc<dyn EventSink>,
+    pub alert_sink: Arc<dyn AlertSink>,
+    pub runtime_handle: tokio::runtime::Handle,
+    pub hotkey_driver: Arc<dyn HotkeyDriver>,
+    pub paths_root: PathBuf,
+}
+
 pub struct AppState {
     pub engine: Arc<TokioMutex<Option<VoxEngine>>>,
     pub realtime_engine: TokioMutex<Option<RealtimeActor>>,
@@ -224,19 +233,24 @@ pub struct AppState {
     pub event_sink: Arc<dyn EventSink>,
     pub alert_sink: Arc<dyn AlertSink>,
     pub runtime_handle: tokio::runtime::Handle,
+    pub hotkey_driver: Arc<dyn HotkeyDriver>,
     pub paths_root: PathBuf,
 }
 
 impl AppState {
     pub fn new(
-        event_sink: Arc<dyn EventSink>,
-        alert_sink: Arc<dyn AlertSink>,
-        runtime_handle: tokio::runtime::Handle,
-        paths_root: PathBuf,
+        ports: AppStatePorts,
         log_guard: Option<WorkerGuard>,
         telemetry: Arc<TelemetryState>,
         db: Arc<VoxDb>,
     ) -> Self {
+        let AppStatePorts {
+            event_sink,
+            alert_sink,
+            runtime_handle,
+            hotkey_driver,
+            paths_root,
+        } = ports;
         let settings = VoxSettings::load();
         telemetry
             .is_private_mode
@@ -382,6 +396,7 @@ impl AppState {
             event_sink,
             alert_sink,
             runtime_handle,
+            hotkey_driver,
             paths_root,
         }
     }

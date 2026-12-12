@@ -1,14 +1,13 @@
 use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     core::{
         engine::start_audio_engine,
         error::DictationError,
-        events::VoxEvent,
+        events::{HotkeyDriver, VoxEvent},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
@@ -16,13 +15,7 @@ use crate::{
     tray::{ensure_tray_window, setup_linux_virtual_layer},
 };
 
-/// Actions triggered by the global dictation shortcut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HotkeyAction {
-    Press,
-    Release,
-    Toggle,
-}
+pub use crate::core::events::HotkeyAction;
 
 #[cfg(target_os = "linux")]
 static WAYLAND_SOCKET_INITIALIZED: std::sync::atomic::AtomicBool =
@@ -31,78 +24,12 @@ static WAYLAND_SOCKET_INITIALIZED: std::sync::atomic::AtomicBool =
 static HOTKEY_SENDER: parking_lot::RwLock<Option<UnboundedSender<HotkeyAction>>> =
     parking_lot::RwLock::new(None);
 
-/// Register the global dictation shortcut with press and release listener hooks.
-pub fn register_global_hotkey<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    shortcut_str: &str,
-    hotkey_tx: UnboundedSender<HotkeyAction>,
-) -> Result<(), DictationError> {
-    if let Err(e) = app.global_shortcut().unregister_all() {
-        log::warn!(
-            "[Dictation::Trace] Failed to unregister previous shortcuts: {:?}",
-            e
-        );
-    }
-
-    let shortcut: Shortcut = shortcut_str.parse().map_err(|e| {
-        log::error!(
-            "[Dictation::Trace] Failed to parse hotkey string '{}': {:?}",
-            shortcut_str,
-            e
-        );
-        DictationError::HotkeyRegistrationFailed {
-            message: format!("Invalid shortcut string: {:?}", e),
-        }
-    })?;
-
-    let shortcut_clone = shortcut_str.to_string();
-
-    let res = app
-        .global_shortcut()
-        .on_shortcut(shortcut, move |_app, _sc, event| match event.state() {
-            ShortcutState::Pressed => {
-                log::info!(
-                    "[Dictation::Trace] OS Global Shortcut Pressed: '{}'",
-                    shortcut_clone
-                );
-                if let Err(e) = hotkey_tx.send(HotkeyAction::Press) {
-                    log::warn!("[Dictation::Trace] Failed to queue Press action: {}", e);
-                }
-            }
-            ShortcutState::Released => {
-                log::info!(
-                    "[Dictation::Trace] OS Global Shortcut Released: '{}'",
-                    shortcut_clone
-                );
-                if let Err(e) = hotkey_tx.send(HotkeyAction::Release) {
-                    log::warn!("[Dictation::Trace] Failed to queue Release action: {}", e);
-                }
-            }
-        });
-
-    if let Err(e) = res {
-        log::error!(
-            "[Dictation::Trace] Failed to register global shortcut '{}': {:?}",
-            shortcut_str,
-            e
-        );
-        return Err(DictationError::HotkeyRegistrationFailed {
-            message: format!("Failed to register shortcut '{}': {:?}", shortcut_str, e),
-        });
-    }
-
-    log::info!(
-        "[Dictation::Trace] Successfully registered global shortcut '{}' with press/release hooks.",
-        shortcut_str
-    );
-    Ok(())
-}
-
 /// Spawns the async dictation hotkey listener loop and registers global shortcut with OS.
 pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
     app: &AppHandle<R>,
     shortcut_str: &str,
     runtime_handle: tokio::runtime::Handle,
+    hotkey_driver: Arc<dyn HotkeyDriver>,
 ) -> Result<(), DictationError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyAction>();
     let app_handle = app.clone();
@@ -260,7 +187,7 @@ pub fn init_dictation_hotkey_listener<R: tauri::Runtime>(
         }
     });
 
-    register_global_hotkey(app, shortcut_str, tx)
+    hotkey_driver.register(shortcut_str, tx)
 }
 
 #[cfg(target_os = "linux")]
