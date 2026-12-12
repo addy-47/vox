@@ -96,12 +96,20 @@ impl ConnectionConfig {
             AuthScheme::None
         };
 
+        // Store the resolved preset id so downstream lookups (probe preset
+        // seeding) hit even for custom servers resolved via protocol.
+        let resolved_preset_id = if preset.id == "unknown" {
+            provider_preset.map(|s| s.to_string())
+        } else {
+            Some(preset.id.to_string())
+        };
+
         Self {
             transport,
             base_url: resolved_base_url,
             model: model.to_string(),
             auth,
-            provider_preset: provider_preset.map(|s| s.to_string()),
+            provider_preset: resolved_preset_id,
             policy: preset,
         }
     }

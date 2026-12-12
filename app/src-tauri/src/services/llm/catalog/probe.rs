@@ -1102,7 +1102,7 @@ impl CapabilityProbeEngine {
         // probe miss: a model that completed one prompt without emitting the
         // probe tool must not be permanently recorded as tool-incapable when
         // the server itself declares tool support (RULE-PROV-08/09).
-        if supports_tools != Support::Supported && meta.supports_tools == Support::Supported {
+        if supports_tools == Support::Unsupported && meta.supports_tools == Support::Supported {
             log::info!(
                 "[Catalog::Probe] model={} declared tool support overrides empirical probe verdict {:?}",
                 config.model,

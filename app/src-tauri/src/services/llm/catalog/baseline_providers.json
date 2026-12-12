@@ -256,6 +256,10 @@
       "path": "reasoning_effort",
       "value": "none"
     },
+    "reasoning_on": {
+      "path": "reasoning_effort",
+      "value": "medium"
+    },
     "tool_choice": "auto",
     "stream_usage": false,
     "response_envelope": "chat",
@@ -787,6 +791,10 @@
     "reasoning_off": {
       "path": "reasoning_effort",
       "value": "none"
+    },
+    "reasoning_on": {
+      "path": "reasoning_effort",
+      "value": "medium"
     },
     "tool_choice": null,
     "stream_usage": true,

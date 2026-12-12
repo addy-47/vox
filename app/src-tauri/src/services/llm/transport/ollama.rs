@@ -177,6 +177,11 @@ pub fn build_request_body(
                 WireValue::Str(level) => serde_json::json!(level),
             };
             body.insert(off.path.to_string(), value);
+        } else {
+            log::warn!(
+                "[OllamaTransport] Reasoning disable requested but preset '{}' declares no reasoning-off control; provider default applies",
+                config.policy.id
+            );
         }
     } else if let Some(on) = &config.policy.reasoning_on {
         let value = match on.value {
@@ -184,6 +189,11 @@ pub fn build_request_body(
             WireValue::Str(level) => serde_json::json!(level),
         };
         body.insert(on.path.to_string(), value);
+    } else {
+        log::warn!(
+            "[OllamaTransport] Reasoning enable requested but preset '{}' declares no reasoning-on control; provider default applies",
+            config.policy.id
+        );
     }
 
     if let Some(ref tools) = request.tools {

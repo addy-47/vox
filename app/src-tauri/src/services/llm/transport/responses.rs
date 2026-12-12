@@ -269,6 +269,11 @@ pub fn build_request_body(
     }
     if request.options.reasoning == ReasoningMode::Disabled {
         log::warn!("[ResponsesTransport] Reasoning disable requested but the Responses API has no off-switch; sending without reasoning parameters.");
+    } else {
+        body.insert(
+            "reasoning".to_string(),
+            serde_json::json!({ "effort": "medium" }),
+        );
     }
     if let Some(top_p) = request.options.top_p {
         body.insert("top_p".to_string(), serde_json::json!(top_p));

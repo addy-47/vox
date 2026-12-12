@@ -836,8 +836,44 @@ pub(crate) async fn resolve_llm_execution_params(
     settings: &VoxSettings,
 ) -> LlmExecutionParams {
     let model_id = settings.llm.active_model();
+    let user = load_user_model_params(db, model_id).await;
+    let auto = AutoMaxCeilings::resolve(settings, model_id);
 
-    let user_params = match db.connect() {
+    let context_window = user
+        .context_window
+        .map(|value| auto.clamp_context(value))
+        .unwrap_or(auto.context_window);
+    let max_output_tokens = user
+        .max_output_tokens
+        .map(|value| auto.clamp_output(value))
+        .or(auto.max_output_tokens);
+
+    log::info!(
+        "[Pipeline::Session] Resolved params model={} context_window={} max_output_tokens={:?} temperature={} reasoning_enabled={}",
+        model_id,
+        context_window,
+        max_output_tokens,
+        user.temperature,
+        user.reasoning_enabled
+    );
+    LlmExecutionParams {
+        context_window,
+        max_output_tokens,
+        temperature: user.temperature,
+        reasoning_enabled: user.reasoning_enabled,
+    }
+}
+
+/// Explicit per-model user configuration from the models table.
+struct UserModelParams {
+    context_window: Option<u32>,
+    max_output_tokens: Option<u32>,
+    temperature: f32,
+    reasoning_enabled: bool,
+}
+
+async fn load_user_model_params(db: &VoxDb, model_id: &str) -> UserModelParams {
+    let raw = match db.connect() {
         Ok(conn) => get_model_parameters(&conn, model_id).await.unwrap_or_default(),
         Err(e) => {
             log::warn!(
@@ -847,65 +883,89 @@ pub(crate) async fn resolve_llm_execution_params(
             serde_json::json!({})
         }
     };
-    let user_context = user_params
-        .get("context_window")
-        .and_then(|v| v.as_u64())
-        .filter(|v| *v > 0)
-        .map(|v| v as u32);
-    let user_max_output = user_params
-        .get("max_output_tokens")
-        .and_then(|v| v.as_u64())
-        .filter(|v| *v > 0)
-        .map(|v| v as u32);
-    let temperature = user_params
-        .get("temperature")
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32)
-        .unwrap_or(DEFAULT_LLM_TEMPERATURE);
-    let reasoning_enabled = user_params
-        .get("reasoning_enabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    UserModelParams {
+        context_window: raw
+            .get("context_window")
+            .and_then(|v| v.as_u64())
+            .filter(|v| *v > 0)
+            .map(|v| v as u32),
+        max_output_tokens: raw
+            .get("max_output_tokens")
+            .and_then(|v| v.as_u64())
+            .filter(|v| *v > 0)
+            .map(|v| v as u32),
+        temperature: raw
+            .get("temperature")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(DEFAULT_LLM_TEMPERATURE),
+        reasoning_enabled: raw
+            .get("reasoning_enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+    }
+}
 
-    let cached = read_cached_capabilities(capability_kind(settings), model_id);
-    let baseline = get_baseline_spec(model_id);
-    let preset_context = match settings
-        .llm
-        .runtime_target(Some(&settings.providers.llm))
-    {
-        LlmRuntimeTarget::Server { provider_id, .. }
-        | LlmRuntimeTarget::Cloud { provider_id, .. } => provider_id
-            .as_deref()
-            .and_then(lookup_preset)
-            .and_then(|preset| preset.context_window),
-        LlmRuntimeTarget::Embedded | LlmRuntimeTarget::Unresolved { .. } => None,
-    };
+/// Automatic maxima from capabilities cache, baseline catalog, and preset
+/// metadata. User overrides win when present but are clamped to the known
+/// ceiling so a stale value cannot exceed what the model actually offers.
+struct AutoMaxCeilings {
+    context_window: usize,
+    max_output_tokens: Option<usize>,
+    context_ceiling: Option<u32>,
+    output_ceiling: Option<u32>,
+}
 
-    let context_window = user_context
-        .or_else(|| cached.as_ref().and_then(|caps| caps.context_window))
-        .or_else(|| baseline.as_ref().and_then(|spec| spec.context_window))
-        .or(preset_context)
-        .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
-        .max(MIN_LLM_CONTEXT_WINDOW) as usize;
-    let max_output_tokens = user_max_output
-        .or_else(|| cached.as_ref().and_then(|caps| caps.max_output_tokens))
-        .or_else(|| baseline.as_ref().and_then(|spec| spec.max_output_tokens))
-        .filter(|v| *v > 0)
-        .map(|v| v as usize);
+impl AutoMaxCeilings {
+    fn resolve(settings: &VoxSettings, model_id: &str) -> Self {
+        let cached = read_cached_capabilities(capability_kind(settings), model_id);
+        let baseline = get_baseline_spec(model_id);
+        let preset_context = match settings.llm.runtime_target(Some(&settings.providers.llm)) {
+            LlmRuntimeTarget::Server { provider_id, .. }
+            | LlmRuntimeTarget::Cloud { provider_id, .. } => provider_id
+                .as_deref()
+                .and_then(lookup_preset)
+                .and_then(|preset| preset.context_window),
+            LlmRuntimeTarget::Embedded | LlmRuntimeTarget::Unresolved { .. } => None,
+        };
+        let context_ceiling = [
+            cached.as_ref().and_then(|caps| caps.context_window),
+            baseline.as_ref().and_then(|spec| spec.context_window),
+            preset_context,
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        let output_ceiling = [
+            cached.as_ref().and_then(|caps| caps.max_output_tokens),
+            baseline.as_ref().and_then(|spec| spec.max_output_tokens),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        Self {
+            context_window: context_ceiling
+                .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+                .max(MIN_LLM_CONTEXT_WINDOW) as usize,
+            max_output_tokens: output_ceiling.filter(|v| *v > 0).map(|v| v as usize),
+            context_ceiling,
+            output_ceiling,
+        }
+    }
 
-    log::info!(
-        "[Pipeline::Session] Resolved params model={} context_window={} max_output_tokens={:?} temperature={} reasoning_enabled={}",
-        model_id,
-        context_window,
-        max_output_tokens,
-        temperature,
-        reasoning_enabled
-    );
-    LlmExecutionParams {
-        context_window,
-        max_output_tokens,
-        temperature,
-        reasoning_enabled,
+    fn clamp_context(&self, user_value: u32) -> usize {
+        let ceiling = self
+            .context_ceiling
+            .map(|ceiling| ceiling.max(MIN_LLM_CONTEXT_WINDOW));
+        let clamped = ceiling.map_or(user_value, |ceiling| user_value.min(ceiling));
+        clamped.max(MIN_LLM_CONTEXT_WINDOW) as usize
+    }
+
+    fn clamp_output(&self, user_value: u32) -> usize {
+        let clamped = self
+            .output_ceiling
+            .map_or(user_value, |ceiling| user_value.min(ceiling));
+        clamped.max(1) as usize
     }
 }
 

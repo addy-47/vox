@@ -266,6 +266,11 @@ fn populate_sampling_options(
                 WireValue::Str(level) => serde_json::json!(level),
             };
             super::insert_dotted(body, off.path, value);
+        } else {
+            log::warn!(
+                "[ChatCompletions] Reasoning disable requested but preset '{}' declares no reasoning-off control; provider default applies",
+                config.policy.id
+            );
         }
     } else if let Some(on) = &config.policy.reasoning_on {
         let value = match on.value {
@@ -273,6 +278,11 @@ fn populate_sampling_options(
             WireValue::Str(level) => serde_json::json!(level),
         };
         super::insert_dotted(body, on.path, value);
+    } else {
+        log::warn!(
+            "[ChatCompletions] Reasoning enable requested but preset '{}' declares no reasoning-on control; provider default applies",
+            config.policy.id
+        );
     }
 }
 
