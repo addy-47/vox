@@ -179,15 +179,20 @@ impl PromptBuilderStage {
 }
 
 /// Lightweight runtime environment anchor for the fixed prompt prefix.
-/// Values are process-static, so the prefix stays stable across turns.
+/// Captured once per process so the prefix stays byte-stable across turns.
 fn environment_anchor() -> String {
-    let working_dir = std::env::current_dir()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
-    format!(
-        "Environment: operating system {}, architecture {}, working directory {}.",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        working_dir
-    )
+    static ANCHOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ANCHOR
+        .get_or_init(|| {
+            let working_dir = std::env::current_dir()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| "unknown".to_string());
+            format!(
+                "Environment: operating system {}, architecture {}, working directory {}.",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                working_dir
+            )
+        })
+        .clone()
 }

@@ -221,7 +221,12 @@ impl StreamRoutingStage {
                     });
                 }
 
-                match response_rx.recv_timeout(timeout_interval) {
+                let wait = if pending_token_ipc.is_empty() {
+                    timeout_interval
+                } else {
+                    TOKEN_IPC_COALESCE_WINDOW
+                };
+                match response_rx.recv_timeout(wait) {
                     Ok(resp) => {
                         last_activity = std::time::Instant::now();
                         resp
