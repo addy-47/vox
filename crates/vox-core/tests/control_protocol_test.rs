@@ -222,7 +222,7 @@ async fn runtime_snapshot_over_socket_returns_recognized_snapshot() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut attempt = 0u32;
-    let mut response = Value::Null;
+    let mut response: Value;
     loop {
         attempt += 1;
         response = exchange_json(
@@ -511,7 +511,6 @@ async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
             dictation_arm: Some(true),
             dictation_interaction_mode: Some(DictationInteractionMode::Ptt),
             dictation_output_mode: Some(DictationOutputMode::Paste),
-            ..BootOverride::default()
         },
     )
     .await
