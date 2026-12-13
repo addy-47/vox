@@ -75,27 +75,15 @@ jni = "0.21"
 ndk-context = "0.1"
 
 [dev-dependencies]
-# Crates named directly by tests/benches (moved to vox-core for the lib;
-# retained here dev-only so test targets keep compiling unchanged).
-turso = { version = "=0.9.0-pre.9" }
-hound = "3.5"
+# Crates named directly by the remaining shell tests (ipc_command_registration,
+# remote fanout) and the shell test-support tree, incl. path-included
+# vox-core common files (dirs/tempfile via paths.rs). Pruned 2026-12-13:
+# pure seams moved to vox-core tests, which carry their own dev-deps.
 futures-util = "0.3"
 crossbeam-channel = "0.5"
 ringbuf = "0.4.7"
-zip = "2.0"
 tokio-util = "0.7"
-libc = "0.2"
-hex = "0.4"
-tar = "0.4"
-flate2 = "1.0"
 dirs = "6"
-sha2 = "0.10"
-chrono = "0.4"
-env_logger = "0.11"
-nexus = { package = "nexuss", version = "0.1.3" }
-reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls", "charset", "http2", "system-proxy", "json", "blocking"] }
-sysinfo = "0.30"
-tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-webpki-roots"] }
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }
 # `test-util` gives the test tree a deterministic clock, so a timeout is
