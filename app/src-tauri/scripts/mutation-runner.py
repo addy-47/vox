@@ -67,12 +67,30 @@ def remote_target() -> str:
     return match.group(0)
 
 
+RESOLUTION_ERROR = "no test target named"
+
+
+def package_of(mutant):
+    return mutant.get("package") or mutant["test"].get("package")
+
+
 def test_command(mutant) -> str:
     binary = mutant["test"]["binary"]
     filter_name = mutant["test"].get("filter")
-    cmd = ["cargo", "nextest", "run", "--test", binary, "--release", "--test-threads=1", "--no-fail-fast"]
+    cmd = ["cargo", "nextest", "run"]
+    if package_of(mutant):
+        cmd += ["-p", package_of(mutant)]
+    cmd += ["--test", binary, "--release", "--test-threads=1", "--no-fail-fast"]
     if filter_name:
         cmd += ["-E", f"test({filter_name})"]
+    return " ".join(shlex.quote(part) for part in cmd)
+
+
+def preflight_command(package, binary) -> str:
+    cmd = ["cargo", "nextest", "run"]
+    if package:
+        cmd += ["-p", package]
+    cmd += ["--test", binary, "--release", "--no-run"]
     return " ".join(shlex.quote(part) for part in cmd)
 
 
@@ -211,6 +229,7 @@ def main():
     ap.add_argument("--mode", choices=["local", "remote"], default="local")
     ap.add_argument("--smoke", action="store_true", help="run only mutants tagged smoke: true")
     ap.add_argument("--dry-run", action="store_true", help="validate inputs without applying mutants")
+    ap.add_argument("--print-commands", action="store_true", help="print built test/pre-flight commands and exit")
     ap.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     ap.add_argument("--ids", help="comma-separated mutant ids to run (targeted re-run)")
     args = ap.parse_args()
@@ -228,6 +247,18 @@ def main():
             raise SystemExit("no mutants tagged smoke: true")
     log(f"{len(mutants)} mutant(s); mode={args.mode}; dry_run={args.dry_run}")
 
+    if args.print_commands:
+        seen_pairs = set()
+        for m in mutants:
+            if m.get("skip_reason"):
+                continue
+            pair = (package_of(m), m["test"]["binary"])
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                log(f"PREFLIGHT {pair[0] or '(default)'} {pair[1]}: {preflight_command(*pair)}")
+            log(f"CMD {m['id']}: {test_command(m)}")
+        return
+
     if args.dry_run:
         for m in mutants:
             if m.get("skip_reason"):
@@ -241,6 +272,33 @@ def main():
                 raise SystemExit(f"{m['id']}: target occurs {count} times in {path}")
             log(f"OK {m['id']} {m['name']}")
         return
+
+    # Pre-flight: prove every (package, binary) test command resolves and
+    # compiles BEFORE any mutant is applied. A broken command aborts the
+    # campaign as NOT RUN — it must never reach kill detection, where a
+    # resolution error would masquerade as a kill.
+    preflight_pairs = []
+    for m in mutants:
+        if m.get("skip_reason"):
+            continue
+        pair = (package_of(m), m["test"]["binary"])
+        if pair not in preflight_pairs:
+            preflight_pairs.append(pair)
+    runner = run_local if args.mode == "local" else run_remote
+    for package, binary in preflight_pairs:
+        command = preflight_command(package, binary)
+        log(f"preflight: {command}")
+        code, seconds, output = runner(command, 900)
+        if code != 0 or RESOLUTION_ERROR in output:
+            tail = output[-1200:]
+            write_report([], args.mode, args.mutants, args.smoke,
+                         phase=f"NOT RUN — pre-flight failed for package={package} binary={binary}")
+            raise SystemExit(
+                f"NOT RUN: pre-flight command failed before any mutant was applied "
+                f"(package={package}, binary={binary}, exit={code}). "
+                f"Add the correct `package` to the mutant entries or fix the test target.\n{tail}"
+            )
+        log(f"preflight ok: package={package} binary={binary} in {seconds:.1f}s")
 
     results = []
     for m in mutants:
@@ -257,19 +315,33 @@ def main():
         path = APP_SRC_TAURI / m["file"]
         command = test_command(m)
         original = None
+        runner_error_tail = None
         try:
             original = apply_mutant(path, m["target"], m["replacement"])
             log(f"{m['id']}: applied to {m['file']}; running {command}")
             runner = run_local if args.mode == "local" else run_remote
             code, seconds, output = runner(command, 900)
-            killed = code != 0
-            results.append({
-                "id": m["id"], "name": m["name"], "test": m["test"]["binary"],
-                "killed": killed, "seconds": seconds,
-                "note": "expected-failure: " + m.get("expected", "test fails") if killed else "test passed under mutant",
-                "output_tail": output[-1200:],
-            })
-            log(f"{m['id']}: {'KILLED' if killed else 'SURVIVED'} in {seconds:.1f}s")
+            if RESOLUTION_ERROR in output:
+                # A cargo resolution failure is a runner error, NEVER a
+                # kill. Record it distinctly and abort the campaign below
+                # (after the finally block restores the production file).
+                runner_error_tail = output[-1200:]
+                results.append({
+                    "id": m["id"], "name": m["name"], "test": m["test"]["binary"],
+                    "killed": False, "seconds": seconds, "runner_error": True,
+                    "error": "runner error: cargo resolution failed — campaign NOT RUN (resolution errors are never kills)",
+                    "output_tail": runner_error_tail,
+                })
+                log(f"{m['id']}: RUNNER ERROR (cargo resolution) — aborting campaign as NOT RUN")
+            else:
+                killed = code != 0
+                results.append({
+                    "id": m["id"], "name": m["name"], "test": m["test"]["binary"],
+                    "killed": killed, "seconds": seconds,
+                    "note": "expected-failure: " + m.get("expected", "test fails") if killed else "test passed under mutant",
+                    "output_tail": output[-1200:],
+                })
+                log(f"{m['id']}: {'KILLED' if killed else 'SURVIVED'} in {seconds:.1f}s")
         except subprocess.TimeoutExpired:
             results.append({
                 "id": m["id"], "name": m["name"], "test": m["test"]["binary"],
@@ -291,6 +363,13 @@ def main():
                 log(f"{m['id']}: production file reverted")
         write_report(results, args.mode, args.mutants, args.smoke,
                      phase=f"CAMPAIGN IN PROGRESS — {len(results)}/{len(mutants)}")
+        if runner_error_tail is not None:
+            write_report(results, args.mode, args.mutants, args.smoke,
+                         phase=f"NOT RUN — cargo resolution failed at mutant {m['id']}; no verdicts recorded for this campaign")
+            raise SystemExit(
+                f"NOT RUN: cargo resolution error at mutant {m['id']} — aborted campaign; "
+                f"this is a runner error, never a kill.\n{runner_error_tail}"
+            )
     write_report(results, args.mode, args.mutants, args.smoke)
     if any(not r["killed"] and "error" in r for r in results):
         raise SystemExit("campaign had inconclusive mutants — see report")
