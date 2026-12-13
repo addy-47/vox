@@ -28,7 +28,10 @@ use crate::{
     },
     monitoring::snapshots::MonitoringState,
     persistence::{PersistenceEvent, VoxDb},
-    pipeline::assistant::TurnAccumulator,
+    pipeline::{
+        assistant::TurnAccumulator,
+        dictation::{DictationInteractionMode, DictationOutputMode},
+    },
     services::{
         llm::LlmProvider,
         realtime::RealtimeActor,
@@ -185,6 +188,12 @@ pub struct AppState {
     pub _log_guard: Option<WorkerGuard>,
     pub telemetry: Arc<TelemetryState>,
     pub dictation_last_transcript: ParkingMutex<Option<String>>,
+    /// Pre-override dictation trio (enabled, interaction mode, output
+    /// mode) recorded by boot when an ephemeral `BootOverride` is
+    /// applied; `None` when no override was applied. Persisted settings
+    /// snapshots scrub the trio back to these values (RULE-CLI-07).
+    pub pre_override_dictation:
+        ParkingMutex<Option<(bool, DictationInteractionMode, DictationOutputMode)>>,
     pub conversation_id: Arc<AtomicU64>,
     pub runtime_status: Arc<AtomicU32>,
     pub main_window_destroyed: Arc<AtomicBool>,
@@ -264,6 +273,7 @@ impl AppState {
             _log_guard: log_guard,
             telemetry: Arc::clone(&telemetry),
             dictation_last_transcript: ParkingMutex::new(None),
+            pre_override_dictation: ParkingMutex::new(None),
             conversation_id: Arc::new(AtomicU64::new(0)),
             runtime_status: Arc::new(AtomicU32::new(RuntimeStatus::Initializing as u32)),
             main_window_destroyed: Arc::new(AtomicBool::new(false)),
@@ -329,6 +339,27 @@ impl AppState {
             hotkey_driver,
             paths,
         }
+    }
+
+    /// Live settings snapshot safe to persist: when a boot override was
+    /// recorded, the ephemeral dictation trio is restored to its
+    /// pre-override values so it can never reach `settings.jsonc`
+    /// (RULE-CLI-07). No record means a plain live clone — GUI dictation
+    /// changes persist exactly as before.
+    pub fn scrubbed_settings_snapshot(&self) -> VoxSettings {
+        let mut snapshot = self
+            .settings
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some((enabled, interaction_mode, output_mode)) =
+            *self.pre_override_dictation.lock()
+        {
+            snapshot.dictation.enabled = enabled;
+            snapshot.dictation.interaction_mode = interaction_mode;
+            snapshot.dictation.output_mode = output_mode;
+        }
+        snapshot
     }
 
     /// Dynamically resolves the base system prompt according to active pipeline mode.

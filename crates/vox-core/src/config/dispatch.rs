@@ -530,11 +530,9 @@ pub async fn schedule_debounced_save(state: Arc<AppState>) {
         handle.abort();
     }
 
-    let snapshot = state
-        .settings
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    // Scrubbed at snapshot time so an ephemeral boot override's dictation
+    // trio can never reach disk via this debounced save (RULE-CLI-07).
+    let snapshot = state.scrubbed_settings_snapshot();
 
     let paths = Arc::clone(&state.paths);
     let handle = state.runtime_handle.clone().spawn(async move {

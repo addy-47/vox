@@ -112,7 +112,6 @@ pub struct VoxRuntime {
     shutdown_signal: Arc<Notify>,
     _control_abort: Option<tokio::task::AbortHandle>,
     _persistence_worker: Option<std::thread::JoinHandle<()>>,
-    pre_override_dictation: Option<(bool, DictationInteractionMode, DictationOutputMode)>,
 }
 
 impl VoxRuntime {
@@ -205,7 +204,7 @@ impl VoxRuntime {
         app_state.persist_tx = parking_lot::Mutex::new(Some(persist_tx));
         let state = Arc::new(app_state);
 
-        let pre_override_dictation = apply_boot_override(&state, &boot_override);
+        apply_boot_override(&state, &boot_override);
         let shutdown_signal = Arc::new(Notify::new());
         let mut control_abort: Option<tokio::task::AbortHandle> = None;
 
@@ -332,7 +331,6 @@ impl VoxRuntime {
             shutdown_signal,
             _control_abort: control_abort,
             _persistence_worker: Some(persistence_handle),
-            pre_override_dictation,
         })
     }
 
@@ -358,24 +356,17 @@ impl VoxRuntime {
         let pending_save = state
             .runtime_handle
             .block_on(async { state.save_debounce.lock().await.take() });
-        if let Some((enabled, interaction_mode, output_mode)) = self.pre_override_dictation {
+        let override_recorded = state.pre_override_dictation.lock().is_some();
+        if override_recorded {
             // An ephemeral override is live in memory: abort any pending
-            // debounced save (its snapshot carries the override trio) and
-            // persist a scrubbed live snapshot instead, mirroring the GUI
-            // Exit flush (abort + synchronous save). Later in-run setting
-            // commands can still persist the trio — boot/shutdown alone
-            // never do.
+            // debounced save and persist the scrubbed snapshot instead,
+            // mirroring the GUI Exit flush (abort + synchronous save).
+            // Debounced/direct saves during the run already scrub at
+            // snapshot time via `scrubbed_settings_snapshot`.
             if let Some(handle) = pending_save {
                 handle.abort();
             }
-            let mut snapshot = state
-                .settings
-                .read()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone();
-            snapshot.dictation.enabled = enabled;
-            snapshot.dictation.interaction_mode = interaction_mode;
-            snapshot.dictation.output_mode = output_mode;
+            let snapshot = state.scrubbed_settings_snapshot();
             if let Err(e) = snapshot.save(&state.paths) {
                 log::warn!("[Shutdown] Scrubbed settings flush failed: {}", e);
             } else {
@@ -428,15 +419,12 @@ impl VoxRuntime {
 /// (RULE-CLI-07). Never calls `save`: a later settings command may
 /// persist the then-current snapshot, but boot/shutdown alone must
 /// leave the settings file byte-identical.
-fn apply_boot_override(
-    state: &Arc<AppState>,
-    boot_override: &BootOverride,
-) -> Option<(bool, DictationInteractionMode, DictationOutputMode)> {
+fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
     if boot_override.dictation_arm.is_none()
         && boot_override.dictation_interaction_mode.is_none()
         && boot_override.dictation_output_mode.is_none()
     {
-        return None;
+        return;
     }
     let mut settings = state
         .settings
@@ -456,13 +444,14 @@ fn apply_boot_override(
     if let Some(output) = boot_override.dictation_output_mode {
         settings.dictation.output_mode = output;
     }
+    drop(settings);
+    *state.pre_override_dictation.lock() = Some(pre_override);
     log::info!(
         "[Boot] Applied ephemeral dictation override arm={:?} mode={:?} output={:?}",
         boot_override.dictation_arm,
         boot_override.dictation_interaction_mode,
         boot_override.dictation_output_mode
     );
-    Some(pre_override)
 }
 
 /// Builds the telemetry atomics + aggregator worker (moved verbatim

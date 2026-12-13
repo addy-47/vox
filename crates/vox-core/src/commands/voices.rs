@@ -240,10 +240,11 @@ pub async fn set_active_voice(
             .write()
             .map_err(|e| VoxIpcError::Internal(format!("Settings lock poisoned: {}", e)))?;
         settings.tts.active_voice_id = id.clone();
-        settings
-            .save(&state.paths)
-            .map_err(|e| VoxIpcError::Internal(format!("Failed to persist active voice: {}", e)))?;
     }
+    state
+        .scrubbed_settings_snapshot()
+        .save(&state.paths)
+        .map_err(|e| VoxIpcError::Internal(format!("Failed to persist active voice: {}", e)))?;
     let conn = state
         .db
         .connect()

@@ -18,10 +18,11 @@ pub async fn complete_setup_wizard(
             .write()
             .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
         settings.system.setup_completed = true;
-        settings
-            .save(&state.paths)
-            .map_err(|e| VoxIpcError::Internal(format!("Failed to save settings: {}", e)))?;
     }
+    state
+        .scrubbed_settings_snapshot()
+        .save(&state.paths)
+        .map_err(|e| VoxIpcError::Internal(format!("Failed to save settings: {}", e)))?;
 
     let app_clone = app.clone();
     state.runtime_handle.clone().spawn(async move {

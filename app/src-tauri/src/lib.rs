@@ -799,19 +799,25 @@ pub fn run() {
                             log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state for write.");
                             p.into_inner()
                         });
+                    let mut auto_completed = false;
                     if !settings.system.setup_completed && vox_core::setup::check_setup_health(&vox_paths) {
                         log::info!("[BOOTSTRAP] Existing models detected. Auto-completing setup.");
                         settings.system.setup_completed = true;
-                        if let Err(e) = settings.save(&vox_paths) {
-                            log::warn!("[BOOTSTRAP] Failed to save settings on auto-completion: {}", e);
-                        }
+                        auto_completed = true;
                     }
 
-                    (
+                    let boot_values = (
                         settings.dictation.enabled,
                         settings.dictation.interaction_mode,
                         settings.system.setup_completed,
-                    )
+                    );
+                    drop(settings);
+                    if auto_completed {
+                        if let Err(e) = state.scrubbed_settings_snapshot().save(&vox_paths) {
+                            log::warn!("[BOOTSTRAP] Failed to save settings on auto-completion: {}", e);
+                        }
+                    }
+                    boot_values
                 };
 
                 let state: tauri::State<'_, Arc<AppState>> = handle.state();
@@ -948,11 +954,7 @@ pub fn run() {
                     let debounce = state.save_debounce.blocking_lock().take();
                     if let Some(handle) = debounce {
                         handle.abort();
-                        let snapshot = state
-                            .settings
-                            .read()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .clone();
+                        let snapshot = state.scrubbed_settings_snapshot();
                         if let Err(e) = snapshot.save(&state.paths) {
                             log::error!("[Vox] Final settings flush failed: {}", e);
                         } else {
