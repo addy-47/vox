@@ -9,8 +9,8 @@
 # (persistence/, utils/paths.rs SSOT, services/audio hot-path, remote
 # protocol dir, RC constants site, harness tier paths, atomics exemption).
 # Cross-root invariants (RC-SSO, last_seen_at single writer, RULE-ARCH-12
-# corpus) aggregate over both roots plus the shell package's
-# tests/benches/evals trees.
+# corpus) aggregate over both roots plus the shell package's tests tree
+# and vox-core's tests/benches/evals trees.
 #
 # Invariants checked:
 #   1. RULE-DB-01: Single Boundary — No SQL statements outside persistence/
@@ -25,7 +25,7 @@
 #      (both trees: app/src-tauri/tests/common and crates/vox-core/tests/common)
 #  10. RULE-HARN-01: 4-Tier Cognitive Boundary — harness/stages/tools must not exist; loop.rs and steps.rs must not contain TtsCommand, LlmCommand, or PersistenceEvent; loop.rs must not import stages or tools
 #  11. RULE-CONC-02: Encapsulated Cancellation — No direct turn_cancel_token().cancel() outside pipeline/atomics.rs
-#  12. RULE-ARCH-12: No unreferenced public functions (corpus: both crates' src + shell tests/benches/evals + vox-core tests)
+#  12. RULE-ARCH-12: No unreferenced public functions (corpus: both crates' src + shell tests + vox-core tests/benches/evals)
 #  13. RULE-ARCH-11: vox-core imports no tauri/gtk/webkit2gtk/clap and calls no
 #      println!/eprintln! in production code (test-fn regions exempt, matching
 #      RULE-ARCH-12's cfg(test) handling); cli/vox-cli + cli/vox-trigger, when
@@ -494,8 +494,9 @@ for cli_name in ("vox-cli", "vox-trigger"):
 # 12. RULE-ARCH-12: No unreferenced public functions
 # A public function with no call site is dead API surface. It also catches
 # wiring gaps where a setter/registration function exists but is never called.
-# Corpus: both crates' src trees + the shell package's tests/benches/evals
-# + crates/vox-core/tests (migrated seams are valid callers there too).
+# Corpus: both crates' src trees + the shell package's tests
+# + crates/vox-core/tests/benches/evals (migrated seams and benches/evals
+# are valid callers there since the B3/B4c moves).
 # ---------------------------------------------------------------------------
 
 def strip_rust_comments(text):
@@ -524,17 +525,17 @@ def strip_rust_comments(text):
     return "\n".join(out)
 
 
-# Benches and evals are valid callers of public library API. The vox-core
-# tests tree is a caller too: migrated seams live there now, so a pub fn
-# whose only callers moved to crates/vox-core/tests must not read as dead.
+# Benches and evals are valid callers of public library API. They now live
+# in vox-core (B4c), as do the migrated test seams: a pub fn whose only
+# callers moved to crates/vox-core/{tests,benches,evals} must not read as
+# dead. Absent dirs are skipped (the shell benches/evals trees are gone).
 extra_dirs = [
-    os.path.join(shell_pkg, d)
-    for d in ("tests", "benches", "evals")
-    if os.path.isdir(os.path.join(shell_pkg, d))
+    os.path.join(shell_pkg, "tests"),
+    os.path.join(repo_dir, "crates", "vox-core", "tests"),
+    os.path.join(repo_dir, "crates", "vox-core", "benches"),
+    os.path.join(repo_dir, "crates", "vox-core", "evals"),
 ]
-core_tests_dir = os.path.join(repo_dir, "crates", "vox-core", "tests")
-if os.path.isdir(core_tests_dir):
-    extra_dirs.append(core_tests_dir)
+extra_dirs = [d for d in extra_dirs if os.path.isdir(d)]
 corpus = []
 corpus_paths = []
 for src_dir in SRC_ROOTS:

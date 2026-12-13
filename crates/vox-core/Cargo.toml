@@ -8,6 +8,8 @@ edition = "2021"
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
+# Benches/evals only: no clap usage in src/ (cargo::unused_dependencies).
+clap = { version = "4", features = ["derive"] }
 
 [dependencies]
 # ─── Audio Capture, Playback & DSP ───────────────────────────────────────
@@ -134,3 +136,30 @@ sherpa-onnx = { version = "1.13.8", default-features = false, features = ["share
 
 [target.'cfg(target_os = "windows")'.dependencies]
 sherpa-onnx = { version = "1.13.8", default-features = false, features = ["shared"] }
+
+# ─── Benches and Evals ─────────────────────────────────
+[[bench]]
+name = "stt_bench"
+harness = false
+
+[[bench]]
+name = "tts_bench"
+harness = false
+
+[[bench]]
+name = "pipeline_bench"
+harness = false
+
+[[bench]]
+name = "llm_bench"
+harness = false
+
+[[bench]]
+name = "memory_pipeline_eval"
+path = "evals/memory-pipeline/main.rs"
+harness = false
+
+[[bench]]
+name = "agentic_tool_eval"
+path = "evals/agentic-tool/main.rs"
+harness = false
