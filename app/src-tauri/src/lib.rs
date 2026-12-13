@@ -679,6 +679,14 @@ pub fn run() {
             ) {
                 Ok(runtime) => runtime,
                 Err(e) => {
+                    if matches!(e, vox_core::core::runtime::BootError::ExclusiveLockHeld(_)) {
+                        // Pre-logging-init: stderr is the only live channel
+                        // (Android Pitfall 6). Exit 3 = lock conflict
+                        // (cli-spec); a duplicate GUI launch exits cleanly
+                        // instead of panicking through the build expect.
+                        eprintln!("[BOOTSTRAP] Vox is already running (exclusive lock held); exiting.");
+                        std::process::exit(3);
+                    }
                     log::error!("[BOOTSTRAP] VoxRuntime boot failed: {}", e);
                     return Err(Box::new(e));
                 }
@@ -881,6 +889,7 @@ pub fn run() {
                     match window.label() {
                         "main" => state.main_visible.store(false, Ordering::Relaxed),
                         "wizard" => state.wizard_visible.store(false, Ordering::Relaxed),
+                        "tray" => state.hud_visible.store(false, Ordering::Relaxed),
                         _ => {}
                     }
                 }

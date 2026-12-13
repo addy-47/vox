@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Emitter, Runtime};
 
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 use vox_core::core::{
     events::{EventSink, IpcEvent, TrayWindowAction},
@@ -15,9 +15,10 @@ use vox_core::core::{
 /// (`CoreEventBus`, RULE-ARCH-06); this adapter only delivers.
 ///
 /// RULE-ARCH-07 audit: no arm constructs, resizes, or queries windows on
-/// the caller thread; every arm is a fire-and-forget `emit`/`emit_to`. The
-/// window-adjacent `ToggleTray` arm is dispatched through the tokio runtime
-/// handle so a caller on the router thread never waits on UI work.
+/// the caller thread; broadcast/targeted arms are fire-and-forget
+/// `emit`/`emit_to`. `tray_window_action` runs on the tokio runtime
+/// handle; its `ToggleTray` notification emits synchronously inside that
+/// task via `dispatch_targeted` (no per-event spawn).
 pub struct TauriEventSink<R: Runtime> {
     app: AppHandle<R>,
     runtime_handle: tokio::runtime::Handle,
@@ -54,7 +55,13 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                     match crate::tray::ensure_tray_window(&app) {
                         Ok(window) => {
                             crate::tray::setup_linux_virtual_layer(&app, AppWindow::Tray.as_str());
-                            let _ = window.show();
+                            if window.show().is_ok() {
+                                use tauri::Manager;
+
+                                if let Some(state) = app.try_state::<Arc<AppState>>() {
+                                    state.hud_visible.store(true, Ordering::Relaxed);
+                                }
+                            }
                             if let Err(e) = dispatch_targeted(
                                 &app,
                                 AppWindow::Tray,
@@ -73,6 +80,11 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                 }
                 TrayWindowAction::Destroy => {
                     crate::tray::destroy_tray_window(&app);
+                    use tauri::Manager;
+
+                    if let Some(state) = app.try_state::<Arc<AppState>>() {
+                        state.hud_visible.store(false, Ordering::Relaxed);
+                    }
                 }
                 TrayWindowAction::UpdateMenu => {
                     use tauri::Manager;
