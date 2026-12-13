@@ -305,7 +305,7 @@ impl VoxPaths {
         {
             if !self.icon.exists() {
                 static VOX_ICON_BYTES: &[u8] =
-                    include_bytes!("../../../../app/src-tauri/icons/128x128.png");
+                    include_bytes!("../../assets/128x128.png");
                 let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
@@ -408,7 +408,7 @@ impl VoxPaths {
         {
             if !self.icon.exists() {
                 static VOX_ICON_BYTES: &[u8] =
-                    include_bytes!("../../../../app/src-tauri/icons/128x128.png");
+                    include_bytes!("../../assets/128x128.png");
                 let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
@@ -500,16 +500,8 @@ pub fn migrate_legacy_layout(root: &Path) {
         log::info!("[Storage] Migrated logs to diagnostics/logs");
     }
 
-    let legacy_bin = root.join("bin");
-    let legacy_trigger = legacy_bin.join("vox-trigger");
-    let target_run_bin = root.join("run").join("bin");
-    let target_trigger = target_run_bin.join("vox-trigger");
-
-    if legacy_trigger.exists() && create_dir_all(&target_run_bin).is_ok() {
-        let _ = rename(&legacy_trigger, &target_trigger);
-        let _ = remove_dir_all(&legacy_bin);
-        log::info!("[Storage] Migrated vox-trigger to run/bin/vox-trigger");
-    }
+    // No bin/vox-trigger migration arm: `ensure_trigger_script`
+    // regenerates the trigger at the runtime-dir path on every boot.
 
     let legacy_icons = root.join("icons");
     let legacy_icon_file = legacy_icons.join("vox.png");

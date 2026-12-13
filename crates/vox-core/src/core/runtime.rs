@@ -29,8 +29,9 @@ pub enum RuntimeProfile {
     /// Full voice host: engine, hotkeys, monitoring, remote listener.
     VoiceHost,
     /// Text-only agent surface: DB, persistence, memory, tasks. No audio
-    /// engine, router, hotkey, monitoring, catalog, or remote listener
-    /// threads start; the harness stays `None` until first turn (lazy,
+    /// engine, router, hotkey, catalog, or remote listener threads start;
+    /// the telemetry aggregator thread (`build_telemetry_state`) runs in
+    /// both profiles. The harness stays `None` until first turn (lazy,
     /// existing AppState semantics).
     HeadlessTextAgent,
 }
@@ -112,7 +113,11 @@ impl VoxRuntime {
         paths
             .ensure_dirs()
             .map_err(|e| BootError::RuntimeDir(e.to_string()))?;
-        crate::utils::paths::migrate_legacy_layout(&paths.root);
+        // Legacy-layout migration is a write; Client mode is attach-only
+        // and must not mutate a live Exclusive host's tree.
+        if matches!(mode, HostMode::Exclusive) {
+            crate::utils::paths::migrate_legacy_layout(&paths.root);
+        }
 
         let lock = match mode {
             HostMode::Exclusive => {
