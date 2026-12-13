@@ -148,7 +148,14 @@
   - delete inlined boot sequence (paths/DB/worker/state/spawns moved to runtime.rs)
 - `app/src-tauri/src/tray.rs` — `sync_live_menu_item`/`sync_restart_menu_item`/`refresh_tray_menu` take `&ShellState`
 - `app/src-tauri/src/ipc/tray.rs` — handlers +`State<'_, ShellState>` param (hud lock access moved off `AppState`)
-- Done: verify-targets exit 0; `rg 'CheckMenuItem|MenuItem|AppState::new' crates/vox-core/src app/src-tauri/src/lib.rs` itemized = 0 in core/lib (tray.rs/shell-state definitions excepted, listed).
+- Done: verify-targets exit 0; `rg 'CheckMenuItem|MenuItem|AppState::new' crates/vox-core/src app/src-tauri/src/lib.rs` itemized = 0 in core/lib (tray.rs/shell-state definitions excepted, listed). NOTE: menu fields already moved in E2 (deviation) — E4 verifies tray consumers fully on `ShellState`. `AppState::new` → `pub(crate)` breaks `tests/common/harness.rs` direct construction — lib+bins gates only in E4; test adaptation is E4b below (named, not debt).
+
+## E4b — Test harness boots via `VoxRuntime` (Test Engineer · GREEN at end)
+
+- Depends on: E4.
+- `app/src-tauri/tests/common/harness.rs` — rigs construct state via `VoxRuntime::boot` (mock ports, `HeadlessTextAgent`+`Client` or `VoiceHost` per rig needs, temp `HostPathsConfig`); direct `AppState::new` calls deleted; runtime kept alive with rig (lock/log-guard lifetime)
+- Compiler-enumerated same-class sites (benches/evals harness helpers) — itemized in report
+- Done: affected seams (`session_lifecycle`, `settings_persistence`, `harness_loop`, `e2e_voice_pipeline`) PASS whole-binary once each; `cargo test --no-run --release` clean. No assertion changes.
 
 ## E5 — `CoreEventBus` (RED→GREEN)
 
