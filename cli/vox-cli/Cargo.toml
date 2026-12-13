@@ -1,0 +1,21 @@
+[package]
+name = "vox-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Headless vox CLI binary (serve, service, status, models)"
+
+[[bin]]
+name = "vox"
+path = "src/main.rs"
+
+[dependencies]
+vox-core = { path = "../../crates/vox-core" }
+tokio.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anstyle.workspace = true
+anstream.workspace = true
+global-hotkey.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

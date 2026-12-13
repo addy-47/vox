@@ -1,0 +1,164 @@
+//! `vox` headless CLI (v1.0 surface only): bare banner, `serve`,
+//! `service`, `status`, `models`. `run`/`session`/`pair`/`--tray` do
+//! not exist in v1.0 — unknown args exit 2 via clap, by design.
+
+mod client;
+mod models;
+mod ports;
+mod serve;
+mod service;
+mod status;
+
+use std::{process::ExitCode, sync::Arc};
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use vox_core::utils::paths::{HostPathsConfig, VoxPaths};
+
+#[derive(Parser)]
+#[command(name = "vox", version, about = "Vox headless runtime")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the headless dictation host in the foreground.
+    Serve(ServeArgs),
+    /// Manage a detached `vox serve` process.
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
+    /// Report host status (live snapshot or stopped + model health).
+    Status {
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = StatusFormat::Text)]
+        format: StatusFormat,
+    },
+    /// List or pull model weights.
+    Models {
+        #[command(subcommand)]
+        action: ModelsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Start a detached `vox serve`.
+    Start(ServeArgs),
+    /// Stop the running host via shutdown RPC.
+    Stop,
+    /// Report whether a host is running.
+    Status,
+    /// Stop (tolerating not-running), then start.
+    Restart(ServeArgs),
+}
+
+#[derive(Subcommand)]
+enum ModelsAction {
+    /// List catalog models and installed state.
+    List,
+    /// Download one model group by catalog id.
+    Pull {
+        /// Catalog model id (see `vox models list`).
+        model_id: String,
+    },
+}
+
+#[derive(Clone, Debug, clap::Args)]
+pub struct ServeArgs {
+    /// Ephemeral dictation interaction mode for this run.
+    #[arg(long, value_enum)]
+    pub mode: Option<ModeArg>,
+    /// Ephemeral dictation output for this run.
+    #[arg(long, value_enum)]
+    pub output: Option<OutputArg>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ModeArg {
+    Ptt,
+    Passive,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum OutputArg {
+    Paste,
+    Clipboard,
+    Stdout,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum StatusFormat {
+    #[default]
+    Text,
+    Json,
+}
+
+const BANNER: &str = r"
+__   __  ____  __  __
+\ \ / / / __ \ \ \/ /
+ \ V / | |  | | >  <
+  \_/  |_|  |_| /_/\_\
+";
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            if e.kind() == clap::error::ErrorKind::DisplayHelp {
+                print_banner();
+            }
+            e.exit();
+        }
+    };
+
+    let code = match cli.command {
+        None => {
+            print_banner();
+            let mut command = Cli::command();
+            let _ = command.print_help();
+            anstream::println!();
+            0
+        }
+        Some(Command::Serve(args)) => serve::run(&args),
+        Some(Command::Service {
+            action: ServiceAction::Start(args),
+        }) => service::start(&args),
+        Some(Command::Service {
+            action: ServiceAction::Stop,
+        }) => service::stop(),
+        Some(Command::Service {
+            action: ServiceAction::Status,
+        }) => service::status(),
+        Some(Command::Service {
+            action: ServiceAction::Restart(args),
+        }) => service::restart(&args),
+        Some(Command::Status { format }) => status::run(format),
+        Some(Command::Models {
+            action: ModelsAction::List,
+        }) => models::list(),
+        Some(Command::Models {
+            action: ModelsAction::Pull { model_id },
+        }) => models::pull(&model_id),
+    };
+    ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+fn print_banner() {
+    let style = anstyle::Style::new()
+        .bold()
+        .fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Green)));
+    let reset = anstyle::Style::new();
+    anstream::println!("{style}{BANNER}{reset}");
+    anstream::println!(
+        "vox {} — headless dictation & voice runtime",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+/// Shared `VoxPaths` resolution (RULE-ARCH-08A via core).
+pub fn resolve_paths() -> Arc<VoxPaths> {
+    Arc::new(VoxPaths::resolve(HostPathsConfig::from_env()))
+}

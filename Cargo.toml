@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/vox-core",
+    "cli/vox-cli",
+    "cli/vox-trigger",
     "app/src-tauri",
     "sidecars/vox-llm",
     "sidecars/vox-tts-clone",
@@ -25,6 +27,10 @@ thiserror = "2"
 dirs = "6"
 uuid = { version = "1.23.3", features = ["v4"] }
 clap = { version = "4", features = ["derive"] }
+anstyle = "1"
+anstream = "1"
+global-hotkey = "0.11"
+libc = "0.2"
 axum = { version = "0.8" }
 hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }

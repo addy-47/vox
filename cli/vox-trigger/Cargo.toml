@@ -1,0 +1,5 @@
+[package]
+name = "vox-trigger"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal std-only Wayland hotkey dispatch binary for vox.sock"
