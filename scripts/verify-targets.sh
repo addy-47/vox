@@ -47,6 +47,9 @@ echo "==> desktop build (Vox binary + sidecars)"
 cargo build -p Vox --bin Vox --release --no-default-features
 cargo build --release --no-default-features -p vox-llm -p vox-tts-clone -p vox-tts-cloud
 
+echo "==> desktop build (CLI binaries)"
+cargo build --release --no-default-features -p vox-cli -p vox-trigger
+
 if [[ "$MODE" == "desktop" ]]; then
     echo
     echo "OK: desktop compiles with 0 warnings / 0 errors."
