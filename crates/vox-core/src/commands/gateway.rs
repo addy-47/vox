@@ -14,7 +14,7 @@ use crate::{
 
 /// Unified command executor servicing both local webview calls and remote
 /// network requests. Absorbed from the shell `ipc/dispatcher.rs` in E6:
-/// state-only dispatch, no AppHandle re-resolution (M2 closed).
+/// state-only dispatch, no handle-based state re-resolution (M2 closed).
 pub struct CommandGateway;
 
 impl CommandGateway {

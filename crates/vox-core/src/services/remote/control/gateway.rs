@@ -17,7 +17,7 @@ use crate::{
 /// Core remote command gateway (D8): holds only `Arc<AppState>`, enforces
 /// the routing/redaction policy, then delegates to
 /// `commands::CommandGateway::dispatch`. Replaces the shell
-/// `adapters/remote_gateway.rs` (M2 closed: no AppHandle re-resolution).
+/// `adapters/remote_gateway.rs` (M2 closed: no handle-based re-resolution).
 pub struct RemoteCommandGateway {
     state: Arc<AppState>,
 }
