@@ -541,16 +541,21 @@ mod tests {
                     InteractionOwner::Assistant as u32,
                 )),
             };
-            Self {
-                state: VadActorState::new(
-                    0.5,
-                    noise_gate,
-                    silence_ms,
-                    onset_ms,
-                    InteractionMode::Passive,
-                    AudioOutputMode::Speaker,
-&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
+            let mut state = VadActorState::new(
+                0.5,
+                noise_gate,
+                silence_ms,
+                onset_ms,
+                InteractionMode::Passive,
+                AudioOutputMode::Speaker,
+                &crate::utils::paths::VoxPaths::resolve(
+                    crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()),
                 ),
+            );
+            // This rig exercises the no-detector tier-1 branch by design.
+            state.turn_detector = None;
+            Self {
+                state,
                 handles,
                 vad: VadBackend::Earshot(
                     EarshotVadEngine::new(1.0).expect("earshot detector must initialise"),

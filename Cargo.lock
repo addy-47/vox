@@ -9578,6 +9578,7 @@ dependencies = [
  "symphonia-core",
  "sysinfo",
  "tar",
+ "tempfile",
  "text-processing-rs",
  "thiserror 2.0.21",
  "thread-priority",

@@ -69,26 +69,7 @@ impl HostPathsConfig {
         let root = if let Ok(env_path) = var("VOX_HOME") {
             PathBuf::from(env_path)
         } else {
-            #[cfg(target_os = "linux")]
-            {
-                if let Some(home) = dirs::home_dir() {
-                    home.join(".vox")
-                } else if let Some(data_dir) = dirs::data_local_dir() {
-                    data_dir.join("vox")
-                } else {
-                    current_dir().unwrap_or_default().join(".vox")
-                }
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                if let Some(data_dir) = dirs::data_local_dir() {
-                    data_dir.join("vox")
-                } else if let Some(home) = dirs::home_dir() {
-                    home.join(".vox")
-                } else {
-                    current_dir().unwrap_or_default().join(".vox")
-                }
-            }
+            platform_default_root()
         };
         Self {
             root,
@@ -100,52 +81,107 @@ impl HostPathsConfig {
     /// `app.path().app_data_dir()`, which resolves through the Activity
     /// `Context` to `/data/user/0/<pkg>/files` — writable and private.
     pub fn from_app_data_dir(root: PathBuf) -> Self {
+        let runtime_dir = root.join("run");
         Self {
             root,
-            runtime_dir: None,
+            runtime_dir: Some(runtime_dir),
         }
     }
 }
 
-/// Resolves the runtime directory (socket/pid dir) per RULE-ARCH-08A:
-/// `$VOX_RUNTIME_DIR` wins, then an explicitly configured `$VOX_HOME`
-/// root (`<root>/run`), then the platform default (`$XDG_RUNTIME_DIR/vox`
-/// on Linux, `<root>/run` elsewhere). Android always uses the sandbox
-/// `<root>/run`.
-pub fn resolve_runtime_dir(root: &Path) -> PathBuf {
-    if cfg!(target_os = "android") {
+/// Platform default storage root (`~/.vox` or its fallbacks), used when
+/// no explicit root was supplied. A resolved root equal to this default
+/// is eligible for the shared `$XDG_RUNTIME_DIR` runtime dir (Linux);
+/// any other root is programmatic (temp/app-data/test) and always gets
+/// its own `<root>/run`.
+fn platform_default_root() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(".vox");
+        }
+        if let Some(data_dir) = dirs::data_local_dir() {
+            return data_dir.join("vox");
+        }
+        current_dir().unwrap_or_default().join(".vox")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Some(data_dir) = dirs::data_local_dir() {
+            return data_dir.join("vox");
+        }
+        if let Some(home) = dirs::home_dir() {
+            return home.join(".vox");
+        }
+        current_dir().unwrap_or_default().join(".vox")
+    }
+}
+
+/// Pure runtime-dir resolution (RULE-ARCH-08A), split out for tests:
+/// Android always uses the sandbox `<root>/run`; a non-empty
+/// `$VOX_RUNTIME_DIR` wins next; a non-default (programmatic) root gets
+/// its own `<root>/run`; only the platform-default root may use the
+/// shared XDG run dir (Linux); everything else falls back to `<root>/run`.
+pub(crate) fn resolve_runtime_dir_with(
+    root: &Path,
+    default_root: &Path,
+    runtime_env: Option<&str>,
+    xdg: Option<&str>,
+    android: bool,
+) -> PathBuf {
+    if android {
         return root.join("run");
     }
-    if let Ok(dir) = var("VOX_RUNTIME_DIR") {
+    if let Some(dir) = runtime_env {
         if !dir.is_empty() {
             return PathBuf::from(dir);
         }
     }
-    if let Ok(home) = var("VOX_HOME") {
-        if Path::new(&home) == root {
-            return root.join("run");
-        }
+    if root != default_root {
+        return root.join("run");
     }
-    #[cfg(target_os = "linux")]
-    if let Ok(xdg) = var("XDG_RUNTIME_DIR") {
+    if let Some(xdg) = xdg {
         if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("vox");
+            return Path::new(xdg).join("vox");
         }
     }
     root.join("run")
 }
 
+/// Resolves the runtime directory (socket/pid dir) per RULE-ARCH-08A
+/// by reading the live environment and delegating to
+/// [`resolve_runtime_dir_with`].
+pub fn resolve_runtime_dir(root: &Path) -> PathBuf {
+    let runtime_env = var("VOX_RUNTIME_DIR").ok();
+    #[cfg(target_os = "linux")]
+    let xdg = var("XDG_RUNTIME_DIR").ok();
+    #[cfg(not(target_os = "linux"))]
+    let xdg: Option<String> = None;
+    resolve_runtime_dir_with(
+        root,
+        &platform_default_root(),
+        runtime_env.as_deref(),
+        xdg.as_deref(),
+        cfg!(target_os = "android"),
+    )
+}
+
 /// Deterministic Windows named-pipe name for a control endpoint
-/// (`\\.\pipe\vox-<name>-<hash8>`), per RULE-ARCH-08A. Pure helper;
-/// no Windows transport is built on it this phase.
-#[cfg(windows)]
-pub fn windows_pipe_name(name: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in name.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
+/// (`\\.\pipe\vox-<name>` unscoped, or `\\.\pipe\vox-<name>-<hash8>`
+/// scoped by path), per RULE-ARCH-08A. Pure helper; no Windows
+/// transport is built on it this phase.
+pub fn windows_pipe_name(name: &str, scoped_path: Option<&Path>) -> String {
+    match scoped_path {
+        None => format!(r"\\.\pipe\vox-{name}"),
+        Some(p) => {
+            let mut hash: u32 = 0x811c_9dc5;
+            for byte in p.to_string_lossy().bytes() {
+                hash ^= u32::from(byte);
+                hash = hash.wrapping_mul(0x0100_0193);
+            }
+            format!(r"\\.\pipe\vox-{name}-{hash:08x}")
+        }
     }
-    format!(r"\\.\pipe\vox-{}-{:08x}", name, hash)
 }
 
 impl VoxPaths {
@@ -502,6 +538,100 @@ pub fn migrate_legacy_layout(root: &Path) {
     if legacy_lib.exists() {
         let _ = remove_dir_all(&legacy_lib);
         log::info!("[Storage] Cleaned abandoned legacy lib directory");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(p: &str) -> PathBuf {
+        PathBuf::from(p)
+    }
+
+    #[test]
+    fn android_root_always_gets_sandbox_run_dir() {
+        let resolved = resolve_runtime_dir_with(
+            &root("/data/app/files"),
+            &root("/data/app/files"),
+            Some("/tmp/runtime"),
+            Some("/run/user/1000"),
+            true,
+        );
+        assert_eq!(resolved, root("/data/app/files/run"));
+    }
+
+    #[test]
+    fn runtime_env_wins_over_default_root_and_xdg() {
+        let default = root("/home/user/.vox");
+        let resolved = resolve_runtime_dir_with(
+            &default,
+            &default,
+            Some("/tmp/runtime"),
+            Some("/run/user/1000"),
+            false,
+        );
+        assert_eq!(resolved, root("/tmp/runtime"));
+    }
+
+    #[test]
+    fn empty_runtime_env_falls_through_to_root_run() {
+        let default = root("/home/user/.vox");
+        let resolved =
+            resolve_runtime_dir_with(&default, &default, Some(""), None, false);
+        assert_eq!(resolved, root("/home/user/.vox/run"));
+    }
+
+    #[test]
+    fn programmatic_root_never_uses_shared_xdg_dir() {
+        let resolved = resolve_runtime_dir_with(
+            &root("/tmp/vox-test-root"),
+            &root("/home/user/.vox"),
+            None,
+            Some("/run/user/1000"),
+            false,
+        );
+        assert_eq!(resolved, root("/tmp/vox-test-root/run"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn default_root_with_xdg_uses_shared_xdg_dir_on_linux() {
+        let default = root("/home/user/.vox");
+        let resolved = resolve_runtime_dir_with(
+            &default,
+            &default,
+            None,
+            Some("/run/user/1000"),
+            false,
+        );
+        assert_eq!(resolved, root("/run/user/1000/vox"));
+    }
+
+    #[test]
+    fn default_root_without_xdg_falls_back_to_root_run() {
+        let default = root("/home/user/.vox");
+        let resolved = resolve_runtime_dir_with(&default, &default, None, None, false);
+        assert_eq!(resolved, root("/home/user/.vox/run"));
+    }
+
+    #[test]
+    fn pipe_name_unscoped_is_exact_default() {
+        assert_eq!(windows_pipe_name("ctl", None), r"\\.\pipe\vox-ctl");
+    }
+
+    #[test]
+    fn pipe_name_scoped_is_stable_per_path_and_differs_across_paths() {
+        let a = windows_pipe_name("ctl", Some(Path::new("/tmp/a")));
+        let b = windows_pipe_name("ctl", Some(Path::new("/tmp/a")));
+        let c = windows_pipe_name("ctl", Some(Path::new("/tmp/b")));
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        let suffix = a
+            .strip_prefix(r"\\.\pipe\vox-ctl-")
+            .expect("scoped pipe name carries the hash suffix");
+        assert_eq!(suffix.len(), 8);
+        assert!(suffix.chars().all(|ch| ch.is_ascii_hexdigit()));
     }
 }
 

@@ -5,6 +5,9 @@ description = "Vox pure-Rust core runtime (host-port seams, zero UI framework de
 authors = ["addy-47"]
 edition = "2021"
 
+[dev-dependencies]
+tempfile = "3"
+
 [dependencies]
 # ─── Audio Capture, Playback & DSP ───────────────────────────────────────
 cpal = "0.15"                  # Cross-platform audio I/O (ALSA, Pulse, CoreAudio, WASAPI)

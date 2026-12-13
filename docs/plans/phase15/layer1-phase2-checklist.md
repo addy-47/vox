@@ -103,7 +103,12 @@
   `lib.rs` (shell), `core/engine.rs`, `setup/manager_ops.rs` (5), `ipc/settings.rs`→(moves E6; interim shell `vox_core` Paths methods), `services/memory/scheduler.rs`, `setup/model_manager.rs` users, settings load paths in `config/`, voice/model/setup dirs (full list frozen at batch start from grep, appended here verbatim before edits)
 - `VoxSettings::load` — gains `&VoxPaths` (callers: `AppState::new` via ports)
 - `app/src-tauri/src/lib.rs` — step 0: build `HostPathsConfig` (desktop `from_env`; mobile `from_app_data_dir(app.path().app_data_dir())`), `VoxPaths::resolve`, pass `Arc<VoxPaths>`; delete singleton init calls
-- Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; lib+bins clippy clean desktop + Android. NOTE: `app/src-tauri/tests/**` still calls deleted init fns (`common/paths.rs` TempPathsGuard, `common/harness.rs`, 3 seam files) — all-targets red until E3b (named, next item), same pattern as E1b.
+- Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; lib+bins clippy clean desktop + Android.
+- E3-fix (post-E3b, user-directed): `resolve_runtime_dir_with` pure tiering
+  (programmatic roots never fall into the live `$XDG_RUNTIME_DIR/vox`);
+  `from_app_data_dir` pins `runtime_dir = <root>/run`;
+  `windows_pipe_name(name, Option<&Path>)` unscoped/scoped forms (zero
+  pre-existing callers). Unit tests in `paths.rs` pin all tiers. NOTE: `app/src-tauri/tests/**` still calls deleted init fns (`common/paths.rs` TempPathsGuard, `common/harness.rs`, 3 seam files) — all-targets red until E3b (named, next item), same pattern as E1b.
 - Frozen site list (grep at batch start; `paths::get()` 44 + `paths::try_get()` 5 = 49):
   core `paths::get()`: setup/health.rs 1, services/health.rs 6, setup/manager_ops.rs 5,
   setup/runtime_check.rs 1, setup/update_check.rs 4, utils/paths.rs 2 (internal),
