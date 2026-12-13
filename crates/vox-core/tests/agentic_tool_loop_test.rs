@@ -59,6 +59,11 @@ use vox_core::{
     },
 };
 
+// ============================================================================
+// Wire harness: std-only mock HTTP server speaking canned SSE / NDJSON.
+// Exercises the REAL path: manifest mapping -> request bytes -> stream parser.
+// ============================================================================
+/// Builds the turn-1 `set_title` generation request used by wire tests.
 fn turn1_title_request() -> GenerationRequest {
     GenerationRequest {
         input: ConversationInput {

@@ -511,11 +511,6 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
     .expect("tool_call_preserves_the_buffered_preamble_clause timed out");
 }
 
-// ============================================================================
-// Wire harness: std-only mock HTTP server speaking canned SSE / NDJSON.
-// Exercises the REAL path: manifest mapping -> request bytes -> stream parser.
-// ============================================================================
-/// Builds the turn-1 `set_title` generation request used by wire tests.
 /// PURPOSE:  The title tool must only be offered while the session has no title.
 /// ASSERTS:  `set_title` is active while the title is unset and hidden once
 ///           it is set.
