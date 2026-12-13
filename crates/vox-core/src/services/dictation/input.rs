@@ -6,6 +6,15 @@ use crate::core::error::DictationError;
 
 pub trait SystemInputAdapter: Send + Sync {
     fn simulate_paste(&self) -> Result<(), DictationError>;
+
+    /// Types `text` directly into the focused window (no clipboard).
+    /// Default: unsupported — only adapters with a proven direct-typing
+    /// channel (Linux AT-SPI) override this.
+    fn type_text(&self, _text: &str) -> Result<(), DictationError> {
+        Err(DictationError::InputSimulationFailed {
+            message: "Direct text typing unsupported on this platform".to_string(),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -178,6 +187,55 @@ impl AtspiLibrary {
             press_ctrl != 0 && click_v != 0 && release_ctrl != 0
         }
     }
+
+    /// Types `text` char-by-char over the same AT-SPI channel: each char
+    /// is one PRESSRELEASE `atspi_generate_keyboard_event` carrying both
+    /// its X keysym (Latin-1 range, where keysym == codepoint; 0 beyond)
+    /// and the char itself as the keystring. Compositors that honor the
+    /// string synthesize the full Unicode char; Latin-1 correctness does
+    /// not depend on that. Returns false on init failure or the first
+    /// rejected event (partial text may already be typed — callers treat
+    /// any false as failure and retain the transcript on the clipboard).
+    fn type_text(&self, text: &str) -> bool {
+        // SAFETY: fn pointers validated at load; keystring is a live
+        // CString for the duration of each call.
+        unsafe {
+            let init_status = (self.init)();
+            if init_status != 0 {
+                log::warn!(
+                    "[Dictation::Input] [Wayland] atspi_init returned non-zero status ({}); AT-SPI bus unavailable",
+                    init_status
+                );
+                return false;
+            }
+            for ch in text.chars() {
+                let (keysym, owned): (libc::c_long, String) = match ch {
+                    '\n' | '\r' => (0xff0d, "\n".to_string()),
+                    '\t' => (0xff09, "\t".to_string()),
+                    c if (c as u32) <= 0xff => (c as u32 as libc::c_long, c.to_string()),
+                    c => (0, c.to_string()),
+                };
+                let Ok(keystring) = std::ffi::CString::new(owned) else {
+                    return false;
+                };
+                let status = (self.generate_keyboard_event)(
+                    keysym,
+                    keystring.as_ptr(),
+                    ATSPI_KEY_PRESSRELEASE,
+                    std::ptr::null_mut(),
+                );
+                if status == 0 {
+                    log::warn!(
+                        "[Dictation::Input] [Wayland] AT-SPI typing rejected char {:?} (keysym={})",
+                        ch,
+                        keysym
+                    );
+                    return false;
+                }
+            }
+            true
+        }
+    }
 }
 
 /// Linux Wayland implementation using the AT-SPI accessibility bus for reliable Ctrl+V keystroke injection.
@@ -230,6 +288,23 @@ impl SystemInputAdapter for WaylandInputAdapter {
         }
 
         Err(unverified_injection_error())
+    }
+
+    /// Types the transcript via AT-SPI keyboard events; clipboard is
+    /// never touched on this path.
+    fn type_text(&self, text: &str) -> Result<(), DictationError> {
+        let typed = AtspiLibrary::load().is_some_and(|lib| lib.type_text(text));
+        if typed {
+            log::info!(
+                "[Dictation::Input] [Wayland] Typed {} chars via AT-SPI.",
+                text.chars().count()
+            );
+            Ok(())
+        } else {
+            Err(DictationError::InputSimulationFailed {
+                message: "AT-SPI direct typing failed or unavailable".to_string(),
+            })
+        }
     }
 }
 

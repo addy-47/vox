@@ -6,6 +6,8 @@ pub mod hotkey;
 pub mod input;
 #[cfg(desktop)]
 pub mod output_router;
+#[cfg(desktop)]
+pub mod session;
 
 #[cfg(desktop)]
 pub use hotkey::init_dictation_hotkey_listener;

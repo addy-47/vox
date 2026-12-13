@@ -14,6 +14,7 @@ use crate::{
         dictation::{
             clipboard,
             input::{create_input_adapter, SystemInputAdapter},
+            session::{paste_transport, PasteTransport},
         },
         notifications::lifecycle::{self, LifecycleCard},
     },
@@ -89,6 +90,9 @@ async fn dispatch_to_clipboard(
 }
 
 /// Simulates OS paste into active window with fallback clipboard preservation on failure.
+/// On GNOME/Wayland the transcript is typed directly over AT-SPI and the
+/// clipboard is never read or written; everywhere else the established
+/// clipboard + synthetic Ctrl+V contract applies unchanged.
 async fn dispatch_to_paste(
     settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
@@ -97,7 +101,89 @@ async fn dispatch_to_paste(
     text: &str,
 ) -> Result<(), DictationError> {
     let input_adapter = create_input_adapter();
-    dispatch_to_paste_with_adapter(settings, event_sink, alert_sink, db, text, input_adapter.as_ref()).await
+    match paste_transport() {
+        PasteTransport::AtspiTyping => {
+            log::info!(
+                "[Dictation::Trace] OutputRouter: transport=atspi_typing {} chars (clipboard untouched)",
+                text.chars().count()
+            );
+            match input_adapter.type_text(text) {
+                Ok(()) => {
+                    notify_pasted(settings, event_sink, alert_sink, db, text).await;
+                    Ok(())
+                }
+                Err(e) => {
+                    log::warn!(
+                        "[Dictation::Trace] OutputRouter: AT-SPI typing failed ({:?}); retaining transcript on clipboard",
+                        e
+                    );
+                    if let Err(retain_err) = clipboard::set_text(text) {
+                        log::warn!(
+                            "[Dictation::Trace] OutputRouter: clipboard retain failed ({:?}); transcript preserved in dictation history",
+                            retain_err
+                        );
+                    }
+                    notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text).await;
+                    Err(e)
+                }
+            }
+        }
+        PasteTransport::ClipboardKeystroke => {
+            log::info!(
+                "[Dictation::Trace] OutputRouter: transport=clipboard_keystroke {} chars",
+                text.chars().count()
+            );
+            dispatch_to_paste_with_adapter(settings, event_sink, alert_sink, db, text, input_adapter.as_ref()).await
+        }
+    }
+}
+
+async fn notify_pasted(
+    settings: &Arc<RwLock<VoxSettings>>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
+    db: &VoxDb,
+    text: &str,
+) {
+    let snippet = format_paste_snippet(text);
+    let msg = format!("\"{}\"", snippet);
+    lifecycle::dictation_terminal(
+        settings,
+        event_sink,
+        alert_sink,
+        db,
+        LifecycleCard {
+            title: "Pasted",
+            message: &msg,
+            severity: Severity::Info,
+            duration_ms: 3000,
+        },
+    )
+    .await;
+}
+
+async fn notify_saved_to_clipboard(
+    settings: &Arc<RwLock<VoxSettings>>,
+    event_sink: &Arc<dyn EventSink>,
+    alert_sink: &Arc<dyn AlertSink>,
+    db: &VoxDb,
+    text: &str,
+) {
+    let snippet = format_paste_snippet(text);
+    let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
+    lifecycle::dictation_terminal(
+        settings,
+        event_sink,
+        alert_sink,
+        db,
+        LifecycleCard {
+            title: "Saved to Clipboard",
+            message: &msg,
+            severity: Severity::Warning,
+            duration_ms: 15_000,
+        },
+    )
+    .await;
 }
 
 /// Simulates OS paste using the provided adapter.
@@ -123,42 +209,15 @@ pub async fn dispatch_to_paste_with_adapter(
                 "[Dictation::Trace] OutputRouter: Transcript successfully pasted into focused application ('{}').",
                 snippet
             );
-            let msg = format!("\"{}\"", snippet);
-            lifecycle::dictation_terminal(
-                settings,
-                event_sink,
-                alert_sink,
-                db,
-                LifecycleCard {
-                    title: "Pasted",
-                    message: &msg,
-                    severity: Severity::Info,
-                    duration_ms: 3000,
-                },
-            )
-            .await;
+            notify_pasted(settings, event_sink, alert_sink, db, text).await;
             Ok(())
         }
         Err(e) => {
-            let snippet = format_paste_snippet(text);
             log::warn!(
                 "[Dictation::Trace] OutputRouter: Paste simulation failed ({:?}). Transcript is preserved on clipboard.",
                 e
             );
-            let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
-            lifecycle::dictation_terminal(
-                settings,
-                event_sink,
-                alert_sink,
-                db,
-                LifecycleCard {
-                    title: "Saved to Clipboard",
-                    message: &msg,
-                    severity: Severity::Warning,
-                    duration_ms: 15_000,
-                },
-            )
-            .await;
+            notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text).await;
             Err(e)
         }
     }
