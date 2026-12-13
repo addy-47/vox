@@ -27,7 +27,6 @@ use std::{
 use common::harness::setup_isolated_app_state;
 use tempfile::tempdir;
 use vox_core::{
-    core::events::{CallStartedPayload, EventSink, IpcEvent, ToolActivityPayload},
     persistence::{
         paired_devices::{
             get_paired_device, insert_paired_device, list_paired_devices,
