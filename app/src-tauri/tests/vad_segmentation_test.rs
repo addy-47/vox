@@ -92,8 +92,9 @@ fn setup_stt_with_partial_recording() -> RecordingStt {
 }
 
 /// VAD config identical to production defaults (never overridden in tests).
-fn production_vad_config() -> VadActorConfig {
+fn production_vad_config(paths: std::sync::Arc<vox_lib::utils::paths::VoxPaths>) -> VadActorConfig {
     VadActorConfig {
+        paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
         initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,
@@ -120,7 +121,7 @@ fn spawn_vad(
         vox_lib::services::vad::VadBackendOption::Earshot,
         DEFAULT_VAD_THRESHOLD,
     );
-    let vad_config = production_vad_config();
+    let vad_config = production_vad_config(common::paths::resolve_env_paths());
     common::harness::setup_vad_actor(
         vad_backend,
         stt_tx,
@@ -302,7 +303,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             "Passive Streaming HI supertonic_07",
         );
 
-        let roman = vox_lib::services::translit::transliterate_if_hi(&transcript, true, true);
+        let roman = vox_lib::services::translit::transliterate_if_hi(&transcript, true, true, &*common::paths::resolve_env_paths());
         assert!(!roman.is_empty(), "Transliterated HI transcript is empty");
         assert!(
             roman.is_ascii(),
@@ -546,7 +547,7 @@ fn silero_vad_segments_speech_and_triggers_auto_silence_stop() {
     let ingestion_gate = Arc::new(AtomicBool::new(true));
     let vad_shutdown = Arc::new(AtomicBool::new(false));
 
-    let vad_config = production_vad_config();
+    let vad_config = production_vad_config(common::paths::resolve_env_paths());
 
     let silero_backend = common::harness::create_test_vad_backend(
         vox_lib::services::vad::VadBackendOption::SileroVad,

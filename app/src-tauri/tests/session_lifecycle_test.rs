@@ -32,6 +32,7 @@ use vox_lib::{
 fn wire_persistence_worker(state: &AppState) {
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
         state.runtime_handle.clone(),
+        state.paths.clone(),
         Arc::clone(&state.db),
         state.telemetry.is_db_healthy.clone(),
         state.telemetry.latest_persistence_rate.clone(),
@@ -44,7 +45,7 @@ fn wire_persistence_worker(state: &AppState) {
 async fn seed_test_identity_facts(db_path: &std::path::Path) -> anyhow::Result<()> {
     let db = vox_lib::persistence::VoxDb::open(db_path).await?;
     let conn = db.connect()?;
-    vox_lib::persistence::schema::run_migrations(&conn).await?;
+    vox_lib::persistence::schema::run_migrations(&conn, &*common::paths::resolve_env_paths()).await?;
 
     let seed_json = r#"{"sections":[{"id":"sec_seed","title":"Profile","blocks":[{"id":"blk_seed","text":"User is an advanced systems engineer. Preferred language is Rust."}]}]}"#;
     conn.execute(
@@ -234,7 +235,7 @@ async fn session_start_loads_identity_facts_into_the_working_prompt() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
-        let db_path = vox_lib::utils::paths::db_path();
+        let db_path = state.paths.db.clone();
         seed_test_identity_facts(&db_path)
             .await
             .expect("Failed to seed identity facts");
@@ -416,7 +417,7 @@ async fn session_continuation_hydrates_the_harness_with_prior_turns() {
         let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
-        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap())
+        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
             .await
             .expect("Failed to run migrations");
 
@@ -521,7 +522,7 @@ async fn session_continuation_advances_the_turn_counter_past_the_persisted_max()
         let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
-        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap())
+        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
             .await
             .expect("Failed to run migrations");
 
@@ -1120,7 +1121,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
         wire_persistence_worker(&state);
 
         // Populate session cache file
-        let cache_dir = vox_lib::utils::paths::cache_dir();
+        let cache_dir = state.paths.cache_dir();
         std::fs::create_dir_all(&cache_dir).ok();
         let cache_file = cache_dir.join(vox_lib::services::realtime::SESSION_CACHE_FILENAME);
         std::fs::write(&cache_file, b"{\"handle\":\"test-resumption-handle\"}")
@@ -1267,7 +1268,7 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
 
         let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
 
-        let db_path = vox_lib::utils::paths::db_path();
+        let db_path = state.paths.db.clone();
         seed_test_identity_facts(&db_path)
             .await
             .expect("Failed to seed identity facts");
@@ -1278,7 +1279,7 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
             attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
-        let cache_dir = vox_lib::utils::paths::get().cache.clone();
+        let cache_dir = state.paths.cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .expect("Failed to create cache dir");
@@ -1390,7 +1391,7 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
             attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
-        let cache_dir = vox_lib::utils::paths::get().cache.clone();
+        let cache_dir = state.paths.cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .expect("Failed to create cache dir");
@@ -1497,7 +1498,7 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
         let (_stt_tx, _pipeline_rx, _pipeline_tx) =
             attach_lifecycle_mock_engine(&state, vad_cmd_tx);
 
-        let cache_dir = vox_lib::utils::paths::get().cache.clone();
+        let cache_dir = state.paths.cache.clone();
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .expect("Failed to create cache dir");

@@ -415,13 +415,16 @@ impl TestPorts {
     }
 
     /// Builds the production `AppStatePorts` value from these test doubles.
-    pub fn to_app_state_ports(&self, paths_root: std::path::PathBuf) -> AppStatePorts {
+    pub fn to_app_state_ports(
+        &self,
+        paths: Arc<vox_lib::utils::paths::VoxPaths>,
+    ) -> AppStatePorts {
         AppStatePorts {
             event_sink: Arc::clone(&self.event_sink) as Arc<dyn EventSink>,
             alert_sink: Arc::clone(&self.alert_sink) as Arc<dyn AlertSink>,
             runtime_handle: self.runtime_handle.clone(),
             hotkey_driver: Arc::clone(&self.hotkey_driver) as Arc<dyn HotkeyDriver>,
-            paths_root,
+            paths,
         }
     }
 }
@@ -452,6 +455,9 @@ pub fn get_test_shell_app(
     let app = tauri::test::mock_app();
     let handle = app.handle().clone();
     handle.manage(Arc::clone(state));
+    // Mirror production boot (`lib.rs` manage of ShellState): shell command
+    // wrappers resolve it via `app.state::<ShellState>()` for tray sync.
+    handle.manage(vox_lib::ShellState::default());
     handle
 }
 
@@ -748,7 +754,7 @@ pub fn setup_pipeline_channels() -> PipelineTestChannels {
     }
 }
 
-/// Isolated app-state setup: fresh `TempPathsGuard` + `paths::init` + mock
+/// Isolated app-state setup: fresh `TempPathsGuard` + env-resolved paths + mock
 /// host ports + `AppState`. The guard is returned first so it stays alive for
 /// the whole test scope: `let (_guard, ports, state) = setup_isolated_app_state().await;`
 pub async fn setup_isolated_app_state() -> (
@@ -872,14 +878,15 @@ pub fn get_test_app_and_state_sync() -> (
 /// Opens the test database and runs the schema migrations against it.
 ///
 /// The database's parent directory must exist before Turso can open it. The
-/// app creates it at startup via `paths::ensure_dirs()`, but a test that runs
+/// app creates it at startup via `VoxPaths::ensure_dirs()`, but a test that runs
 /// without `TempPathsGuard` resolves the real `~/.vox` root, and that
 /// directory does not exist on a machine where the app has never run. Creating
 /// it here keeps the harness self-sufficient instead of making every test
 /// depend on ambient state.
-async fn open_test_db() -> Arc<vox_lib::persistence::VoxDb> {
-    vox_lib::utils::paths::init();
-    let db_path = vox_lib::utils::paths::db_path();
+async fn open_test_db(
+    paths: &vox_lib::utils::paths::VoxPaths,
+) -> Arc<vox_lib::persistence::VoxDb> {
+    let db_path = paths.db.clone();
     if let Some(home) = dirs::home_dir() {
         let live_vox = home.join(".vox");
         assert!(
@@ -897,7 +904,7 @@ async fn open_test_db() -> Arc<vox_lib::persistence::VoxDb> {
     let migration_conn = db_conn
         .connect()
         .expect("Failed to vend migration connection");
-    vox_lib::persistence::schema::run_migrations(&migration_conn)
+    vox_lib::persistence::schema::run_migrations(&migration_conn, paths)
         .await
         .expect("Failed to run migrations on test database");
     Arc::new(db_conn)
@@ -914,10 +921,10 @@ pub async fn get_test_app_and_state() -> (
     let ports = make_test_ports();
     let telemetry = make_test_telemetry();
 
-    let db = open_test_db().await;
-    let paths_root = vox_lib::utils::paths::get().root.clone();
+    let paths = super::paths::resolve_env_paths();
+    let db = open_test_db(&paths).await;
     let state = Arc::new(vox_lib::core::state::AppState::new(
-        ports.to_app_state_ports(paths_root),
+        ports.to_app_state_ports(paths),
         None,
         telemetry,
         db,
@@ -1850,7 +1857,6 @@ pub use HarnessRig as Rig;
 impl HarnessRig {
     pub async fn new() -> Self {
         let paths = super::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (ports, state) = get_test_app_and_state().await;
         let sink = Arc::clone(&ports.event_sink);
 
@@ -1871,6 +1877,7 @@ impl HarnessRig {
 
         let real_persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
             state.runtime_handle.clone(),
+            state.paths.clone(),
             Arc::clone(&state.db),
             state.telemetry.is_db_healthy.clone(),
             state.telemetry.latest_persistence_rate.clone(),

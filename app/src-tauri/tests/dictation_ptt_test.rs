@@ -90,6 +90,7 @@ impl Rig {
         let shell_app = common::harness::get_test_shell_app(&state);
 
         let vad_config = VadActorConfig {
+            paths: state.paths.clone(),
             initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
             initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,

@@ -40,7 +40,6 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
     let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let supertonic_model_dir = common::paths::get_supertonic_model_dir();
@@ -229,7 +228,6 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
     let test_timeout = Duration::from_secs(30);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 302;

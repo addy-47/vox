@@ -113,7 +113,6 @@ fn fresh_install_resolves_to_supertonic() {
 async fn supertonic_path_produces_non_silent_samples() {
     tokio::time::timeout(Duration::from_secs(180), async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
 
         let model_dir = common::paths::get_supertonic_model_dir();
         assert!(
@@ -338,6 +337,7 @@ fn provider_factory_resolves_exactly_one_provider() {
         &model_dir,
         None,
         1.0,
+        common::paths::resolve_env_paths(),
     )
     .expect("The Edge TTS provider must still be constructible so it stays selectable");
 

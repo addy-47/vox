@@ -113,7 +113,14 @@ fn main() {
             std::process::exit(1);
         }
 
-        let provider = match EmbeddedProvider::new(&qwen_path, DEFAULT_LLM_CONTEXT_WINDOW, 4) {
+        let provider = match EmbeddedProvider::new(
+            &qwen_path,
+            DEFAULT_LLM_CONTEXT_WINDOW,
+            4,
+            Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+                vox_lib::utils::paths::HostPathsConfig::from_env(),
+            )),
+        ) {
             Ok(p) => Arc::new(p),
             Err(e) => {
                 eprintln!("[ERROR] Failed to load EmbeddedProvider: {:?}", e);

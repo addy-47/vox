@@ -43,7 +43,6 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
     let test_timeout = Duration::from_secs(45);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_ports, state) = common::harness::get_test_app_and_state().await;
         // Retained shell seam: `ipc::settings::update_setting` is a
         // `#[tauri::command]` taking `AppHandle` and resolving `State`.

@@ -218,7 +218,6 @@ pub async fn setup_isolated_eval_context(
     results_root: &std::path::Path,
 ) -> Result<EvalHarnessContext> {
     cfg.validate()?;
-    paths::init();
 
     let run_id = crate::common::reporting::generate_run_id();
     let results_dir = results_root.join(&cfg.eval_name).join(&run_id);
@@ -234,7 +233,10 @@ pub async fn setup_isolated_eval_context(
     let conn = db
         .connect()
         .map_err(|e| anyhow!("Failed to connect to eval db: {}", e))?;
-    vox_lib::persistence::schema::run_migrations(&conn)
+    vox_lib::persistence::schema::run_migrations(
+        &conn,
+        &*Arc::new(paths::VoxPaths::resolve(paths::HostPathsConfig::from_env())),
+    )
         .await
         .map_err(|e| anyhow!("Failed to migrate eval db: {}", e))?;
 
@@ -248,7 +250,7 @@ pub async fn setup_isolated_eval_context(
         alert_sink: Arc::new(EvalAlertSink) as Arc<dyn AlertSink>,
         runtime_handle: eval_runtime_handle(),
         hotkey_driver: Arc::new(EvalHotkeyDriver) as Arc<dyn HotkeyDriver>,
-        paths_root: paths::get().root.clone(),
+        paths: Arc::new(paths::VoxPaths::resolve(paths::HostPathsConfig::from_env())),
     };
     let state = Arc::new(AppState::new(
         ports,
@@ -261,6 +263,7 @@ pub async fn setup_isolated_eval_context(
     // dropped, leaving `session_tool_calls` empty and the latency ledger blind.
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
         state.runtime_handle.clone(),
+        state.paths.clone(),
         Arc::clone(&db),
         Arc::clone(&telemetry.is_db_healthy),
         Arc::clone(&telemetry.latest_persistence_rate),

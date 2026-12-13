@@ -121,7 +121,7 @@ impl Rig {
     }
 
     fn history_lines(&self) -> Vec<String> {
-        let path = vox_lib::utils::paths::dictation_history_file();
+        let path = self.state.paths.dictation_history.clone();
         fs::read_to_string(path)
             .unwrap_or_default()
             .lines()
@@ -332,7 +332,7 @@ async fn devanagari_transcript_is_transliterated_when_enabled() {
     rig.set_transliteration(true);
     rig.thinking();
 
-    let engine_available = vox_lib::services::translit::init_transliteration_engine().is_ok();
+    let engine_available = vox_lib::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
 
     rig.deliver("नमस्ते वोक्स").await;
 

@@ -1957,7 +1957,7 @@ async fn oversized_tool_observation_spills_to_tier4_cache_and_commits_head_tail_
         );
 
         // Verify Tier 4 spillover file exists on disk
-        let spillover_file = vox_lib::utils::paths::session_tool_outputs_dir(rig.session_id)
+        let spillover_file = rig.state.paths.session_tool_outputs_dir(rig.session_id)
             .join(format!("{}.txt", call_id));
         assert!(
             spillover_file.exists(),
@@ -2037,7 +2037,7 @@ async fn truncation_policy_none_preserves_full_output_without_disk_spillover() {
         }
 
         // Zero files created in session tool outputs dir
-        let session_tool_dir = vox_lib::utils::paths::session_tool_outputs_dir(rig.session_id);
+        let session_tool_dir = rig.state.paths.session_tool_outputs_dir(rig.session_id);
         let file_count = if session_tool_dir.exists() {
             std::fs::read_dir(&session_tool_dir)
                 .map(|entries| entries.count())
@@ -6303,6 +6303,7 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         // Real VAD actor (Earshot needs no weights) behind a pass-through tap, so the
         // test observes the exact VadCommand the production PTT path dispatches.
         let vad_config = VadActorConfig {
+            paths: rig.state.paths.clone(),
             initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
             initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
@@ -6830,7 +6831,7 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
                 && persisted.iter().any(|name| name == "artifact"),
             "RealtimeActor must persist session_tool_calls, got {persisted:?}"
         );
-        let brain_dir = vox_lib::utils::paths::brain_artifacts_dir(rig.session_id);
+        let brain_dir = rig.state.paths.brain_artifacts_dir(rig.session_id);
         assert!(
             brain_dir.exists()
                 && fs::read_dir(&brain_dir)
@@ -6934,7 +6935,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             );
         }
 
-        let brain_dir = vox_lib::utils::paths::brain_artifacts_dir(session_id);
+        let brain_dir = rig.state.paths.brain_artifacts_dir(session_id);
         let artifact_file = fs::read_dir(&brain_dir)
             .expect("brain artifact dir must exist")
             .next()
@@ -6948,7 +6949,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             Some("md")
         );
 
-        let cache_dir = vox_lib::utils::paths::get().cache.clone();
+        let cache_dir = rig.state.paths.cache.clone();
         if cache_dir.exists() {
             fs::remove_dir_all(&cache_dir).expect("wipe cache");
         }
@@ -7012,7 +7013,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
         );
 
         let conn = rig.state.db.connect().expect("db connect");
-        vox_lib::persistence::sessions::delete_session(&conn, session_id, false)
+        vox_lib::persistence::sessions::delete_session(&conn, session_id, false, &rig.state.paths)
             .await
             .expect("soft delete");
         assert!(
@@ -7020,7 +7021,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             "soft delete must preserve Vox Brain artifacts"
         );
 
-        vox_lib::persistence::sessions::delete_session(&conn, session_id, true)
+        vox_lib::persistence::sessions::delete_session(&conn, session_id, true, &rig.state.paths)
             .await
             .expect("hard delete");
         assert!(

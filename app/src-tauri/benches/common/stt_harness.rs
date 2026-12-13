@@ -81,6 +81,9 @@ pub fn benchmark_streaming_provider(
     let (mut producer, consumer) = rb.split();
 
     let vad_config = VadActorConfig {
+        paths: Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        )),
         initial_threshold: 0.3,
         initial_noise_gate: 0.001,
         initial_silence_duration_ms: 800,

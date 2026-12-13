@@ -240,7 +240,6 @@ async fn aec_suppresses_the_synthetic_tts_echo() {
     let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
         state.pipeline.turn_id.store(1101, Ordering::Relaxed);
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);

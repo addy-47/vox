@@ -11,6 +11,23 @@ use vox_lib::services::{
     vad::{MODEL_DIR_VAD, MODEL_FILE_VAD, MODEL_FILE_VAD_SILERO},
 };
 
+use std::sync::Arc;
+
+use vox_lib::utils::paths::{HostPathsConfig, VoxPaths};
+
+/// Resolves owned paths from the host config derived from the environment
+/// (`$VOX_HOME` else `~/.vox`). Replaces the deleted `paths::init()` +
+/// `paths::get()` singleton pair: each call resolves fresh, exactly like
+/// the old init-then-get sequence did at first use.
+pub fn resolve_env_paths() -> Arc<VoxPaths> {
+    Arc::new(VoxPaths::resolve(HostPathsConfig::from_env()))
+}
+
+/// Resolves owned paths for an explicit root directory.
+pub fn resolve_root_paths(root: PathBuf) -> Arc<VoxPaths> {
+    Arc::new(VoxPaths::resolve(HostPathsConfig::from_app_data_dir(root)))
+}
+
 /// Resolves path to a test asset in `tests/assets/` directory.
 /// Self-containment rule: integration tests may ONLY use clips shipped in
 /// `tests/assets/` (the 4 golden clips). No fallback outside `tests/` —
@@ -39,8 +56,7 @@ pub fn get_dictation_fixture_path() -> PathBuf {
 
 /// Resolves the local Nemotron STT model directory.
 pub fn get_nemotron_model_dir() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     let nemotron_dir = models_dir.join(NEMOTRON_MODEL_DIR);
     assert!(
         nemotron_dir.exists(),
@@ -52,15 +68,13 @@ pub fn get_nemotron_model_dir() -> PathBuf {
 
 /// Resolves the local Qwen ASR model directory.
 pub fn get_qwen_asr_model_dir() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(QWEN_ASR_MODEL_DIR)
 }
 
 /// Resolves the local Supertonic TTS model directory.
 pub fn get_supertonic_model_dir() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     let supertonic_dir = models_dir.join(SUPERTONIC_MODEL_DIR);
     assert!(
         supertonic_dir.exists(),
@@ -72,8 +86,7 @@ pub fn get_supertonic_model_dir() -> PathBuf {
 
 /// Resolves the local Kokoro TTS model directory.
 pub fn get_kokoro_model_dir() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     let kokoro_dir = models_dir.join(KOKORO_MODEL_DIR);
     assert!(
         kokoro_dir.exists(),
@@ -85,36 +98,31 @@ pub fn get_kokoro_model_dir() -> PathBuf {
 
 /// Resolves the local Chatterbox TTS model directory.
 pub fn get_chatterbox_model_dir() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(CHATTERBOX_MODEL_DIR)
 }
 
 /// Resolves the local Ten VAD model file path.
 pub fn get_ten_vad_model_path() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD)
 }
 
 /// Resolves the local Silero VAD model file path.
 pub fn get_silero_vad_model_path() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD_SILERO)
 }
 
 /// Resolves the local Qwen LLM model path.
 pub fn get_qwen_model_path() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(QWEN_MODEL_DIR).join(QWEN_MODEL_FILE)
 }
 
 /// Resolves the local Gemma LLM model path.
 pub fn get_gemma_model_path() -> PathBuf {
-    vox_lib::utils::paths::init();
-    let models_dir = vox_lib::utils::paths::get().models.clone();
+    let models_dir = resolve_env_paths().models.clone();
     models_dir.join(GEMMA_MODEL_DIR).join(GEMMA_MODEL_FILE)
 }
 
@@ -154,10 +162,13 @@ where
         .unwrap_or_else(|e| panic!("Failed to parse dataset {}: {}", path.display(), e))
 }
 
-/// RAII guard to initialize VoxPaths with a temporary root directory and isolated test database.
+/// RAII guard owning the resolved `VoxPaths` for a temporary root directory
+/// and isolated test database. The guard holds the owned paths value itself;
+/// there is no process-global to restore on drop.
 pub struct TempPathsGuard {
     _dir: tempfile::TempDir,
     prev_vox_home: Option<String>,
+    paths: Arc<VoxPaths>,
 }
 
 impl TempPathsGuard {
@@ -183,12 +194,13 @@ impl TempPathsGuard {
 
         let prev_vox_home = std::env::var("VOX_HOME").ok();
         std::env::set_var("VOX_HOME", &temp_path);
-        vox_lib::utils::paths::init_with_root(temp_path);
-        let _ = vox_lib::utils::paths::ensure_dirs();
+        let paths = resolve_root_paths(temp_path);
+        let _ = paths.ensure_dirs();
 
         Self {
             _dir: dir,
             prev_vox_home,
+            paths,
         }
     }
 
@@ -196,6 +208,12 @@ impl TempPathsGuard {
     /// Use this to write test fixture files (e.g. export/import roundtrip paths).
     pub fn temp_dir(&self) -> std::path::PathBuf {
         self._dir.path().to_path_buf()
+    }
+
+    /// Returns the owned paths resolved for this guard's root. Pass this into
+    /// ports/fixtures that need production paths instead of resolving again.
+    pub fn paths(&self) -> Arc<VoxPaths> {
+        Arc::clone(&self.paths)
     }
 
     /// Seeds dictation history fixture from `tests/assets/dictation.jsonl` into the sandbox.
@@ -216,14 +234,13 @@ impl Drop for TempPathsGuard {
     fn drop(&mut self) {
         if let Some(ref prev) = self.prev_vox_home {
             std::env::set_var("VOX_HOME", prev);
-            vox_lib::utils::paths::init_with_root(std::path::PathBuf::from(prev));
         } else {
-            std::env::remove_var("VOX_HOME");
-            // DO NOT reset back to user default ~/.vox. Leaving PATHS pointing to
+            // DO NOT reset back to user default ~/.vox. Pointing VOX_HOME at
             // an isolated dummy sandbox prevents subsequent tests or async workers
-            // from ever mutating the user's real ~/.vox directory.
+            // from ever mutating the user's real ~/.vox directory via an
+            // env-derived resolve.
             let dummy = std::env::temp_dir().join("vox_test_isolated_dead");
-            vox_lib::utils::paths::init_with_root(dummy);
+            std::env::set_var("VOX_HOME", dummy);
         }
     }
 }

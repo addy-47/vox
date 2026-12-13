@@ -48,7 +48,6 @@ async fn playback_gates_thinking_to_speaking_and_speaking_to_ready() {
     let test_timeout = Duration::from_secs(15);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 901;
@@ -153,7 +152,6 @@ async fn short_utterance_requires_a_flush_to_arm_the_pre_roll() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 902;
@@ -214,7 +212,6 @@ async fn playback_finished_is_deferred_while_a_job_is_pending() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 903;
@@ -311,11 +308,11 @@ async fn playback_finished_is_deferred_while_a_job_is_pending() {
 #[test]
 fn speech_detection_follows_the_audio_output_mode() {
     let _guard = common::paths::TempPathsGuard::new();
-    vox_lib::utils::paths::init();
     let (_app, state) = common::harness::get_test_app_and_state_sync();
 
     let (stt_tx, _stt_rx) = mpsc::channel();
     let vad_config = VadActorConfig {
+        paths: state.paths.clone(),
         initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
         initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
@@ -427,7 +424,6 @@ async fn stage1_ptt_pauses_generation_without_ending_the_turn() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
         state
             .owner
@@ -578,7 +574,6 @@ async fn duplex_quiescence_playback_finished_before_llm_finished_returns_thinkin
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 905;
@@ -633,7 +628,6 @@ async fn hardware_cancel_flag_rearmed_after_barge_in_produces_audible_chunks() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_1 = 906;
@@ -691,7 +685,6 @@ async fn llm_finished_with_drained_audio_closes_quiescence_latch() {
     let test_timeout = Duration::from_secs(10);
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
 
         let turn_id = 907;

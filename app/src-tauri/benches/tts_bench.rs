@@ -445,7 +445,9 @@ fn main() {
             let cd_str = chatterbox_dir.to_string_lossy().to_string();
             let voice = base_voice;
             let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> = Box::new(
-                vox_lib::services::tts::ChatterboxEngine::new(&chatterbox_dir, "en", 1.0, None)
+                vox_lib::services::tts::ChatterboxEngine::new(&chatterbox_dir, "en", 1.0, None, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+                )))
                     .expect("Failed to init Chatterbox"),
             );
             let run = benchmark_tts_provider(
@@ -576,7 +578,9 @@ fn main() {
 
         for (voice_name, desc) in google_voices {
             if let Ok(provider_impl) =
-                vox_lib::services::tts::GoogleTtsProvider::new(voice_name, Some("vox-agent-001"))
+                vox_lib::services::tts::GoogleTtsProvider::new(voice_name, Some("vox-agent-001"), std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+                )))
             {
                 let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> =
                     Box::new(provider_impl);
@@ -621,7 +625,9 @@ fn main() {
         } else {
             for (voice_name, desc) in azure_voices {
                 if let Ok(provider_impl) =
-                    vox_lib::services::tts::AzureTtsProvider::new(&region, voice_name, &key, None)
+                    vox_lib::services::tts::AzureTtsProvider::new(&region, voice_name, &key, None, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+                )))
                 {
                     let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> =
                         Box::new(provider_impl);

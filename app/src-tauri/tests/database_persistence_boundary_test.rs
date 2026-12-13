@@ -62,7 +62,7 @@ async fn migrations_set_user_version_and_enable_foreign_keys() {
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
 
-        run_migrations(&conn)
+        run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -105,7 +105,7 @@ async fn migrations_seed_default_project_and_global_personal_memory() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let default_project = get_project_by_id(&conn, "default")
             .await
@@ -141,7 +141,7 @@ async fn migrations_create_every_core_table() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let expected_tables = [
             "projects",
@@ -192,7 +192,7 @@ async fn project_delete_is_restricted_while_sessions_exist() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         create_session_with_id(&conn, 20201, Some("default"))
             .await
@@ -222,13 +222,12 @@ async fn project_delete_is_restricted_while_sessions_exist() {
 async fn session_delete_cascades_to_its_child_rows() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_cascades.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20201i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -273,7 +272,7 @@ async fn session_delete_cascades_to_its_child_rows() {
         .await
         .expect("Failed to insert tool call");
 
-        delete_session(&conn, session_id, true)
+        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to delete session");
 
@@ -322,13 +321,12 @@ async fn session_delete_cascades_to_its_child_rows() {
 async fn session_delete_preserves_fact_and_its_vector() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_setnull.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -369,7 +367,7 @@ async fn session_delete_preserves_fact_and_its_vector() {
         .await
         .expect("Failed to insert vector");
 
-        delete_session(&conn, session_id, true)
+        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to delete session");
 
@@ -423,7 +421,7 @@ async fn fact_delete_cascades_to_its_vector() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -499,7 +497,7 @@ async fn second_in_progress_compaction_is_rejected_by_partial_index() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20301i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -560,7 +558,7 @@ async fn new_in_progress_compaction_is_allowed_after_previous_completes() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20301i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -622,13 +620,12 @@ async fn new_in_progress_compaction_is_allowed_after_previous_completes() {
 async fn concurrent_readers_and_persistence_worker_complete_without_db_errors() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_mvcc.db");
 
         let db = Arc::new(VoxDb::open(&db_path).await.expect("Failed to open VoxDb"));
         let setup_conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&setup_conn)
+        run_migrations(&setup_conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed migrations");
 
@@ -643,6 +640,7 @@ async fn concurrent_readers_and_persistence_worker_complete_without_db_errors() 
 
         let persistence_tx = spawn_persistence_worker(
             tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
             db.clone(),
             is_healthy.clone(),
             rate.clone(),
@@ -738,13 +736,12 @@ async fn concurrent_readers_and_persistence_worker_complete_without_db_errors() 
 async fn persistence_worker_writes_every_queued_turn() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_worker_drain.db");
 
         let db = Arc::new(VoxDb::open(&db_path).await.expect("Failed to open VoxDb"));
         let setup_conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&setup_conn)
+        run_migrations(&setup_conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed migrations");
 
@@ -759,6 +756,7 @@ async fn persistence_worker_writes_every_queued_turn() {
 
         let persistence_tx = spawn_persistence_worker(
             tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
             db.clone(),
             is_healthy.clone(),
             rate.clone(),
@@ -828,7 +826,7 @@ async fn f32_blob_roundtrip_preserves_every_float_bit() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         // 1. Generate 384 distinctive float values
         let original_vec: Vec<f32> = (0..384).map(|i| (i as f32 * 0.01234567).sin()).collect();
@@ -930,7 +928,7 @@ async fn tool_call_indexes_exist_on_session_tool_calls() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn).await.expect("Failed to run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed to run migrations");
 
         let mut idx_rows = conn
             .query(
@@ -973,13 +971,12 @@ async fn tool_call_indexes_exist_on_session_tool_calls() {
 async fn tool_call_event_self_heals_a_missing_session() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_tool_calls.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn)
+        run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to run migrations");
 
@@ -988,7 +985,7 @@ async fn tool_call_event_self_heals_a_missing_session() {
         let is_private = Arc::new(AtomicBool::new(false));
 
         let persist_tx =
-            spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+            spawn_persistence_worker(tokio::runtime::Handle::current(), common::paths::resolve_env_paths(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
 
         let orphan_sid = 999111222i64;
         let call_id = "call_test_123".to_string();
@@ -1059,13 +1056,12 @@ async fn tool_call_event_self_heals_a_missing_session() {
 async fn tool_call_is_not_persisted_in_private_mode() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_tool_calls_private.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn)
+        run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to run migrations");
 
@@ -1074,7 +1070,7 @@ async fn tool_call_is_not_persisted_in_private_mode() {
         let is_private = Arc::new(AtomicBool::new(false));
 
         let persist_tx =
-            spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+            spawn_persistence_worker(tokio::runtime::Handle::current(), common::paths::resolve_env_paths(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
 
         let orphan_sid = 999111222i64;
 
@@ -1200,7 +1196,7 @@ async fn paired_devices_table_schema_constraints_and_migration() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn).await.expect("migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
 
         let mut rows = conn
             .query(
@@ -1299,7 +1295,7 @@ async fn paired_devices_access_layer_crud_and_unrecognized_hints_roundtrip() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn).await.expect("migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
 
         let device_id = "9f8c1d2b3a4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
         let public_key = vec![0u8; 32];
@@ -1376,7 +1372,7 @@ async fn search_history_matches_titles_and_turns() {
         let db_path = dir.path().join("test_search.db");
         let db = VoxDb::open(&db_path).await.expect("open Turso database");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn).await.expect("run_migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run_migrations");
 
         // Seed session 1: title match
         let s1_id = 1001i64;
@@ -1443,13 +1439,12 @@ async fn search_history_matches_titles_and_turns() {
 async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_calls() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("test_steps.db");
 
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn).await.expect("migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
 
         let is_healthy = Arc::new(AtomicBool::new(true));
         let rate = Arc::new(AtomicU32::new(0));
@@ -1457,6 +1452,7 @@ async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_call
 
         let persist_tx = spawn_persistence_worker(
             tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
             Arc::new(db),
             is_healthy,
             rate,
@@ -1650,13 +1646,12 @@ async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_call
 async fn session_hard_delete_cascades_to_session_steps_and_session_tool_calls() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("test_cascade.db");
 
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn).await.expect("migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
 
         let session_id = 999222i64;
         let now = 1700000000000i64;
@@ -1718,7 +1713,7 @@ async fn session_hard_delete_cascades_to_session_steps_and_session_tool_calls() 
         .expect("insert tc 3");
 
         // Delete session (hard delete)
-        delete_session(&conn, session_id, true).await.expect("delete_session");
+        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths()).await.expect("delete_session");
 
         // Assert session_steps rows are 0
         let mut step_rows = conn
@@ -1750,13 +1745,12 @@ async fn session_hard_delete_cascades_to_session_steps_and_session_tool_calls() 
 async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_metadata() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_schema_v18.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn)
+        run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -1771,6 +1765,7 @@ async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_m
 
         let persist_tx = spawn_persistence_worker(
             tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
             Arc::new(db),
             is_healthy,
             rate,
@@ -1888,13 +1883,12 @@ async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_m
 async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_directories() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _paths = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_cache_purge.db");
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn)
+        run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -1906,8 +1900,8 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
             .expect("Failed to create session_a");
         // orphan_b is deliberately NOT created in db to simulate orphaned session folder
 
-        let dir_a = vox_lib::utils::paths::session_tool_outputs_dir(session_a);
-        let dir_b = vox_lib::utils::paths::session_tool_outputs_dir(orphan_b);
+        let dir_a = _paths.paths().session_tool_outputs_dir(session_a);
+        let dir_b = _paths.paths().session_tool_outputs_dir(orphan_b);
 
         std::fs::create_dir_all(&dir_a).expect("create dir_a");
         std::fs::write(dir_a.join("call_a.txt"), "spillover output for session_a")
@@ -1924,7 +1918,7 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
         );
 
         // 1. Delete session_a
-        delete_session(&conn, session_a, true)
+        delete_session(&conn, session_a, true, &*_paths.paths())
             .await
             .expect("Failed to hard delete session_a");
 
@@ -1938,7 +1932,7 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
         let rate = Arc::new(AtomicU32::new(0));
         let private_mode = Arc::new(AtomicBool::new(false));
 
-        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, private_mode);
+        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), _paths.paths(), Arc::new(db), is_healthy, rate, private_mode);
 
         let _ = persist_tx.send(PersistenceEvent::Shutdown);
 
@@ -1974,7 +1968,7 @@ async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_c
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
-        run_migrations(&conn).await.expect("run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
 
         // 1. Assert schema version is 20
         assert_eq!(
@@ -2073,14 +2067,13 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
 ) {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
-        vox_lib::utils::paths::init();
 
         let dir = tempdir().expect("Failed to create tempdir");
         let db_path = dir.path().join("test_delete_tasks.db");
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
-        run_migrations(&conn).await.expect("run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let session_id = 91902i64;
         let orphan_session_id = 91903i64;
@@ -2094,12 +2087,12 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         .expect("insert session");
 
         let task_id = "task-purge-1";
-        let tasks_dir = vox_lib::utils::paths::session_tasks_dir(session_id);
-        let orphan_dir = vox_lib::utils::paths::session_tasks_dir(orphan_session_id);
+        let tasks_dir = _guard.paths().session_tasks_dir(session_id);
+        let orphan_dir = _guard.paths().session_tasks_dir(orphan_session_id);
         std::fs::create_dir_all(&tasks_dir).expect("create tasks dir");
         std::fs::create_dir_all(&orphan_dir).expect("create orphan tasks dir");
 
-        let log_file = vox_lib::utils::paths::task_log_path(session_id, task_id);
+        let log_file = _guard.paths().task_log_path(session_id, task_id);
         std::fs::write(&log_file, "task log output to be purged").expect("write log file");
         std::fs::write(orphan_dir.join("orphan.log"), "orphan log output").expect("write orphan log");
 
@@ -2115,7 +2108,7 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         assert!(orphan_dir.exists(), "orphan_dir must exist before sweep");
 
         // 1. Delete session_id
-        delete_session(&conn, session_id, true)
+        delete_session(&conn, session_id, true, &*_guard.paths())
             .await
             .expect("delete_session failed");
 
@@ -2140,7 +2133,7 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         let is_healthy = Arc::new(AtomicBool::new(true));
         let rate = Arc::new(AtomicU32::new(0));
         let private_mode = Arc::new(AtomicBool::new(false));
-        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), Arc::new(db), is_healthy, rate, private_mode);
+        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), _guard.paths(), Arc::new(db), is_healthy, rate, private_mode);
         let _ = persist_tx.send(PersistenceEvent::Shutdown);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2170,7 +2163,7 @@ async fn session_tasks_persist_canonical_call_id_from_promotion_writer() {
         let db_path = dir.path().join("test_task_call_link.db");
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
-        run_migrations(&conn).await.expect("run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let session_id = 91904i64;
         let now = 1700000000000i64;
@@ -2231,7 +2224,7 @@ async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_t
             .await
             .expect("open db");
         let conn = db.connect().expect("connect db");
-        run_migrations(&conn).await.expect("run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

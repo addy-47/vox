@@ -40,7 +40,7 @@ pub async fn evaluate_ingestion_stage(
 ) -> Result<IngestionEvalSummary> {
     let conn = eval_db.conn()?;
 
-    let cycle: IngestionCycleSummary = run_ingestion_cycle(&conn)
+    let cycle: IngestionCycleSummary = run_ingestion_cycle(&conn, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(vox_lib::utils::paths::HostPathsConfig::from_env())))
         .await
         .map_err(|e| anyhow!("Failed to run ingestion cycle: {}", e))?;
 

@@ -81,7 +81,7 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
         .await
         .expect("database open failed");
     let conn = db.connect().expect("connection vend failed");
-    run_migrations(&conn).await.expect("migrations failed");
+    run_migrations(&conn, &*common::paths::resolve_root_paths(dir.to_path_buf())).await.expect("migrations failed");
     (db, conn)
 }
 
@@ -99,7 +99,9 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
 #[tokio::test]
 async fn remote_connection_pairing_handshake_approved_reaches_connected() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (_host_db, host_conn) = open_migrated_db(dir.path(), "host_pair.db").await;
     let (controller_db, controller_conn) = open_migrated_db(dir.path(), "controller_pair.db").await;
@@ -123,6 +125,7 @@ async fn remote_connection_pairing_handshake_approved_reaches_connected() {
 
     // 3. Controller initiates dial_and_connect in background task
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     let cm = Arc::clone(&controller_manager);
     let c_db = Arc::new(controller_db);
     let target = format!("127.0.0.1:{}", addr.port());
@@ -236,7 +239,9 @@ async fn remote_connection_pairing_handshake_approved_reaches_connected() {
 #[tokio::test]
 async fn remote_connection_pairing_denial_keeps_link_state() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) =
         open_migrated_db(dir.path(), "controller_denial.db").await;
@@ -253,6 +258,7 @@ async fn remote_connection_pairing_denial_keeps_link_state() {
     let addr = listener.local_addr().expect("listener address");
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     let cm = Arc::clone(&controller_manager);
     let c_db = Arc::new(controller_db);
     let target = format!("127.0.0.1:{}", addr.port());
@@ -325,7 +331,9 @@ async fn remote_connection_pairing_denial_keeps_link_state() {
 #[tokio::test]
 async fn remote_connection_pairing_timeout_keeps_link_state() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, _controller_conn) =
         open_migrated_db(dir.path(), "controller_timeout.db").await;
@@ -342,6 +350,7 @@ async fn remote_connection_pairing_timeout_keeps_link_state() {
     let addr = listener.local_addr().expect("listener address");
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     let cm = Arc::clone(&controller_manager);
     let c_db = Arc::new(controller_db);
     let target = format!("127.0.0.1:{}", addr.port());
@@ -646,7 +655,9 @@ async fn remote_connection_revocation_permanently_removes_device() {
 #[tokio::test]
 async fn remote_connection_controller_idle_revocation_syncs_to_host() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) =
         open_migrated_db(dir.path(), "controller_idle_revoke.db").await;
@@ -677,6 +688,7 @@ async fn remote_connection_controller_idle_revocation_syncs_to_host() {
     .await;
 
     let controller_manager = RemoteSessionManager::new(SessionRole::Controller);
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     controller_manager.set_peer_identity(Some(SenderIdentity {
         device_id: host_id.as_str().to_string(),
         display_name: "Vox Desktop Host".to_string(),
@@ -859,7 +871,7 @@ async fn remote_connection_dial_and_connect_reaches_connected() {
         .accepts_controllers = true;
     let host_manager = Arc::clone(&host_state.remote_manager);
 
-    let host_key = KeyStore::new(vox_lib::utils::paths::device_key_path())
+    let host_key = KeyStore::new(host_state.paths.device_key.clone())
         .load_or_create()
         .expect("host key");
     let host_id = derive_device_id(host_key.public_key()).to_string();
@@ -894,9 +906,12 @@ async fn remote_connection_dial_and_connect_reaches_connected() {
     KeyStore::new(ctrl_key_dir.path().join("device.key"))
         .save(&ctrl_key)
         .expect("store ctrl key");
-    vox_lib::utils::paths::init_with_root(ctrl_key_dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(ctrl_key_dir.path().to_path_buf()),
+    ));
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     within_ok(
         "dial_and_connect",
         controller_manager
@@ -924,7 +939,9 @@ async fn remote_connection_dial_and_connect_reaches_connected() {
 #[tokio::test]
 async fn remote_connection_dead_primary_hint_falls_back_to_valid_candidate() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) = open_migrated_db(dir.path(), "ctrl_fallback.db").await;
 
@@ -1000,6 +1017,7 @@ async fn remote_connection_dead_primary_hint_falls_back_to_valid_candidate() {
 
     // 4. Controller dials host (should gracefully bypass dead 127.0.0.1:1 and connect to candidate 1)
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     within_ok(
         "dial_and_connect with dead candidate 0",
         controller_manager
@@ -1029,7 +1047,9 @@ async fn remote_connection_dead_primary_hint_falls_back_to_valid_candidate() {
 #[tokio::test]
 async fn remote_connection_dial_failure_retains_peer_identity() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) =
         open_migrated_db(dir.path(), "ctrl_fail_identity.db").await;
@@ -1053,6 +1073,7 @@ async fn remote_connection_dial_failure_retains_peer_identity() {
     .expect("insert paired host");
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     let dial_res = controller_manager
         .clone()
         .dial_and_connect(Arc::new(controller_db), host_id.clone(), None)
@@ -1234,7 +1255,9 @@ fn spawn_rejecting_host_listener(
 #[tokio::test]
 async fn controller_reconnect_preserves_reconnecting_on_transient_error_and_fails_on_revocation() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) = open_migrated_db(dir.path(), "ctrl_recon.db").await;
     let host_key = DeviceKey::generate().expect("host key");
@@ -1255,6 +1278,7 @@ async fn controller_reconnect_preserves_reconnecting_on_transient_error_and_fail
     .expect("insert paired host");
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
     controller_manager.set_state(RemoteLinkState::Reconnecting);
 
     let res = controller_manager
@@ -1308,7 +1332,9 @@ async fn controller_reconnect_preserves_reconnecting_on_transient_error_and_fail
 #[tokio::test]
 async fn controller_dial_unknown_peer_rejection_preserves_paired_device_trust() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let test_paths = std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    ));
 
     let (controller_db, controller_conn) =
         open_migrated_db(dir.path(), "ctrl_unknown_peer_trust.db").await;
@@ -1341,6 +1367,7 @@ async fn controller_dial_unknown_peer_rejection_preserves_paired_device_trust() 
     .expect("insert paired host");
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));
+    controller_manager.set_paths(std::sync::Arc::clone(&test_paths));
 
     let res = controller_manager
         .clone()

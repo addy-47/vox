@@ -46,6 +46,7 @@ const BENCH_DB_FILENAME: &str = "bench.db";
 pub struct BenchPathsGuard {
     _dir: tempfile::TempDir,
     prev_vox_home: Option<String>,
+    paths: Arc<vox_lib::utils::paths::VoxPaths>,
 }
 
 impl BenchPathsGuard {
@@ -86,12 +87,22 @@ impl BenchPathsGuard {
 
         let prev_vox_home = std::env::var("VOX_HOME").ok();
         std::env::set_var("VOX_HOME", &temp_path);
-        vox_lib::utils::paths::init_with_root(temp_path);
+        let paths = Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+            vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(temp_path.clone()),
+        ));
 
         Self {
             _dir: dir,
             prev_vox_home,
+            paths,
         }
+    }
+}
+
+impl BenchPathsGuard {
+    /// Returns the owned paths resolved for this guard's root.
+    pub fn paths(&self) -> Arc<vox_lib::utils::paths::VoxPaths> {
+        Arc::clone(&self.paths)
     }
 }
 
@@ -99,12 +110,8 @@ impl Drop for BenchPathsGuard {
     fn drop(&mut self) {
         if let Some(ref prev) = self.prev_vox_home {
             std::env::set_var("VOX_HOME", prev);
-            vox_lib::utils::paths::init_with_root(PathBuf::from(prev));
         } else {
             std::env::remove_var("VOX_HOME");
-            if let Some(home) = dirs::home_dir() {
-                vox_lib::utils::paths::init_with_root(home.join(".vox"));
-            }
         }
     }
 }
@@ -238,7 +245,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let rt_handle = bench_runtime_handle();
     let db_conn = rt_handle
         .block_on(vox_lib::persistence::VoxDb::open(
-            &vox_lib::utils::paths::db_path(),
+            &_bench_guard.paths().db,
         ))
         .expect("Failed to open bench database");
     let db = Arc::new(db_conn);
@@ -247,7 +254,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         alert_sink: Arc::new(BenchAlertSink) as Arc<dyn AlertSink>,
         runtime_handle: rt_handle.clone(),
         hotkey_driver: Arc::new(BenchHotkeyDriver) as Arc<dyn HotkeyDriver>,
-        paths_root: vox_lib::utils::paths::get().root.clone(),
+        paths: _bench_guard.paths(),
     };
     let state = Arc::new(AppState::new(ports, None, telemetry, db));
     *state.settings.write().unwrap() = settings.clone();
@@ -353,7 +360,8 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let in_cons = clean_cons; // VAD reads the clean stream, not the raw mic.
 
     // 3. STT Worker (Nemotron, resolved through the bench VOX_HOME so overrides are honored)
-    let nemotron_dir = vox_lib::utils::paths::get()
+    let nemotron_dir = _bench_guard
+        .paths()
         .models
         .join(vox_lib::services::stt::NEMOTRON_MODEL_DIR);
     let stt_provider = Box::new(
@@ -376,6 +384,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         .expect("Failed to spawn STT worker");
 
     let vad_config = VadActorConfig {
+        paths: _bench_guard.paths(),
         initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
         initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: settings.vad.silence_duration_ms,

@@ -81,7 +81,7 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
         .await
         .expect("database open failed");
     let conn = db.connect().expect("connection vend failed");
-    run_migrations(&conn).await.expect("migrations failed");
+    run_migrations(&conn, &*common::paths::resolve_root_paths(dir.to_path_buf())).await.expect("migrations failed");
     (db, conn)
 }
 
@@ -748,10 +748,12 @@ async fn trust_store_evaluates_peer_validity_and_revocation() {
 #[test]
 fn device_key_path_is_isolated_from_database_directory() {
     let dir = tempdir().expect("tempdir");
-    vox_lib::utils::paths::init_with_root(dir.path().to_path_buf());
+    let paths = vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    );
 
-    let key_path = vox_lib::utils::paths::device_key_path();
-    let database_path = vox_lib::utils::paths::db_path();
+    let key_path = paths.device_key.clone();
+    let database_path = paths.db.clone();
     let database_directory = database_path.parent().expect("db parent");
 
     assert!(!key_path.starts_with(database_directory));

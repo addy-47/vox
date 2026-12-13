@@ -56,7 +56,6 @@ struct SeamRig {
 impl SeamRig {
     async fn new(provider: Arc<dyn vox_lib::services::llm::LlmProvider>) -> Self {
         let paths = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (ports, state) = common::harness::get_test_app_and_state().await;
 
         {
@@ -351,7 +350,7 @@ async fn harness_turn_streams_clauses_to_tts_and_commits_history() {
         );
 
         let provider = Arc::new(
-            EmbeddedProvider::new(&qwen_model_path, 8192, 4)
+            EmbeddedProvider::new(&qwen_model_path, 8192, 4, common::paths::resolve_env_paths())
                 .expect("Failed to load local Qwen GGUF model via EmbeddedProvider"),
         ) as Arc<dyn vox_lib::services::llm::LlmProvider>;
         let rig = SeamRig::new(provider).await;

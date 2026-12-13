@@ -645,7 +645,7 @@ async fn transcript_is_transliterated_before_dispatch() {
         settings.stt.transliterate_enabled = true;
     }
     rig.state.pipeline.set_state(InteractionState::Thinking);
-    let engine_available = vox_lib::services::translit::init_transliteration_engine().is_ok();
+    let engine_available = vox_lib::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
 
     rig.send(VoxEvent::TranscriptFinal {
         turn_id: 19,

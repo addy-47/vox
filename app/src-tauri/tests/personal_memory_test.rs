@@ -660,7 +660,7 @@ async fn personal_memory_versions_are_listed_newest_first() {
             .db
             .connect()
             .expect("Failed to connect to test database");
-        vox_lib::persistence::schema::run_migrations(&conn)
+        vox_lib::persistence::schema::run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .unwrap();
 
@@ -713,7 +713,7 @@ async fn active_personal_memory_version_can_be_switched_back() {
             .db
             .connect()
             .expect("Failed to connect to test database");
-        vox_lib::persistence::schema::run_migrations(&conn)
+        vox_lib::persistence::schema::run_migrations(&conn, &*common::paths::resolve_env_paths())
             .await
             .unwrap();
 

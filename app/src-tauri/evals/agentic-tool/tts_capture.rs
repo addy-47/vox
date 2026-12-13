@@ -94,8 +94,20 @@ pub fn build_provider(settings: &TtsSettings) -> Result<Box<dyn TtsProvider>> {
         provider: None,
         model: "kokoro".to_string(),
     };
-    let model_dir = vox_lib::utils::paths::model_dir("");
-    create_tts_provider(&s, None, &model_dir, None, 1.0)
+    let model_dir = vox_lib::utils::paths::VoxPaths::resolve(
+        vox_lib::utils::paths::HostPathsConfig::from_env(),
+    )
+    .model_dir("");
+    create_tts_provider(
+        &s,
+        None,
+        &model_dir,
+        None,
+        1.0,
+        std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        )),
+    )
         .map_err(|e| anyhow!("Failed to initialize Kokoro for eval capture: {}", e))
 }
 

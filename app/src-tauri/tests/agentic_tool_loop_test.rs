@@ -72,10 +72,11 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         let conn = state.db.connect().expect("Failed to connect to db");
-        run_migrations(&conn).await.expect("Failed to run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed to run migrations");
 
         let persist_tx = spawn_persistence_worker(
             state.runtime_handle.clone(),
+            state.paths.clone(),
             Arc::clone(&state.db),
             state.telemetry.is_db_healthy.clone(),
             state.telemetry.latest_persistence_rate.clone(),
@@ -284,7 +285,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         let (_paths_guard, ports, state) = common::harness::setup_isolated_app_state().await;
 
         let conn = state.db.connect().expect("Failed to connect to db");
-        run_migrations(&conn).await.expect("Failed to run migrations");
+        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed to run migrations");
 
         // Seed session and fact
         let session_id = 99887777i64;

@@ -31,7 +31,9 @@ use vox_lib::{
     services::vad::VadBackendOption,
 };
 
-fn scene_vad_config() -> vox_lib::services::vad::actor::VadActorConfig {
+fn scene_vad_config(
+    paths: std::sync::Arc<vox_lib::utils::paths::VoxPaths>,
+) -> vox_lib::services::vad::actor::VadActorConfig {
     use vox_lib::{
         config::AudioOutputMode,
         core::defaults::{
@@ -41,6 +43,7 @@ fn scene_vad_config() -> vox_lib::services::vad::actor::VadActorConfig {
     };
 
     vox_lib::services::vad::actor::VadActorConfig {
+        paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
         initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,
@@ -90,6 +93,7 @@ async fn wait_for_state(state: &AppState, expected: InteractionState, timeout: D
 fn spawn_persistence_worker_for_state(state: &AppState) {
     let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
         state.runtime_handle.clone(),
+        state.paths.clone(),
         Arc::clone(&state.db),
         state.telemetry.is_db_healthy.clone(),
         state.telemetry.latest_persistence_rate.clone(),
@@ -138,14 +142,14 @@ impl SceneFixture {
             common::harness::E2eVoiceRig::new(
 
                 Arc::clone(&state),
-                scene_vad_config(),
+                scene_vad_config(state.paths.clone()),
                 vad_backend,
             )
         } else {
             common::harness::E2eVoiceRig::new_without_kokoro(
 
                 Arc::clone(&state),
-                scene_vad_config(),
+                scene_vad_config(state.paths.clone()),
                 vad_backend,
             )
         };
@@ -393,14 +397,14 @@ async fn mid_thought_continuation_combines_both_bursts() {
         // EmbeddedProvider is the `SidecarLlmProvider` alias; in this tree the
         // request travels the production UDS sidecar transport (F-002 fixed).
         let provider: Arc<dyn vox_lib::services::llm::LlmProvider> = Arc::new(
-            vox_lib::services::llm::EmbeddedProvider::new(&qwen_model_path, 4096, 4)
+            vox_lib::services::llm::EmbeddedProvider::new(&qwen_model_path, 4096, 4, state.paths.clone())
                 .expect("Qwen GGUF model must load via the production UDS sidecar path"),
         );
         let vad_backend = common::harness::create_test_vad_backend(
             VadBackendOption::Earshot,
             vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
         );
-        let vad_cfg = scene_vad_config();
+        let vad_cfg = scene_vad_config(state.paths.clone());
         let rig = common::harness::E2eVoiceRig::new_with_external_llm(
 
             Arc::clone(&state),

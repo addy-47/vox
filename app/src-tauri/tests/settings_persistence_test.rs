@@ -492,10 +492,10 @@ fn settings_save_writes_config_files_with_owner_only_permissions() {
         "short hex string must be rejected"
     );
 
-    let save_res = settings.save();
+    let save_res = settings.save(&_guard.paths());
     assert!(save_res.is_ok(), "VoxSettings::save must return Ok(())");
 
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
     assert!(
         settings_path.exists(),
         "settings.json must exist at paths::settings_path() after save"
@@ -525,7 +525,7 @@ fn settings_save_writes_config_files_with_owner_only_permissions() {
     );
 
     // Verify providers.jsonc existence and 0600 permissions
-    let providers_path = vox_lib::utils::paths::providers_path();
+    let providers_path = _guard.paths().providers_path();
     assert!(
         providers_path.exists(),
         "providers.jsonc must exist at paths::providers_path() after save"
@@ -542,7 +542,7 @@ fn settings_save_writes_config_files_with_owner_only_permissions() {
     }
 
     // Verify agent.jsonc exists
-    let agent_path = vox_lib::utils::paths::agent_path();
+    let agent_path = _guard.paths().agent_path();
     assert!(
         agent_path.exists(),
         "agent.jsonc must exist at paths::agent_path() after save"
@@ -734,11 +734,11 @@ fn settings_reload_preserves_every_mutated_field() {
     .expect("memory.semantic_similarity_cutoff mutation failed"));
 
     assert!(
-        settings.save().is_ok(),
+        settings.save(&_guard.paths()).is_ok(),
         "VoxSettings::save must return Ok(())"
     );
 
-    let reloaded = VoxSettings::load();
+    let reloaded = VoxSettings::load(&_guard.paths());
 
     assert_eq!(reloaded.appearance.theme, "dark");
     assert_eq!(reloaded.appearance.preset, "tokyo_night");
@@ -783,12 +783,12 @@ fn settings_reload_preserves_every_mutated_field() {
 #[test]
 fn malformed_settings_file_falls_back_to_defaults() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
 
     fs::write(&settings_path, b"{\"corrupt_json_unclosed: true, ")
         .expect("Failed to write corrupt settings file");
 
-    let recovered = VoxSettings::load();
+    let recovered = VoxSettings::load(&_guard.paths());
 
     let defaults = VoxSettings::default();
     assert_eq!(recovered.appearance.theme, defaults.appearance.theme);
@@ -816,12 +816,12 @@ fn malformed_settings_file_falls_back_to_defaults() {
 #[test]
 fn malformed_settings_file_is_backed_up_with_original_content() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
 
     fs::write(&settings_path, b"{\"corrupt_json_unclosed: true, ")
         .expect("Failed to write corrupt settings file");
 
-    let _ = VoxSettings::load();
+    let _ = VoxSettings::load(&_guard.paths());
 
     let parent = settings_path
         .parent()
@@ -864,7 +864,7 @@ fn malformed_settings_file_is_backed_up_with_original_content() {
 #[test]
 fn partial_settings_file_keeps_valid_sections_and_defaults_the_rest() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
 
     let partial_json = serde_json::json!({
         "appearance": {
@@ -889,7 +889,7 @@ fn partial_settings_file_keeps_valid_sections_and_defaults_the_rest() {
     )
     .expect("Failed to write partial settings file");
 
-    let recovered = VoxSettings::load();
+    let recovered = VoxSettings::load(&_guard.paths());
 
     assert_eq!(recovered.appearance.theme, "nordic_frost");
     assert_eq!(recovered.appearance.dark_accent, "#00DBE9");
@@ -916,9 +916,9 @@ fn partial_settings_file_keeps_valid_sections_and_defaults_the_rest() {
 #[test]
 fn jsonc_comments_are_parsed_in_all_three_config_files() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
-    let providers_path = vox_lib::utils::paths::providers_path();
-    let agent_path = vox_lib::utils::paths::agent_path();
+    let settings_path = _guard.paths().settings_path();
+    let providers_path = _guard.paths().providers_path();
+    let agent_path = _guard.paths().agent_path();
 
     let settings_jsonc = r##"
     // Global hardware and audio configuration
@@ -974,7 +974,7 @@ fn jsonc_comments_are_parsed_in_all_three_config_files() {
     fs::write(&providers_path, providers_jsonc).expect("Failed to write providers.jsonc");
     fs::write(&agent_path, agent_jsonc).expect("Failed to write agent.jsonc");
 
-    let loaded = VoxSettings::load();
+    let loaded = VoxSettings::load(&_guard.paths());
 
     assert!((loaded.vad.threshold - 0.65).abs() < 1e-5);
     assert_eq!(loaded.vad.vad_backend, VadBackendOption::Earshot);
@@ -1014,7 +1014,7 @@ fn jsonc_comments_are_parsed_in_all_three_config_files() {
 #[test]
 fn settings_type_error_falls_back_to_default_section_only() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
 
     if let Some(parent) = settings_path.parent() {
         fs::create_dir_all(parent).expect("Failed to create config dir");
@@ -1033,7 +1033,7 @@ fn settings_type_error_falls_back_to_default_section_only() {
 
     fs::write(&settings_path, corrupt_settings).expect("Failed to write corrupt settings.jsonc");
 
-    let loaded = VoxSettings::load();
+    let loaded = VoxSettings::load(&_guard.paths());
 
     assert_eq!(loaded.appearance.theme, "custom_purple");
     assert_eq!(loaded.appearance.dark_accent, "#8B5CF6");
@@ -1057,9 +1057,9 @@ fn settings_type_error_falls_back_to_default_section_only() {
 #[test]
 fn valid_sibling_config_files_survive_settings_corruption() {
     let _guard = TempPathsGuard::new();
-    let settings_path = vox_lib::utils::paths::settings_path();
-    let providers_path = vox_lib::utils::paths::providers_path();
-    let agent_path = vox_lib::utils::paths::agent_path();
+    let settings_path = _guard.paths().settings_path();
+    let providers_path = _guard.paths().providers_path();
+    let agent_path = _guard.paths().agent_path();
 
     let corrupt_settings = r##"{
         "vad": {
@@ -1085,7 +1085,7 @@ fn valid_sibling_config_files_survive_settings_corruption() {
     fs::write(&providers_path, valid_providers).expect("Failed to write valid providers.jsonc");
     fs::write(&agent_path, valid_agent).expect("Failed to write valid agent.jsonc");
 
-    let loaded = VoxSettings::load();
+    let loaded = VoxSettings::load(&_guard.paths());
 
     assert_eq!(
         loaded
@@ -1278,12 +1278,12 @@ fn remote_domain_in_contract_and_mutable() {
     assert!(settings.remote.accepts_controllers);
 
     // 4. Persistence round-trip
-    settings.save().expect("save");
-    let reloaded = VoxSettings::load();
+    settings.save(&_guard.paths()).expect("save");
+    let reloaded = VoxSettings::load(&_guard.paths());
     assert!(reloaded.remote.accepts_controllers);
 
     // 5. Missing remote section falls back to defaults
-    let settings_path = vox_lib::utils::paths::settings_path();
+    let settings_path = _guard.paths().settings_path();
     std::fs::write(
         &settings_path,
         serde_json::to_string_pretty(&serde_json::json!({
@@ -1292,7 +1292,7 @@ fn remote_domain_in_contract_and_mutable() {
         .unwrap(),
     )
     .unwrap();
-    let recovered = VoxSettings::load();
+    let recovered = VoxSettings::load(&_guard.paths());
     assert_eq!(recovered.appearance.theme, "nordic_frost");
     assert!(!recovered.remote.accepts_controllers);
 }

@@ -51,7 +51,6 @@ struct EchoScene {
 impl EchoScene {
     async fn start(tts_path: &str, turn_id: u32) -> Self {
         let guard = common::paths::TempPathsGuard::new();
-        vox_lib::utils::paths::init();
         let (_app, state) = common::harness::get_test_app_and_state().await;
         state
             .owner
@@ -71,6 +70,7 @@ impl EchoScene {
         assert_eq!(rate, 24_000, "edgetts_01 is a native 24 kHz asset");
 
         let vad_cfg = VadActorConfig {
+            paths: state.paths.clone(),
             initial_threshold: DEFAULT_VAD_THRESHOLD,
             initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,

@@ -32,7 +32,10 @@ impl EvalDbGuard {
             .connect()
             .map_err(|e| anyhow!("Failed to connect to eval database: {}", e))?;
 
-        run_migrations(&conn)
+        let paths = Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
+            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        ));
+        run_migrations(&conn, &paths)
             .await
             .map_err(|e| anyhow!("Failed to run schema migrations on eval database: {}", e))?;
 

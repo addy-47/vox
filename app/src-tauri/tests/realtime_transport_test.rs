@@ -30,7 +30,6 @@ use vox_lib::{
         HarnessInit, OutboundCommand, ProviderDriver, RealtimeProviderEvent, ReconnectFn, WsReader,
         WsWriter, SESSION_CACHE_FILENAME,
     },
-    utils::paths::cache_dir,
 };
 
 // ============================================================================
@@ -574,8 +573,8 @@ async fn expired_session_cache_is_purged_on_provider_creation() {
         let _guard = TempPathsGuard::new();
         let (_app, state) = get_test_app_and_state().await;
 
-        let cache_file = cache_dir().join(SESSION_CACHE_FILENAME);
-        std::fs::create_dir_all(cache_dir()).unwrap();
+        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let past_ms = chrono::Utc::now().timestamp_millis() as u64 - (3 * 3600 * 1000);
         let expired_json = serde_json::json!({
@@ -621,8 +620,8 @@ async fn unexpired_session_cache_is_retained_on_provider_creation() {
         let _guard = TempPathsGuard::new();
         let (_app, state) = get_test_app_and_state().await;
 
-        let cache_file = cache_dir().join(SESSION_CACHE_FILENAME);
-        std::fs::create_dir_all(cache_dir()).unwrap();
+        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let future_ms = chrono::Utc::now().timestamp_millis() as u64 + (3600 * 1000);
         let valid_json = serde_json::json!({
@@ -666,8 +665,8 @@ async fn purge_session_cache_removes_the_cache_file() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
 
-        let cache_file = cache_dir().join(SESSION_CACHE_FILENAME);
-        std::fs::create_dir_all(cache_dir()).unwrap();
+        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let future_ms = chrono::Utc::now().timestamp_millis() as u64 + (3600 * 1000);
         let valid_json = serde_json::json!({
@@ -678,7 +677,7 @@ async fn purge_session_cache_removes_the_cache_file() {
         std::fs::write(&cache_file, valid_json.to_string()).unwrap();
         assert!(cache_file.exists(), "Setup: valid cache file must exist");
 
-        purge_session_cache();
+        purge_session_cache(&*common::paths::resolve_env_paths());
 
         assert!(
             !cache_file.exists(),
