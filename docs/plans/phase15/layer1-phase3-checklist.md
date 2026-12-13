@@ -10,6 +10,7 @@
   - RULE-ARCH-11: vox-core zero tauri/gtk/webkit2gtk/clap imports, zero println!/eprintln!; cli dirs scanned when present
   - RULE-ARCH-12 corpus includes both crates + tests/benches/evals trees
 - Done: `lint-arch.sh` exit 0; scratch-copy probe proves vox-core scan fires.
+- Record (B1-fix, Backend): `logging::init` captures the `create_dir_all` error and emits it via `log::error!` after the subscriber install attempt (no `eprintln!`); dead `device_key_path()` accessor deleted (field `device_key` retained, used at `services/remote/security/key_store.rs:47`). Gate: `lint-arch.sh` exit 0; `cargo clippy -p vox-core --lib --release -- -D warnings -D clippy::disallowed_methods` exit 0. Commits: `fix(core): route logging bootstrap error through tracing and drop dead device key accessor`, then `refactor(scripts): scan vox-core in architectural lint`.
 
 ## B2 — Test-support split (Test Engineer · GREEN)
 
@@ -38,6 +39,7 @@
 - `app/src-tauri/tests/common/{paths,audio,…}.rs` — delete modules fully migrated and now unused by staying binaries (listed per module)
 - `app/src-tauri/src/lib.rs` — prune `pub use vox_core::{…}` re-exports to shell-surface survivors (itemized)
 - Done: staying 3 binaries PASS once each; workspace `cargo test --no-run --release` clean; duplicate pure-helper grep itemized (target none).
+- Record (B4b Backend): lint RULE-ARCH-12 corpus now includes `crates/vox-core/tests` (+ VERIFY-RC-15 scans both tests/common trees) — `fix(scripts): include vox-core tests in dead-code corpus` (`afb5fef94`). Shell re-exports pruned to `config, core, harness, persistence, pipeline, services, utils` (`monitoring`/`setup` removed: zero `vox_lib::` consumers) — `refactor(shell): prune vox-core re-exports to shell surface` (`04e755bdb`). Gates: lint exit 0; desktop + Android clippy clean.
 
 ## B5 — New seams (Test Engineer · Pattern A)
 

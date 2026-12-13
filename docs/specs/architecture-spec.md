@@ -118,7 +118,7 @@ flowchart TB
 ### 4.3 `VoxRuntime` Facade & `RuntimeProfile`
 - **RULE-ARCH-04 (Single Runtime Facade)**: Shells MUST NEVER manually assemble `VoxDb`, `Harness`, `TurnExecutionRequest`, `PersistenceWorker`, or audio threads. Every shell MUST initialize and tear down the core exclusively via `VoxRuntime::boot(profile, host_mode, adapters)`.
 - **RULE-ARCH-05 (Explicit `RuntimeProfile`)**: `VoxRuntime` MUST support two discrete startup profiles:
-  - **`VoiceHost`**: Lazy-loading full voice runtime for `Exclusive` desktop/mobile hosts (`Vox` GUI and `vox serve`). Boots with Assistant in `Idle` (zero LLM, TTS, or embedding weights loaded until `StartSession`), arms `HotkeyDriver` / `vox.sock`, and lazy-loads PTT STT on first hotkey press (`dictation-spec.md RULE-DICT-04`).
+  - **`VoiceHost`**: Lazy-loading full voice runtime for `Exclusive` desktop/mobile hosts (`Vox` GUI and `vox serve`). Boots with Assistant in `Idle` (zero LLM, TTS, or embedding weights loaded until `StartSession`), arms `HotkeyDriver` / `vox.sock`, and activates the PTT STT engine on first hotkey press (weights load on first inference; `dictation-spec.md RULE-DICT-04`).
   - **`HeadlessTextAgent`**: Lightweight client profile for `vox run` and `vox session`. Loads config, paths, Turso DB, Memory, `PersistenceWorker`, `BackgroundTaskManager`, and Harness with speech synthesis disabled (`tts_tx = None`), spawning zero `cpal`, VAD, STT, or TTS audio threads.
 
 ### 4.4 `CoreEventBus` & Non-Blocking Delivery

@@ -620,3 +620,31 @@ All mutants were restored byte-for-byte after execution. A survivor means the te
 - **Scope:** `--ids D6-M15,D6-M16,D6-M17` in local mode; 3/3 killed, 100%.
 - **M2 guard (`persistence`):** `artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session` seeds an old artifact-only session and an artifact for a missing session id. `D6-M16` (drop the `session_artifacts` exclusion) and `D6-M17` (drop `ensure_session_exists`) are both killed by it.
 - **D3 fanout (`remote`):** `tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop` emits real IPC events with a Connected host manager and a loopback controller link. `D6-M15` (drop `tool_activity` from `is_pipeline_event`) is killed because the host desktop webview receives the event it must suppress.
+
+---
+
+## Campaign — 2026-12-13 09:58 UTC
+
+**Status:** FULL CAMPAIGN
+**Mode:** local  
+**Mutant set:** `/tmp/opencode/b6_mutants_pkg.json`  
+**Runner:** `app/src-tauri/scripts/mutation-runner.py`
+
+| Mutant | Test | Killed | Seconds | Note |
+| :--- | :--- | :---: | ---: | :--- |
+| HL-1 — Remove InstanceLock::try_acquire from Exclusive arm | `host_lifecycle_test` | yes | 155.2 | expected-failure: Second Exclusive boot succeeds, failing the ExclusiveLockHeld assertion. |
+| HL-2 — Sweep stale sockets in Client arm | `host_lifecycle_test` | yes | 154.0 | expected-failure: Sentinel .sock deleted by Client boot sweep, failing byte-identical assertion. |
+| HL-3 — Leak pid File clone in InstanceLock::try_acquire | `host_lifecycle_test` | yes | 165.7 | expected-failure: Leaked flock clone keeps lock after drop; re-boot fails lock-held. |
+| HL-4 — Register hotkey unconditionally in boot | `host_lifecycle_test` | yes | 148.6 | expected-failure: Headless+Client boot records a registration, failing zero-registration assertion. |
+| DH-1 — Drop hotkey_driver.register call | `dictation_headless_test` | yes | 109.0 | expected-failure: No registration recorded, failing seeded-shortcut assertion. |
+| DH-2 — Dispatch PttStop instead of PttStart on press | `dictation_headless_test` | yes | 115.7 | expected-failure: Dictation never enters Listening, failing the Listening wait assertion. |
+| DH-3 — Eagerly load STT engine in EmbeddedSttProvider::new | `dictation_headless_test` | yes | 97.6 | expected-failure: Engine boot fails on empty models dir; engine slot stays None, failing is_some assertion. |
+
+**Mutation score:** 100.0% (7/7 killed; 0 survived; 0 skipped as unmutatable).
+
+## Surviving mutants — RCA pending
+
+None in this run.
+
+All mutants were restored byte-for-byte after execution. A survivor means the test is weak or the mutant is wrong; triage before merge. RCA text is added manually after triage.
+

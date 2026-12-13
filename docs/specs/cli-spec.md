@@ -60,7 +60,7 @@ Users must be able to run Vox dictation, agent harness loops, and full backgroun
 | Version & Sprint | Command | Host Mode | Runtime Profile | Behavior Contract |
 | :--- | :--- | :--- | :--- | :--- |
 | **v1.0** *(Sprint 1A)* | `vox` *(bare)* / `--help` | — | — | Prints adaptive ASCII block banner + quick-start + subcommands; exits `0`. |
-| **v1.0** *(Sprint 1A)* | `vox serve [--mode ptt\|passive] [--output paste\|clipboard\|stdout]` | `Exclusive` | `VoiceHost` | Acquires `vox.pid`, sweeps stale `run/*.sock`, binds `vox.sock`, registers `HotkeyDriver`. Boots with Assistant `Idle` (zero LLM/TTS RAM) and lazy-loads PTT STT on first press (`RULE-DICT-04`). |
+| **v1.0** *(Sprint 1A)* | `vox serve [--mode ptt\|passive] [--output paste\|clipboard\|stdout]` | `Exclusive` | `VoiceHost` | Acquires `vox.pid`, sweeps stale `run/*.sock`, binds `vox.sock`, registers `HotkeyDriver`. Boots with Assistant `Idle` (zero LLM/TTS RAM); PTT STT engine activates on first press, weights load on first inference (`RULE-DICT-04`). |
 | **v1.0** *(Sprint 1A)* | `vox service <start\|stop\|status\|restart> [serve flags]` | `Exclusive` *(start)* / `Client` *(stop, status)* | `VoiceHost` | Cross-platform detached service manager with `vox.sock` readiness handshake and graceful `shutdown` RPC. |
 | **v1.0** *(Sprint 1A)* | `vox status [--format text\|json]` | `Client` | — | Queries `vox.sock` (`get_runtime_snapshot`) if an `Exclusive` host is alive; otherwise reports stopped status and local model health. |
 | **v1.0** *(Sprint 1A)* | `vox models <list\|pull> [model_id]` | `Client` | — | Lists installed/available models or downloads missing weights via `ModelManager` with `stderr` progress. |
