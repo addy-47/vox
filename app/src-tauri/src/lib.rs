@@ -8,7 +8,10 @@ pub mod window_customizer;
 pub mod window_main;
 pub mod wizard;
 
-pub use vox_core::{config, core, harness, monitoring, persistence, pipeline, services, setup, utils};
+// Shell-surface re-exports: only modules still named via `vox_lib::` by
+// shell src/tests/benches/evals survive (B4b prune; `monitoring`/`setup`
+// had zero vox_lib consumers — shell code names them via `vox_core::`).
+pub use vox_core::{config, core, harness, persistence, pipeline, services, utils};
 
 /// Shell-owned Tauri menu handles (moved out of core state in E2 so
 /// `vox-core` carries zero Tauri types).
