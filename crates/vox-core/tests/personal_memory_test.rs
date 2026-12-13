@@ -13,7 +13,7 @@ mod common;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{harness::get_test_app_and_state, paths::TempPathsGuard};
-use vox_lib::{
+use vox_core::{
     config::MemorySettings,
     persistence::{
         compactions::{commit_compaction_output, record_compaction_start},
@@ -539,7 +539,7 @@ async fn session_continuation_hydrates_personal_memory_markdown() {
 
         let continuation = fetch_session_continuation(&conn, session_id).await.unwrap();
 
-        let expected_markdown = vox_lib::services::memory::personal::PersonalMemory::from_json(
+        let expected_markdown = vox_core::services::memory::personal::PersonalMemory::from_json(
             &personal_doc,
         )
         .unwrap()
@@ -660,7 +660,7 @@ async fn personal_memory_versions_are_listed_newest_first() {
             .db
             .connect()
             .expect("Failed to connect to test database");
-        vox_lib::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths())
+        vox_core::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .unwrap();
 
@@ -713,7 +713,7 @@ async fn active_personal_memory_version_can_be_switched_back() {
             .db
             .connect()
             .expect("Failed to connect to test database");
-        vox_lib::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths())
+        vox_core::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .unwrap();
 

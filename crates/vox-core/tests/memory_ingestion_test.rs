@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use common::{harness::get_test_app_and_state, paths::TempPathsGuard};
 use serde::Deserialize;
-use vox_lib::{
+use vox_core::{
     persistence::{
         compactions::record_compaction_start,
         facts::{
@@ -84,7 +84,7 @@ async fn seed_semantic_duplicate_pair(conn: &turso::Connection, pair: &DedupPair
     };
     insert_observation(conn, &old_fact).await.unwrap();
 
-    let old_embeddings = vox_lib::services::memory::generate_embeddings_batch(&[&old_fact.text])
+    let old_embeddings = vox_core::services::memory::generate_embeddings_batch(&[&old_fact.text])
         .unwrap()
         .expect("Embedding generation must return vector");
     assert_eq!(

@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-use vox_lib::{
+use vox_core::{
     core::{events::VoxEvent, state::InteractionOwner},
     services::stt::{
         spawn_stt_worker, SttActorChannels, SttActorHandles, SttCommand, SttProvider,

@@ -12,7 +12,7 @@ mod common;
 
 use std::{collections::HashMap, time::Duration};
 
-use vox_lib::{
+use vox_core::{
     core::{error::PipelineImpact, events::Severity},
     persistence::{
         compactions::{

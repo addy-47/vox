@@ -16,7 +16,7 @@ use std::{
 };
 
 use common::harness::attach_lifecycle_mock_engine;
-use vox_lib::{
+use vox_core::{
     core::{
         events::{PipelineMode, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
@@ -30,7 +30,7 @@ use vox_lib::{
 
 /// Helper: Wires the real persistence worker to write lifecycle events directly into Turso SQLite.
 fn wire_persistence_worker(state: &AppState) {
-    let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+    let persist_tx = vox_core::persistence::worker::spawn_persistence_worker(
         state.runtime_handle.clone(),
         state.paths.clone(),
         Arc::clone(&state.db),
@@ -43,9 +43,9 @@ fn wire_persistence_worker(state: &AppState) {
 
 /// Helper: Seeds active Identity facts in personal_memory to verify preloading during session start.
 async fn seed_test_identity_facts(db_path: &std::path::Path) -> anyhow::Result<()> {
-    let db = vox_lib::persistence::VoxDb::open(db_path).await?;
+    let db = vox_core::persistence::VoxDb::open(db_path).await?;
     let conn = db.connect()?;
-    vox_lib::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths()).await?;
+    vox_core::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths()).await?;
 
     let seed_json = r#"{"sections":[{"id":"sec_seed","title":"Profile","blocks":[{"id":"blk_seed","text":"User is an advanced systems engineer. Preferred language is Rust."}]}]}"#;
     conn.execute(
@@ -417,7 +417,7 @@ async fn session_continuation_hydrates_the_harness_with_prior_turns() {
         let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
-        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
+        vox_core::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
             .await
             .expect("Failed to run migrations");
 
@@ -522,7 +522,7 @@ async fn session_continuation_advances_the_turn_counter_past_the_persisted_max()
         let (_paths_guard, _app, state) =
             common::harness::setup_isolated_app_state().await;
 
-        vox_lib::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
+        vox_core::persistence::schema::run_migrations(&state.db.connect().unwrap(), &state.paths)
             .await
             .expect("Failed to run migrations");
 
@@ -655,7 +655,7 @@ async fn empty_compaction_output_falls_back_to_the_raw_turns() {
             .expect("Failed to insert empty compaction");
 
         let continuation =
-            vox_lib::persistence::sessions::fetch_session_continuation(&db_conn, existing_sid)
+            vox_core::persistence::sessions::fetch_session_continuation(&db_conn, existing_sid)
                 .await
                 .expect("fetch_session_continuation must succeed");
 
@@ -1123,7 +1123,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
         // Populate session cache file
         let cache_dir = state.paths.cache_dir();
         std::fs::create_dir_all(&cache_dir).ok();
-        let cache_file = cache_dir.join(vox_lib::services::realtime::SESSION_CACHE_FILENAME);
+        let cache_file = cache_dir.join(vox_core::services::realtime::SESSION_CACHE_FILENAME);
         std::fs::write(&cache_file, b"{\"handle\":\"test-resumption-handle\"}")
             .expect("Failed to write test cache file");
         assert!(
@@ -1144,7 +1144,7 @@ async fn session_end_unmounts_the_harness_clears_the_accumulator_and_purges_the_
             settings.interaction.pipeline_mode = PipelineMode::Realtime;
         }
 
-        let harness = vox_lib::harness::Harness::new_realtime(
+        let harness = vox_core::harness::Harness::new_realtime(
             Some(conv_id as i64),
             "System prompt".to_string(),
             None,
@@ -1292,12 +1292,12 @@ async fn failed_capability_probe_keeps_tools_enabled_and_emits_no_notification()
         let test_model = "test-model-404".to_string();
         {
             let mut settings = state.settings.write().unwrap();
-            settings.llm.active = vox_lib::config::ActiveSelection {
+            settings.llm.active = vox_core::config::ActiveSelection {
                 category: "server".to_string(),
                 provider: Some("ollama".to_string()),
                 model: test_model.clone(),
             };
-            settings.providers.llm.servers = vec![vox_lib::services::llm::LlmCustomServer {
+            settings.providers.llm.servers = vec![vox_core::services::llm::LlmCustomServer {
                 id: "test-server".to_string(),
                 name: "Test Server".to_string(),
                 url: "http://127.0.0.1:9999".to_string(),
@@ -1400,21 +1400,21 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
         let supported_model = "test-agentic-model".to_string();
         let key = format!(
             "{}:{}",
-            vox_lib::services::llm::catalog::CAP_KIND_SERVER,
+            vox_core::services::llm::catalog::CAP_KIND_SERVER,
             supported_model
         );
         let mut caps_map = std::collections::HashMap::new();
         caps_map.insert(
             key,
-            vox_lib::services::llm::catalog::ModelCapabilities {
+            vox_core::services::llm::catalog::ModelCapabilities {
                 model_id: supported_model.clone(),
-                provider_kind: vox_lib::services::llm::catalog::CAP_KIND_SERVER.to_string(),
-                supports_tools: vox_lib::services::llm::Support::Supported,
-                supports_latin: vox_lib::services::llm::Support::Supported,
-                supports_devanagari: vox_lib::services::llm::Support::Supported,
+                provider_kind: vox_core::services::llm::catalog::CAP_KIND_SERVER.to_string(),
+                supports_tools: vox_core::services::llm::Support::Supported,
+                supports_latin: vox_core::services::llm::Support::Supported,
+                supports_devanagari: vox_core::services::llm::Support::Supported,
                 context_window: Some(8192),
                 max_output_tokens: Some(512),
-                provenance: vox_lib::services::llm::catalog::CapabilityProvenance::CatalogBaseline,
+                provenance: vox_core::services::llm::catalog::CapabilityProvenance::CatalogBaseline,
                 tps: Some(50.0),
                 ttft_ms: Some(120),
                 server_has_gpu: false,
@@ -1435,7 +1435,7 @@ async fn cached_supported_capabilities_enable_tools_immediately() {
 
         {
             let mut settings = state.settings.write().unwrap();
-            settings.llm.active = vox_lib::config::ActiveSelection {
+            settings.llm.active = vox_core::config::ActiveSelection {
                 category: "server".to_string(),
                 provider: Some("ollama".to_string()),
                 model: supported_model.clone(),
@@ -1507,21 +1507,21 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
         let supported_model = "test-agentic-model".to_string();
         let key = format!(
             "{}:{}",
-            vox_lib::services::llm::catalog::CAP_KIND_SERVER,
+            vox_core::services::llm::catalog::CAP_KIND_SERVER,
             supported_model
         );
         let mut unsupported_map = std::collections::HashMap::new();
         unsupported_map.insert(
             key,
-            vox_lib::services::llm::catalog::ModelCapabilities {
+            vox_core::services::llm::catalog::ModelCapabilities {
                 model_id: supported_model.clone(),
-                provider_kind: vox_lib::services::llm::catalog::CAP_KIND_SERVER.to_string(),
-                supports_tools: vox_lib::services::llm::Support::Unsupported,
-                supports_latin: vox_lib::services::llm::Support::Supported,
-                supports_devanagari: vox_lib::services::llm::Support::Unknown,
+                provider_kind: vox_core::services::llm::catalog::CAP_KIND_SERVER.to_string(),
+                supports_tools: vox_core::services::llm::Support::Unsupported,
+                supports_latin: vox_core::services::llm::Support::Supported,
+                supports_devanagari: vox_core::services::llm::Support::Unknown,
                 context_window: Some(8192),
                 max_output_tokens: Some(512),
-                provenance: vox_lib::services::llm::catalog::CapabilityProvenance::ProbedServer,
+                provenance: vox_core::services::llm::catalog::CapabilityProvenance::ProbedServer,
                 tps: None,
                 ttft_ms: None,
                 server_has_gpu: false,
@@ -1542,7 +1542,7 @@ async fn cached_unsupported_capabilities_disable_tools_and_notify() {
 
         {
             let mut settings = state.settings.write().unwrap();
-            settings.llm.active = vox_lib::config::ActiveSelection {
+            settings.llm.active = vox_core::config::ActiveSelection {
                 category: "server".to_string(),
                 provider: Some("ollama".to_string()),
                 model: supported_model.clone(),

@@ -20,7 +20,7 @@ use std::{
 
 use common::paths::TempPathsGuard;
 use tempfile::tempdir;
-use vox_lib::{
+use vox_core::{
     core::events::SessionArtifactSummary,
     persistence::{
         compactions::record_compaction_start,
@@ -1402,7 +1402,7 @@ async fn search_history_matches_titles_and_turns() {
         .unwrap();
 
         // 1. Search title keyword
-        let hits_title = vox_lib::persistence::search_history(&conn, "Architecture", None, 10)
+        let hits_title = vox_core::persistence::search_history(&conn, "Architecture", None, 10)
             .await
             .expect("search_history title");
         assert_eq!(hits_title.len(), 1);
@@ -1410,7 +1410,7 @@ async fn search_history_matches_titles_and_turns() {
         assert_eq!(hits_title[0].match_type, "title");
 
         // 2. Search turn keyword in user utterance
-        let hits_turn = vox_lib::persistence::search_history(&conn, "configure the Turso", None, 10)
+        let hits_turn = vox_core::persistence::search_history(&conn, "configure the Turso", None, 10)
             .await
             .expect("search_history turn");
         assert_eq!(hits_turn.len(), 1);
@@ -1420,7 +1420,7 @@ async fn search_history_matches_titles_and_turns() {
         assert!(hits_turn[0].matched_snippet.as_ref().unwrap().contains("Turso"));
 
         // 3. Search non-existent keyword
-        let hits_none = vox_lib::persistence::search_history(&conn, "nonexistent_keyword_xyz", None, 10)
+        let hits_none = vox_core::persistence::search_history(&conn, "nonexistent_keyword_xyz", None, 10)
             .await
             .expect("search_history empty");
         assert!(hits_none.is_empty());

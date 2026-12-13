@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use common::{harness::get_test_app_and_state, paths::TempPathsGuard};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
-use vox_lib::{
+use vox_core::{
     core::state::InteractionState,
     harness::stages::compaction::{CompactionStage, MIN_MESSAGES_FOR_COMPACTION},
     persistence::{
@@ -383,8 +383,8 @@ fn pruned_history_keeps_only_the_system_and_the_current_user_turn() {
     let pruned = active_plugin.prune_history_with_summary(base_prompt, user_turn);
 
     assert_eq!(pruned.len(), 2);
-    assert_eq!(pruned[0].role, vox_lib::harness::Role::System);
-    assert_eq!(pruned[1].role, vox_lib::harness::Role::User);
+    assert_eq!(pruned[0].role, vox_core::harness::Role::System);
+    assert_eq!(pruned[1].role, vox_core::harness::Role::User);
     assert_eq!(pruned[1].content, user_turn);
 }
 
@@ -483,7 +483,7 @@ async fn compaction_card_is_resolved_in_place_on_completion() {
                 .unwrap()
                 .expect("Must emit notification ID");
 
-        let resolved = vox_lib::persistence::notifications::resolve_notification_in_place(
+        let resolved = vox_core::persistence::notifications::resolve_notification_in_place(
             &conn,
             &notif_id,
             "resolved",
@@ -560,7 +560,7 @@ async fn continuation_recovers_the_prior_compaction_summary() {
         seed_turns(&conn, session_id, &turns_2).await;
 
         let continuation =
-            vox_lib::persistence::sessions::fetch_session_continuation(&conn, session_id)
+            vox_core::persistence::sessions::fetch_session_continuation(&conn, session_id)
                 .await
                 .unwrap();
         assert!(continuation.latest_summary.is_some());
@@ -627,7 +627,7 @@ async fn production_assembler_emits_a_system_message_carrying_the_prior_summary(
         seed_turns(&conn, session_id, &turns_2).await;
 
         let continuation =
-            vox_lib::persistence::sessions::fetch_session_continuation(&conn, session_id)
+            vox_core::persistence::sessions::fetch_session_continuation(&conn, session_id)
                 .await
                 .unwrap();
         let summary_str = continuation.latest_summary.expect("summary must exist");
@@ -641,7 +641,7 @@ async fn production_assembler_emits_a_system_message_carrying_the_prior_summary(
 
         assert_eq!(
             history_messages.first().map(|m| m.role),
-            Some(vox_lib::harness::Role::System),
+            Some(vox_core::harness::Role::System),
             "production assembler must lead with a System message carrying session context"
         );
         assert_eq!(
@@ -710,7 +710,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
         seed_turns(&conn, session_id, &turns_2).await;
 
         let continuation =
-            vox_lib::persistence::sessions::fetch_session_continuation(&conn, session_id)
+            vox_core::persistence::sessions::fetch_session_continuation(&conn, session_id)
                 .await
                 .unwrap();
         let summary_str = continuation.latest_summary.expect("summary must exist");
@@ -720,7 +720,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
             .unwrap();
         let history_messages = build_history_messages(&next_turns, Some(&summary_str));
 
-        let request = vox_lib::services::memory::compaction::prompt::build_compaction_request(
+        let request = vox_core::services::memory::compaction::prompt::build_compaction_request(
             &history_messages,
             None,
             None,
@@ -729,7 +729,7 @@ async fn compaction_request_includes_the_prior_summary_tag() {
             .input
             .messages
             .iter()
-            .find(|m| m.role == vox_lib::harness::Role::User)
+            .find(|m| m.role == vox_core::harness::Role::User)
             .expect("Must have user message in compaction request");
         assert!(
             user_msg.content.contains("<prior_summary>"),
@@ -769,7 +769,7 @@ async fn compaction_slice_100_turns_against_a_remote_ollama_server() {
 
         {
             let mut settings = state.settings.write().unwrap();
-            settings.llm.active = vox_lib::config::ActiveSelection {
+            settings.llm.active = vox_core::config::ActiveSelection {
                 category: "server".to_string(),
                 provider: Some("ollama".to_string()),
                 model: REMOTE_OLLAMA_MODEL.to_string(),

@@ -13,7 +13,7 @@ mod common;
 use std::{fs, time::Duration};
 
 use common::paths::TempPathsGuard;
-use vox_lib::{
+use vox_core::{
     config::{
         apply_setting_mutation, apply_settings_patch_tree, build_settings_contract, classify_known,
         get_setting_reload_policy, is_secret_key, secret_keys, supported_keys_for_domain,
@@ -509,7 +509,7 @@ fn settings_save_writes_config_files_with_owner_only_permissions() {
     );
 
     // Validate raw JSON schema contains mutated values
-    let json_val: serde_json::Value = vox_lib::utils::jsonc::from_jsonc_str(&raw_content)
+    let json_val: serde_json::Value = vox_core::utils::jsonc::from_jsonc_str(&raw_content)
         .expect("settings.jsonc must be valid JSONC");
     assert_eq!(
         json_val["tts"]["active_voice_id"], "aria",
@@ -1040,7 +1040,7 @@ fn settings_type_error_falls_back_to_default_section_only() {
 
     assert_eq!(
         loaded.vad.threshold,
-        vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD
+        vox_core::core::defaults::DEFAULT_VAD_THRESHOLD
     );
 }
 
@@ -1116,7 +1116,7 @@ fn valid_sibling_config_files_survive_settings_corruption() {
 ///           `dispatch_worker_command` — the assertion would fail.
 #[test]
 fn worker_command_policy_keys_have_dispatch_arms() {
-    use vox_lib::config::{
+    use vox_core::config::{
         dispatch_worker_command_has_arm, get_setting_reload_policy, SettingReloadPolicy,
     };
 
@@ -1160,7 +1160,7 @@ fn worker_command_policy_keys_have_dispatch_arms() {
 ///           would fail.
 #[test]
 fn non_worker_keys_keep_their_reload_policy() {
-    use vox_lib::config::{get_setting_reload_policy, SettingReloadPolicy};
+    use vox_core::config::{get_setting_reload_policy, SettingReloadPolicy};
 
     assert_ne!(
         get_setting_reload_policy("vad", "max_speech_duration_s"),
@@ -1329,7 +1329,7 @@ async fn azure_speech_key_treated_as_secret_and_masked_in_logs() {
             .store(true, std::sync::atomic::Ordering::SeqCst);
 
         let real_key = "azure-super-secret-key-123";
-        let azure = vox_lib::services::tts::TtsAzureConfig {
+        let azure = vox_core::services::tts::TtsAzureConfig {
             region_or_endpoint: "eastus".to_string(),
             voice: "en-US-JennyNeural".to_string(),
             key: real_key.to_string(),
