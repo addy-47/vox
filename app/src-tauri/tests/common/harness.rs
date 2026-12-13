@@ -24,7 +24,8 @@ use vox_lib::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        state::{AppStatePorts, AppWindow},
+        runtime::{HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
+        state::AppWindow,
     },
     services::{
         audio::{
@@ -396,12 +397,16 @@ pub fn test_runtime_handle() -> tokio::runtime::Handle {
         .clone()
 }
 
-/// The mock host ports handed to `AppState::new` by every core-bound fixture.
+/// The mock host ports handed to `VoxRuntime::boot` by every core-bound
+/// fixture. After boot the returned `VoxRuntime` is stored here so it stays
+/// alive for the whole test scope and drops before the `TempPathsGuard`
+/// (locals drop in reverse declaration order at scope end).
 pub struct TestPorts {
     pub event_sink: Arc<MockEventSink>,
     pub alert_sink: Arc<MockAlertSink>,
     pub hotkey_driver: Arc<MockHotkeyDriver>,
     pub runtime_handle: tokio::runtime::Handle,
+    pub runtime: Option<VoxRuntime>,
 }
 
 impl TestPorts {
@@ -411,15 +416,16 @@ impl TestPorts {
             alert_sink: Arc::new(MockAlertSink::new()),
             hotkey_driver: Arc::new(MockHotkeyDriver::new()),
             runtime_handle: test_runtime_handle(),
+            runtime: None,
         }
     }
 
-    /// Builds the production `AppStatePorts` value from these test doubles.
-    pub fn to_app_state_ports(
+    /// Builds the production `VoxPorts` value from these test doubles.
+    pub fn to_vox_ports(
         &self,
         paths: Arc<vox_lib::utils::paths::VoxPaths>,
-    ) -> AppStatePorts {
-        AppStatePorts {
+    ) -> VoxPorts {
+        VoxPorts {
             event_sink: Arc::clone(&self.event_sink) as Arc<dyn EventSink>,
             alert_sink: Arc::clone(&self.alert_sink) as Arc<dyn AlertSink>,
             runtime_handle: self.runtime_handle.clone(),
@@ -684,41 +690,6 @@ pub fn drain_pending<T>(rx: &Receiver<T>) -> Vec<T> {
     items
 }
 
-/// Constructs the default test `TelemetryState` with fresh atomics and a
-/// dropped telemetry channel. Single home for the block previously duplicated
-/// across the managed app-state builders.
-pub fn make_test_telemetry() -> Arc<vox_lib::core::state::TelemetryState> {
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
-
-    let (telemetry_tx, _telemetry_rx) = crossbeam_channel::unbounded();
-    Arc::new(vox_lib::core::state::TelemetryState {
-        telemetry_tx,
-        latest_energy: Arc::new(AtomicU32::new(0)),
-        latest_vad_prob: Arc::new(AtomicU32::new(0)),
-        latest_low: Arc::new(AtomicU32::new(0)),
-        latest_mid: Arc::new(AtomicU32::new(0)),
-        latest_high: Arc::new(AtomicU32::new(0)),
-        latest_playback_energy: Arc::new(AtomicU32::new(0)),
-        latest_playback_low: Arc::new(AtomicU32::new(0)),
-        latest_playback_mid: Arc::new(AtomicU32::new(0)),
-        latest_playback_high: Arc::new(AtomicU32::new(0)),
-        latest_sys_cpu: Arc::new(AtomicU32::new(0)),
-        latest_sys_ram: Arc::new(AtomicU32::new(0)),
-        latest_vox_cpu: Arc::new(AtomicU32::new(0)),
-        latest_vox_ram: Arc::new(AtomicU32::new(0)),
-        latest_stt_ms: Arc::new(AtomicU32::new(0)),
-        latest_ttft_ms: Arc::new(AtomicU32::new(0)),
-        latest_voice_latency_ms: Arc::new(AtomicU32::new(0)),
-        latest_threads: Arc::new(AtomicU32::new(0)),
-        latest_tts_rtf: Arc::new(AtomicU32::new(0)),
-        latest_playback_start_ms: Arc::new(AtomicU32::new(0)),
-        latest_persistence_rate: Arc::new(AtomicU32::new(0)),
-        is_db_healthy: Arc::new(AtomicBool::new(true)),
-        is_private_mode: Arc::new(AtomicBool::new(false)),
-        dropped_telemetry_events: Arc::new(AtomicU64::new(0)),
-    })
-}
-
 /// Bundled channels for pipeline seam tests (STT/VAD/LLM/TTS/pipeline).
 /// Single home for the 4–5 line tuple previously duplicated across
 /// `transcript_to_llm`, `llm_to_tts`, `tts_to_playback` and `tts_transition`.
@@ -875,41 +846,6 @@ pub fn get_test_app_and_state_sync() -> (
         .block_on(get_test_app_and_state())
 }
 
-/// Opens the test database and runs the schema migrations against it.
-///
-/// The database's parent directory must exist before Turso can open it. The
-/// app creates it at startup via `VoxPaths::ensure_dirs()`, but a test that runs
-/// without `TempPathsGuard` resolves the real `~/.vox` root, and that
-/// directory does not exist on a machine where the app has never run. Creating
-/// it here keeps the harness self-sufficient instead of making every test
-/// depend on ambient state.
-async fn open_test_db(
-    paths: &vox_lib::utils::paths::VoxPaths,
-) -> Arc<vox_lib::persistence::VoxDb> {
-    let db_path = paths.db.clone();
-    if let Some(home) = dirs::home_dir() {
-        let live_vox = home.join(".vox");
-        assert!(
-            !db_path.starts_with(&live_vox),
-            "[FATAL] Test attempted to open production database at {:?}! All tests must run inside TempPathsGuard or an isolated VOX_HOME sandbox.",
-            db_path
-        );
-    }
-    if let Some(db_parent) = db_path.parent() {
-        std::fs::create_dir_all(db_parent).expect("Failed to create the database parent directory");
-    }
-    let db_conn = vox_lib::persistence::VoxDb::open(&db_path)
-        .await
-        .expect("Failed to open test database");
-    let migration_conn = db_conn
-        .connect()
-        .expect("Failed to vend migration connection");
-    vox_lib::persistence::schema::run_migrations(&migration_conn, paths)
-        .await
-        .expect("Failed to run migrations on test database");
-    Arc::new(db_conn)
-}
-
 /// Constructs mock host ports and an `AppState` tailored for testing
 /// environments. The ports carry the capturing `MockEventSink` that seam
 /// assertions read; the returned `TestPorts` must stay alive for the test
@@ -918,17 +854,38 @@ pub async fn get_test_app_and_state() -> (
     TestPorts,
     Arc<vox_lib::core::state::AppState>,
 ) {
-    let ports = make_test_ports();
-    let telemetry = make_test_telemetry();
-
+    let mut ports = make_test_ports();
     let paths = super::paths::resolve_env_paths();
-    let db = open_test_db(&paths).await;
-    let state = Arc::new(vox_lib::core::state::AppState::new(
-        ports.to_app_state_ports(paths),
-        None,
-        telemetry,
-        db,
-    ));
+    if let Some(home) = dirs::home_dir() {
+        let live_vox = home.join(".vox");
+        assert!(
+            !paths.db.starts_with(&live_vox),
+            "[FATAL] Test attempted to open production database at {:?}! All tests must run inside TempPathsGuard or an isolated VOX_HOME sandbox.",
+            paths.db
+        );
+    }
+    let vox_ports = ports.to_vox_ports(paths);
+    // Install the capture logger BEFORE boot: boot's tracing init also
+    // installs the tracing-log bridge as the global `log` logger, which
+    // would starve `log_capture` (the failure is silent there). With the
+    // capture logger installed first, the bridge init no-ops and log
+    // records keep reaching the capture buffer tests assert on.
+    super::log_capture::install();
+    // Boot on a blocking thread: `VoxRuntime::boot` block_on's its DB
+    // open/migrations on the injected handle, which panics when called
+    // from within an async test body.
+    let runtime = tokio::task::spawn_blocking(move || {
+        VoxRuntime::boot(
+            RuntimeProfile::HeadlessTextAgent,
+            HostMode::Client,
+            vox_ports,
+        )
+    })
+    .await
+    .expect("runtime boot task panicked")
+    .expect("VoxRuntime::boot failed in test harness");
+    let state = Arc::clone(runtime.state());
+    ports.runtime = Some(runtime);
     (ports, state)
 }
 
@@ -1848,6 +1805,9 @@ pub struct HarnessRig {
     event_tap_join: Option<std::thread::JoinHandle<()>>,
     llm_join: Option<std::thread::JoinHandle<()>>,
     persist_forwarder_join: Option<std::thread::JoinHandle<()>>,
+    // Declared before `_paths` so the booted runtime (log guard +
+    // persistence worker) drops before the temp root is deleted.
+    runtime: Option<VoxRuntime>,
     _paths: super::paths::TempPathsGuard,
 }
 
@@ -1857,7 +1817,8 @@ pub use HarnessRig as Rig;
 impl HarnessRig {
     pub async fn new() -> Self {
         let paths = super::paths::TempPathsGuard::new();
-        let (ports, state) = get_test_app_and_state().await;
+        let (mut ports, state) = get_test_app_and_state().await;
+        let runtime = ports.runtime.take();
         let sink = Arc::clone(&ports.event_sink);
 
         let session_id = 10001i64;
@@ -2029,6 +1990,7 @@ impl HarnessRig {
             event_tap_join: Some(event_tap_join),
             llm_join: Some(llm_join),
             persist_forwarder_join: Some(persist_forwarder_join),
+            runtime,
             _paths: paths,
         }
     }

@@ -19,7 +19,8 @@ use vox_lib::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
             InteractionMode, IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        state::{AppState, AppStatePorts, AppWindow, TelemetryState, VoxEngine},
+        runtime::{HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
+        state::{AppState, AppWindow, VoxEngine},
     },
     services::{
         audio::{
@@ -205,6 +206,7 @@ pub type E2ePipelineSetup = (
     CapturePublishedTap,
     mpsc::Receiver<VoxEvent>,
     BenchPathsGuard,
+    VoxRuntime,
 );
 
 /// Sets up production-wiring for an E2E pipeline run without CPAL hardware.
@@ -212,51 +214,19 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let event_sink = Arc::new(BenchEventSink {
         emitted: Arc::new(parking_lot::Mutex::new(Vec::new())),
     });
-    let (telemetry_tx, _telemetry_rx) = crossbeam_channel::unbounded();
-    let telemetry = Arc::new(TelemetryState {
-        telemetry_tx,
-        latest_energy: Arc::new(AtomicU32::new(0)),
-        latest_vad_prob: Arc::new(AtomicU32::new(0)),
-        latest_low: Arc::new(AtomicU32::new(0)),
-        latest_mid: Arc::new(AtomicU32::new(0)),
-        latest_high: Arc::new(AtomicU32::new(0)),
-        latest_playback_energy: Arc::new(AtomicU32::new(0)),
-        latest_playback_low: Arc::new(AtomicU32::new(0)),
-        latest_playback_mid: Arc::new(AtomicU32::new(0)),
-        latest_playback_high: Arc::new(AtomicU32::new(0)),
-        latest_sys_cpu: Arc::new(AtomicU32::new(0)),
-        latest_sys_ram: Arc::new(AtomicU32::new(0)),
-        latest_vox_cpu: Arc::new(AtomicU32::new(0)),
-        latest_vox_ram: Arc::new(AtomicU32::new(0)),
-        latest_stt_ms: Arc::new(AtomicU32::new(0)),
-        latest_ttft_ms: Arc::new(AtomicU32::new(0)),
-        latest_voice_latency_ms: Arc::new(AtomicU32::new(0)),
-        latest_threads: Arc::new(AtomicU32::new(0)),
-        latest_tts_rtf: Arc::new(AtomicU32::new(0)),
-        latest_playback_start_ms: Arc::new(AtomicU32::new(0)),
-        latest_persistence_rate: Arc::new(AtomicU32::new(0)),
-        is_db_healthy: Arc::new(AtomicBool::new(true)),
-        is_private_mode: Arc::new(AtomicBool::new(false)),
-        dropped_telemetry_events: Arc::new(AtomicU64::new(0)),
-    });
-
     // RAII isolated bench paths guard: copies benches/assets/bench_vox.db to temp VOX_HOME
     let _bench_guard = BenchPathsGuard::new();
     let rt_handle = bench_runtime_handle();
-    let db_conn = rt_handle
-        .block_on(vox_lib::persistence::VoxDb::open(
-            &_bench_guard.paths().db,
-        ))
-        .expect("Failed to open bench database");
-    let db = Arc::new(db_conn);
-    let ports = AppStatePorts {
+    let ports = VoxPorts {
         event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
         alert_sink: Arc::new(BenchAlertSink) as Arc<dyn AlertSink>,
         runtime_handle: rt_handle.clone(),
         hotkey_driver: Arc::new(BenchHotkeyDriver) as Arc<dyn HotkeyDriver>,
         paths: _bench_guard.paths(),
     };
-    let state = Arc::new(AppState::new(ports, None, telemetry, db));
+    let runtime = VoxRuntime::boot(RuntimeProfile::HeadlessTextAgent, HostMode::Client, ports)
+        .expect("Failed to boot bench VoxRuntime");
+    let state = Arc::clone(runtime.state());
     *state.settings.write().unwrap() = settings.clone();
 
     let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
@@ -496,5 +466,6 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         (captured_audio, audio_shutdown, playback_pump),
         bench_rx,
         _bench_guard,
+        runtime,
     )
 }

@@ -11,7 +11,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::Ordering::Relaxed,
         mpsc, Arc,
     },
 };
@@ -26,10 +26,9 @@ use vox_lib::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        state::{AppState, AppStatePorts, AppWindow},
+        state::{AppState, AppWindow},
     },
     harness::{chassis::Harness, TurnExecutionRequest, TurnOutcome},
-    monitoring::telemetry::{TelemetryAggregator, TelemetryAggregatorHandles, TelemetryState},
     pipeline::{assistant::TurnAccumulator, RoutingContext},
     services::llm::{spawn_llm_worker, ConnectionConfig, LlmCommand, LlmProvider, RemoteTransport},
     utils::paths,
@@ -113,6 +112,8 @@ impl HotkeyDriver for EvalHotkeyDriver {
 
 #[allow(dead_code)]
 pub struct EvalHarnessContext {
+    /// Booted runtime owning `state`; kept alive for the eval's lifetime.
+    pub runtime: vox_lib::core::runtime::VoxRuntime,
     pub state: Arc<AppState>,
     pub event_sink: Arc<EvalEventSink>,
     pub session_id: i64,
@@ -151,68 +152,6 @@ impl EvalConfig {
     }
 }
 
-/// Several fields hold `f32::to_bits()`, so a numeric zero default would decode
-/// as a denormal. Mirrors the `src/lib.rs` bootstrap exactly.
-fn build_telemetry_state() -> Arc<TelemetryState> {
-    let f0 = || Arc::new(AtomicU32::new(0f32.to_bits()));
-    let u0 = || Arc::new(AtomicU32::new(0));
-
-    let latest_energy = f0();
-    let latest_vad_prob = u0();
-    let (latest_low, latest_mid, latest_high) = (f0(), f0(), f0());
-    let (latest_playback_energy, latest_playback_low, latest_playback_mid, latest_playback_high) =
-        (f0(), f0(), f0(), f0());
-    let (latest_sys_cpu, latest_sys_ram, latest_vox_cpu) = (f0(), f0(), f0());
-    let latest_vox_ram = Arc::new(AtomicU32::new(0));
-    let (latest_stt_ms, latest_ttft_ms, latest_voice_latency_ms, latest_threads) =
-        (u0(), u0(), u0(), u0());
-    let (latest_tts_rtf, latest_playback_start_ms, latest_persistence_rate) = (f0(), u0(), f0());
-    let is_db_healthy = Arc::new(AtomicBool::new(true));
-    let is_private_mode = Arc::new(AtomicBool::new(false));
-    let dropped_telemetry_events = Arc::new(AtomicU64::new(0));
-
-    let (worker, telemetry_tx) = TelemetryAggregator::new(TelemetryAggregatorHandles {
-        latest_energy: Arc::clone(&latest_energy),
-        latest_vad_prob: Arc::clone(&latest_vad_prob),
-        latest_low: Arc::clone(&latest_low),
-        latest_mid: Arc::clone(&latest_mid),
-        latest_high: Arc::clone(&latest_high),
-        latest_sys_cpu: Arc::clone(&latest_sys_cpu),
-        latest_sys_ram: Arc::clone(&latest_sys_ram),
-        latest_vox_cpu: Arc::clone(&latest_vox_cpu),
-        latest_vox_ram: Arc::clone(&latest_vox_ram),
-        dropped_events: Arc::clone(&dropped_telemetry_events),
-    });
-    worker.start();
-
-    Arc::new(TelemetryState {
-        telemetry_tx,
-        latest_energy,
-        latest_vad_prob,
-        latest_low,
-        latest_mid,
-        latest_high,
-        latest_playback_energy,
-        latest_playback_low,
-        latest_playback_mid,
-        latest_playback_high,
-        latest_sys_cpu,
-        latest_sys_ram,
-        latest_vox_cpu,
-        latest_vox_ram,
-        latest_stt_ms,
-        latest_ttft_ms,
-        latest_voice_latency_ms,
-        latest_threads,
-        latest_tts_rtf,
-        latest_playback_start_ms,
-        latest_persistence_rate,
-        is_db_healthy,
-        is_private_mode,
-        dropped_telemetry_events,
-    })
-}
-
 pub async fn setup_isolated_eval_context(
     cfg: &EvalConfig,
     results_root: &std::path::Path,
@@ -224,54 +163,53 @@ pub async fn setup_isolated_eval_context(
     std::fs::create_dir_all(&results_dir)
         .with_context(|| format!("Failed to create results dir {:?}", results_dir))?;
 
-    let db_path = results_dir.join("eval_vox.db");
-    let db = Arc::new(
-        vox_lib::persistence::VoxDb::open(&db_path)
-            .await
-            .map_err(|e| anyhow!("Failed to open eval db at {:?}: {}", db_path, e))?,
-    );
-    let conn = db
-        .connect()
-        .map_err(|e| anyhow!("Failed to connect to eval db: {}", e))?;
-    vox_lib::persistence::schema::run_migrations(
-        &conn,
-        &*Arc::new(paths::VoxPaths::resolve(paths::HostPathsConfig::from_env())),
-    )
-        .await
-        .map_err(|e| anyhow!("Failed to migrate eval db: {}", e))?;
+    // Boot root is the isolated results dir (DB + dirs under it). Seed the
+    // real user config files when present so boot loads the same settings
+    // snapshot the pre-boot harness loaded from the env-resolved root.
+    if let Some(home) = dirs::home_dir() {
+        let config_dir = results_dir.join("config");
+        let _ = std::fs::create_dir_all(&config_dir);
+        for name in ["settings.jsonc", "providers.jsonc", "agent.jsonc"] {
+            let src = home.join(".vox").join("config").join(name);
+            if src.exists() {
+                let _ = std::fs::copy(&src, config_dir.join(name));
+            }
+        }
+    }
+    let eval_paths = Arc::new(paths::VoxPaths::resolve(
+        paths::HostPathsConfig::from_app_data_dir(results_dir.clone()),
+    ));
 
     let event_sink = Arc::new(EvalEventSink {
         emitted: Arc::new(Mutex::new(Vec::new())),
     });
 
-    let telemetry = build_telemetry_state();
-    let ports = AppStatePorts {
+    let vox_ports = vox_lib::core::runtime::VoxPorts {
         event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
         alert_sink: Arc::new(EvalAlertSink) as Arc<dyn AlertSink>,
         runtime_handle: eval_runtime_handle(),
         hotkey_driver: Arc::new(EvalHotkeyDriver) as Arc<dyn HotkeyDriver>,
-        paths: Arc::new(paths::VoxPaths::resolve(paths::HostPathsConfig::from_env())),
+        paths: Arc::clone(&eval_paths),
     };
-    let state = Arc::new(AppState::new(
-        ports,
-        None,
-        Arc::clone(&telemetry),
-        Arc::clone(&db),
-    ));
-    // Production spawns the persistence worker at boot (`lib.rs:358-372`); without
-    // it `persist_tx` stays `None` and `ToolCallExecuted` events are silently
-    // dropped, leaving `session_tool_calls` empty and the latency ledger blind.
-    let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
-        state.runtime_handle.clone(),
-        state.paths.clone(),
-        Arc::clone(&db),
-        Arc::clone(&telemetry.is_db_healthy),
-        Arc::clone(&telemetry.latest_persistence_rate),
-        Arc::clone(&telemetry.is_private_mode),
-    );
-    *state.persist_tx.lock() = Some(persist_tx);
+    // Boot on a blocking thread: boot block_on's DB open/migrations, which
+    // panics inside this async fn's runtime. Boot also spawns the
+    // persistence worker (without it `persist_tx` stays `None` and
+    // `ToolCallExecuted` events are silently dropped, leaving
+    // `session_tool_calls` empty and the latency ledger blind).
+    let runtime = tokio::task::spawn_blocking(move || {
+        vox_lib::core::runtime::VoxRuntime::boot(
+            vox_lib::core::runtime::RuntimeProfile::HeadlessTextAgent,
+            vox_lib::core::runtime::HostMode::Client,
+            vox_ports,
+        )
+    })
+    .await
+    .map_err(|e| anyhow!("eval runtime boot task panicked: {e}"))?
+    .map_err(|e| anyhow!("eval VoxRuntime boot failed: {e}"))?;
+    let state = Arc::clone(runtime.state());
+    let db = Arc::clone(&state.db);
     state.conversation_id.store(1, Relaxed);
-    // Eval-scoped override only: AppState::new syncs telemetry.is_private_mode
+    // Eval-scoped override only: boot syncs telemetry.is_private_mode
     // from the real user settings file, and a private_mode=true workstation would
     // silently drop every persistence event (empty tool_calls.json, blind latency
     // ledger). The eval measures the pipeline, so it opts out of privacy gating.
@@ -304,6 +242,7 @@ pub async fn setup_isolated_eval_context(
         .clone();
 
     Ok(EvalHarnessContext {
+        runtime,
         state,
         event_sink,
         session_id: 1,

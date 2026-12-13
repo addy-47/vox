@@ -209,7 +209,7 @@ fn main() {
 
     // 2. Initialize Pipeline & Capture Tap
     let mem_before = get_process_memory_mb();
-    let (_event_sink, state, in_prod_arc, captured_tap, event_rx, _bench_guard) =
+    let (_event_sink, state, in_prod_arc, captured_tap, event_rx, _bench_guard, _runtime) =
         setup_e2e_pipeline(settings);
     let (captured_audio_buf, captured_shutdown, captured_pump) = captured_tap;
     let mem_after = get_process_memory_mb();
