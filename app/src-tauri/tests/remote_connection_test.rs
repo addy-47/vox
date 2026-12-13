@@ -1439,7 +1439,7 @@ async fn controller_disconnect_preserves_active_turn_identity() {
 }
 
 /// PURPOSE:  Catch `tool_activity` being dropped from the pipeline-event fanout, which both leaks live tool activity onto the host desktop during a remote session and starves the controller.
-/// SCENARIO: A Connected host manager with an attached loopback controller link; emit one `tool_activity` IPC event and one non-pipeline `sessions_changed` event through the real shell `TauriEventSink` boundary (the suppress-and-forward policy lives in the adapter since Layer 1 B1).
+/// SCENARIO: A Connected host manager with an attached loopback controller link; emit one `tool_activity` IPC event and one non-pipeline `sessions_changed` event through the production `CoreEventBus` wrapping the real shell `TauriEventSink` (the suppress-and-forward policy lives in the core bus since E5; the shell sink is dumb dispatch).
 /// ASSERTS:  The controller receives both forwarded events in order, and the host desktop webview receives `sessions_changed` but never `tool_activity`.
 /// CLASS:    contract
 /// REQUIRES: none
@@ -1448,13 +1448,18 @@ async fn controller_disconnect_preserves_active_turn_identity() {
 async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_desktop() {
     let (_guard, _ports, state) = setup_isolated_app_state().await;
     // Retained shell seam: the suppress-and-forward policy is implemented by
-    // the shell `TauriEventSink`, which resolves state from a managed
-    // `AppHandle` and emits to real (mock) webviews. Driving the mock sink
-    // instead would bypass the policy under test.
+    // the production `CoreEventBus` (E5) around the shell `TauriEventSink`,
+    // mirroring the boot wiring in `VoxRuntime::boot`. The shell sink emits
+    // to real (mock) webviews off the managed `AppHandle`. Driving the mock
+    // sink instead would bypass the policy under test.
     let app = common::harness::get_test_shell_app(&state);
-    let sink = vox_lib::adapters::TauriEventSink::new(
+    let shell_sink = Arc::new(vox_lib::adapters::TauriEventSink::new(
         app.clone(),
         common::harness::test_runtime_handle(),
+    ));
+    let sink = vox_lib::core::bus::CoreEventBus::new(
+        shell_sink,
+        Arc::clone(&state.remote_manager),
     );
 
     let (host_link, controller_link) = LoopbackLink::pair();
