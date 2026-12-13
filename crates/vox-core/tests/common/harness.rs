@@ -415,6 +415,26 @@ pub async fn boot_runtime_test(
         .expect("runtime boot task panicked")
 }
 
+/// Boots a real `VoxRuntime` with an explicit ephemeral `BootOverride`,
+/// standing in for the CLI shell passing `--mode`/`--output` overrides that
+/// must arm dictation for one run without ever being persisted
+/// (RULE-CLI-07). Additive sibling of `boot_runtime_test`; same blocking
+/// thread and ownership contract.
+pub async fn boot_runtime_test_with_override(
+    profile: RuntimeProfile,
+    mode: HostMode,
+    ports: &TestPorts,
+    paths: Arc<vox_core::utils::paths::VoxPaths>,
+    boot_override: BootOverride,
+) -> Result<VoxRuntime, BootError> {
+    let vox_ports = ports.to_vox_ports(paths);
+    tokio::task::spawn_blocking(move || {
+        VoxRuntime::boot(profile, mode, vox_ports, boot_override)
+    })
+        .await
+        .expect("runtime boot task panicked")
+}
+
 /// Spawns the production STT worker with local Nemotron model.
 pub fn setup_stt_worker() -> (
     Sender<SttCommand>,

@@ -1,0 +1,546 @@
+//! ============================================================================
+//! control_protocol_test.rs — vox.sock JSON-line control seam
+//! ============================================================================
+//! Category  : Integration (Seam — VoxRuntime::boot Exclusive server surface,
+//!             RULE-CLI-04/05/07/08/11, RULE-ARCH-04/10)
+//! Component : core/control.rs (ControlRequest/ControlResponse wire types,
+//!             server loop), core/runtime.rs (boot spawn, BootOverride,
+//!             shutdown), commands/gateway.rs (domain dispatch),
+//!             setup/health.rs (check_dictation_models)
+//! Binary    : control_protocol_test
+//! Prereqs   : none (temp roots, mock ports, no models, no engine launch)
+//! Run       : cargo test -p vox-core --test control_protocol_test --release
+//! ============================================================================
+//!
+//! Pattern A red seams: every socket subtest boots through the permanent
+//! `VoxRuntime::boot` surface (VoiceHost + Exclusive on a temp root) and
+//! speaks only the wire protocol on `paths.socket`. The C0 stub server is
+//! never invoked directly, so these seams go green unchanged when C2
+//! respawns the real server inside boot. At C1 every socket subtest must
+//! fail behaviorally (no listener bound in boot while dictation is
+//! disabled on disk) and the model-check subtests must fail against the
+//! unconditional-`Ready` stub.
+
+mod common;
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use serde_json::{json, Value};
+use vox_core::{
+    config::VoxSettings,
+    core::runtime::{BootOverride, HostMode, RuntimeProfile},
+    services::{
+        stt::{MODEL_FILE_ASR_ENCODER, NEMOTRON_MODEL_DIR},
+        vad::{MODEL_DIR_VAD, MODEL_FILE_VAD},
+    },
+    setup::{check_dictation_models, DictationModelsCheck},
+    utils::paths::{HostPathsConfig, VoxPaths},
+};
+
+use common::harness::{boot_runtime_test, boot_runtime_test_with_override, TestPorts};
+
+const SEEDED_HOTKEY: &str = "Ctrl+Alt+9";
+const SOCKET_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Fresh temp root with paths pinned via `from_app_data_dir` (own
+/// `<root>/run` runtime dir; socket paths stay under the Unix limit).
+fn temp_paths() -> (tempfile::TempDir, Arc<VoxPaths>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    (dir, Arc::new(paths))
+}
+
+/// Seeds settings with dictation disabled on disk (hotkey listener never
+/// inits at C1, so the legacy plaintext listener cannot bind the socket
+/// and mask the red proof). Stands in for a user who never enabled
+/// dictation but runs `vox serve` for status/shutdown (RULE-CLI-08).
+fn seed_settings_dictation_disabled(paths: &VoxPaths) {
+    paths.ensure_dirs().expect("ensure dirs");
+    let mut settings = VoxSettings::default();
+    settings.dictation.enabled = false;
+    settings.dictation.hotkey = SEEDED_HOTKEY.to_string();
+    settings.save(paths).expect("seed settings file");
+}
+
+/// One synchronous socket round-trip: wait for the socket file to appear
+/// (boot spawns the server asynchronously), connect, send one raw line,
+/// read one response line. Stands in for the `vox-trigger` / CLI client
+/// half of RULE-CLI-05 framing.
+fn round_trip_sync(socket: &Path, raw_line: &str) -> Result<String, String> {
+    let deadline = Instant::now() + SOCKET_DEADLINE;
+    while !socket.exists() {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "control socket {} never appeared within {:?} of boot",
+                socket.display(),
+                SOCKET_DEADLINE
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| format!("connect to {} failed: {e}", socket.display()))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| format!("set read timeout failed: {e}"))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| format!("set write timeout failed: {e}"))?;
+    stream
+        .write_all(raw_line.as_bytes())
+        .map_err(|e| format!("write request failed: {e}"))?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("read response failed: {e}"))?;
+    Ok(line)
+}
+
+/// Async wrapper keeping blocking socket I/O off the test runtime thread.
+async fn exchange(socket: &Path, raw_line: &str) -> String {
+    let socket: PathBuf = socket.to_path_buf();
+    let raw_line = raw_line.to_string();
+    tokio::task::spawn_blocking(move || round_trip_sync(&socket, &raw_line))
+        .await
+        .expect("socket exchange task panicked")
+        .unwrap_or_else(|e| panic!("socket exchange failed: {e}"))
+}
+
+fn request_line(id: &str, command: &str, args: Value) -> String {
+    format!(
+        "{}\n",
+        json!({ "id": id, "command": command, "args": args })
+    )
+}
+
+/// Sends one JSON-line request and parses the JSON-line response.
+async fn exchange_json(socket: &Path, raw_line: &str) -> Value {
+    let line = exchange(socket, raw_line).await;
+    serde_json::from_str(&line)
+        .unwrap_or_else(|e| panic!("response line is not JSON: {line:?} ({e})"))
+}
+
+fn error_code(response: &Value) -> Option<&str> {
+    response.pointer("/error/code").and_then(Value::as_str)
+}
+
+fn error_message(response: &Value) -> Option<&str> {
+    response
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+}
+
+/// Boots VoiceHost + Exclusive on the seeded temp root with dictation
+/// disabled on disk; the server must bind independent of that setting.
+async fn boot_exclusive(paths: &Arc<VoxPaths>, ports: &TestPorts) -> vox_core::core::runtime::VoxRuntime {
+    boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        ports,
+        Arc::clone(paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed")
+}
+
+/// PURPOSE:  A Wayland shortcut firing `hotkey toggle` must get an ok
+///           reply, or `vox-trigger` reports presses as failures and
+///           dictation can never start headless.
+/// SCENARIO: VoiceHost+Exclusive boot (dictation disabled on disk); send
+///           one `hotkey` toggle JSON-line over `vox.sock`.
+/// SEAM:     VoxRuntime::boot -> vox.sock ControlResponse.
+/// USES:     permanent boot surface only; never the stub server fn.
+/// ASSERTS:  Response id echoes the request, `ok == true`, and
+///           `payload.status == "ok"` (cli-spec §5.1 example reply).
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Delete the `hotkey` arm in control dispatch so toggle falls
+///           through to the unknown-command error (`ok:false`).
+#[tokio::test]
+async fn hotkey_toggle_over_socket_replies_ok_payload() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line("hotkey-1", "hotkey", json!({ "action": "toggle" })),
+    )
+    .await;
+
+    assert_eq!(response.get("id"), Some(&json!("hotkey-1")), "response id must echo request id: {response}");
+    assert_eq!(response.get("ok"), Some(&json!(true)), "hotkey toggle must reply ok:true: {response}");
+    assert_eq!(
+        response.pointer("/payload/status"),
+        Some(&json!("ok")),
+        "hotkey payload must carry status ok: {response}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  `vox status` must be able to read the live snapshot over the
+///           socket while dictation is Idle, or headless hosts are
+///           invisible to operators.
+/// SCENARIO: VoiceHost+Exclusive boot (dictation disabled on disk); poll
+///           `get_runtime_snapshot` until the monitoring collector has
+///           produced a snapshot (5 s per-stage ceiling).
+/// SEAM:     VoxRuntime::boot -> vox.sock -> CommandGateway snapshot arm.
+/// USES:     permanent boot surface; gateway snapshot shape from
+///           monitoring::RuntimeSnapshot serialized fields.
+/// ASSERTS:  A reply arrives with `ok == true` whose payload is a
+///           snapshot object carrying a non-empty string
+///           `pipeline_state` and a numeric `timestamp_ms`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Return `json!({})` instead of the serialized snapshot in the
+///           `get_runtime_snapshot` dispatch arm (no `pipeline_state`).
+#[tokio::test]
+async fn runtime_snapshot_over_socket_returns_recognized_snapshot() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut attempt = 0u32;
+    let mut response = Value::Null;
+    loop {
+        attempt += 1;
+        response = exchange_json(
+            &paths.socket,
+            &request_line(
+                &format!("snap-{attempt}"),
+                "get_runtime_snapshot",
+                json!({}),
+            ),
+        )
+        .await;
+        let recognized = response.get("ok") == Some(&json!(true))
+            && response
+                .pointer("/payload/pipeline_state")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+        if recognized || Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    assert_eq!(response.get("ok"), Some(&json!(true)), "snapshot request must reply ok:true: {response}");
+    let pipeline_state = response
+        .pointer("/payload/pipeline_state")
+        .and_then(Value::as_str)
+        .expect("snapshot payload must carry a string pipeline_state");
+    assert!(!pipeline_state.is_empty(), "pipeline_state must be non-empty: {response}");
+    assert!(
+        response.pointer("/payload/timestamp_ms").and_then(Value::as_u64).is_some(),
+        "snapshot payload must carry numeric timestamp_ms: {response}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  A typo'd or future command must fail loudly with a machine
+///           code, or clients mistake silence for success and drift.
+/// SCENARIO: VoiceHost+Exclusive boot; send command `bogus_command_xyz`.
+/// SEAM:     vox.sock -> control dispatch unknown-command arm.
+/// USES:     gateway unknown-command error (`InvalidArgument`) mapped by
+///           ControlError::from_ipc_error.
+/// ASSERTS:  `ok == false`, `error.code == "InvalidArgument"`, and
+///           `error.message` names the bogus command verbatim.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   In the unknown-command arm, reply `ControlResponse::ok`
+///           with a default payload instead of the error.
+#[tokio::test]
+async fn unknown_socket_command_replies_error_with_code() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line("unknown-1", "bogus_command_xyz", json!({})),
+    )
+    .await;
+
+    assert_eq!(response.get("id"), Some(&json!("unknown-1")), "response id must echo request id: {response}");
+    assert_eq!(response.get("ok"), Some(&json!(false)), "unknown command must reply ok:false: {response}");
+    assert_eq!(error_code(&response), Some("InvalidArgument"), "unknown command must carry InvalidArgument code: {response}");
+    assert!(
+        error_message(&response).is_some_and(|m| m.contains("bogus_command_xyz")),
+        "error message must name the unknown command: {response}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  Garbage bytes on the socket must be rejected per-line, or
+///           one corrupt write kills the listener for every later call.
+/// SCENARIO: VoiceHost+Exclusive boot; send a truncated JSON object line.
+/// SEAM:     vox.sock framing -> parse-failure response.
+/// USES:     RULE-CLI-05 JSON-line framing contract.
+/// ASSERTS:  A JSON response line arrives with `ok == false` and a
+///           non-empty `error.code` string.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   On parse failure, drop the connection silently (`continue`
+///           without writing a response) in the server read loop.
+#[tokio::test]
+async fn malformed_json_over_socket_replies_not_ok() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let response = exchange_json(&paths.socket, "{\"id\":\"bad-1\",\"command\":\n").await;
+
+    assert_eq!(response.get("ok"), Some(&json!(false)), "malformed JSON must reply ok:false: {response}");
+    assert!(
+        error_code(&response).is_some_and(|c| !c.is_empty()),
+        "malformed JSON reply must carry a non-empty error code: {response}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  The legacy plaintext `trigger` protocol is deleted (ZBC);
+///           if it still answers ok, old scripts keep a phantom voice
+///           entry point alive beside the real protocol.
+/// SCENARIO: VoiceHost+Exclusive boot; send the bare line `trigger`.
+/// SEAM:     vox.sock framing -> parse-failure response (no legacy arm).
+/// USES:     RULE-CLI-05 ZBC deletion of plaintext trigger messages.
+/// ASSERTS:  A JSON response line arrives and its `ok` is not `true`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Restore the legacy fallback: line `trigger` dispatches a
+///           hotkey toggle and replies `ok:true`.
+#[tokio::test]
+async fn plaintext_trigger_over_socket_is_not_ok() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let response = exchange_json(&paths.socket, "trigger\n").await;
+
+    assert_ne!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "plaintext trigger must never reply ok:true: {response}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  camelCase wire args must reach the domain command with
+///           their values intact, or every CLI session lookup silently
+///           operates on the wrong session.
+/// SCENARIO: VoiceHost+Exclusive boot on a temp DB; send `continue_session`
+///           twice with distinct bogus `sessionId` values. Traced cheap
+///           choice: gateway `continue_session` reads snake `session_id`
+///           (control server translates camelCase per cli-spec §5.1) and
+///           the domain replies `NotFound("Session {id} not found")` —
+///           the echoed id proves the exact value arrived.
+/// SEAM:     vox.sock camelCase args -> CommandGateway::dispatch ->
+///           pipeline::continue_session.
+/// USES:     temp Turso DB opened by boot; no session seeding, no engine.
+/// ASSERTS:  Both replies are `ok:false` with code `NotFound`, and each
+///           message contains its own sent id (987654321, then 123456789)
+///           instead of a defaulted 0.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Drop camelCase-to-snake_case arg translation in the control
+///           server so `sessionId` never reaches the gateway arm (the
+///           domain then sees the default id 0).
+#[tokio::test]
+async fn camel_case_session_id_arg_reaches_domain_command() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let first = exchange_json(
+        &paths.socket,
+        &request_line("arg-1", "continue_session", json!({ "sessionId": 987654321 })),
+    )
+    .await;
+    assert_eq!(first.get("ok"), Some(&json!(false)), "bogus session must reply ok:false: {first}");
+    assert_eq!(error_code(&first), Some("NotFound"), "bogus session must carry NotFound code: {first}");
+    assert!(
+        error_message(&first).is_some_and(|m| m.contains("987654321")),
+        "error must echo the exact sessionId sent: {first}"
+    );
+
+    let second = exchange_json(
+        &paths.socket,
+        &request_line("arg-2", "continue_session", json!({ "sessionId": 123456789 })),
+    )
+    .await;
+    assert_eq!(second.get("ok"), Some(&json!(false)), "bogus session must reply ok:false: {second}");
+    assert_eq!(error_code(&second), Some("NotFound"), "bogus session must carry NotFound code: {second}");
+    assert!(
+        error_message(&second).is_some_and(|m| m.contains("123456789")),
+        "second error must echo the second sessionId sent: {second}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  `vox service stop` depends on the shutdown RPC plus socket
+///           unlink, or a stopped host leaves a stale socket that the
+///           next boot and every client misread as live.
+/// SCENARIO: VoiceHost+Exclusive boot; send `shutdown`, then run
+///           `VoxRuntime::shutdown()` (the CLI shell's teardown entry).
+/// SEAM:     vox.sock shutdown arm -> runtime teardown unlink.
+/// USES:     permanent boot surface; shutdown consumed on a blocking
+///           thread because teardown may block on the runtime handle.
+/// ASSERTS:  The shutdown reply is `ok:true` with echoed id, and after
+///           `shutdown()` the socket path no longer exists.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `VoxRuntime::shutdown`, delete the `unlink vox.sock`
+///           step (drop-only teardown leaves the socket file behind).
+#[tokio::test]
+async fn shutdown_command_replies_ok_and_socket_unlinked_after_shutdown() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line("shut-1", "shutdown", json!({})),
+    )
+    .await;
+    assert_eq!(response.get("id"), Some(&json!("shut-1")), "response id must echo request id: {response}");
+    assert_eq!(response.get("ok"), Some(&json!(true)), "shutdown must reply ok:true: {response}");
+
+    tokio::task::spawn_blocking(move || runtime.shutdown())
+        .await
+        .expect("runtime shutdown task panicked");
+
+    assert!(
+        !paths.socket.exists(),
+        "socket file must be unlinked after shutdown: {}",
+        paths.socket.display()
+    );
+}
+
+/// PURPOSE:  `vox serve --mode/--output` must arm dictation for one run
+///           without rewriting the user's settings file, or an ephemeral
+///           flag silently becomes permanent user state (RULE-CLI-07).
+/// SCENARIO: Seed settings with `dictation.enabled=false` and record the
+///           file bytes; boot VoiceHost+Exclusive with
+///           `BootOverride{ dictation_arm: Some(true) }`; shut down.
+/// SEAM:     VoxRuntime::boot override application -> HotkeyDriver.
+/// USES:     additive boot-with-override harness helper; mock driver
+///           registration as the observable arming exit.
+/// ASSERTS:  The mock driver recorded exactly the seeded hotkey string,
+///           and the on-disk settings file is byte-identical after
+///           boot+shutdown.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   After applying the override in boot, call
+///           `settings.save(paths)` (persisting the ephemeral arm).
+#[tokio::test]
+async fn boot_override_arms_dictation_without_mutating_settings_file() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let settings_before = std::fs::read(&paths.settings).expect("seeded settings file must exist");
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test_with_override(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+        BootOverride {
+            dictation_arm: Some(true),
+            ..BootOverride::default()
+        },
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot with override must succeed");
+
+    assert_eq!(
+        ports.hotkey_driver.registered.lock().clone(),
+        vec![SEEDED_HOTKEY.to_string()],
+        "override must arm dictation through the seeded hotkey registration"
+    );
+
+    tokio::task::spawn_blocking(move || runtime.shutdown())
+        .await
+        .expect("runtime shutdown task panicked");
+
+    let settings_after = std::fs::read(&paths.settings).expect("settings file must survive shutdown");
+    assert_eq!(
+        settings_after, settings_before,
+        "ephemeral boot override must never rewrite the settings file"
+    );
+}
+
+/// PURPOSE:  Armed dictation against an empty models root must fail
+///           closed with the typed missing variant, or `vox serve`
+///           enters its wait loop unable to transcribe (RULE-CLI-08).
+/// SCENARIO: Resolve paths on an empty temp root; call the pure check.
+/// SEAM:     setup::check_dictation_models (unit-level pure fn seam).
+/// USES:     production VAD/STT path constants as the oracle inputs.
+/// ASSERTS:  The result is exactly `MissingVadAndStt`, not `Ready`.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   Return `DictationModelsCheck::Ready` unconditionally in
+///           `check_dictation_models` (the C0 stub itself).
+#[test]
+fn empty_models_root_reports_missing_dictation_models() {
+    let (_dir, paths) = temp_paths();
+
+    assert_eq!(
+        check_dictation_models(&paths),
+        DictationModelsCheck::MissingVadAndStt,
+        "empty models root must report both VAD and STT missing"
+    );
+}
+
+/// PURPOSE:  With only VAD+STT present the dictation gate must open —
+///           requiring LLM/TTS weights at serve boot would contradict
+///           RULE-CLI-08 and block voice-less-config dictation hosts.
+/// SCENARIO: Create empty VAD and Nemotron encoder files under the temp
+///           models root (no LLM/TTS files anywhere); call the check.
+/// SEAM:     setup::check_dictation_models (unit-level pure fn seam).
+/// USES:     production constants MODEL_DIR_VAD/MODEL_FILE_VAD and
+///           NEMOTRON_MODEL_DIR/MODEL_FILE_ASR_ENCODER (existence only,
+///           mirroring check_setup_health).
+/// ASSERTS:  The result is exactly `Ready`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Add an LLM-file conjunct (Qwen model file exists) to the
+///           `Ready` condition in `check_dictation_models`.
+#[test]
+fn vad_and_stt_files_present_reports_ready_dictation_models() {
+    let (_dir, paths) = temp_paths();
+    let vad_file = paths.models.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD);
+    let stt_file = paths.models.join(NEMOTRON_MODEL_DIR).join(MODEL_FILE_ASR_ENCODER);
+    std::fs::create_dir_all(vad_file.parent().expect("vad parent")).expect("create vad dir");
+    std::fs::create_dir_all(stt_file.parent().expect("stt parent")).expect("create stt dir");
+    std::fs::write(&vad_file, b"").expect("plant VAD file");
+    std::fs::write(&stt_file, b"").expect("plant STT encoder file");
+
+    assert_eq!(
+        check_dictation_models(&paths),
+        DictationModelsCheck::Ready,
+        "VAD+STT present must report Ready without LLM/TTS files"
+    );
+}
