@@ -81,7 +81,7 @@ Users must be able to run Vox dictation, agent harness loops, and full backgroun
 - **RULE-CLI-04 (Cross-Platform Control Endpoint Precedence)**: `vox-core` and `vox-trigger` MUST resolve the control endpoint using the shared 3-tier precedence from `architecture-spec.md RULE-ARCH-08A`:
   1. `$VOX_RUNTIME_DIR` if set (Unix socket dir; on Windows, scoped Named Pipe `\\.\pipe\vox-ctl-<hash8>`).
   2. Else if `$VOX_HOME` is explicitly overridden: `$VOX_HOME/run/vox.sock` (`0700` dir) on Unix, and `\\.\pipe\vox-ctl-<hash8>` (8-hex-char hash of `$VOX_HOME`) on Windows.
-  3. Else (default `$VOX_HOME`): `$XDG_RUNTIME_DIR/vox/vox.sock` on Linux (falling back to `~/.vox/run/vox.sock`), `~/.vox/run/vox.sock` on macOS, and `\\.\pipe\vox-ctl` on Windows.
+  3. Else (default `$VOX_HOME`): `$XDG_RUNTIME_DIR/vox/vox.sock` on Linux (falling back to `~/.vox/run/vox.sock`), `~/.vox/run/vox.sock` on macOS, and the scoped hashed pipe `\\.\pipe\vox-ctl-<hash8>` (hash of the resolved socket path, identical in core, vox-cli, and vox-trigger) on Windows.
 - **RULE-CLI-05 (ZBC JSON-Line Framing & `camelCase` Arguments)**: Every message over `vox.sock` MUST be a single newline-terminated UTF-8 JSON object (`ControlRequest` → `ControlResponse`).
   - All `args` keys MUST use `camelCase` per `ipc-spec.md RULE-IPC-03`.
   - Transport-local commands (`hotkey`, `shutdown`, and reserved v2.5 `subscribe_events`) exist strictly on `vox.sock` and are not Tauri/Remote IPC commands (`VERIFY-RC-07` unaffected).

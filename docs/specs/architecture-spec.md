@@ -155,7 +155,7 @@ flowchart TB
 - **RULE-ARCH-08A (Cross-Platform Runtime Directory & `InstanceLock` Precedence)**: Runtime locks (`vox.pid`) and control/sidecar endpoints MUST resolve via `HostPathsConfig` (and identically in `vox-trigger`) using this deterministic 3-tier precedence (`0700` directory mode on Unix):
   1. `$VOX_RUNTIME_DIR` if set (Unix socket/lock dir; on Windows, `vox.pid` dir and scoped Named Pipes `\\.\pipe\vox-ctl-<hash8>`).
   2. Else if `$VOX_HOME` is explicitly set: `$VOX_HOME/run/` on Unix, and deterministic 8-hex-char hashed Named Pipes (`\\.\pipe\vox-ctl-<hash8>`, `\\.\pipe\vox-<name>-<hash8>`) on Windows so isolated tests and profiles never collide.
-  3. Else (default `$VOX_HOME`): `$XDG_RUNTIME_DIR/vox/` on Linux (falling back to `~/.vox/run/`), `~/.vox/run/` on macOS, and `\\.\pipe\vox-ctl` (with `$VOX_HOME/run/vox.pid`) on Windows.
+  3. Else (default `$VOX_HOME`): `$XDG_RUNTIME_DIR/vox/` on Linux (falling back to `~/.vox/run/`), `~/.vox/run/` on macOS, and the scoped hashed pipe `\\.\pipe\vox-ctl-<hash8>` (with `$VOX_HOME/run/vox.pid`) on Windows. All implementations (core server, vox-cli client, vox-trigger) hash the resolved socket path identically; the unscoped form is not used.
   `InstanceLock` MUST use cross-platform advisory file locking (`File::try_lock` / OS equivalent), never POSIX-only `flock`.
 
 ### 4.7 Static Architectural Lint Enforcement
