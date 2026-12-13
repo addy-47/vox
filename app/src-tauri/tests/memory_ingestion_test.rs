@@ -288,7 +288,7 @@ async fn stage2_cosine_dedup_inserts_the_new_fact_and_deactivates_the_old_one() 
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -342,7 +342,7 @@ async fn stage2_cosine_dedup_stores_a_384_dimension_vector_for_the_new_fact() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -396,7 +396,7 @@ async fn stage2_cosine_dedup_marks_the_queue_item_completed() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -448,7 +448,7 @@ async fn ingestion_cycle_processes_every_queued_fact() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to load MiniLM embedder");
+        ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to load MiniLM embedder");
 
         let session_id = create_session(&conn, Some("default")).await.unwrap();
         let compaction_id = record_compaction_start(&conn, session_id, "manual", 1, 10)
@@ -504,7 +504,7 @@ async fn ingestion_cycle_marks_every_queue_item_completed() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to load MiniLM embedder");
+        ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to load MiniLM embedder");
 
         let session_id = create_session(&conn, Some("default")).await.unwrap();
         let compaction_id = record_compaction_start(&conn, session_id, "manual", 1, 10)
@@ -561,7 +561,7 @@ async fn ingestion_cycle_stores_one_active_vector_per_fact() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        ensure_embedder_loaded(true, &*_guard.paths()).expect("Failed to load MiniLM embedder");
+        ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to load MiniLM embedder");
 
         let session_id = create_session(&conn, Some("default")).await.unwrap();
         let compaction_id = record_compaction_start(&conn, session_id, "manual", 1, 10)

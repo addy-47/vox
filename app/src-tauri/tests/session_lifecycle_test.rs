@@ -45,7 +45,7 @@ fn wire_persistence_worker(state: &AppState) {
 async fn seed_test_identity_facts(db_path: &std::path::Path) -> anyhow::Result<()> {
     let db = vox_lib::persistence::VoxDb::open(db_path).await?;
     let conn = db.connect()?;
-    vox_lib::persistence::schema::run_migrations(&conn, &*common::paths::resolve_env_paths()).await?;
+    vox_lib::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths()).await?;
 
     let seed_json = r#"{"sections":[{"id":"sec_seed","title":"Profile","blocks":[{"id":"blk_seed","text":"User is an advanced systems engineer. Preferred language is Rust."}]}]}"#;
     conn.execute(

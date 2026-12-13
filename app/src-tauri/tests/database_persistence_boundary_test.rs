@@ -62,7 +62,7 @@ async fn migrations_set_user_version_and_enable_foreign_keys() {
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
 
-        run_migrations(&conn, &*common::paths::resolve_env_paths())
+        run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -105,7 +105,7 @@ async fn migrations_seed_default_project_and_global_personal_memory() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let default_project = get_project_by_id(&conn, "default")
             .await
@@ -141,7 +141,7 @@ async fn migrations_create_every_core_table() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let expected_tables = [
             "projects",
@@ -192,7 +192,7 @@ async fn project_delete_is_restricted_while_sessions_exist() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         create_session_with_id(&conn, 20201, Some("default"))
             .await
@@ -227,7 +227,7 @@ async fn session_delete_cascades_to_its_child_rows() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20201i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -272,7 +272,7 @@ async fn session_delete_cascades_to_its_child_rows() {
         .await
         .expect("Failed to insert tool call");
 
-        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths())
+        delete_session(&conn, session_id, true, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to delete session");
 
@@ -326,7 +326,7 @@ async fn session_delete_preserves_fact_and_its_vector() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -367,7 +367,7 @@ async fn session_delete_preserves_fact_and_its_vector() {
         .await
         .expect("Failed to insert vector");
 
-        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths())
+        delete_session(&conn, session_id, true, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to delete session");
 
@@ -421,7 +421,7 @@ async fn fact_delete_cascades_to_its_vector() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -497,7 +497,7 @@ async fn second_in_progress_compaction_is_rejected_by_partial_index() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20301i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -558,7 +558,7 @@ async fn new_in_progress_compaction_is_allowed_after_previous_completes() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         let session_id = 20301i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -625,7 +625,7 @@ async fn concurrent_readers_and_persistence_worker_complete_without_db_errors() 
 
         let db = Arc::new(VoxDb::open(&db_path).await.expect("Failed to open VoxDb"));
         let setup_conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&setup_conn, &*common::paths::resolve_env_paths())
+        run_migrations(&setup_conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed migrations");
 
@@ -741,7 +741,7 @@ async fn persistence_worker_writes_every_queued_turn() {
 
         let db = Arc::new(VoxDb::open(&db_path).await.expect("Failed to open VoxDb"));
         let setup_conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&setup_conn, &*common::paths::resolve_env_paths())
+        run_migrations(&setup_conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed migrations");
 
@@ -826,7 +826,7 @@ async fn f32_blob_roundtrip_preserves_every_float_bit() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
 
         // 1. Generate 384 distinctive float values
         let original_vec: Vec<f32> = (0..384).map(|i| (i as f32 * 0.01234567).sin()).collect();
@@ -928,7 +928,7 @@ async fn tool_call_indexes_exist_on_session_tool_calls() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("Failed to run migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed to run migrations");
 
         let mut idx_rows = conn
             .query(
@@ -976,7 +976,7 @@ async fn tool_call_event_self_heals_a_missing_session() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths())
+        run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to run migrations");
 
@@ -1061,7 +1061,7 @@ async fn tool_call_is_not_persisted_in_private_mode() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths())
+        run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to run migrations");
 
@@ -1196,7 +1196,7 @@ async fn paired_devices_table_schema_constraints_and_migration() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
 
         let mut rows = conn
             .query(
@@ -1295,7 +1295,7 @@ async fn paired_devices_access_layer_crud_and_unrecognized_hints_roundtrip() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
 
         let device_id = "9f8c1d2b3a4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
         let public_key = vec![0u8; 32];
@@ -1372,7 +1372,7 @@ async fn search_history_matches_titles_and_turns() {
         let db_path = dir.path().join("test_search.db");
         let db = VoxDb::open(&db_path).await.expect("open Turso database");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run_migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run_migrations");
 
         // Seed session 1: title match
         let s1_id = 1001i64;
@@ -1444,7 +1444,7 @@ async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_call
 
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
 
         let is_healthy = Arc::new(AtomicBool::new(true));
         let rate = Arc::new(AtomicU32::new(0));
@@ -1651,7 +1651,7 @@ async fn session_hard_delete_cascades_to_session_steps_and_session_tool_calls() 
 
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
 
         let session_id = 999222i64;
         let now = 1700000000000i64;
@@ -1713,7 +1713,7 @@ async fn session_hard_delete_cascades_to_session_steps_and_session_tool_calls() 
         .expect("insert tc 3");
 
         // Delete session (hard delete)
-        delete_session(&conn, session_id, true, &*common::paths::resolve_env_paths()).await.expect("delete_session");
+        delete_session(&conn, session_id, true, &common::paths::resolve_env_paths()).await.expect("delete_session");
 
         // Assert session_steps rows are 0
         let mut step_rows = conn
@@ -1750,7 +1750,7 @@ async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_m
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths())
+        run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -1888,7 +1888,7 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &*common::paths::resolve_env_paths())
+        run_migrations(&conn, &common::paths::resolve_env_paths())
             .await
             .expect("Failed to execute schema migrations");
 
@@ -1918,7 +1918,7 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
         );
 
         // 1. Delete session_a
-        delete_session(&conn, session_a, true, &*_paths.paths())
+        delete_session(&conn, session_a, true, &_paths.paths())
             .await
             .expect("Failed to hard delete session_a");
 
@@ -1968,7 +1968,7 @@ async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_c
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
 
         // 1. Assert schema version is 20
         assert_eq!(
@@ -2073,7 +2073,7 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let session_id = 91902i64;
         let orphan_session_id = 91903i64;
@@ -2108,7 +2108,7 @@ async fn session_hard_delete_kills_running_tasks_cascades_session_tasks_rows_and
         assert!(orphan_dir.exists(), "orphan_dir must exist before sweep");
 
         // 1. Delete session_id
-        delete_session(&conn, session_id, true, &*_guard.paths())
+        delete_session(&conn, session_id, true, &_guard.paths())
             .await
             .expect("delete_session failed");
 
@@ -2163,7 +2163,7 @@ async fn session_tasks_persist_canonical_call_id_from_promotion_writer() {
         let db_path = dir.path().join("test_task_call_link.db");
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let session_id = 91904i64;
         let now = 1700000000000i64;
@@ -2224,7 +2224,7 @@ async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_t
             .await
             .expect("open db");
         let conn = db.connect().expect("connect db");
-        run_migrations(&conn, &*common::paths::resolve_env_paths()).await.expect("run migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

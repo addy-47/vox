@@ -81,7 +81,7 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
         .await
         .expect("database open failed");
     let conn = db.connect().expect("connection vend failed");
-    run_migrations(&conn, &*common::paths::resolve_root_paths(dir.to_path_buf())).await.expect("migrations failed");
+    run_migrations(&conn, &common::paths::resolve_root_paths(dir.to_path_buf())).await.expect("migrations failed");
     (db, conn)
 }
 

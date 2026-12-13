@@ -677,7 +677,7 @@ async fn purge_session_cache_removes_the_cache_file() {
         std::fs::write(&cache_file, valid_json.to_string()).unwrap();
         assert!(cache_file.exists(), "Setup: valid cache file must exist");
 
-        purge_session_cache(&*common::paths::resolve_env_paths());
+        purge_session_cache(&common::paths::resolve_env_paths());
 
         assert!(
             !cache_file.exists(),

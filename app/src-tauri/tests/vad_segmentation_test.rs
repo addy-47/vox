@@ -303,7 +303,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             "Passive Streaming HI supertonic_07",
         );
 
-        let roman = vox_lib::services::translit::transliterate_if_hi(&transcript, true, true, &*common::paths::resolve_env_paths());
+        let roman = vox_lib::services::translit::transliterate_if_hi(&transcript, true, true, &common::paths::resolve_env_paths());
         assert!(!roman.is_empty(), "Transliterated HI transcript is empty");
         assert!(
             roman.is_ascii(),

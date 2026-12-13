@@ -49,7 +49,7 @@ fn loaded_embedder_produces_384_dimension_vector() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    let loaded = ensure_embedder_loaded(true, &*_guard.paths()).expect("ensure_embedder_loaded failed");
+    let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
     assert!(loaded, "ensure_embedder_loaded must return true");
     assert!(is_embedder_loaded(), "Embedder must be loaded");
 
@@ -76,8 +76,8 @@ fn memory_pipeline_unload_evicts_embedder_but_keeps_transliteration() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    ensure_embedder_loaded(true, &*_guard.paths()).expect("ensure_embedder_loaded failed");
-    init_transliteration_engine(&*_guard.paths()).expect("init_transliteration_engine failed");
+    ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
+    init_transliteration_engine(&_guard.paths()).expect("init_transliteration_engine failed");
     assert!(is_embedder_loaded());
     assert!(is_transliteration_engine_loaded());
 
@@ -107,7 +107,7 @@ fn evicted_embedder_returns_none_without_crashing() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    ensure_embedder_loaded(true, &*_guard.paths()).expect("ensure_embedder_loaded failed");
+    ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
     assert!(is_embedder_loaded());
     unload_memory_pipeline_onnx_models();
     assert!(!is_embedder_loaded());
@@ -134,8 +134,8 @@ fn full_onnx_unload_evicts_embedder_and_transliteration() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    ensure_embedder_loaded(true, &*_guard.paths()).expect("ensure_embedder_loaded failed");
-    init_transliteration_engine(&*_guard.paths()).expect("init_transliteration_engine failed");
+    ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
+    init_transliteration_engine(&_guard.paths()).expect("init_transliteration_engine failed");
     assert!(is_embedder_loaded());
     assert!(is_transliteration_engine_loaded());
 
@@ -182,12 +182,12 @@ fn embedder_reloads_cleanly_after_full_unload() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    ensure_embedder_loaded(true, &*_guard.paths()).expect("initial load must succeed");
+    ensure_embedder_loaded(true, &_guard.paths()).expect("initial load must succeed");
     unload_all_onnx_models();
     assert!(!is_embedder_loaded());
 
     let reload_embedder =
-        ensure_embedder_loaded(true, &*_guard.paths()).expect("Reloading embedder after unload must succeed");
+        ensure_embedder_loaded(true, &_guard.paths()).expect("Reloading embedder after unload must succeed");
     assert!(reload_embedder);
     assert!(is_embedder_loaded());
 }
