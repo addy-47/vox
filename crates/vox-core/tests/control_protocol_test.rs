@@ -25,6 +25,7 @@ mod common;
 
 use std::{
     io::{BufRead, BufReader, Write},
+    net::TcpListener,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -35,9 +36,12 @@ use serde_json::{json, Value};
 use vox_core::{
     config::VoxSettings,
     core::{
-        events::VoxEvent,
+        events::{Severity, VoxEvent},
         runtime::{BootOverride, HostMode, RuntimeProfile},
         state::InteractionOwner,
+    },
+    persistence::notifications::{
+        create_notification, fetch_active_notifications, fetch_notification_by_id, NewNotification,
     },
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     services::{
@@ -709,4 +713,263 @@ fn vad_and_stt_files_present_reports_ready_dictation_models() {
         DictationModelsCheck::Ready,
         "VAD+STT present must report Ready without LLM/TTS files"
     );
+}
+
+/// PURPOSE:  An ephemeral boot override must never reach disk through
+///           a later debounced or shutdown save, or one `--mode` run
+///           silently rewrites the user's dictation settings forever
+///           (M-2, RULE-CLI-07) — while unrelated settings must still
+///           persist (scrub is not a freeze).
+/// SCENARIO: Seed settings with a known dictation trio
+///           (enabled=false, interaction=passive, output=tray); boot
+///           with an override flipping all three in memory; send one
+///           unrelated `update_setting` (interaction.web_search_enabled
+///           true->false) over the socket; poll the settings file until
+///           the debounced save lands (1.5 s debounce, 5 s bound);
+///           then shut down.
+/// SEAM:     vox.sock update_setting -> debounced save (scrubbed
+///           snapshot) -> settings.jsonc on disk.
+/// USES:     permanent boot surface with override; existing seed-save
+///           rig; file content as the observable exit.
+/// ASSERTS:  After the debounced save lands AND after shutdown, the
+///           on-disk dictation trio still equals the seeded values
+///           (false/passive/tray), while
+///           /interaction/web_search_enabled == false in both reads.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `schedule_debounced_save` (config/dispatch.rs), replace
+///           `state.scrubbed_settings_snapshot()` with a raw
+///           `state.settings.read()` clone — the override trio then
+///           persists on the debounced save.
+#[tokio::test]
+async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
+    fn assert_seeded_trio(file: &Value, phase: &str) {
+        assert_eq!(file.pointer("/dictation/enabled"), Some(&json!(false)), "{phase}: dictation.enabled must stay seeded false: {file}");
+        assert_eq!(file.pointer("/dictation/interaction_mode"), Some(&json!("passive")), "{phase}: dictation.interaction_mode must stay seeded passive: {file}");
+        assert_eq!(file.pointer("/dictation/output_mode"), Some(&json!("tray")), "{phase}: dictation.output_mode must stay seeded tray: {file}");
+        assert_eq!(file.pointer("/interaction/web_search_enabled"), Some(&json!(false)), "{phase}: unrelated key must persist its new value: {file}");
+    }
+
+    let (_dir, paths) = temp_paths();
+    paths.ensure_dirs().expect("ensure dirs");
+    let mut seeded = VoxSettings::default();
+    seeded.dictation.enabled = false;
+    seeded.dictation.interaction_mode = DictationInteractionMode::Passive;
+    seeded.dictation.output_mode = DictationOutputMode::Tray;
+    seeded.dictation.hotkey = SEEDED_HOTKEY.to_string();
+    seeded.save(&paths).expect("seed settings file");
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test_with_override(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+        BootOverride {
+            dictation_arm: Some(true),
+            dictation_interaction_mode: Some(DictationInteractionMode::Ptt),
+            dictation_output_mode: Some(DictationOutputMode::Paste),
+        },
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot with override must succeed");
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line(
+            "scrub-1",
+            "update_setting",
+            json!({ "domain": "interaction", "key": "web_search_enabled", "value": false }),
+        ),
+    )
+    .await;
+    assert_eq!(response.get("ok"), Some(&json!(true)), "update_setting must reply ok:true: {response}");
+    assert_eq!(response.pointer("/payload/applied"), Some(&json!(true)), "update_setting must report applied: {response}");
+
+    // Poll until the debounced save lands on disk (content-based, 5 s
+    // bound over the 1.5 s debounce): proves scrub is not a freeze.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut persisted = Value::Null;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&paths.settings) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+                persisted = parsed;
+            }
+        }
+        if persisted.pointer("/interaction/web_search_enabled") == Some(&json!(false)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "debounced save must land within 5s; last settings content: {persisted}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_seeded_trio(&persisted, "after debounced save");
+
+    tokio::task::spawn_blocking(move || runtime.shutdown())
+        .await
+        .expect("runtime shutdown task panicked");
+
+    let final_text = std::fs::read_to_string(&paths.settings).expect("settings file must survive shutdown");
+    let final_file: Value = serde_json::from_str(&final_text).expect("settings file must stay parseable JSON");
+    assert_seeded_trio(&final_file, "after shutdown");
+}
+
+/// PURPOSE:  A nested camelCase notification filter must dismiss only
+///           its group; if `groupKey` is dropped in translation the
+///           filter degenerates to match-all and wipes every group
+///           (M-4 silent widening).
+/// SCENARIO: VoiceHost+Exclusive boot; seed one notification in group
+///           alpha and one in group beta via the production
+///           persistence API; send socket `dismiss_notifications` with
+///           `{"filter":{"groupKey":"e2e-group-alpha"}}`; read back
+///           through the same persistence API.
+/// SEAM:     vox.sock nested filter arg -> gateway dismiss arm ->
+///           notifications table.
+/// USES:     notifications_crud seeding precedent
+///           (create_notification/NewNotification); read-back via
+///           fetch_active_notifications/fetch_notification_by_id.
+/// ASSERTS:  Reply ok:true; afterwards exactly the beta record is
+///           active, and the alpha record's status is "dismissed".
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Remove the `("groupKey", "group_key")` rename from the
+///           `dismiss_notifications` nested-filter table in
+///           `translate_args` — groupKey then parses as absent and
+///           the empty filter dismisses both groups.
+#[tokio::test]
+async fn dismiss_notifications_group_key_filter_dismisses_only_that_group() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+    let state = Arc::clone(runtime.state());
+    let conn = state.db.connect().expect("connect to boot database");
+
+    let make_notification = |id: &str, group_key: &str| NewNotification {
+        id: id.to_string(),
+        group_key: group_key.to_string(),
+        category: "e2e_filter_probe".to_string(),
+        severity: Severity::Info,
+        action_type: "receipt".to_string(),
+        action_payload: "{}".to_string(),
+        title: "E2E probe".to_string(),
+        message: "filter probe".to_string(),
+        status: "unread".to_string(),
+        session_id: None,
+        metadata: "{}".to_string(),
+    };
+    create_notification(&conn, &make_notification("notif-alpha", "e2e-group-alpha"))
+        .await
+        .expect("seed alpha notification");
+    create_notification(&conn, &make_notification("notif-beta", "e2e-group-beta"))
+        .await
+        .expect("seed beta notification");
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line(
+            "filter-1",
+            "dismiss_notifications",
+            json!({ "filter": { "groupKey": "e2e-group-alpha" } }),
+        ),
+    )
+    .await;
+    assert_eq!(response.get("ok"), Some(&json!(true)), "dismiss must reply ok:true: {response}");
+    assert_eq!(response.pointer("/payload/status"), Some(&json!("ok")), "dismiss payload must confirm: {response}");
+
+    let active = fetch_active_notifications(&conn)
+        .await
+        .expect("fetch active notifications after dismiss");
+    assert_eq!(active.len(), 1, "exactly one notification must survive: {active:?}");
+    assert_eq!(active[0].id, "notif-beta", "the surviving record must be beta: {active:?}");
+    assert_eq!(active[0].group_key, "e2e-group-beta", "the surviving group must be beta: {active:?}");
+
+    let alpha = fetch_notification_by_id(&conn, "notif-alpha")
+        .await
+        .expect("fetch alpha record")
+        .expect("alpha record must still exist");
+    assert_eq!(alpha.status, "dismissed", "alpha record must be dismissed: {alpha:?}");
+
+    drop(runtime);
+}
+
+/// PURPOSE:  A nested camelCase provider `baseUrl` must reach the LLM
+///           health check as the explicit server target; if it is
+///           dropped, the provider silently falls back to the active
+///           (embedded) config and reports on the wrong target (M-4).
+/// SCENARIO: VoiceHost+Exclusive boot on an empty temp DB; pick a
+///           closed loopback port (bind ephemeral, drop listener);
+///           send socket `check_provider_health` kind=llm with
+///           provider {"kind":"server","baseUrl":"http://127.0.0.1:<closed>/v1",...}.
+///           Traced discriminator: a recognized Server target always
+///           returns a non-empty dialect string (health.rs:181),
+///           while the silent active fallback resolves to Embedded
+///           and returns dialect=null with reason "Model file not
+///           found: ..." (health.rs:102-115) on this empty root.
+/// SEAM:     vox.sock nested provider arg -> PROVIDER_RENAMES ->
+///           gateway check_provider_health -> check_llm_health.
+/// USES:     closed loopback port (connection refused is immediate
+///           and deterministic; no external network); temp root.
+/// ASSERTS:  Reply ok:true; payload.healthy == false (closed port);
+///           payload.dialect is a non-empty string; payload.reason
+///           does NOT contain "Model file not found".
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Delete the `check_provider_health` PROVIDER_RENAMES
+///           post-step (`rename_inside(... "provider" ...)`) in
+///           `translate_args` — baseUrl then never parses, provider
+///           falls back to Embedded, dialect comes back null.
+#[tokio::test]
+async fn check_provider_health_nested_base_url_reaches_server_target() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let closed_port = {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback port");
+        listener.local_addr().expect("loopback addr").port()
+    };
+    let base_url = format!("http://127.0.0.1:{closed_port}/v1");
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line(
+            "provider-1",
+            "check_provider_health",
+            json!({
+                "kind": "llm",
+                "provider": {
+                    "kind": "server",
+                    "baseUrl": base_url,
+                    "model": "e2e-closed-port-model",
+                    "providerId": "e2e-probe"
+                }
+            }),
+        ),
+    )
+    .await;
+
+    assert_eq!(response.get("id"), Some(&json!("provider-1")), "response id must echo request id: {response}");
+    assert_eq!(response.get("ok"), Some(&json!(true)), "health check must reply ok:true: {response}");
+    assert_eq!(response.pointer("/payload/healthy"), Some(&json!(false)), "closed loopback port must report unhealthy: {response}");
+    assert!(
+        response
+            .pointer("/payload/dialect")
+            .and_then(Value::as_str)
+            .is_some_and(|d| !d.is_empty()),
+        "recognized server target must return a dialect string (silent fallback returns null): {response}"
+    );
+    assert!(
+        !response
+            .pointer("/payload/reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .contains("Model file not found"),
+        "recognized server target must not fall back to the embedded model-file reason: {response}"
+    );
+
+    drop(runtime);
 }

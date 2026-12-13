@@ -553,8 +553,9 @@ fn models_list_on_seeded_root_prints_catalog_line() {
 ///           within 10 s; the socket path no longer exists.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Delete `shutdown_signal.notify_waiters()` in the control
-///           connection handler so the RPC acks but serve never exits.
+/// MUTANT:   Delete `shutdown_signal.notify_one();` in
+///           `handle_connection` (core/control.rs) so the RPC acks but
+///           serve never exits.
 #[test]
 fn shutdown_rpc_stops_serve_child_and_unlinks_socket() {
     let root = TempRoot::new("shutdown-rpc");
@@ -599,9 +600,10 @@ fn shutdown_rpc_stops_serve_child_and_unlinks_socket() {
 ///           all 20 samples so machine noise is visible, never hidden.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Link the trigger against vox-core (cold-start weight) or
-///           add a fixed delay before exit — either pushes samples
-///           over the 15 ms budget.
+/// MUTANT:   Insert `std::thread::sleep(Duration::from_millis(20));`
+///           immediately before the `ExitCode::from(0)` return in
+///           vox-trigger's `main` Ok(true) arm — every sample then
+///           exceeds the 15 ms budget.
 #[test]
 fn trigger_toggle_round_trips_under_15ms_every_sample() {
     let root = TempRoot::new("latency");
