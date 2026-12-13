@@ -7,6 +7,13 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Initializes the tracing-based logging system.
+///
+/// Logging is process-global: the first successful call installs the
+/// subscriber and wins. Repeat calls (multi-boot processes: tests and
+/// future embedded hosts) are tolerated no-ops for installation —
+/// they return a sink-backed guard whose drop-flush does nothing —
+/// while directory creation and old-log cleanup still run (both are
+/// idempotent).
 pub fn init(log_dir: PathBuf) -> WorkerGuard {
     if let Err(e) = create_dir_all(&log_dir) {
         eprintln!(
@@ -21,7 +28,7 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
 
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
-    tracing_subscriber::registry()
+    let installed = tracing_subscriber::registry()
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             EnvFilter::new("info,ort=warn,onnxruntime=warn,sherpa_onnx=warn,ort_sys=warn,onnx=warn,turso=warn,cpal=warn")
         }))
@@ -33,10 +40,19 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
                 .with_target(true)
                 .with_thread_ids(true),
         )
-        .init();
+        .try_init();
 
-    log::info!("[Logging] Tracing initialized (Non-blocking, daily rolling).");
-    guard
+    match installed {
+        Ok(()) => {
+            log::info!("[Logging] Tracing initialized (Non-blocking, daily rolling).");
+            guard
+        }
+        Err(_) => {
+            let (sink_writer, sink_guard) = tracing_appender::non_blocking(std::io::sink());
+            drop(sink_writer);
+            sink_guard
+        }
+    }
 }
 
 fn cleanup_old_logs(log_dir: &Path, max_files: usize) {
