@@ -61,12 +61,14 @@ impl AlertSink for CliAlertSink {
 
     fn show_replaceable(
         &self,
-        title: &str,
-        message: &str,
-        severity: Severity,
+        _title: &str,
+        _message: &str,
+        _severity: Severity,
         _duration_ms: u64,
     ) -> u32 {
-        anstream::eprintln!("[alert:{severity:?}] {title}: {message}");
+        // Silent 0: core treats 0 as "no replaceable surface" and falls
+        // back to deliver_transient (the single stderr print). Printing
+        // here too would duplicate every lifecycle alert.
         0
     }
 
