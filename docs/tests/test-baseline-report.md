@@ -1,5 +1,33 @@
 # Vox Pipeline Refactor — Test Baseline & Remediation Report
 
+## Layer 1 (`vox-core` extraction) Close-Out Certification — 2026-12-13
+
+This section is additive. It records the Layer 1 close-out verification on branch `refactor/vox-core` and preserves every historical checkpoint below verbatim.
+
+**Scope of the change under test:** extraction of `crates/vox-core` from the Tauri shell (host ports, `VoxRuntime::boot`, `CoreEventBus`, `CommandGateway`, owned `VoxPaths`), migration of 24 pure seam binaries to `crates/vox-core/tests/`, benches/evals moved to `vox-core`, workspace scripts moved to root `scripts/`. Test-logic audit `f1de71ec8..HEAD`: every removed assertion line present at HEAD (moved/renamed/signature-adapted); `#[ignore]` 2→2; `#[tokio::test]` 281→288 (+7 = new `host_lifecycle_test`/`dictation_headless_test` seams); no test function deleted.
+
+**Commands and results, exactly as executed (sequential, `--release`):**
+
+```bash
+./scripts/verify-targets.sh
+# OK: both targets compile with 0 warnings / 0 errors. (lint-arch, desktop
+# all-targets clippy -D warnings, Vox + vox-llm/vox-tts-clone/vox-tts-cloud
+# builds, Android --lib clippy.)
+
+cargo nextest run --release --test-threads=1 --no-fail-fast
+# Summary: 630 tests run: 630 passed, 2 skipped (36 binaries)
+
+./scripts/test.sh            # no-arg now defaults to `all`; `all` includes remote_*
+# tier=all — 630 passed, 0 failed across lib + 29 seam binaries (30 runs)
+```
+
+- **Full-suite result:** 630 passed, 0 failed, 2 skipped. The 2 skips are the unchanged §8-compliant external-dependency ignores: `memory_compaction_test::compaction_slice_100_turns_against_a_remote_ollama_server` (remote GPU Ollama) and `realtime_transport_test::live_cloud_realtime_handshake` (live cloud API key). **Both carry expiry 2026-12-18 — renew or run before expiry.**
+- **Defects found by this verification (fixed at root cause, no assertion changes):** (1) sidecar manifest 404 masked as JSON parse error → `4a6bcfe` HTTP-status check + not-found context in `download.rs` (the user-reported `mid_thought_continuation_combines_both_bursts` failure was the missing `vox-llm` binary after `cargo clean`; the scene passes against the real sidecar+GGUF once built by `verify-targets.sh`); (2) `harness_loop` lint subtest stale script path after the B4d move → `08b7f16fc`; (3) unused `VoxPorts` import warnings → `1327d870a`.
+- **Frontend:** `pnpm build` pass, `pnpm lint:arch` pass, unit tests 205/205 pass. ESLint 0 errors / 497 warnings — pre-existing baseline; the refactor changed zero frontend files.
+- **Residuals:** sidecar manifest URL returns HTTP 404 (sidecars ship with 0.9.0; local builds unaffected); `download_sidecar` archive decode lacks the same HTTP-status check fixed for the manifest fetch.
+
+---
+
 ## Domain 5 Final Certification — 2026-11-21
 
 This section is additive. It records the final Domain 5 certification and preserves the 2026-11-19 certification and every historical checkpoint below verbatim.
