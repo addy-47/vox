@@ -177,11 +177,19 @@ async fn fetch_manifest() -> Result<SidecarsManifest> {
         .timeout(Duration::from_secs(10))
         .build()?;
 
-    let manifest: SidecarsManifest = client
+    let response = client
         .get(SIDECARS_MANIFEST_URL)
         .send()
         .await
-        .context("Failed to fetch sidecars manifest")?
+        .context("Failed to fetch sidecars manifest")?;
+    let status = response.status();
+    let response = response.error_for_status().with_context(|| {
+        format!(
+            "Failed to fetch sidecars manifest from {SIDECARS_MANIFEST_URL}: HTTP {status}"
+        )
+    })?;
+
+    let manifest: SidecarsManifest = response
         .json()
         .await
         .context("Failed to parse sidecars manifest")?;
@@ -240,11 +248,18 @@ pub async fn ensure_sidecar_binary(kind: SidecarKind, paths: &crate::utils::path
         }
     }
 
-    if let Ok(p) = get_sidecar_binary_path(kind, paths) {
-        return Ok(p);
-    }
+    let not_found_err = match get_sidecar_binary_path(kind, paths) {
+        Ok(p) => return Ok(p),
+        Err(e) => e,
+    };
 
-    let manifest = fetch_manifest().await?;
+    let manifest = fetch_manifest().await.with_context(|| {
+        format!(
+            "Sidecar binary {} not found on disk ({not_found_err:#}); \
+             failed to fetch manifest for download",
+            kind.binary_name()
+        )
+    })?;
     download_sidecar(kind, &manifest, &bin_dir, &dest_bin).await
 }
 
