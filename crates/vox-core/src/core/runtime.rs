@@ -375,7 +375,7 @@ impl VoxRuntime {
             abort.abort();
         }
         let _ = std::fs::remove_file(&state.paths.socket);
-        self.shutdown_signal.notify_waiters();
+        self.shutdown_signal.notify_one();
 
         log::info!("[Shutdown] VoxRuntime teardown complete");
         // Remaining fields drop here in declaration order; the instance

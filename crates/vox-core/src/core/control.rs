@@ -190,7 +190,7 @@ async fn handle_connection<R, W>(
             break;
         }
         if shutdown_requested {
-            shutdown_signal.notify_waiters();
+            shutdown_signal.notify_one();
         }
     }
 }
