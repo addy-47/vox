@@ -63,3 +63,9 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
 - **Problem**: `CommandGateway` arms read mixed arg conventions — most snake_case (`session_id` at `gateway.rs:37`), several camelCase (`required_i64(args, "sessionId")` at `gateway.rs:240,253,263`). Transports cope today by convention knowledge spread across wrappers; the Layer 2A control server carries a per-command translation table for exactly this reason (plan C2).
 - **Requirements**: normalize every gateway arm to one internal convention (snake_case), translate camelCase→snake_case once at each transport boundary (Tauri wrapper, remote gateway, control server), update frontend IPC callers if they bypass the wrapper, prove with existing seams (`ipc_command_registration`, `remote_security`, control_protocol) plus a frontend build.
 - **Target**: its own ZBC batch after Layer 2A; do not fold into control-server work.
+
+## 9. Engine-Path Persistence Worker Joinable Handle (C6 M-3 residual)
+
+- **Problem**: `VoxRuntime::shutdown()` polls a bounded finish on the boot persistence worker's `JoinHandle`, but the engine path (`core/engine.rs:90-98`, `ensure_persistence_worker`) still uses the detaching wrapper. After an engine stop/restart, the second worker's handle is dropped, so the "drain proven" log can fire while the restarted worker is still draining. Pre-existing shape (not introduced by the F1 fix); unreachable on the normal `vox serve` path where the boot worker is reused. Flagged Major-residual by the fix-verification reviewer.
+- **Requirements**: thread a joinable handle through `ensure_persistence_worker` (replace worker atomically on engine restart: signal Shutdown to the old worker, join bounded, then spawn); `shutdown()` must account for the currently-live worker handle, not only the boot one.
+- **Target**: before GUI adopts `VoxRuntime::shutdown()` unification (GUI Exit still hand-rolls teardown — carried minor from the same review).
