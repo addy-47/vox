@@ -35,9 +35,8 @@ pub fn resolve_root_paths(root: PathBuf) -> Arc<VoxPaths> {
 pub fn get_asset_path(filename: &str) -> PathBuf {
     let candidates = [
         PathBuf::from("tests/assets").join(filename),
-        PathBuf::from("app/src-tauri/tests/assets").join(filename),
-        PathBuf::from("../tests/assets").join(filename),
-        PathBuf::from("../../app/src-tauri/tests/assets").join(filename),
+        PathBuf::from("crates/vox-core/tests/assets").join(filename),
+        PathBuf::from("../../crates/vox-core/tests/assets").join(filename),
     ];
     for c in &candidates {
         if c.exists() {

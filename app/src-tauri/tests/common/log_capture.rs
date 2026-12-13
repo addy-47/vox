@@ -48,13 +48,3 @@ pub fn install() {
     });
 }
 
-/// Clears the captured lines and returns them.
-pub fn take() -> Vec<String> {
-    let mut captured = CAPTURED.lock().unwrap_or_else(|e| e.into_inner());
-    std::mem::take(&mut *captured)
-}
-
-/// Returns the captured lines joined with newlines.
-pub fn take_text() -> String {
-    take().join("\n")
-}
