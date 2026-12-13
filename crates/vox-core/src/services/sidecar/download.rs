@@ -1,4 +1,8 @@
-use std::{fs::create_dir_all, path::PathBuf, time::Duration};
+use std::{
+    fs::create_dir_all,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{anyhow, Context, Result};
 use sha2::{Digest, Sha256};
@@ -69,14 +73,16 @@ pub fn get_sidecar_binary_path(kind: SidecarKind, paths: &crate::utils::paths::V
         return Ok(bin_path);
     }
 
-    // 3. Fallback: check workspace target directory in debug/dev builds
-    let candidate = PathBuf::from("target/release").join(&bin_name);
-    if candidate.exists() {
-        return Ok(candidate);
-    }
-    let candidate_dbg = PathBuf::from("target/debug").join(&bin_name);
-    if candidate_dbg.exists() {
-        return Ok(candidate_dbg);
+    // 3. Fallback: dev builds. Resolve relative to the target dir env and
+    // the running executable first (the cwd differs per package root);
+    // cwd-relative candidates stay last for backward compatibility.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let target_dir_env = std::env::var("CARGO_TARGET_DIR").ok();
+    for candidate in dev_fallback_candidates(&exe, target_dir_env.as_deref(), &cwd, &bin_name) {
+        if candidate.exists() {
+            return Ok(candidate);
+        }
     }
 
     anyhow::bail!(
@@ -85,6 +91,70 @@ pub fn get_sidecar_binary_path(kind: SidecarKind, paths: &crate::utils::paths::V
         bin_path,
         kind.binary_name()
     )
+}
+
+/// Dev-build fallback candidates for a sidecar binary, in priority order:
+/// `$CARGO_TARGET_DIR`, exe-relative (`.../target/{release,debug}/<bin>`),
+/// workspace-root (`<ancestor>/target/{release,debug}/<bin>`), then
+/// cwd-relative last. Pure; the caller returns the first existing path.
+fn dev_fallback_candidates(
+    exe: &Path,
+    target_dir_env: Option<&str>,
+    cwd: &Path,
+    bin_name: &str,
+) -> Vec<PathBuf> {
+    fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+
+    let mut candidates = Vec::new();
+
+    if let Some(dir) = target_dir_env {
+        if !dir.is_empty() {
+            let target_dir = Path::new(dir);
+            push_unique(
+                &mut candidates,
+                target_dir.join("release").join(bin_name),
+            );
+            push_unique(
+                &mut candidates,
+                target_dir.join("debug").join(bin_name),
+            );
+        }
+    }
+
+    for ancestor in exe.ancestors() {
+        if matches!(
+            ancestor.file_name().and_then(|n| n.to_str()),
+            Some("release" | "debug")
+        ) {
+            push_unique(&mut candidates, ancestor.join(bin_name));
+        }
+    }
+
+    for ancestor in exe.ancestors() {
+        push_unique(
+            &mut candidates,
+            ancestor.join("target").join("release").join(bin_name),
+        );
+        push_unique(
+            &mut candidates,
+            ancestor.join("target").join("debug").join(bin_name),
+        );
+    }
+
+    push_unique(
+        &mut candidates,
+        cwd.join("target").join("release").join(bin_name),
+    );
+    push_unique(
+        &mut candidates,
+        cwd.join("target").join("debug").join(bin_name),
+    );
+
+    candidates
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -257,4 +327,96 @@ async fn download_sidecar(
     }
 
     Ok(dest_bin.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index_of(candidates: &[PathBuf], expected: &Path) -> Option<usize> {
+        candidates.iter().position(|c| c == expected)
+    }
+
+    #[test]
+    fn exe_under_target_release_deps_finds_release_sibling() {
+        let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
+        let candidates =
+            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        assert_eq!(
+            candidates.first().map(PathBuf::as_path),
+            Some(Path::new("/ws/target/release/vox-llm"))
+        );
+    }
+
+    #[test]
+    fn exe_under_package_target_release_finds_sibling() {
+        let exe = Path::new("/ws/crates/vox-core/target/release/vox_core-libtest");
+        let candidates =
+            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        let sibling = Path::new("/ws/crates/vox-core/target/release/vox-llm");
+        assert_eq!(candidates.first().map(PathBuf::as_path), Some(sibling));
+    }
+
+    #[test]
+    fn cargo_target_dir_wins_first() {
+        let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
+        let candidates = dev_fallback_candidates(
+            exe,
+            Some("/custom/target"),
+            Path::new("/elsewhere"),
+            "vox-llm",
+        );
+        assert_eq!(
+            candidates.first().map(PathBuf::as_path),
+            Some(Path::new("/custom/target/release/vox-llm"))
+        );
+        assert_eq!(
+            candidates.get(1).map(PathBuf::as_path),
+            Some(Path::new("/custom/target/debug/vox-llm"))
+        );
+
+        let empty_env =
+            dev_fallback_candidates(exe, Some(""), Path::new("/elsewhere"), "vox-llm");
+        assert!(!empty_env
+            .iter()
+            .any(|c| c.starts_with("/custom") || c.as_path() == Path::new("release/vox-llm")));
+    }
+
+    #[test]
+    fn workspace_root_ancestor_finds_workspace_target() {
+        let exe = Path::new("/ws/crates/vox-core/target/release/deps/vox_core-libtest");
+        let candidates =
+            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        let exe_relative = Path::new("/ws/crates/vox-core/target/release/vox-llm");
+        let workspace = Path::new("/ws/target/release/vox-llm");
+        let exe_idx = index_of(&candidates, exe_relative).expect("exe-relative candidate");
+        let ws_idx = index_of(&candidates, workspace).expect("workspace candidate");
+        assert!(exe_idx < ws_idx);
+    }
+
+    #[test]
+    fn cwd_candidates_come_after_exe_and_workspace() {
+        let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
+        let candidates =
+            dev_fallback_candidates(exe, None, Path::new("/cwdws"), "vox-llm");
+        let cwd_release = Path::new("/cwdws/target/release/vox-llm");
+        let cwd_debug = Path::new("/cwdws/target/debug/vox-llm");
+        let cwd_idx = index_of(&candidates, cwd_release).expect("cwd release candidate");
+        let exe_idx = index_of(&candidates, Path::new("/ws/target/release/vox-llm"))
+            .expect("exe-relative candidate");
+        assert!(exe_idx < cwd_idx);
+        assert_eq!(candidates.last().map(PathBuf::as_path), Some(cwd_debug));
+    }
+
+    #[test]
+    fn dedup_when_cwd_candidate_matches_exe_relative() {
+        let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
+        let candidates = dev_fallback_candidates(exe, None, Path::new("/ws"), "vox-llm");
+        let dup = Path::new("/ws/target/release/vox-llm");
+        assert_eq!(
+            candidates.iter().filter(|c| c.as_path() == dup).count(),
+            1
+        );
+        assert_eq!(candidates.first().map(PathBuf::as_path), Some(dup));
+    }
 }
