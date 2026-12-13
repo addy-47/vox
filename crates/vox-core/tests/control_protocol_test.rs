@@ -27,14 +27,19 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
 use vox_core::{
     config::VoxSettings,
-    core::runtime::{BootOverride, HostMode, RuntimeProfile},
+    core::{
+        events::VoxEvent,
+        runtime::{BootOverride, HostMode, RuntimeProfile},
+        state::InteractionOwner,
+    },
+    pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     services::{
         stt::{MODEL_FILE_ASR_ENCODER, NEMOTRON_MODEL_DIR},
         vad::{MODEL_DIR_VAD, MODEL_FILE_VAD},
@@ -43,7 +48,10 @@ use vox_core::{
     utils::paths::{HostPathsConfig, VoxPaths},
 };
 
-use common::harness::{boot_runtime_test, boot_runtime_test_with_override, TestPorts};
+use common::harness::{
+    attach_mock_engine_with_llm_vad_to_state, boot_runtime_test, boot_runtime_test_with_override,
+    TestPorts,
+};
 
 const SEEDED_HOTKEY: &str = "Ctrl+Alt+9";
 const SOCKET_DEADLINE: Duration = Duration::from_secs(5);
@@ -394,6 +402,165 @@ async fn camel_case_session_id_arg_reaches_domain_command() {
     assert!(
         error_message(&second).is_some_and(|m| m.contains("123456789")),
         "second error must echo the second sessionId sent: {second}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  Camel-case-reading gateway arms must receive the wire key
+///           untranslated, or a blanket camel-to-snake rename turns every
+///           timeline read into a missing-argument error.
+/// SCENARIO: VoiceHost+Exclusive boot on a temp DB; send
+///           `get_session_timeline` with bogus `sessionId` values, then
+///           once with no `sessionId` at all. Traced choice: the gateway
+///           arm reads camelCase via `required_i64(args, "sessionId")`
+///           (gateway.rs:253) and the control translation table has no
+///           entry for this command (identity passthrough,
+///           control.rs:275-281); the domain returns an empty timeline
+///           for unknown sessions (pipeline.rs:465-489), so a translated
+///           key is the only way the required-arg error can appear on
+///           the bogus-id calls.
+/// SEAM:     vox.sock camelCase args (identity) -> CommandGateway
+///           timeline arm -> pipeline::get_session_timeline.
+/// USES:     temp Turso DB opened by boot; no session seeding, no engine.
+/// ASSERTS:  Both bogus-id replies are `ok:true` with empty
+///           `payload.activities`, `payload.artifacts`, and
+///           `payload.activityGroups`; the missing-key reply is
+///           `ok:false`, code `InvalidArgument`, message naming
+///           `sessionId`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Add a `("sessionId", "session_id")` rename for
+///           `get_session_timeline` in `translate_args`, so the camel
+///           key never reaches the arm and the bogus-id calls reply
+///           `InvalidArgument` instead of the empty timeline.
+#[tokio::test]
+async fn get_session_timeline_camel_session_id_returns_empty_timeline() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_exclusive(&paths, &ports).await;
+
+    let first = exchange_json(
+        &paths.socket,
+        &request_line("timeline-1", "get_session_timeline", json!({ "sessionId": 987654321 })),
+    )
+    .await;
+    assert_eq!(first.get("id"), Some(&json!("timeline-1")), "response id must echo request id: {first}");
+    assert_eq!(first.get("ok"), Some(&json!(true)), "camel sessionId must reach the timeline arm: {first}");
+    assert_eq!(first.pointer("/payload/activities"), Some(&json!([])), "unknown session timeline activities must be empty: {first}");
+    assert_eq!(first.pointer("/payload/artifacts"), Some(&json!([])), "unknown session timeline artifacts must be empty: {first}");
+    assert_eq!(first.pointer("/payload/activityGroups"), Some(&json!([])), "unknown session timeline activityGroups must be empty: {first}");
+
+    let second = exchange_json(
+        &paths.socket,
+        &request_line("timeline-2", "get_session_timeline", json!({ "sessionId": 123456789 })),
+    )
+    .await;
+    assert_eq!(second.get("ok"), Some(&json!(true)), "second bogus sessionId must also reach the timeline arm: {second}");
+    assert_eq!(second.pointer("/payload/activities"), Some(&json!([])), "second unknown session timeline must be empty: {second}");
+
+    let missing = exchange_json(
+        &paths.socket,
+        &request_line("timeline-3", "get_session_timeline", json!({})),
+    )
+    .await;
+    assert_eq!(missing.get("ok"), Some(&json!(false)), "missing sessionId must reply ok:false: {missing}");
+    assert_eq!(error_code(&missing), Some("InvalidArgument"), "missing sessionId must carry InvalidArgument code: {missing}");
+    assert!(
+        error_message(&missing).is_some_and(|m| m.contains("sessionId")),
+        "missing-key error must name the camelCase key: {missing}"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  A hotkey ack that never reaches the dictation listener
+///           leaves `vox-trigger` pressing into a void while reporting
+///           success — the toggle must drive the listener, not just the
+///           reply line.
+/// SCENARIO: Seed dictation disabled on disk; boot VoiceHost+Exclusive
+///           with an ephemeral override arming dictation (PTT + Paste);
+///           pre-attach the mock engine and event channel (the
+///           dictation_headless rig precedent, which skips production
+///           engine boot); send one socket `hotkey` toggle.
+/// SEAM:     vox.sock hotkey arm -> HotkeyAction channel ->
+///           dictation listener loop -> alert sink + VoxEvent channel.
+/// USES:     permanent boot surface with override; mock ports; existing
+///           harness engine-attach helper. No audio engine, no models.
+/// ASSERTS:  The reply is `ok:true`; the mock alert sink records a
+///           ("Dictation", "Listening...") delivery; and a
+///           `VoxEvent::PttStart { owner: Dictation }` arrives on the
+///           event channel the listener was wired to.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `hotkey_response`, delete the `tx.send(action)` call so
+///           the socket still acks `ok:true` but the listener channel
+///           never receives the action.
+#[tokio::test]
+async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
+    let (_dir, paths) = temp_paths();
+    seed_settings_dictation_disabled(&paths);
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test_with_override(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+        BootOverride {
+            dictation_arm: Some(true),
+            dictation_interaction_mode: Some(DictationInteractionMode::Ptt),
+            dictation_output_mode: Some(DictationOutputMode::Paste),
+            ..BootOverride::default()
+        },
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot with override must succeed");
+    let state = Arc::clone(runtime.state());
+
+    // Pre-attach mock engine + event channel so the listener dispatches
+    // to this channel instead of booting the production audio engine
+    // (dictation_headless rig precedent).
+    let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
+    let (stt_tx, _stt_rx) = mpsc::channel();
+    let (vad_tx, _vad_rx) = mpsc::channel();
+    attach_mock_engine_with_llm_vad_to_state(&state, stt_tx, vad_tx, None);
+    *state.event_tx.lock() = Some(event_tx);
+
+    let response = exchange_json(
+        &paths.socket,
+        &request_line("hotkey-2", "hotkey", json!({ "action": "toggle" })),
+    )
+    .await;
+    assert_eq!(response.get("ok"), Some(&json!(true)), "hotkey toggle must reply ok:true: {response}");
+
+    // The listener spawns the listening notification before any engine
+    // work; poll the capture sink until it lands (5 s per-stage ceiling).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut listening_alert = false;
+    while !listening_alert && Instant::now() < deadline {
+        listening_alert = ports
+            .alert_sink
+            .delivered
+            .lock()
+            .iter()
+            .any(|(title, message)| title == "Dictation" && message.starts_with("Listening"));
+        if !listening_alert {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    assert!(
+        listening_alert,
+        "socket toggle must reach the listener and fire the Listening alert, delivered so far: {:?}",
+        ports.alert_sink.delivered.lock()
+    );
+
+    let dispatched = event_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("listener must dispatch PttStart to the wired event channel");
+    assert!(
+        matches!(dispatched, VoxEvent::PttStart { owner: InteractionOwner::Dictation }),
+        "listener must dispatch PttStart for Dictation, got {dispatched:?}"
     );
 
     drop(runtime);
