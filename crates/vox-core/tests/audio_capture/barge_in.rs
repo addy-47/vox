@@ -16,7 +16,7 @@ use std::{
 };
 
 use ringbuf::traits::{Observer, Producer};
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::{
         defaults::{
@@ -49,7 +49,7 @@ struct EchoScene {
 }
 
 impl EchoScene {
-    async fn start(tts_path: &str, turn_id: u32) -> Self {
+    async fn start(tts_path: &Path, turn_id: u32) -> Self {
         let guard = common::paths::TempPathsGuard::new();
         let (_app, state) = common::harness::get_test_app_and_state().await;
         state
@@ -59,13 +59,13 @@ impl EchoScene {
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Speaking);
 
-        let tts_16k = common::audio::decode_wav_to_mono_16k(Path::new(tts_path))
+        let tts_16k = common::audio::decode_wav_to_mono_16k(tts_path)
             .expect("Failed to load TTS briefing WAV");
         assert!(
             tts_16k.len() >= MIN_TEST_SAMPLES_16K,
             "edgetts_01 must cover >6.5 s @16kHz for the AEC3 TransparentMode horizon"
         );
-        let (tts_24k, rate) = common::audio::decode_wav_to_mono_native(Path::new(tts_path))
+        let (tts_24k, rate) = common::audio::decode_wav_to_mono_native(tts_path)
             .expect("Failed to load native-rate TTS briefing WAV");
         assert_eq!(rate, 24_000, "edgetts_01 is a native 24 kHz asset");
 
@@ -79,7 +79,7 @@ impl EchoScene {
             initial_audio_mode: AudioOutputMode::Speaker,
         };
         let vad_backend = common::harness::create_test_vad_backend(
-            vox_lib::services::vad::VadBackendOption::Earshot,
+            vox_core::services::vad::VadBackendOption::Earshot,
             DEFAULT_VAD_THRESHOLD,
         );
         let rig = common::harness::AudioSceneRig::new(
@@ -150,7 +150,11 @@ impl EchoScene {
 async fn solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay() {
     let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
-        let mut scene = EchoScene::start("tests/assets/edgetts_01_en_briefing.wav", 1201).await;
+        let mut scene = EchoScene::start(
+            &common::paths::get_asset_path("edgetts_01_en_briefing.wav"),
+            1201,
+        )
+        .await;
 
         let mic = common::harness::scene_mic(&scene.tts_16k, None);
         scene.feed_mixed(&mic);
@@ -193,7 +197,11 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
     let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
         const TURN: u32 = 1202;
-        let mut scene = EchoScene::start("tests/assets/edgetts_01_en_briefing.wav", TURN).await;
+        let mut scene = EchoScene::start(
+            &common::paths::get_asset_path("edgetts_01_en_briefing.wav"),
+            TURN,
+        )
+        .await;
 
         // Phase A: pure echo for 2.5 s — AEC locks onto the render reference.
         let phase_a = common::harness::scene_mic(&scene.tts_16k[..40_000], None);
@@ -201,9 +209,9 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
 
         // Phase B: double talk — the same window again, but the mic now carries
         // real user speech concurrently with the speaker's echo.
-        let user = common::audio::decode_wav_to_mono_16k(Path::new(
-            "tests/assets/supertonic_01_en_briefing.wav",
-        ))
+        let user = common::audio::decode_wav_to_mono_16k(
+            &common::paths::get_asset_path("supertonic_01_en_briefing.wav"),
+        )
         .expect("Failed to load user speech WAV");
         let phase_b = common::harness::scene_mic(&scene.tts_16k[..40_000], Some(&user[..40_000]));
         scene.feed_mixed(&phase_b);
@@ -245,7 +253,7 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
         let _ = scene
             .rig
             .vad_tx
-            .send(vox_lib::services::vad::VadCommand::BindUtterance {
+            .send(vox_core::services::vad::VadCommand::BindUtterance {
                 turn_id: TURN,
                 utterance_id: uid,
             });
@@ -283,7 +291,11 @@ async fn bypass_reproduces_the_echo_interruption() {
     let test_timeout = Duration::from_secs(45);
     tokio::time::timeout(test_timeout, async {
         const TURN: u32 = 1203;
-        let mut scene = EchoScene::start("tests/assets/edgetts_01_en_briefing.wav", TURN).await;
+        let mut scene = EchoScene::start(
+            &common::paths::get_asset_path("edgetts_01_en_briefing.wav"),
+            TURN,
+        )
+        .await;
 
         scene.interrupt_aec_via_engine_channel(AecCommand::SetEnabled(false));
         tokio::time::sleep(Duration::from_millis(50)).await;

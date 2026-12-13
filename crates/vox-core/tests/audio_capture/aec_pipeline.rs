@@ -9,7 +9,6 @@
 //! ============================================================================
 
 use std::{
-    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -21,7 +20,7 @@ use ringbuf::{
     traits::{Consumer, Observer, Producer, Split},
     HeapRb,
 };
-use vox_lib::{
+use vox_core::{
     core::{events::VoxEvent, state::InteractionState},
     services::audio::{
         aec::{spawn_aec_worker, AecProcessor},
@@ -171,7 +170,7 @@ async fn aec_worker_honours_the_dynamic_bypass_command() {
         let clean_rb = HeapRb::<f32>::new(16384);
         let (clean_prod, mut clean_cons) = clean_rb.split();
 
-        use vox_lib::services::audio::aec::AecCommand;
+        use vox_core::services::audio::aec::AecCommand;
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let aec = AecProcessor::new(None).expect("Failed to create AecProcessor");
@@ -245,7 +244,8 @@ async fn aec_suppresses_the_synthetic_tts_echo() {
         state.pipeline.pending_tts_jobs.store(0, Ordering::Relaxed);
         state.pipeline.set_state(InteractionState::Speaking);
 
-        let tts_path = Path::new("tests/assets/edgetts_01_en_briefing.wav");
+        let tts_path_buf = common::paths::get_asset_path("edgetts_01_en_briefing.wav");
+        let tts_path = tts_path_buf.as_path();
         let tts16 = common::audio::decode_wav_to_mono_16k(tts_path)
             .expect("Failed to load TTS briefing WAV");
         assert!(

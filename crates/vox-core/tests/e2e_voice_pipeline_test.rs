@@ -23,7 +23,7 @@ use std::{
 };
 
 use ringbuf::traits::Observer;
-use vox_lib::{
+use vox_core::{
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
@@ -32,9 +32,9 @@ use vox_lib::{
 };
 
 fn scene_vad_config(
-    paths: std::sync::Arc<vox_lib::utils::paths::VoxPaths>,
-) -> vox_lib::services::vad::actor::VadActorConfig {
-    use vox_lib::{
+    paths: std::sync::Arc<vox_core::utils::paths::VoxPaths>,
+) -> vox_core::services::vad::actor::VadActorConfig {
+    use vox_core::{
         config::AudioOutputMode,
         core::defaults::{
             DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
@@ -42,7 +42,7 @@ fn scene_vad_config(
         },
     };
 
-    vox_lib::services::vad::actor::VadActorConfig {
+    vox_core::services::vad::actor::VadActorConfig {
         paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
         initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
@@ -91,7 +91,7 @@ async fn wait_for_state(state: &AppState, expected: InteractionState, timeout: D
 }
 
 fn spawn_persistence_worker_for_state(state: &AppState) {
-    let persist_tx = vox_lib::persistence::worker::spawn_persistence_worker(
+    let persist_tx = vox_core::persistence::worker::spawn_persistence_worker(
         state.runtime_handle.clone(),
         state.paths.clone(),
         Arc::clone(&state.db),
@@ -136,7 +136,7 @@ impl SceneFixture {
 
         let vad_backend = common::harness::create_test_vad_backend(
             VadBackendOption::Earshot,
-            vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         );
         let rig = if with_kokoro {
             common::harness::E2eVoiceRig::new(
@@ -396,13 +396,13 @@ async fn mid_thought_continuation_combines_both_bursts() {
         let qwen_model_path = common::paths::get_qwen_model_path();
         // EmbeddedProvider is the `SidecarLlmProvider` alias; in this tree the
         // request travels the production UDS sidecar transport (F-002 fixed).
-        let provider: Arc<dyn vox_lib::services::llm::LlmProvider> = Arc::new(
-            vox_lib::services::llm::EmbeddedProvider::new(&qwen_model_path, 4096, 4, state.paths.clone())
+        let provider: Arc<dyn vox_core::services::llm::LlmProvider> = Arc::new(
+            vox_core::services::llm::EmbeddedProvider::new(&qwen_model_path, 4096, 4, state.paths.clone())
                 .expect("Qwen GGUF model must load via the production UDS sidecar path"),
         );
         let vad_backend = common::harness::create_test_vad_backend(
             VadBackendOption::Earshot,
-            vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         );
         let vad_cfg = scene_vad_config(state.paths.clone());
         let rig = common::harness::E2eVoiceRig::new_with_external_llm(
@@ -514,7 +514,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
         );
         watcher_join.join().expect("state watcher panicked");
         // Kill the real Qwen sidecar before completing.
-        vox_lib::services::sidecar::global_sidecar_supervisor().shutdown_all();
+        vox_core::services::sidecar::global_sidecar_supervisor().shutdown_all();
     })
     .await
     .expect("mid_thought_continuation_combines_both_bursts timed out");

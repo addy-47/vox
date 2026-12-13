@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::{
         defaults::{
@@ -92,7 +92,7 @@ fn setup_stt_with_partial_recording() -> RecordingStt {
 }
 
 /// VAD config identical to production defaults (never overridden in tests).
-fn production_vad_config(paths: std::sync::Arc<vox_lib::utils::paths::VoxPaths>) -> VadActorConfig {
+fn production_vad_config(paths: std::sync::Arc<vox_core::utils::paths::VoxPaths>) -> VadActorConfig {
     VadActorConfig {
         paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
@@ -118,7 +118,7 @@ fn spawn_vad(
     std::thread::JoinHandle<()>,
 ) {
     let vad_backend = common::harness::create_test_vad_backend(
-        vox_lib::services::vad::VadBackendOption::Earshot,
+        vox_core::services::vad::VadBackendOption::Earshot,
         DEFAULT_VAD_THRESHOLD,
     );
     let vad_config = production_vad_config(common::paths::resolve_env_paths());
@@ -303,7 +303,7 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             "Passive Streaming HI supertonic_07",
         );
 
-        let roman = vox_lib::services::translit::transliterate_if_hi(&transcript, true, true, &common::paths::resolve_env_paths());
+        let roman = vox_core::services::translit::transliterate_if_hi(&transcript, true, true, &common::paths::resolve_env_paths());
         assert!(!roman.is_empty(), "Transliterated HI transcript is empty");
         assert!(
             roman.is_ascii(),
@@ -550,7 +550,7 @@ fn silero_vad_segments_speech_and_triggers_auto_silence_stop() {
     let vad_config = production_vad_config(common::paths::resolve_env_paths());
 
     let silero_backend = common::harness::create_test_vad_backend(
-        vox_lib::services::vad::VadBackendOption::SileroVad,
+        vox_core::services::vad::VadBackendOption::SileroVad,
         vad_config.initial_threshold,
     );
     let (stt_tx, _stt_rx) = mpsc::channel();
@@ -622,7 +622,7 @@ fn silero_vad_segments_speech_and_triggers_auto_silence_stop() {
 #[test]
 fn smart_turn_detector_gracefully_degrades_when_model_absent() {
     let fake_path = std::path::PathBuf::from("/non/existent/path/smart_turn.onnx");
-    let detector = vox_lib::services::vad::turn_detector::SmartTurnDetector::new(&fake_path)
+    let detector = vox_core::services::vad::turn_detector::SmartTurnDetector::new(&fake_path)
         .expect("SmartTurnDetector::new must succeed with graceful fallback on missing model");
     assert!(
         !detector.is_loaded(),

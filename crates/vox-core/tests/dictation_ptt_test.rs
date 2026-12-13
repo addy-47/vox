@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
@@ -70,22 +70,22 @@ struct Rig {
 impl Rig {
     async fn new() -> Self {
         Self::new_with_backend(common::harness::create_test_vad_backend(
-            vox_lib::services::vad::VadBackendOption::Earshot,
-            vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+            vox_core::services::vad::VadBackendOption::Earshot,
+            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         ))
         .await
     }
 
-    async fn new_with_backend(vad_backend: vox_lib::services::vad::VadBackend) -> Self {
+    async fn new_with_backend(vad_backend: vox_core::services::vad::VadBackend) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (_ports, state) = common::harness::get_test_app_and_state().await;
 
         let vad_config = VadActorConfig {
             paths: state.paths.clone(),
-            initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
-            initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
-            initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
-            initial_speech_onset_ms: vox_lib::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+            initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+            initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+            initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
+            initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
             initial_mode: InteractionMode::PTT,
             initial_audio_mode: AudioOutputMode::Headset,
         };
@@ -117,7 +117,7 @@ impl Rig {
 
         *state.event_tx.lock() = Some(event_tx.clone());
         let router_join =
-            vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
+            vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
             state,
@@ -589,7 +589,7 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
 
         let mut settings = rig.state.settings.write().unwrap();
         settings.dictation.silence_auto_stop_ms =
-            vox_lib::core::defaults::DEFAULT_DICTATION_SILENCE_AUTO_STOP_MS;
+            vox_core::core::defaults::DEFAULT_DICTATION_SILENCE_AUTO_STOP_MS;
         transition_dictation(InteractionState::Ready, &rig.state);
     }
 
@@ -624,8 +624,8 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
 #[tokio::test]
 async fn silero_vad_drives_dictation_ptt_speech_pipeline() {
     let silero_backend = common::harness::create_test_vad_backend(
-        vox_lib::services::vad::VadBackendOption::SileroVad,
-        vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+        vox_core::services::vad::VadBackendOption::SileroVad,
+        vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
     );
     let mut rig = Rig::new_with_backend(silero_backend).await;
     rig.dictation_mode();

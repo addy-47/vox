@@ -24,7 +24,7 @@ use std::{
 };
 
 use ringbuf::traits::Observer;
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::{
         events::{InteractionMode, VoxEvent},
@@ -313,10 +313,10 @@ fn speech_detection_follows_the_audio_output_mode() {
     let (stt_tx, _stt_rx) = mpsc::channel();
     let vad_config = VadActorConfig {
         paths: state.paths.clone(),
-        initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
-        initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
-        initial_speech_onset_ms: vox_lib::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+        initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+        initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
+        initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,
         initial_audio_mode: AudioOutputMode::Speaker,
     };
@@ -325,7 +325,7 @@ fn speech_detection_follows_the_audio_output_mode() {
     let engine_shutdown = Arc::new(AtomicBool::new(false));
 
     let vad_backend = common::harness::create_test_vad_backend(
-        vox_lib::services::vad::VadBackendOption::Earshot,
+        vox_core::services::vad::VadBackendOption::Earshot,
         vad_config.initial_threshold,
     );
     let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();

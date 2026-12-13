@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use vox_lib::{
+use vox_core::{
     core::{events::VoxEvent, state::InteractionState},
     services::tts::{
         actor::{spawn_tts_worker, TtsCommand, TtsWorkerHandles},
@@ -58,7 +58,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         // 2. Headless playback wired like production (48kHz -> ref tap -> sink)
         let turn_id = 301;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
-        state.pipeline.set_state(vox_lib::core::state::InteractionState::Thinking);
+        state.pipeline.set_state(vox_core::core::state::InteractionState::Thinking);
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let pending_jobs = Arc::clone(&state.pipeline.pending_tts_jobs);
@@ -90,7 +90,7 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         // Spawn central pipeline router pump to consume VoxEvent::PlaybackStarted and transition state
-        let router_handle = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
+        let router_handle = vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
             .expect("Failed to spawn router thread");
 
         let worker_handles = TtsWorkerHandles {
@@ -169,14 +169,14 @@ async fn real_synthesis_is_ingested_and_arms_the_pre_roll() {
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
-            if state.pipeline.state() == vox_lib::core::state::InteractionState::Ready {
+            if state.pipeline.state() == vox_core::core::state::InteractionState::Ready {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(
             state.pipeline.state(),
-            vox_lib::core::state::InteractionState::Ready,
+            vox_core::core::state::InteractionState::Ready,
             "Router must transition Speaking -> Ready upon PlaybackFinished"
         );
 
@@ -233,7 +233,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
         let turn_id = 302;
         state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
 
-        let rb = ringbuf::HeapRb::<f32>::new(vox_lib::services::audio::PLAYBACK_BUFFER_SAMPLES);
+        let rb = ringbuf::HeapRb::<f32>::new(vox_core::services::audio::PLAYBACK_BUFFER_SAMPLES);
         let (producer, _consumer) = ringbuf::traits::Split::split(rb);
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let discard_request = Arc::new(AtomicBool::new(false));
@@ -242,7 +242,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
         let pending_jobs = Arc::new(AtomicU32::new(1));
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
 
-        let playback_handles = vox_lib::services::audio::playback::PlaybackEngineHandles {
+        let playback_handles = vox_core::services::audio::playback::PlaybackEngineHandles {
             cancel_flag: Arc::clone(&cancel_flag),
             state_atomic: Arc::new(AtomicU32::new(0)),
             current_turn_id: Arc::clone(&current_turn_id),
@@ -253,7 +253,7 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
             turn_metrics: None,
         };
 
-        let playback_engine = Arc::new(vox_lib::services::audio::PlaybackEngine::from_parts(
+        let playback_engine = Arc::new(vox_core::services::audio::PlaybackEngine::from_parts(
             producer,
             playback_handles,
             discard_request,

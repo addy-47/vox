@@ -31,7 +31,7 @@ use std::{
     time::Duration,
 };
 
-use vox_lib::{
+use vox_core::{
     core::{
         error::DictationError,
         events::{InteractionOwner, VoxEvent},
@@ -69,7 +69,7 @@ impl Rig {
         let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
         *state.event_tx.lock() = Some(event_tx.clone());
         let router_join =
-            vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
+            vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
             state,
@@ -286,7 +286,7 @@ async fn transcript_is_dropped_while_dictation_is_disabled() {
     rig.set_output_mode(DictationOutputMode::Tray);
     transition_dictation(InteractionState::Idle, &rig.state);
 
-    vox_lib::pipeline::dictation::transcript::on_transcript_final(
+    vox_core::pipeline::dictation::transcript::on_transcript_final(
         rig.state.pipeline.peek_turn_id(),
         "must not be stored".to_string(),
         &rig.state,
@@ -332,7 +332,7 @@ async fn devanagari_transcript_is_transliterated_when_enabled() {
     rig.set_transliteration(true);
     rig.thinking();
 
-    let engine_available = vox_lib::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
+    let engine_available = vox_core::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
 
     rig.deliver("नमस्ते वोक्स").await;
 
