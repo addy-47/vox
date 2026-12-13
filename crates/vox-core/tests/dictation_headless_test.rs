@@ -1,0 +1,412 @@
+//! ============================================================================
+//! dictation_headless_test.rs — headless dictation hotkey seam
+//! ============================================================================
+//! Category  : Integration (Seam — HotkeyDriver press → dictation round-trip)
+//! Component : core/runtime.rs (VoiceHost+Exclusive boot, hotkey init),
+//!             services/dictation/hotkey.rs (listener loop),
+//!             pipeline/router.rs + pipeline/dictation/* (PTT dispatch, output)
+//! Binary    : dictation_headless_test
+//! Prereqs   : subtests 1-2 need the local Nemotron STT model under the models
+//!             root (logically asserted before use); subtest 3 needs none.
+//! Run       : cargo nextest run -p vox-core --test dictation_headless_test --release --test-threads=1
+//! ============================================================================
+
+mod common;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    time::{Duration, Instant},
+};
+
+use vox_core::{
+    config::{AudioOutputMode, VoxSettings},
+    core::{
+        events::{HotkeyAction, InteractionMode, IpcEvent, TrayWindowAction, VoxEvent},
+        runtime::{HostMode, RuntimeProfile},
+        state::{InteractionOwner, InteractionState},
+    },
+    pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
+    services::{
+        stt::{
+            actor::{spawn_stt_worker, SttActorChannels, SttActorHandles},
+            EmbeddedSttProvider, SttProvider, NEMOTRON_MODEL_DIR,
+        },
+        vad::{actor::VadActorConfig, VadCommand},
+    },
+    utils::paths::{HostPathsConfig, VoxPaths},
+};
+
+use common::harness::{boot_runtime_test, TestPorts};
+
+const SEEDED_HOTKEY: &str = "Ctrl+Alt+D";
+const DEADLINE: Duration = Duration::from_secs(15);
+
+/// Real models root (the TempPathsGuard symlink source), pinned into the
+/// booted paths so the seam never depends on ambient env resolution.
+fn real_models_dir() -> PathBuf {
+    if let Ok(m) = std::env::var("VOX_MODELS_DIR") {
+        return PathBuf::from(m);
+    }
+    dirs::home_dir().expect("home dir").join(".vox").join("models")
+}
+
+/// Seeds a settings file into the temp root before boot: dictation enabled,
+/// PTT interaction, the given output mode, and a distinctive hotkey string
+/// so registration assertions prove the seeded value reached the driver.
+fn seed_settings(paths: &VoxPaths, output_mode: DictationOutputMode) {
+    paths.ensure_dirs().expect("ensure dirs");
+    let mut settings = VoxSettings::default();
+    settings.dictation.enabled = true;
+    settings.dictation.interaction_mode = DictationInteractionMode::Ptt;
+    settings.dictation.hotkey = SEEDED_HOTKEY.to_string();
+    settings.dictation.output_mode = output_mode;
+    settings.save(paths).expect("seed settings file");
+}
+
+/// PURPOSE:  VoiceHost+Exclusive boot must arm the dictation hotkey through
+///           the injected driver with the configured shortcut, or no press
+///           can ever start dictation on a headless host.
+/// SCENARIO: Seed settings (enabled, PTT, distinctive hotkey), boot
+///           VoiceHost+Exclusive with mock ports on a temp root.
+/// ASSERTS:  Boot succeeds and the mock driver recorded exactly the seeded
+///           shortcut string, with a captured action sender.
+/// CLASS:    contract
+/// REQUIRES: none (registration precedes any model load)
+/// MUTANT:   Drop the `hotkey_driver.register(...)` call at the end of
+///           `init_dictation_hotkey_listener` — no registration recorded.
+#[tokio::test]
+async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_settings(&paths, DictationOutputMode::Tray);
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed");
+
+    assert_eq!(
+        ports.hotkey_driver.registered.lock().clone(),
+        vec![SEEDED_HOTKEY.to_string()],
+        "driver must record exactly the seeded shortcut"
+    );
+    assert!(
+        ports.hotkey_driver.captured_sender().is_some(),
+        "driver must capture the action sender for press injection"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  A hotkey press through the driver's own channel must drive a
+///           full dictation round-trip, or the headless host's primary voice
+///           entry point is dead on arrival.
+/// SCENARIO: VoiceHost+Exclusive boot (Tray output, seeded hotkey); wire a
+///           real VAD actor + real STT worker + router onto the booted state
+///           without touching the listener's engine slot; Toggle-press via
+///           the captured sender, stream the briefing clip at realtime pace,
+///           Toggle-release; the transcript must land on the mock event sink.
+/// ASSERTS:  A targeted `TranscriptFinal` (owner Dictation) reaches
+///           `MockEventSink` with text similar to the clip ground truth, and
+///           the recorded tray actions are exactly `[ShowAndNotify]`.
+/// CLASS:    happy-path
+/// REQUIRES: Nemotron STT model under the models root
+/// MUTANT:   Drop the `VoxEvent::PttStart` send in the dictation listener
+///           loop — no dictation session ever starts.
+#[tokio::test]
+async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_settings(&paths, DictationOutputMode::Tray);
+
+    let nemotron_dir = paths.models.join(NEMOTRON_MODEL_DIR);
+    assert!(
+        nemotron_dir.exists(),
+        "Nemotron model dir must exist at {nemotron_dir:?}"
+    );
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed");
+    let state = Arc::clone(runtime.state());
+
+    let press_tx = ports
+        .hotkey_driver
+        .captured_sender()
+        .expect("boot must capture the hotkey action sender");
+
+    let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
+
+    // Real STT worker onto the router channel (E2eVoiceRig pattern).
+    let (stt_tx, stt_rx) = mpsc::channel();
+    let stt_provider = Box::new(
+        EmbeddedSttProvider::new(&nemotron_dir, "nemotron", 2)
+            .expect("Failed to instantiate EmbeddedSttProvider with Nemotron"),
+    ) as Box<dyn SttProvider>;
+    let stt_channels = SttActorChannels {
+        rx: stt_rx,
+        pipeline_event_tx: Some(event_tx.clone()),
+        partial_emitter: None,
+    };
+    let stt_handles = SttActorHandles {
+        cancel_flag: Arc::new(AtomicBool::new(false)),
+        engine_shutdown: Arc::clone(&state.pipeline.engine_shutdown),
+    };
+    let stt_join =
+        spawn_stt_worker(stt_channels, stt_provider, stt_handles).expect("spawn STT worker");
+
+    let vad_config = VadActorConfig {
+        paths: Arc::clone(&state.paths),
+        initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+        initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
+        initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+        initial_mode: InteractionMode::PTT,
+        initial_audio_mode: AudioOutputMode::Headset,
+    };
+    let vad_shutdown = Arc::new(AtomicBool::new(false));
+    let (vad_cmd_tx, mut producer, vad_join) = common::harness::setup_vad_actor(
+        common::harness::create_test_vad_backend(
+            vox_core::services::vad::VadBackendOption::Earshot,
+            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+        ),
+        stt_tx.clone(),
+        vad_config,
+        Arc::clone(&state.pipeline.assistant_state_atomic),
+        Arc::clone(&state.pipeline.turn_id),
+        Arc::new(AtomicBool::new(false)),
+        Arc::clone(&state.pipeline.ingestion_gate),
+        Arc::clone(&vad_shutdown),
+        event_tx.clone(),
+    );
+    // Pre-attach the rig engine + event_tx so the listener's Press dispatch
+    // reaches this router instead of booting the production audio engine.
+    common::harness::attach_mock_engine_with_llm_vad_to_state(
+        &state,
+        stt_tx,
+        vad_cmd_tx.clone(),
+        None,
+    );
+    *state.event_tx.lock() = Some(event_tx.clone());
+    let router_join = vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
+        .expect("spawn production router");
+
+    {
+        let mut settings = state.settings.write().unwrap();
+        settings.interaction.mode = InteractionMode::PTT;
+    }
+    state
+        .owner
+        .store(InteractionOwner::Dictation as u32, Ordering::Relaxed);
+    state.pipeline.set_state(InteractionState::Ready);
+    transition_dictation(InteractionState::Ready, &state);
+    state.pipeline.update_ingestion_gate();
+
+    // Press ONLY through the captured driver sender (no direct VoxEvent).
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("press via captured mock driver sender");
+    assert!(
+        common::harness::wait_for_dictation_state(
+            &state,
+            InteractionState::Listening,
+            DEADLINE,
+        )
+        .await,
+        "dictation must reach Listening after press, saw {:?}",
+        state.pipeline.dictation_state()
+    );
+
+    let clip_path = common::paths::get_asset_path(common::ASSET_SUPERTONIC_01_EN_FILENAME);
+    let audio = common::audio::decode_wav_to_mono_16k(&clip_path)
+        .unwrap_or_else(|e| panic!("Failed to decode {}: {}", clip_path.display(), e));
+    common::audio::stream_audio_to_ring_buffer_paced(&audio, &mut producer, Some(1.0));
+    common::audio::wait_for_buffer_drain(&producer, 5);
+
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("release via captured mock driver sender");
+
+    // Positive exit: the final transcript on the mock sink (targeted Tray).
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut transcript: Option<String> = None;
+    while Instant::now() < deadline {
+        for (target, event) in ports.event_sink.targeted_snapshot() {
+            if let IpcEvent::TranscriptFinal(payload) = event {
+                assert_eq!(target, vox_core::core::state::AppWindow::Tray);
+                assert_eq!(payload.owner, Some(InteractionOwner::Dictation));
+                transcript = Some(payload.text);
+                break;
+            }
+        }
+        if transcript.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let text = transcript.expect("final dictation transcript must reach MockEventSink");
+    assert!(
+        common::scoring::calculate_similarity(&text, common::CLIP_01_EN_GROUND_TRUTH) >= 0.80,
+        "transcript {text:?} must match clip ground truth"
+    );
+    assert_eq!(
+        ports.event_sink.tray_actions.lock().clone(),
+        vec![TrayWindowAction::ShowAndNotify],
+        "Tray output must record exactly the press ShowAndNotify action"
+    );
+
+    // Teardown: router, VAD, STT joins are all expected, never swallowed.
+    let _ = event_tx.send(VoxEvent::Shutdown);
+    router_join.join().expect("router thread panicked");
+    let _ = vad_cmd_tx.send(VadCommand::Shutdown);
+    vad_shutdown.store(true, Ordering::Relaxed);
+    vad_join.join().expect("VAD actor thread panicked");
+    state
+        .pipeline
+        .engine_shutdown
+        .store(true, Ordering::Relaxed);
+    stt_join.join().expect("STT worker thread panicked");
+
+    drop(runtime);
+}
+
+/// PURPOSE:  With no STT weights on disk, boot and press must stay lazy and
+///           fabricate nothing — weights load on-demand (RULE-DICT-04), so a
+///           missing model must never turn into a phantom transcript.
+/// SCENARIO: VoiceHost+Exclusive boot against an empty models dir (Paste
+///           output, so the listening notification acts as a sentinel);
+///           Toggle-press twice via the captured sender. Traced production
+///           behavior: `EmbeddedSttProvider::new` defers weight loading to
+///           first inference, so the on-demand engine boot on press still
+///           succeeds; only an actual transcription would fail to load.
+/// ASSERTS:  Boot succeeds and registers; after the second sentinel proves
+///           the listener finished press #1, the engine slot is `Some`
+///           (lazy on-demand boot), no `TranscriptFinal` was emitted, and
+///           no tray action was recorded.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   Eagerly construct the Nemotron engine inside
+///           `EmbeddedSttProvider::new` — press-time engine boot would fail
+///           on the empty models dir and the slot would stay `None`.
+#[tokio::test]
+async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    let empty_models = dir.path().join("empty-models");
+    std::fs::create_dir_all(&empty_models).expect("create empty models dir");
+    paths.models = empty_models;
+    let paths = Arc::new(paths);
+    seed_settings(&paths, DictationOutputMode::Paste);
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("boot must succeed lazily without STT weights (RULE-DICT-04)");
+    let state = Arc::clone(runtime.state());
+
+    assert_eq!(
+        ports.hotkey_driver.registered.lock().clone(),
+        vec![SEEDED_HOTKEY.to_string()],
+        "registration must happen even with no models on disk"
+    );
+    let press_tx = ports
+        .hotkey_driver
+        .captured_sender()
+        .expect("boot must capture the hotkey action sender");
+
+    // Sentinel channel (traced): in Paste mode `dictation_listening` calls
+    // `show_replaceable` (mock returns 0), falls back to `notify_transient`,
+    // whose deterministic channel for (Dictation, Info, Transient) delivers
+    // a toast — recorded by the mock alert sink as ("Dictation", "Listening…").
+    let dictation_notifications = |ports: &TestPorts| {
+        ports
+            .alert_sink
+            .delivered
+            .lock()
+            .iter()
+            .filter(|(title, _)| title == "Dictation")
+            .count()
+    };
+
+    let pressed_at = Instant::now();
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("press via captured mock driver sender");
+
+    // Sentinel 1: the listener mapped the Toggle to a Press and fired the
+    // listening notification before attempting the engine boot.
+    let deadline = Instant::now() + DEADLINE;
+    while dictation_notifications(&ports) < 1 {
+        assert!(
+            Instant::now() < deadline,
+            "first press must produce the listening notification sentinel"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // Respect the listener's 300ms re-trigger throttle, then press again:
+    // the sequential listener loop can only emit sentinel 2 after press #1
+    // (including its failed engine boot) has fully completed.
+    while pressed_at.elapsed() < Duration::from_millis(350) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("second press via captured mock driver sender");
+    let deadline = Instant::now() + DEADLINE;
+    while dictation_notifications(&ports) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "second press must produce a second sentinel, proving press #1 completed"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(
+        state.engine.lock().await.is_some(),
+        "on-demand engine boot must succeed lazily (weights deferred to first inference)"
+    );
+    let targeted = ports.event_sink.targeted_snapshot();
+    assert!(
+        !targeted
+            .iter()
+            .any(|(_, e)| matches!(e, IpcEvent::TranscriptFinal(_))),
+        "no transcript may be emitted when the STT model is missing"
+    );
+    assert!(
+        ports.event_sink.tray_actions.lock().is_empty(),
+        "Paste output must record no tray action"
+    );
+
+    drop(runtime);
+}

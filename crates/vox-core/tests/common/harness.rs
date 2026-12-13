@@ -24,7 +24,7 @@ use vox_core::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        runtime::{HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
+        runtime::{BootError, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
         state::AppWindow,
     },
     services::{
@@ -354,6 +354,10 @@ impl AlertSink for MockAlertSink {
 /// the OS shortcut registry, and remembers the requested shortcuts.
 pub struct MockHotkeyDriver {
     pub registered: Arc<Mutex<Vec<String>>>,
+    /// Action senders handed to `register`, in registration order. Lets a
+    /// seam press the hotkey through the exact channel production wired,
+    /// instead of injecting pipeline events directly.
+    pub senders: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<HotkeyAction>>>>,
 }
 
 impl Default for MockHotkeyDriver {
@@ -366,7 +370,13 @@ impl MockHotkeyDriver {
     pub fn new() -> Self {
         Self {
             registered: Arc::new(Mutex::new(Vec::new())),
+            senders: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// The most recently captured action sender, if registration happened.
+    pub fn captured_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<HotkeyAction>> {
+        self.senders.lock().last().cloned()
     }
 }
 
@@ -374,9 +384,10 @@ impl HotkeyDriver for MockHotkeyDriver {
     fn register(
         &self,
         shortcut_str: &str,
-        _hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+        hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
     ) -> Result<(), DictationError> {
         self.registered.lock().push(shortcut_str.to_string());
+        self.senders.lock().push(hotkey_tx);
         Ok(())
     }
 }
@@ -446,6 +457,23 @@ impl Default for TestPorts {
 /// `get_test_app_handle()` MockRuntime fixture.
 pub fn make_test_ports() -> TestPorts {
     TestPorts::new()
+}
+
+/// Boots a real `VoxRuntime` with explicit profile/mode on the shared test
+/// runtime, on a blocking thread (boot `block_on`s its DB open/migrations,
+/// which panics inside an async test body). The caller owns the returned
+/// runtime and must keep it alive for the test scope; `ports` should stay
+/// bound too so mock recordings remain reachable for assertions.
+pub async fn boot_runtime_test(
+    profile: RuntimeProfile,
+    mode: HostMode,
+    ports: &TestPorts,
+    paths: Arc<vox_core::utils::paths::VoxPaths>,
+) -> Result<VoxRuntime, BootError> {
+    let vox_ports = ports.to_vox_ports(paths);
+    tokio::task::spawn_blocking(move || VoxRuntime::boot(profile, mode, vox_ports))
+        .await
+        .expect("runtime boot task panicked")
 }
 
 /// Spawns the production STT worker with local Nemotron model.
