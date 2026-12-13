@@ -344,7 +344,7 @@ async fn handle_pass_outcome(
                 turn_id,
                 assistant_text.len()
             );
-            if cancel_atomic.load(Relaxed) {
+            if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
                 (
                     LoopAction::Terminal(
                         step7_handle_cancelled(ctx.cancelled_ctx(assistant_text)).await,
@@ -426,6 +426,14 @@ async fn handle_pass_outcome(
                     "[Harness::Loop] Discarding {} tool calls during final tool-free pass; committing text.",
                     calls.len()
                 );
+                if ctx.req.cancel.is_cancelled() || cancel_atomic.load(Relaxed) {
+                    return (
+                        LoopAction::Terminal(
+                            step7_handle_cancelled(ctx.cancelled_ctx(preamble_text)).await,
+                        ),
+                        false,
+                    );
+                }
                 return (
                     LoopAction::Terminal(step7_commit_completed(
                         ctx.harness_arc,
