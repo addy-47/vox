@@ -15,12 +15,8 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 /// while directory creation and old-log cleanup still run (both are
 /// idempotent).
 pub fn init(log_dir: PathBuf) -> WorkerGuard {
-    if let Err(e) = create_dir_all(&log_dir) {
-        eprintln!(
-            "[Logging] Failed to create log directory {:?}: {}",
-            log_dir, e
-        );
-    }
+    let dir_error = create_dir_all(&log_dir).err().map(|e| e.to_string());
+    let log_dir_display = format!("{log_dir:?}");
 
     cleanup_old_logs(&log_dir, 5);
 
@@ -42,7 +38,7 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
         )
         .try_init();
 
-    match installed {
+    let guard = match installed {
         Ok(()) => {
             log::info!("[Logging] Tracing initialized (Non-blocking, daily rolling).");
             guard
@@ -52,7 +48,16 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
             drop(sink_writer);
             sink_guard
         }
+    };
+
+    if let Some(e) = dir_error {
+        log::error!(
+            "[Logging] Failed to create log directory {}: {}",
+            log_dir_display, e
+        );
     }
+
+    guard
 }
 
 fn cleanup_old_logs(log_dir: &Path, max_files: usize) {

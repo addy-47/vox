@@ -383,12 +383,6 @@ impl VoxPaths {
         self.socket.clone()
     }
 
-    /// The path of the device key file: `~/.vox/device.key` on desktop, and
-    /// app-private storage on Android.
-    pub fn device_key_path(&self) -> PathBuf {
-        self.device_key.clone()
-    }
-
     pub fn dictation_history_file(&self) -> PathBuf {
         self.dictation_history.clone()
     }
