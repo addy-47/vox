@@ -43,8 +43,8 @@ pub fn on_transcript_final(
                 &notify_alert_sink,
                 &notify_db,
                 LifecycleCard {
-                    title: "Dictation Disabled",
-                    message: "Dictation is disabled in settings",
+                    title: "Dictation",
+                    message: "Dictation is not ready.",
                     severity: Severity::Info,
                     duration_ms: 2000,
                 },

@@ -43,13 +43,16 @@ pub struct PipelineAtomics {
 
 impl Default for PipelineAtomics {
     fn default() -> Self {
-        Self::new()
+        Self::new(false)
     }
 }
 
 impl PipelineAtomics {
-    /// Initializes all pipeline atomics, watch channels, and cancellation tokens to idle defaults.
-    pub fn new() -> Self {
+    /// Initializes all pipeline atomics, watch channels, and cancellation
+    /// tokens to idle defaults. The dictation atomic starts `Ready` when
+    /// dictation is enabled in the just-loaded settings, `Idle` otherwise
+    /// — construction is the only correct place, before any reader exists.
+    pub fn new(dictation_enabled: bool) -> Self {
         let (state_tx, state_rx) = tokio::sync::watch::channel(InteractionState::Idle);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -66,7 +69,13 @@ impl PipelineAtomics {
             assistant_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
             state_tx,
             state_rx,
-            dictation_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
+            dictation_state_atomic: Arc::new(AtomicU32::new(
+                if dictation_enabled {
+                    InteractionState::Ready as u32
+                } else {
+                    InteractionState::Idle as u32
+                },
+            )),
             ingestion_gate: Arc::new(AtomicBool::new(false)),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             is_mic_muted: Arc::new(AtomicBool::new(false)),

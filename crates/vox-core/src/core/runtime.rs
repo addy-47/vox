@@ -209,6 +209,34 @@ impl VoxRuntime {
         let mut control_abort: Option<tokio::task::AbortHandle> = None;
 
         if profile == RuntimeProfile::VoiceHost {
+            // Passive dictation auto-launches the engine at boot from
+            // effective (post-override) settings; failure is warn-only.
+            // The dictation atomic itself is armed at construction
+            // (AppState::new from loaded settings, adjusted only by
+            // apply_boot_override) — no boot transition patch. PTT keeps
+            // zero-idle-RAM (engine boots on first press).
+            let (dictation_enabled, interaction_mode) = {
+                let s = state
+                    .settings
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner());
+                (s.dictation.enabled, s.dictation.interaction_mode)
+            };
+            if dictation_enabled
+                && interaction_mode == DictationInteractionMode::Passive
+            {
+                let state_for_launch = Arc::clone(&state);
+                ports.runtime_handle.spawn(async move {
+                    if let Err(e) =
+                        crate::commands::pipeline::launch_engine(&state_for_launch).await
+                    {
+                        log::warn!(
+                            "[BOOTSTRAP] Passive dictation engine auto-launch failed: {}",
+                            e
+                        );
+                    }
+                });
+            }
             crate::services::llm::catalog::load_local_baseline_cache(&paths);
             crate::services::llm::catalog::spawn_catalog_sync(
                 ports.runtime_handle.clone(),
@@ -446,6 +474,18 @@ fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
     }
     drop(settings);
     *state.pre_override_dictation.lock() = Some(pre_override);
+    // The dictation atomic was initialized at construction from the
+    // on-disk enabled flag; an explicit arm override is the only
+    // post-construction adjuster. transition_dictation no-ops when the
+    // target already matches, so a redundant arm emits no event.
+    if let Some(arm) = boot_override.dictation_arm {
+        let target = if arm {
+            crate::core::state::InteractionState::Ready
+        } else {
+            crate::core::state::InteractionState::Idle
+        };
+        crate::pipeline::dictation::transition_dictation(target, state);
+    }
     log::info!(
         "[Boot] Applied ephemeral dictation override arm={:?} mode={:?} output={:?}",
         boot_override.dictation_arm,

@@ -62,11 +62,11 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
     );
     match current {
         InteractionState::Idle => {
-            log::warn!("[Dictation::Trace] Dictation disabled in settings; aborting PTT");
+            log::warn!("[Dictation::Trace] Dictation not ready (state Idle); aborting PTT");
             error::on_error(
                 PipelineError {
                     turn_id: 0,
-                    message: "Dictation is disabled in Settings.".to_string(),
+                    message: "Dictation is not ready.".to_string(),
                     source: "DictationPtt".to_string(),
                     impact: PipelineImpact::TurnAborted,
                 },

@@ -268,7 +268,7 @@ impl AppState {
             hud_visible: Arc::new(AtomicBool::new(false)),
             memory: MemoryAppState::new(),
             settings: Arc::new(RwLock::new(settings.clone())),
-            pipeline: PipelineAtomics::new(),
+            pipeline: PipelineAtomics::new(settings.dictation.enabled),
             save_debounce: TokioMutex::new(None),
             _log_guard: log_guard,
             telemetry: Arc::clone(&telemetry),

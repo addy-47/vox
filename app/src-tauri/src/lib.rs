@@ -820,12 +820,9 @@ pub fn run() {
                     boot_values
                 };
 
-                let state: tauri::State<'_, Arc<AppState>> = handle.state();
-                if setup_completed && dictation_enabled {
-                    state.pipeline.set_dictation_state(InteractionState::Ready);
-                } else {
-                    state.pipeline.set_dictation_state(InteractionState::Idle);
-                }
+                // Dictation Ready arming + Passive engine auto-launch are
+                // core-owned at boot (effective settings, post-override);
+                // the shell no longer duplicates them here.
 
                 if setup_completed {
                     // `main` is no longer declared in tauri.conf.json, so this is
@@ -835,12 +832,7 @@ pub fn run() {
                     }
                 }
 
-                if setup_completed && dictation_enabled && dictation_mode == DictationInteractionMode::Passive {
-                    log::info!("[BOOTSTRAP] Passive Dictation enabled. Auto-launching audio/STT engine...");
-                    if let Err(e) = vox_core::commands::pipeline::launch_engine(&state_arc).await {
-                        log::error!("[BOOTSTRAP] Engine auto-launch failed: {}", e);
-                    }
-                } else if setup_completed && dictation_enabled && dictation_mode == DictationInteractionMode::Ptt {
+                if setup_completed && dictation_enabled && dictation_mode == DictationInteractionMode::Ptt {
                     log::info!("[BOOTSTRAP] PTT Dictation enabled. Zero-idle-RAM preserved (models will load on-demand when hotkey is triggered).");
                 } else if !setup_completed {
                     log::info!("[BOOTSTRAP] Setup not completed. Launching onboarding wizard...");
