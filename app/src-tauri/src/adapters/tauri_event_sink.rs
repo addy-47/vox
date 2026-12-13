@@ -1,20 +1,16 @@
-use std::sync::Arc;
-
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use vox_core::core::{
-    events::{is_pipeline_event, EventSink, IpcEvent, TrayWindowAction},
-    state::{AppState, AppWindow},
+    events::{EventSink, IpcEvent, TrayWindowAction},
+    state::AppWindow,
 };
-use vox_core::services::remote::session::RemoteLinkState;
 
 /// Tauri shell implementation of the core `EventSink` host port.
 ///
 /// Owns the IPC dispatch table that previously lived in `core/events.rs`
-/// (`emit_ipc` / `emit_ipc_to`), including the remote suppress/forward
-/// policy (RULE-ARCH-06, remote-control-spec §9.2): while a remote
-/// controller is connected, pipeline events are forwarded to the peer and
-/// suppressed locally; all other events go to both surfaces.
+/// (`emit_ipc` / `emit_ipc_to`) as a dumb broadcast/targeted dispatch.
+/// The §9.2 remote suppress/forward policy lives in core
+/// (`CoreEventBus`, RULE-ARCH-06); this adapter only delivers.
 ///
 /// RULE-ARCH-07 audit: no arm constructs, resizes, or queries windows on
 /// the caller thread; every arm is a fire-and-forget `emit`/`emit_to`. The
@@ -81,52 +77,11 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
     }
 }
 
-fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
-    match event {
-        IpcEvent::StateChanged(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TranscriptPartial(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TranscriptFinal(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::LlmToken(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ModelProgress(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::Telemetry(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SystemStats(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::TurnMetrics(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SettingsUpdated => Some(serde_json::json!({})),
-        IpcEvent::EngineRestartState(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::NotificationCreated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::NotificationUpdated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::PersonalMemoryUpdated(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::SessionsChanged => Some(serde_json::json!({})),
-        IpcEvent::MemoryIngestionUpdated => Some(serde_json::json!({})),
-        IpcEvent::RemoteStateChanged(_) => None,
-        IpcEvent::RemotePairingStateChanged(_) => None,
-        IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ToggleTray => None,
-    }
-}
-
-fn should_suppress_and_forward<R: Runtime>(app: &AppHandle<R>, event: &IpcEvent) -> bool {
-    if let Some(state) = app.try_state::<Arc<AppState>>() {
-        if state.remote_manager.state() == RemoteLinkState::Connected {
-            if let Some(val) = event_to_value(event) {
-                state.remote_manager.forward_event(event.name(), val);
-            }
-            if is_pipeline_event(event.name()) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 /// Emits a canonical IPC event broadcast to all webview windows.
 fn dispatch_broadcast<R: Runtime>(
     app: &AppHandle<R>,
     event: IpcEvent,
 ) -> Result<(), tauri::Error> {
-    if should_suppress_and_forward(app, &event) {
-        return Ok(());
-    }
     let name = event.name();
     match event {
         IpcEvent::StateChanged(payload) => app.emit(name, payload),
@@ -157,9 +112,6 @@ fn dispatch_targeted<R: Runtime>(
     target: AppWindow,
     event: IpcEvent,
 ) -> Result<(), tauri::Error> {
-    if should_suppress_and_forward(app, &event) {
-        return Ok(());
-    }
     let name = event.name();
     let target_str = target.as_str();
     match event {

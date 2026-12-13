@@ -650,7 +650,7 @@ pub fn run() {
                 crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone()),
             );
             let alert_sink: Arc<dyn vox_core::core::events::AlertSink> =
-                Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone()));
+                Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone(), Arc::clone(&vox_paths)));
             let hotkey_driver: Arc<dyn vox_core::core::events::HotkeyDriver> = {
                 #[cfg(desktop)]
                 {

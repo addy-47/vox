@@ -11,6 +11,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::{
     core::{
+        bus::CoreEventBus,
         events::{AlertSink, EventSink, HotkeyDriver},
         state::{build_remote_manager, AppState, AppStatePorts},
     },
@@ -158,9 +159,13 @@ impl VoxRuntime {
             accepts_controllers,
         );
 
+        let event_bus: Arc<dyn EventSink> = Arc::new(CoreEventBus::new(
+            Arc::clone(&ports.event_sink),
+            Arc::clone(&remote_manager),
+        ));
         let mut app_state = AppState::new(
             AppStatePorts {
-                event_sink: ports.event_sink.clone(),
+                event_sink: event_bus,
                 alert_sink: ports.alert_sink.clone(),
                 runtime_handle: ports.runtime_handle.clone(),
                 hotkey_driver: Arc::clone(&ports.hotkey_driver),

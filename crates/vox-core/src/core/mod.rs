@@ -1,3 +1,4 @@
+pub mod bus;
 pub mod compute;
 pub mod defaults;
 pub mod engine;

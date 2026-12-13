@@ -167,6 +167,12 @@
 ## E5 — `CoreEventBus` (RED→GREEN)
 
 - Depends on: E4.
+- Status: DONE (see commit). Policy (`should_suppress_and_forward` +
+  `event_to_value`) lives exactly once in `core/bus.rs`; boot wraps the
+  shell sink with the pre-built remote manager before state construction;
+  `TauriEventSink` is dumb dispatch + tray action only. The remote
+  state-change callback in `build_remote_manager` still emits through the
+  raw sink clone — outcome-identical under the bus (§9.2 `None` rule).
 - `crates/vox-core/src/core/bus.rs` — NEW: `CoreEventBus { sink: Arc<dyn EventSink>, remote_manager: Arc<RemoteSessionManager> }`
   - `emit`/`emit_to` — §9.2 policy (forward when Connected via `forward_event`; pipeline suppress; RemoteState/Pairing local-only per `event_to_value` None rule)
   - `tray_window_action` — delegate to inner sink

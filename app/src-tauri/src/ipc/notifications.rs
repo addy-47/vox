@@ -93,7 +93,11 @@ pub fn debug_fire_transient<R: tauri::Runtime>(
         duration_ms: None,
     };
 
-    let outcome = crate::adapters::TauriAlertSink::new(app.clone()).deliver_transient(&alert);
+    let outcome = crate::adapters::TauriAlertSink::new(
+        app.clone(),
+        Arc::clone(&app.state::<Arc<AppState>>().paths),
+    )
+    .deliver_transient(&alert);
     log::info!(
         "[Notification::Probe] severity={} outcome={:?}",
         severity.as_str(),
