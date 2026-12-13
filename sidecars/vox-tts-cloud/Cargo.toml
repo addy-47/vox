@@ -10,22 +10,22 @@ google-cloud-texttospeech-v1 = "1"
 google-cloud-gax = "1"
 azure_identity = "1"
 azure_core = "1"
-tokio = { version = "1", features = ["full"] }
-tokio-util = { version = "0.7", features = ["io"] }
-axum = { version = "0.8" }
-hyper = { version = "1", features = ["full"] }
-hyper-util = { version = "0.1", features = ["full"] }
-tower = "0.5"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-clap = { version = "4", features = ["derive"] }
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
+axum.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "blocking"] }
-parking_lot = "0.12"
+parking_lot.workspace = true
 chrono = "0.4"
-anyhow = "1"
-thiserror = "2"
-log = "0.4"
-dirs = "6"
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+dirs.workspace = true
 hound = "3.5"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -50,13 +50,13 @@ vox-core = { path = "../../crates/vox-core" }
 cpal = "0.15"
 rustls = { version = "0.23", features = ["ring"] }
 async-trait = "0.1"
-tokio = { version = "1", features = ["full"] }
-parking_lot = "0.12"
-log = "0.4"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-anyhow = "1"
-uuid = { version = "1.23.3", features = ["v4"] }
+tokio.workspace = true
+parking_lot.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+uuid.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

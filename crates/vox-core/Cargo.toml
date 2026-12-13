@@ -9,7 +9,7 @@ edition = "2021"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 # Benches/evals only: no clap usage in src/ (cargo::unused_dependencies).
-clap = { version = "4", features = ["derive"] }
+clap.workspace = true
 
 [dependencies]
 # ─── Audio Capture, Playback & DSP ───────────────────────────────────────
@@ -34,12 +34,12 @@ tiktoken-rs = "0.6.0"                                                           
 nexus = { package = "nexuss", version = "0.1.3" } # Multi-engine web search, DOM extraction, weighted hybrid ranking, answer-presence verification
 
 # ─── Concurrency, Async & Threading ──────────────────────────────────────
-tokio = { version = "1", features = ["full"] } # Primary async runtime
-tokio-util = "0.7"                             # Tokio utilities (codecs, framers)
-futures-util = "0.3"                           # Futures streams & combinators
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
 async-trait = "0.1"                            # Asynchronous trait definitions
 crossbeam-channel = "0.5"                      # High-throughput lock-free multi-producer telemetry channels
-parking_lot = "0.12"                           # Fast, non-poisoning mutexes & RwLocks
+parking_lot.workspace = true
 thread-priority = "1.1"                        # OS thread priority controls for audio capture
 
 # ─── Networking & Realtime Speech-to-Speech ──────────────────────────────
@@ -54,21 +54,21 @@ rustls = { version = "0.23", features = ["ring"] }                              
 turso = { version = "=0.9.0-pre.9" } # Embedded libSQL/SQLite database engine
 
 # ─── Observability & Logging ─────────────────────────────────────────────
-log = "0.4"                                                    # Facade for logging
+log.workspace = true
 env_logger = "0.11"                                            # Terminal logger backend
-tracing = "0.1"                                                # Structured application tracing
-tracing-subscriber = { version = "0.3", features = ["env-filter"] } # Tracing subscriber with dynamic filtering
+tracing.workspace = true
+tracing-subscriber.workspace = true
 tracing-appender = "0.2"                                       # Non-blocking file logging with daily rotation
 
 # ─── Serialization & Common Utilities ────────────────────────────────────
-serde = { version = "1", features = ["derive"] } # Serialization framework
-serde_json = "1"                                 # JSON data format
-anyhow = "1"                                     # Application error handling
-thiserror = "2"                                  # Domain-specific error hierarchies
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
 chrono = "0.4"                                   # Date and timestamp calculations
 sysinfo = "0.30"                                 # System hardware & process memory telemetry
-dirs = "6"                                       # Standard OS directory discovery
-uuid = { version = "1.23.3", features = ["v4"] } # Unique identifier generation
+dirs.workspace = true
+uuid.workspace = true
 regex = "1.13"                                   # Regular expressions
 encoding_rs = "0.8.35"                           # Character encoding conversions
 base64 = "0.22.1"                                # Base64 encoder/decoder

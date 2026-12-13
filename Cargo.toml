@@ -8,6 +8,28 @@ members = [
 ]
 resolver = "2"
 
+# Shared direct-dependency pins (Phase 15 Layer 1 close-out). Versions and
+# common features live here once; per-crate manifests add feature deltas only.
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+parking_lot = "0.12"
+log = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+dirs = "6"
+uuid = { version = "1.23.3", features = ["v4"] }
+clap = { version = "4", features = ["derive"] }
+axum = { version = "0.8" }
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+tower = "0.5"
+
 [profile.dev]
 split-debuginfo = "unpacked"
 
