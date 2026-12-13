@@ -19,7 +19,7 @@ use vox_core::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
             InteractionMode, IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        runtime::{HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
+        runtime::{BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
         state::{AppState, AppWindow, VoxEngine},
     },
     services::{
@@ -224,7 +224,12 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         hotkey_driver: Arc::new(BenchHotkeyDriver) as Arc<dyn HotkeyDriver>,
         paths: _bench_guard.paths(),
     };
-    let runtime = VoxRuntime::boot(RuntimeProfile::HeadlessTextAgent, HostMode::Client, ports)
+    let runtime = VoxRuntime::boot(
+        RuntimeProfile::HeadlessTextAgent,
+        HostMode::Client,
+        ports,
+        BootOverride::default(),
+    )
         .expect("Failed to boot bench VoxRuntime");
     let state = Arc::clone(runtime.state());
     *state.settings.write().unwrap() = settings.clone();

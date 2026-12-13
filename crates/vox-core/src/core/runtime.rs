@@ -20,6 +20,7 @@ use crate::{
         TelemetryAggregator, TelemetryAggregatorHandles,
     },
     persistence::{schema, worker::spawn_persistence_worker, VoxDb},
+    pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     utils::{logging, paths::VoxPaths},
 };
 
@@ -67,6 +68,15 @@ pub struct VoxPorts {
     pub paths: Arc<VoxPaths>,
 }
 
+/// Ephemeral dictation override for one boot (RULE-CLI-07): applied in
+/// memory only, never persisted. `None` fields keep the settings values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BootOverride {
+    pub dictation_arm: Option<bool>,
+    pub dictation_interaction_mode: Option<DictationInteractionMode>,
+    pub dictation_output_mode: Option<DictationOutputMode>,
+}
+
 /// Advisory pid-file lock held for the runtime's lifetime (Exclusive mode).
 pub struct InstanceLock {
     _file: File,
@@ -103,11 +113,14 @@ impl VoxRuntime {
     /// Boots the core synchronously in the documented order: dirs +
     /// legacy migrate → Exclusive lock → stale-socket sweep (Exclusive
     /// only) → logging init → DB open + migrations → persistence worker
-    /// → remote manager → state → profile spawns.
+    /// → remote manager → state → profile spawns. The boot override is
+    /// accepted but not yet applied; the control-server batch applies it
+    /// in memory before profile spawns.
     pub fn boot(
         profile: RuntimeProfile,
         mode: HostMode,
         ports: VoxPorts,
+        _boot_override: BootOverride,
     ) -> Result<Self, BootError> {
         let paths = Arc::clone(&ports.paths);
         paths
@@ -294,6 +307,14 @@ impl VoxRuntime {
 
     pub fn state(&self) -> &Arc<AppState> {
         &self.state
+    }
+
+    /// Graceful teardown (RULE-CLI-11). Stub: the real teardown order
+    /// (flush settings, stop capture/engine, sidecar shutdown, drain
+    /// persistence, unlink `vox.sock`, release lock) lands with the
+    /// control-server batch; drop remains the only teardown until then.
+    pub fn shutdown(self) {
+        drop(self);
     }
 }
 

@@ -8,6 +8,22 @@ use crate::{
     },
     };
 
+/// Dictation-only model readiness: VAD + STT, never LLM/TTS (RULE-CLI-08).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DictationModelsCheck {
+    Ready,
+    MissingVad,
+    MissingStt,
+    MissingVadAndStt,
+}
+
+/// Stub: reports `Ready` unconditionally until the real disk check lands
+/// with the control-server batch. The typed missing variants already
+/// exist so callers can match on them now.
+pub fn check_dictation_models(_paths: &crate::utils::paths::VoxPaths) -> DictationModelsCheck {
+    DictationModelsCheck::Ready
+}
+
 pub fn check_setup_health(paths: &crate::utils::paths::VoxPaths) -> bool {
     let p = paths;
 

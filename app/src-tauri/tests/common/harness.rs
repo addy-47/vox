@@ -20,7 +20,7 @@ use vox_lib::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        runtime::{HostMode, RuntimeProfile, VoxRuntime},
+        runtime::{BootOverride, HostMode, RuntimeProfile, VoxRuntime},
         state::AppWindow,
     },
     services::{
@@ -459,6 +459,7 @@ pub async fn get_test_app_and_state() -> (
             RuntimeProfile::HeadlessTextAgent,
             HostMode::Client,
             vox_ports,
+            BootOverride::default(),
         )
     })
     .await

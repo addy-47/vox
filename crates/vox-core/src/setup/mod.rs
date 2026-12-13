@@ -18,7 +18,7 @@ pub const APP_MANIFEST_URL: &str = "https://addy-47.github.io/vox/manifests/app_
 
 pub mod health;
 
-pub use health::check_setup_health;
+pub use health::{check_dictation_models, check_setup_health, DictationModelsCheck};
 pub mod manager_ops;
 pub mod manifest;
 pub mod model_manager;

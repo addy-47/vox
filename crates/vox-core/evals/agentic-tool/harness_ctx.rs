@@ -201,6 +201,7 @@ pub async fn setup_isolated_eval_context(
             vox_core::core::runtime::RuntimeProfile::HeadlessTextAgent,
             vox_core::core::runtime::HostMode::Client,
             vox_ports,
+            vox_core::core::runtime::BootOverride::default(),
         )
     })
     .await

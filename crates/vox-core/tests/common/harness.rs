@@ -24,7 +24,7 @@ use vox_core::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        runtime::{BootError, HostMode, RuntimeProfile, VoxRuntime},
+        runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxRuntime},
         state::AppWindow,
     },
     services::{
@@ -408,7 +408,9 @@ pub async fn boot_runtime_test(
     paths: Arc<vox_core::utils::paths::VoxPaths>,
 ) -> Result<VoxRuntime, BootError> {
     let vox_ports = ports.to_vox_ports(paths);
-    tokio::task::spawn_blocking(move || VoxRuntime::boot(profile, mode, vox_ports))
+    tokio::task::spawn_blocking(move || {
+        VoxRuntime::boot(profile, mode, vox_ports, BootOverride::default())
+    })
         .await
         .expect("runtime boot task panicked")
 }
@@ -825,6 +827,7 @@ pub async fn get_test_app_and_state() -> (
             RuntimeProfile::HeadlessTextAgent,
             HostMode::Client,
             vox_ports,
+            BootOverride::default(),
         )
     })
     .await

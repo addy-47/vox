@@ -676,6 +676,7 @@ pub fn run() {
                     runtime_handle,
                     paths: Arc::clone(&vox_paths),
                 },
+                vox_core::core::runtime::BootOverride::default(),
             ) {
                 Ok(runtime) => runtime,
                 Err(e) => {
