@@ -27,6 +27,7 @@
 - `utils/paths.rs` — `trigger_script` field renamed/repurposed (`trigger_bin`), consumers updated
 - `core/runtime.rs` — server spawn Exclusive-only, dictation-independent; real `shutdown()` teardown; override applied in-memory
 - `setup/health.rs` — `check_dictation_models` real (VAD+STT only)
+- `pipeline/dictation` output router — NEW `DictationOutputMode::Stdout` variant + arm (event-only, no injection); camelCase→snake_case arg translation in control server
 - Done: lib clippy dual-target + lint clean; C1 green via Test relay (C2b)
 
 ## C3 — CLI crates (Backend · GREEN at end)

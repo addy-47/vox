@@ -69,8 +69,11 @@
    `run/bin/` when present so Wayland/GNOME works after install.
 7. `vox models`: `list` → `get_model_catalog`, `pull <id>` →
    `manage_models` (both already gateway arms, `gateway.rs:432/:521`).
-   Boot shape (Client `HeadlessTextAgent` vs direct `ModelManager`)
-   decided by C0 trace; prefer the lighter traced path.
+   Boot shape **decided by C0 trace (accepted 2026-12-13): Client
+   `HeadlessTextAgent` boot.** Direct `ModelManager` lacks manifest group
+   resolution, exists/delete, and the setup-running guard — a direct path
+   would duplicate `manager_ops` (CSG-05). Control server translates
+   camelCase wire args → snake_case gateway args (C2).
 8. Gates: `cli_e2e_test` green; `cargo tree` purity both crates;
    `verify-targets.sh` exit 0 (extended to build `vox-cli` in C5);
    `lint-arch` cli scans activate automatically (B1 conditional).
@@ -148,6 +151,10 @@ manifest-URL 404 republish (backlog §7).
   per §2; server spawn in runtime Exclusive arm (dictation-independent).
 - Real `shutdown()` teardown order per §2.
 - Override applied in-memory pre-spawn; `check_dictation_models` real.
+- Add `DictationOutputMode::Stdout` variant + router arm (no injection,
+  transcript via EventSink only) — C0 trace (c): no Stdout variant exists
+  today, so `--output stdout` would otherwise still paste. Pre-existing
+  spec/code drift vs `dictation-spec RULE-DICT-05`, fixed here.
 - **Done:** lib clippy dual-target + lint clean; `dictation_headless` +
   `host_lifecycle` still green (relayed to Test engineer for C2b run
   if Backend gate cannot run tests — Backend runs clippy only).
