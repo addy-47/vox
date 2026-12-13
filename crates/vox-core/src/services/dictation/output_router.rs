@@ -13,7 +13,7 @@ use crate::{
     services::{
         dictation::{
             clipboard,
-            input::{create_input_adapter, SystemInputAdapter},
+            input::{create_input_adapter, is_permission_denied, SystemInputAdapter},
             session::{paste_transport, PasteTransport},
         },
         notifications::lifecycle::{self, LifecycleCard},
@@ -90,9 +90,9 @@ async fn dispatch_to_clipboard(
 }
 
 /// Simulates OS paste into active window with fallback clipboard preservation on failure.
-/// On GNOME/Wayland the transcript is typed directly over AT-SPI and the
-/// clipboard is never read or written; everywhere else the established
-/// clipboard + synthetic Ctrl+V contract applies unchanged.
+/// On GNOME/Wayland the transcript is typed through a uinput virtual
+/// keyboard and the clipboard is never read or written; everywhere else
+/// the established clipboard + synthetic Ctrl+V contract applies unchanged.
 async fn dispatch_to_paste(
     settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
@@ -102,9 +102,9 @@ async fn dispatch_to_paste(
 ) -> Result<(), DictationError> {
     let input_adapter = create_input_adapter();
     match paste_transport() {
-        PasteTransport::AtspiTyping => {
+        PasteTransport::UinputTyping => {
             log::info!(
-                "[Dictation::Trace] OutputRouter: transport=atspi_typing {} chars (clipboard untouched)",
+                "[Dictation::Trace] OutputRouter: transport=uinput_typing {} chars (clipboard untouched)",
                 text.chars().count()
             );
             match input_adapter.type_text(text) {
@@ -114,7 +114,7 @@ async fn dispatch_to_paste(
                 }
                 Err(e) => {
                     log::warn!(
-                        "[Dictation::Trace] OutputRouter: AT-SPI typing failed ({:?}); retaining transcript on clipboard",
+                        "[Dictation::Trace] OutputRouter: uinput typing failed ({:?}); retaining transcript on clipboard",
                         e
                     );
                     if let Err(retain_err) = clipboard::set_text(text) {
@@ -123,7 +123,15 @@ async fn dispatch_to_paste(
                             retain_err
                         );
                     }
-                    notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text).await;
+                    notify_saved_to_clipboard(
+                        settings,
+                        event_sink,
+                        alert_sink,
+                        db,
+                        text,
+                        is_permission_denied(&e),
+                    )
+                    .await;
                     Err(e)
                 }
             }
@@ -168,9 +176,17 @@ async fn notify_saved_to_clipboard(
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     text: &str,
+    permission_denied: bool,
 ) {
     let snippet = format_paste_snippet(text);
-    let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
+    let msg = if permission_denied {
+        format!(
+            "\"{}\" (press Ctrl+V to paste) — one-time setup: run `sudo usermod -aG input $USER` then log out and back in",
+            snippet
+        )
+    } else {
+        format!("\"{}\" (press Ctrl+V to paste)", snippet)
+    };
     lifecycle::dictation_terminal(
         settings,
         event_sink,
@@ -217,7 +233,7 @@ pub async fn dispatch_to_paste_with_adapter(
                 "[Dictation::Trace] OutputRouter: Paste simulation failed ({:?}). Transcript is preserved on clipboard.",
                 e
             );
-            notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text).await;
+            notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text, false).await;
             Err(e)
         }
     }

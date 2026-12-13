@@ -3,8 +3,10 @@
 //! On GNOME/Wayland (Mutter) the clipboard+Ctrl+V path is a false
 //! success: Mutter offers no ext/wlr data-control, arboard falls back
 //! to the X11 selection, and Wayland-native apps never see the
-//! transcript. Those sessions type the transcript directly over AT-SPI
-//! instead. Everywhere else the clipboard path is reachable and kept.
+//! transcript. Those sessions type the transcript directly through a
+//! uinput virtual keyboard instead (AT-SPI fake keys were falsified
+//! live on GNOME: they reach only X11/XWayland clients). Everywhere
+//! else the clipboard path is reachable and kept.
 //!
 //! The decision is pure over an injected probe snapshot so it is
 //! unit-testable without mutating process env. Signal evidence, in
@@ -30,8 +32,8 @@ use std::sync::OnceLock;
 pub enum PasteTransport {
     /// Write clipboard, synthetic Ctrl+V, restore (existing path).
     ClipboardKeystroke,
-    /// Type the text directly over AT-SPI; clipboard untouched.
-    AtspiTyping,
+    /// Type the text through a uinput virtual keyboard; clipboard untouched.
+    UinputTyping,
 }
 
 /// Env-derived session snapshot the decision is pure over.
@@ -49,7 +51,7 @@ pub fn decide_paste_transport(probe: &SessionProbe) -> PasteTransport {
     let desktop = probe.current_desktop.to_lowercase();
     let gnome = desktop.contains("gnome") || desktop.contains("ubuntu");
     if wayland && gnome {
-        PasteTransport::AtspiTyping
+        PasteTransport::UinputTyping
     } else {
         PasteTransport::ClipboardKeystroke
     }
@@ -115,18 +117,18 @@ mod tests {
     }
 
     #[test]
-    fn wayland_gnome_uses_atspi_typing() {
+    fn wayland_gnome_uses_uinput_typing() {
         assert_eq!(
             decide_paste_transport(&probe(true, true, "ubuntu:GNOME", true)),
-            PasteTransport::AtspiTyping
+            PasteTransport::UinputTyping
         );
     }
 
     #[test]
-    fn wayland_via_session_type_and_gnome_uses_atspi_typing() {
+    fn wayland_via_session_type_and_gnome_uses_uinput_typing() {
         assert_eq!(
             decide_paste_transport(&probe(false, true, "GNOME", false)),
-            PasteTransport::AtspiTyping
+            PasteTransport::UinputTyping
         );
     }
 

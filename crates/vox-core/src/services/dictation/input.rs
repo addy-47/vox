@@ -89,6 +89,8 @@ type AtspiGenerateKeyboardEventFn = unsafe extern "C" fn(
 struct AtspiLibrary {
     init: AtspiInitFn,
     generate_keyboard_event: AtspiGenerateKeyboardEventFn,
+    init_once: std::sync::Once,
+    init_succeeded: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(target_os = "linux")]
@@ -136,6 +138,8 @@ impl AtspiLibrary {
                         *mut libc::c_void,
                         AtspiGenerateKeyboardEventFn,
                     >(gen_ptr),
+                    init_once: std::sync::Once::new(),
+                    init_succeeded: std::sync::atomic::AtomicBool::new(false),
                 })
             }
         });
@@ -143,22 +147,37 @@ impl AtspiLibrary {
         INSTANCE.as_ref()
     }
 
-    /// Dispatches a simulated Ctrl+V key combination via the AT-SPI accessibility bus.
-    fn dispatch_ctrl_v(&self) -> bool {
-        // SAFETY: Function pointers were validated during initialization and null-pointers are passed for unused parameters.
-        unsafe {
-            let init_status = (self.init)();
+    /// Runs `atspi_init` exactly once per process and caches the outcome.
+    /// A second raw `atspi_init` returns nonzero ("already initialized"),
+    /// which must never be misread as bus-unavailable on later pastes.
+    fn ensure_init(&self) -> bool {
+        self.init_once.call_once(|| {
+            // SAFETY: fn pointer validated during load.
+            let status = unsafe { (self.init)() };
             log::debug!(
                 "[Dictation::Input] [Wayland] atspi_init returned status={}",
-                init_status
+                status
             );
-            if init_status != 0 {
+            if status != 0 {
                 log::warn!(
                     "[Dictation::Input] [Wayland] atspi_init returned non-zero status ({}); AT-SPI bus unavailable",
-                    init_status
+                    status
                 );
-                return false;
             }
+            self.init_succeeded
+                .store(status == 0, std::sync::atomic::Ordering::SeqCst);
+        });
+        self.init_succeeded
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Dispatches a simulated Ctrl+V key combination via the AT-SPI accessibility bus.
+    fn dispatch_ctrl_v(&self) -> bool {
+        if !self.ensure_init() {
+            return false;
+        }
+        // SAFETY: Function pointers were validated during initialization and null-pointers are passed for unused parameters.
+        unsafe {
 
             let press_ctrl = (self.generate_keyboard_event)(
                 KEYSYM_CONTROL_L,
@@ -188,54 +207,6 @@ impl AtspiLibrary {
         }
     }
 
-    /// Types `text` char-by-char over the same AT-SPI channel: each char
-    /// is one PRESSRELEASE `atspi_generate_keyboard_event` carrying both
-    /// its X keysym (Latin-1 range, where keysym == codepoint; 0 beyond)
-    /// and the char itself as the keystring. Compositors that honor the
-    /// string synthesize the full Unicode char; Latin-1 correctness does
-    /// not depend on that. Returns false on init failure or the first
-    /// rejected event (partial text may already be typed — callers treat
-    /// any false as failure and retain the transcript on the clipboard).
-    fn type_text(&self, text: &str) -> bool {
-        // SAFETY: fn pointers validated at load; keystring is a live
-        // CString for the duration of each call.
-        unsafe {
-            let init_status = (self.init)();
-            if init_status != 0 {
-                log::warn!(
-                    "[Dictation::Input] [Wayland] atspi_init returned non-zero status ({}); AT-SPI bus unavailable",
-                    init_status
-                );
-                return false;
-            }
-            for ch in text.chars() {
-                let (keysym, owned): (libc::c_long, String) = match ch {
-                    '\n' | '\r' => (0xff0d, "\n".to_string()),
-                    '\t' => (0xff09, "\t".to_string()),
-                    c if (c as u32) <= 0xff => (c as u32 as libc::c_long, c.to_string()),
-                    c => (0, c.to_string()),
-                };
-                let Ok(keystring) = std::ffi::CString::new(owned) else {
-                    return false;
-                };
-                let status = (self.generate_keyboard_event)(
-                    keysym,
-                    keystring.as_ptr(),
-                    ATSPI_KEY_PRESSRELEASE,
-                    std::ptr::null_mut(),
-                );
-                if status == 0 {
-                    log::warn!(
-                        "[Dictation::Input] [Wayland] AT-SPI typing rejected char {:?} (keysym={})",
-                        ch,
-                        keysym
-                    );
-                    return false;
-                }
-            }
-            true
-        }
-    }
 }
 
 /// Linux Wayland implementation using the AT-SPI accessibility bus for reliable Ctrl+V keystroke injection.
@@ -290,22 +261,174 @@ impl SystemInputAdapter for WaylandInputAdapter {
         Err(unverified_injection_error())
     }
 
-    /// Types the transcript via AT-SPI keyboard events; clipboard is
-    /// never touched on this path.
+    /// Types the transcript through a per-call uinput virtual keyboard;
+    /// clipboard is never touched on this path. The full text is
+    /// preflight-mapped before the device opens, so an unmappable char
+    /// fails with zero partial output.
     fn type_text(&self, text: &str) -> Result<(), DictationError> {
-        let typed = AtspiLibrary::load().is_some_and(|lib| lib.type_text(text));
-        if typed {
-            log::info!(
-                "[Dictation::Input] [Wayland] Typed {} chars via AT-SPI.",
-                text.chars().count()
-            );
-            Ok(())
-        } else {
-            Err(DictationError::InputSimulationFailed {
-                message: "AT-SPI direct typing failed or unavailable".to_string(),
-            })
+        let plan = plan_uinput_typing(text).map_err(|ch| {
+            DictationError::InputSimulationFailed {
+                message: format!("character {ch:?} has no US-layout uinput mapping"),
+            }
+        })?;
+        type_via_uinput(&plan).map_err(|e| match e {
+            UinputError::Open(io_err)
+                if io_err.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                DictationError::InputSimulationFailed {
+                    message: format!("{UINPUT_PERMISSION_MARKER}: {io_err}"),
+                }
+            }
+            UinputError::Open(io_err) => DictationError::InputSimulationFailed {
+                message: format!("uinput device open failed: {io_err}"),
+            },
+            UinputError::Emit(io_err) => DictationError::InputSimulationFailed {
+                message: format!("uinput typing failed: {io_err}"),
+            },
+        })?;
+        log::info!(
+            "[Dictation::Input] [Wayland] Typed {} chars via uinput.",
+            text.chars().count()
+        );
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+use evdev::{AttributeSet, EventType, InputEvent, KeyCode};
+
+/// Prefix marking permission-denied uinput open failures in
+/// `DictationError` messages so the router can show the setup hint.
+pub(crate) const UINPUT_PERMISSION_MARKER: &str = "uinput permission denied";
+
+/// True when `err` is a uinput open permission failure.
+pub(crate) fn is_permission_denied(err: &DictationError) -> bool {
+    matches!(
+        err,
+        DictationError::InputSimulationFailed { message }
+            if message.starts_with(UINPUT_PERMISSION_MARKER)
+    )
+}
+
+#[cfg(target_os = "linux")]
+enum UinputError {
+    Open(std::io::Error),
+    Emit(std::io::Error),
+}
+
+/// Opens a throwaway `vox-dictation-keyboard` device, replays the
+/// preflighted plan (Shift held only around shifted chars), and drops
+/// the device. Each `emit` batch is auto-terminated by the kernel-side
+/// SYN_REPORT appended by the evdev crate.
+#[cfg(target_os = "linux")]
+fn type_via_uinput(plan: &[(KeyCode, bool)]) -> Result<(), UinputError> {
+    use evdev::uinput::VirtualDevice;
+
+    let mut keys = AttributeSet::<KeyCode>::new();
+    let mut needs_shift = false;
+    for (key, shifted) in plan {
+        keys.insert(*key);
+        if *shifted {
+            needs_shift = true;
         }
     }
+    if needs_shift {
+        keys.insert(KeyCode::KEY_LEFTSHIFT);
+    }
+
+    let builder = VirtualDevice::builder().map_err(UinputError::Open)?;
+    let mut device = builder
+        .name("vox-dictation-keyboard")
+        .with_keys(&keys)
+        .map_err(UinputError::Open)?
+        .build()
+        .map_err(UinputError::Open)?;
+
+    let emit_key = |device: &mut VirtualDevice, key: KeyCode, value: i32| -> Result<(), UinputError> {
+        device
+            .emit(&[InputEvent::new(EventType::KEY.0, key.code(), value)])
+            .map_err(UinputError::Emit)
+    };
+
+    let mut shift_held = false;
+    for (key, shifted) in plan {
+        if *shifted && !shift_held {
+            emit_key(&mut device, KeyCode::KEY_LEFTSHIFT, 1)?;
+            shift_held = true;
+        }
+        if !*shifted && shift_held {
+            emit_key(&mut device, KeyCode::KEY_LEFTSHIFT, 0)?;
+            shift_held = false;
+        }
+        emit_key(&mut device, *key, 1)?;
+        emit_key(&mut device, *key, 0)?;
+    }
+    if shift_held {
+        emit_key(&mut device, KeyCode::KEY_LEFTSHIFT, 0)?;
+    }
+    Ok(())
+}
+
+/// Preflight-maps `text` to US-layout (key, needs_shift) events. Any
+/// unmappable char fails the whole plan before anything is typed.
+#[cfg(target_os = "linux")]
+fn plan_uinput_typing(text: &str) -> Result<Vec<(KeyCode, bool)>, char> {
+    text.chars()
+        .map(|ch| us_layout_key(ch).ok_or(ch))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn us_layout_key(ch: char) -> Option<(KeyCode, bool)> {
+    const LETTER_KEYS: [KeyCode; 26] = [
+        KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C, KeyCode::KEY_D, KeyCode::KEY_E, KeyCode::KEY_F, KeyCode::KEY_G, KeyCode::KEY_H, KeyCode::KEY_I, KeyCode::KEY_J, KeyCode::KEY_K, KeyCode::KEY_L,
+        KeyCode::KEY_M, KeyCode::KEY_N, KeyCode::KEY_O, KeyCode::KEY_P, KeyCode::KEY_Q, KeyCode::KEY_R, KeyCode::KEY_S, KeyCode::KEY_T, KeyCode::KEY_U, KeyCode::KEY_V, KeyCode::KEY_W, KeyCode::KEY_X,
+        KeyCode::KEY_Y, KeyCode::KEY_Z,
+    ];
+    const DIGIT_KEYS: [KeyCode; 10] = [
+        KeyCode::KEY_0, KeyCode::KEY_1, KeyCode::KEY_2, KeyCode::KEY_3, KeyCode::KEY_4, KeyCode::KEY_5, KeyCode::KEY_6, KeyCode::KEY_7, KeyCode::KEY_8, KeyCode::KEY_9,
+    ];
+    Some(match ch {
+        'a'..='z' => (LETTER_KEYS[ch as usize - 'a' as usize], false),
+        'A'..='Z' => (LETTER_KEYS[ch as usize - 'A' as usize], true),
+        '0'..='9' => (DIGIT_KEYS[ch as usize - '0' as usize], false),
+        ' ' => (KeyCode::KEY_SPACE, false),
+        '\n' | '\r' => (KeyCode::KEY_ENTER, false),
+        '\t' => (KeyCode::KEY_TAB, false),
+        '-' => (KeyCode::KEY_MINUS, false),
+        '_' => (KeyCode::KEY_MINUS, true),
+        '=' => (KeyCode::KEY_EQUAL, false),
+        '+' => (KeyCode::KEY_EQUAL, true),
+        '[' => (KeyCode::KEY_LEFTBRACE, false),
+        '{' => (KeyCode::KEY_LEFTBRACE, true),
+        ']' => (KeyCode::KEY_RIGHTBRACE, false),
+        '}' => (KeyCode::KEY_RIGHTBRACE, true),
+        '\\' => (KeyCode::KEY_BACKSLASH, false),
+        '|' => (KeyCode::KEY_BACKSLASH, true),
+        ';' => (KeyCode::KEY_SEMICOLON, false),
+        ':' => (KeyCode::KEY_SEMICOLON, true),
+        '\'' => (KeyCode::KEY_APOSTROPHE, false),
+        '"' => (KeyCode::KEY_APOSTROPHE, true),
+        '`' => (KeyCode::KEY_GRAVE, false),
+        '~' => (KeyCode::KEY_GRAVE, true),
+        ',' => (KeyCode::KEY_COMMA, false),
+        '<' => (KeyCode::KEY_COMMA, true),
+        '.' => (KeyCode::KEY_DOT, false),
+        '>' => (KeyCode::KEY_DOT, true),
+        '/' => (KeyCode::KEY_SLASH, false),
+        '?' => (KeyCode::KEY_SLASH, true),
+        '!' => (KeyCode::KEY_1, true),
+        '@' => (KeyCode::KEY_2, true),
+        '#' => (KeyCode::KEY_3, true),
+        '$' => (KeyCode::KEY_4, true),
+        '%' => (KeyCode::KEY_5, true),
+        '^' => (KeyCode::KEY_6, true),
+        '&' => (KeyCode::KEY_7, true),
+        '*' => (KeyCode::KEY_8, true),
+        '(' => (KeyCode::KEY_9, true),
+        ')' => (KeyCode::KEY_0, true),
+        _ => return None,
+    })
 }
 
 /// macOS implementation using Cmd+V (Meta+V).
@@ -448,5 +571,29 @@ pub fn create_input_adapter() -> Box<dyn SystemInputAdapter> {
     {
         log::warn!("[Dictation::Input] Unsupported platform — falling back to X11InputAdapter.");
         Box::new(X11InputAdapter)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use evdev::KeyCode;
+
+    use super::plan_uinput_typing;
+
+    #[test]
+    fn ascii_text_plans_with_shift_only_on_shifted_chars() {
+        let plan = plan_uinput_typing("Hello, World!\n").expect("ASCII plans");
+        assert_eq!(plan.len(), 14);
+        assert_eq!(plan[0], (KeyCode::KEY_H, true));
+        assert_eq!(plan[1], (KeyCode::KEY_E, false));
+        assert_eq!(plan[5], (KeyCode::KEY_COMMA, false));
+        assert_eq!(plan[12], (KeyCode::KEY_1, true));
+        assert_eq!(plan[13], (KeyCode::KEY_ENTER, false));
+    }
+
+    #[test]
+    fn unmappable_char_fails_preflight() {
+        assert_eq!(plan_uinput_typing("café"), Err('é'));
+        assert_eq!(plan_uinput_typing("a€b"), Err('€'));
     }
 }
