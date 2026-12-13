@@ -48,7 +48,6 @@ use crate::{
             KOKORO_MODEL_DIR, SUPERTONIC_MODEL_DIR, TTS_SAMPLE_RATE,
         },
     },
-    utils::paths::{cache_dir, model_dir},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,7 +98,7 @@ impl PreviewSynthesizer {
         }
 
         let clean_prompt = resolve_preview_text(prompt);
-        let previews_dir = cache_dir().join("tts").join("previews");
+        let previews_dir = state.paths.cache_dir().join("tts").join("previews");
         if let Err(e) = std::fs::create_dir_all(&previews_dir) {
             log::warn!("[Preview] Failed to create previews dir: {}", e);
         }
@@ -303,7 +302,8 @@ async fn synthesize_for_provider(
     threads: u32,
     target_path: &Path,
 ) -> Result<()> {
-    if let Some(clip) = find_reference_clip(voice_id) {
+    let paths = std::sync::Arc::clone(&state.paths);
+    if let Some(clip) = find_reference_clip(voice_id, &paths) {
         std::fs::copy(&clip, target_path).context("Failed to copy reference clip")?;
         log::info!(
             "[Preview] Reference clip voice={} clip={:?}",
@@ -320,7 +320,7 @@ async fn synthesize_for_provider(
                 target_path.to_path_buf(),
             );
             tokio::task::spawn_blocking(move || {
-                synthesize_supertonic_preview(&voice, &text_o, speed, threads, &target_o)
+                synthesize_supertonic_preview(&voice, &text_o, speed, threads, &target_o, &paths)
             })
             .await
             .context("Preview synthesis task panicked")??;
@@ -333,7 +333,7 @@ async fn synthesize_for_provider(
                 target_path.to_path_buf(),
             );
             tokio::task::spawn_blocking(move || {
-                synthesize_kokoro_preview(&voice, &text_o, speed, threads, &target_o)
+                synthesize_kokoro_preview(&voice, &text_o, speed, threads, &target_o, &paths)
             })
             .await
             .context("Preview synthesis task panicked")??;
@@ -359,6 +359,7 @@ async fn synthesize_for_provider(
                 speed,
                 project_override.as_deref(),
                 target_path,
+                &state.paths,
             )
             .await
         }
@@ -379,13 +380,16 @@ async fn synthesize_for_provider(
                 )
             };
             azure_tts::synthesize_to_wav(
-                &region,
-                voice_id,
-                &key,
-                resource_id.as_deref(),
-                text,
-                speed,
-                target_path,
+                azure_tts::AzureSynthesizeRequest {
+                    region_or_endpoint: &region,
+                    voice: voice_id,
+                    key: &key,
+                    resource_id: resource_id.as_deref(),
+                    text,
+                    speed,
+                    target_path,
+                },
+                &state.paths,
             )
             .await
         }
@@ -405,14 +409,14 @@ async fn synthesize_for_provider(
 }
 
 /// Locates a voice's own reference audio when its family ships or stores one.
-fn find_reference_clip(voice_id: &str) -> Option<PathBuf> {
-    let zipvoice_clip = model_dir("tts/zipvoice/voices")
+fn find_reference_clip(voice_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<PathBuf> {
+    let zipvoice_clip = paths.model_dir("tts/zipvoice/voices")
         .join(voice_id)
         .join("clip.wav");
     if zipvoice_clip.exists() {
         return Some(zipvoice_clip);
     }
-    let zipvoice_fp32_clip = model_dir("tts/zipvoice-fp32/voices")
+    let zipvoice_fp32_clip = paths.model_dir("tts/zipvoice-fp32/voices")
         .join(voice_id)
         .join("clip.wav");
     if zipvoice_fp32_clip.exists() {
@@ -421,17 +425,17 @@ fn find_reference_clip(voice_id: &str) -> Option<PathBuf> {
     let clean_chatterbox_id = voice_id
         .strip_prefix("chatterbox_voice_")
         .unwrap_or(voice_id);
-    let chatterbox_source = model_dir("tts/chatterbox/voices")
+    let chatterbox_source = paths.model_dir("tts/chatterbox/voices")
         .join(clean_chatterbox_id)
         .join("source.wav");
     if chatterbox_source.exists() {
         return Some(chatterbox_source);
     }
-    let custom_voice_source = crate::utils::paths::voice_dir(voice_id).join("source.wav");
+    let custom_voice_source = paths.voice_dir(voice_id).join("source.wav");
     if custom_voice_source.exists() {
         return Some(custom_voice_source);
     }
-    let bundled_clip = model_dir("tts/previews").join(format!("{}.wav", voice_id));
+    let bundled_clip = paths.model_dir("tts/previews").join(format!("{}.wav", voice_id));
     if bundled_clip.exists() {
         return Some(bundled_clip);
     }
@@ -445,8 +449,9 @@ fn synthesize_supertonic_preview(
     speed: f32,
     threads: u32,
     target_path: &Path,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<()> {
-    let model_path = model_dir(SUPERTONIC_MODEL_DIR);
+    let model_path = paths.model_dir(SUPERTONIC_MODEL_DIR);
     let mp = |f: &str| -> String { model_path.join(f).to_string_lossy().into() };
     let config = OfflineTtsConfig {
         model: OfflineTtsModelConfig {
@@ -503,8 +508,9 @@ fn synthesize_kokoro_preview(
     speed: f32,
     threads: u32,
     target_path: &Path,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<()> {
-    let model_path = model_dir(KOKORO_MODEL_DIR);
+    let model_path = paths.model_dir(KOKORO_MODEL_DIR);
     let mp = |f: &str| -> String { model_path.join(f).to_string_lossy().into() };
     let config = OfflineTtsConfig {
         model: OfflineTtsModelConfig {

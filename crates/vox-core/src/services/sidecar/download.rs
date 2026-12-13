@@ -4,7 +4,6 @@ use anyhow::{anyhow, Context, Result};
 use sha2::{Digest, Sha256};
 
 use super::types::SidecarKind;
-use crate::utils::paths::get as get_paths;
 
 const SIDECARS_MANIFEST_URL: &str =
     "https://addy-47.github.io/vox/manifests/sidecars_manifest.json";
@@ -37,7 +36,7 @@ fn platform_key() -> &'static str {
     "unsupported"
 }
 
-pub fn get_sidecar_binary_path(kind: SidecarKind) -> Result<PathBuf> {
+pub fn get_sidecar_binary_path(kind: SidecarKind, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf> {
     // 1. Check local environment variable override
     let env_var = format!(
         "VOX_SIDECAR_BIN_OVERRIDE_{}",
@@ -56,7 +55,7 @@ pub fn get_sidecar_binary_path(kind: SidecarKind) -> Result<PathBuf> {
     }
 
     // 2. Check ~/.vox/bin/<name>
-    let bin_dir = get_paths().root.join("bin");
+    let bin_dir = paths.root.join("bin");
     create_dir_all(&bin_dir)?;
 
     let bin_name = if cfg!(windows) {
@@ -119,8 +118,8 @@ async fn fetch_manifest() -> Result<SidecarsManifest> {
     Ok(manifest)
 }
 
-pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
-    let bin_dir = get_paths().root.join("bin");
+pub async fn ensure_sidecar_binary(kind: SidecarKind, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf> {
+    let bin_dir = paths.root.join("bin");
     create_dir_all(&bin_dir)?;
     let bin_name = if cfg!(windows) {
         format!("{}.exe", kind.binary_name())
@@ -171,7 +170,7 @@ pub async fn ensure_sidecar_binary(kind: SidecarKind) -> Result<PathBuf> {
         }
     }
 
-    if let Ok(p) = get_sidecar_binary_path(kind) {
+    if let Ok(p) = get_sidecar_binary_path(kind, paths) {
         return Ok(p);
     }
 

@@ -4,7 +4,7 @@ use ndarray::{Array1, Array2, Array3};
 use ort::session::Session;
 use parking_lot::Mutex;
 
-use crate::{setup::TRANSLIT_MODEL_DIR, utils::paths::try_get};
+use crate::setup::TRANSLIT_MODEL_DIR;
 
 pub const TRANSLIT_MAX_DECODE_STEPS: usize = 32;
 
@@ -279,18 +279,13 @@ static TRANSLITERATION_ENGINE: parking_lot::RwLock<Option<TransliterationEngine>
     parking_lot::RwLock::new(None);
 
 /// Loads the global transliteration engine into memory from the standard model directory.
-pub fn init_transliteration_engine() -> Result<(), String> {
+pub fn init_transliteration_engine(paths: &crate::utils::paths::VoxPaths) -> Result<(), String> {
     let mut lock = TRANSLITERATION_ENGINE.write();
     if lock.is_some() {
         return Ok(());
     }
 
-    let models_dir = if let Some(p) = try_get() {
-        p.models.clone()
-    } else {
-        crate::utils::paths::init();
-        crate::utils::paths::models_dir()
-    };
+    let models_dir = paths.models.clone();
 
     let model_path = models_dir.join(TRANSLIT_MODEL_DIR);
     let engine = TransliterationEngine::new(&model_path)?;
@@ -314,7 +309,7 @@ pub fn is_transliteration_engine_loaded() -> bool {
 }
 
 /// Transliterates a Devanagari string with lazy engine initialization and raw word fallback.
-pub fn transliterate(word: &str) -> String {
+pub fn transliterate(word: &str, paths: &crate::utils::paths::VoxPaths) -> String {
     let lock = TRANSLITERATION_ENGINE.read();
     if let Some(engine) = lock.as_ref() {
         return match engine.transliterate_word(word) {
@@ -331,7 +326,7 @@ pub fn transliterate(word: &str) -> String {
     }
     drop(lock);
 
-    if let Err(e) = init_transliteration_engine() {
+    if let Err(e) = init_transliteration_engine(paths) {
         log::warn!("[Translit] Lazy initialization failed: {}", e);
         return word.to_string();
     }
@@ -401,7 +396,7 @@ fn tokenize_devanagari_slices(text: &str) -> Vec<ScriptToken> {
 }
 
 /// Transliterates Devanagari Hindi text to Roman script with trailing incomplete word protection.
-pub fn transliterate_if_hi(text: &str, is_final: bool, transliterate_enabled: bool) -> String {
+pub fn transliterate_if_hi(text: &str, is_final: bool, transliterate_enabled: bool, paths: &crate::utils::paths::VoxPaths) -> String {
     if !transliterate_enabled || !is_devanagari(text) {
         return text.to_string();
     }
@@ -425,7 +420,7 @@ pub fn transliterate_if_hi(text: &str, is_final: bool, transliterate_enabled: bo
                 if is_last && !ends_with_boundary {
                     result.push_str(&word);
                 } else {
-                    let raw_trans = transliterate(&word);
+                    let raw_trans = transliterate(&word, paths);
                     result.push_str(&raw_trans);
                 }
             }
@@ -452,12 +447,12 @@ mod tests {
     #[test]
     fn transliteration_is_skipped_when_disabled() {
         let text = "नमस्ते वोक्स";
-        assert_eq!(transliterate_if_hi(text, true, false), text);
+        assert_eq!(transliterate_if_hi(text, true, false, &crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()))), text);
     }
 
     #[test]
     fn transliteration_skips_non_devanagari_text() {
         let text = "hello vox";
-        assert_eq!(transliterate_if_hi(text, true, true), text);
+        assert_eq!(transliterate_if_hi(text, true, true, &crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()))), text);
     }
 }

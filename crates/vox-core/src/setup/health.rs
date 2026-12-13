@@ -6,11 +6,10 @@ use crate::{
         tts::{CHATTERBOX_MODEL_DIR, KOKORO_MODEL_DIR, SUPERTONIC_MODEL_DIR, ZIPVOICE_MODEL_DIR},
         vad::{MODEL_DIR_VAD, MODEL_FILE_VAD},
     },
-    utils::paths,
-};
+    };
 
-pub fn check_setup_health() -> bool {
-    let p = paths::get();
+pub fn check_setup_health(paths: &crate::utils::paths::VoxPaths) -> bool {
+    let p = paths;
 
     let vad_ok = p.models.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD).exists();
     if !vad_ok {

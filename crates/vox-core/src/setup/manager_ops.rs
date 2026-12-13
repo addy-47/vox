@@ -12,8 +12,7 @@ use crate::{
         manifest::{ModelEntry, VerifiedMarker, VoxManifest},
         model_manager::ModelManager,
     },
-    utils::paths,
-};
+    };
 
 pub async fn ensure_manifest_loaded(state: &AppState) -> Result<(), String> {
     {
@@ -23,7 +22,7 @@ pub async fn ensure_manifest_loaded(state: &AppState) -> Result<(), String> {
         }
     }
 
-    let manifest_path = paths::get().models.join("models_manifest.json");
+    let manifest_path = state.paths.models.join("models_manifest.json");
 
     if manifest_path.exists() {
         let p = manifest_path.clone();
@@ -223,7 +222,7 @@ pub async fn check_model_exists(
         return Ok(true);
     }
 
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     let exists = group
         .files
         .iter()
@@ -266,12 +265,12 @@ pub async fn download_single_model(
     };
 
     let setup_running = Arc::clone(&state.setup_running);
+    let models_dir = state.paths.models.clone();
     state.runtime_handle.clone().spawn(async move {
-        let p = paths::get();
         let base_url = "https://huggingface.co/addyo07/vox-models/resolve/main";
 
         for model in target_models {
-            if let Err(e) = manager.setup_model(&model, base_url, &p.models).await {
+            if let Err(e) = manager.setup_model(&model, base_url, &models_dir).await {
                 log::error!("[SETUP] Failed to setup optional model {}: {}", model.id, e);
                 *setup_running.lock().await = false;
                 return;
@@ -318,7 +317,7 @@ pub async fn start_batch_setup(
     };
 
     let manager = state.model_manager.clone();
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     let base_url = "https://huggingface.co/addyo07/vox-models/resolve/main".to_string();
 
     state.runtime_handle.clone().spawn(execute_model_setup_task(
@@ -344,7 +343,7 @@ pub async fn delete_model_group(state: &AppState, model_id: Option<String>) -> R
         .find(|g| g.id == id)
         .ok_or_else(|| format!("Model group {} not found in manifest", id))?;
 
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     for file in &group.files {
         delete_model_file(file, &models_dir);
     }

@@ -40,7 +40,7 @@ pub fn on_text_input(
         .read()
         .map(|s| s.stt.transliterate_enabled)
         .unwrap_or(false);
-    let query = transliterate_if_hi(&trimmed, true, transliterate_enabled);
+    let query = transliterate_if_hi(&trimmed, true, transliterate_enabled, &state.paths);
 
     // RULE-HARN-03: reject duplicate typed turns before allocating a turn ID, interrupting the
     // active turn, or emitting TranscriptFinal so ignored duplicates neither advance turn

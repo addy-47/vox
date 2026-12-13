@@ -24,6 +24,7 @@ pub async fn perform_pairing_handshake(
     address: &str,
     token: &str,
     host_public_key: &str,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(WsLink, Vec<u8>), LinkError> {
     let url = if address.starts_with("ws://") || address.starts_with("wss://") {
         address.to_string()
@@ -32,7 +33,7 @@ pub async fn perform_pairing_handshake(
     };
     let ws_link = dial(&url).await?;
 
-    let key_store = KeyStore::default_path().map_err(|e| LinkError::Transport(e.to_string()))?;
+    let key_store = KeyStore::default_path(paths).map_err(|e| LinkError::Transport(e.to_string()))?;
     let device_key = key_store
         .load_or_create()
         .map_err(|e| LinkError::Transport(e.to_string()))?;
@@ -126,8 +127,11 @@ pub async fn pair_device(
 ) -> Result<(), LinkError> {
     manager.set_db(Arc::clone(&db));
 
+    let paths = manager.paths().ok_or_else(|| {
+        LinkError::Transport("paths not configured".to_string())
+    })?;
     let (ws_link, h_pk_bytes) =
-        perform_pairing_handshake(&address, &token, &host_public_key).await?;
+        perform_pairing_handshake(&address, &token, &host_public_key, &paths).await?;
 
     let approved = await_pairing_approval(&ws_link, on_prompting).await?;
 

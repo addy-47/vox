@@ -29,7 +29,6 @@ use crate::{
             SESSION_CACHE_FILENAME, SESSION_CACHE_TTL_MS,
         },
     },
-    utils::paths::cache_dir,
 };
 
 /// High-level orchestration actor coordinating realtime duplex voice sessions, audio bridges, and event translation.
@@ -168,7 +167,15 @@ impl RealtimeActor {
                         }
                     }
                     RealtimeProviderEvent::SessionResumptionHandle { handle, model } => {
-                        write_session_cache_non_blocking(&handle, &model, "gemini_live").await;
+                        if let Some(state) = &state_arc {
+                            write_session_cache_non_blocking(
+                                &handle,
+                                &model,
+                                "gemini_live",
+                                &state.paths,
+                            )
+                            .await;
+                        }
                     }
                     RealtimeProviderEvent::ToolCall { id, name, args } => {
                         let session_clone = session_arc.clone();
@@ -422,8 +429,8 @@ fn make_sessions_changed_callback(
 }
 
 /// Asynchronously saves the session resumption handle to disk without blocking the Tokio runtime.
-async fn write_session_cache_non_blocking(handle: &str, model: &str, provider: &str) {
-    let cache_path = cache_dir().join(SESSION_CACHE_FILENAME);
+async fn write_session_cache_non_blocking(handle: &str, model: &str, provider: &str, paths: &crate::utils::paths::VoxPaths) {
+    let cache_path = paths.cache_dir().join(SESSION_CACHE_FILENAME);
     let now_ms = chrono::Utc::now().timestamp_millis() as u64;
     let expires_at = now_ms + SESSION_CACHE_TTL_MS;
     let payload = serde_json::json!({
@@ -471,7 +478,7 @@ pub fn create_realtime_provider(
     .unwrap_or(RealtimeProviderKind::GeminiLive);
 
     // Check cached session resumption token with 2-hour TTL and exact provider/model match
-    let cache_path = cache_dir().join(SESSION_CACHE_FILENAME);
+    let cache_path = state.paths.cache_dir().join(SESSION_CACHE_FILENAME);
     let mut cached_handle = None;
     if cache_path.exists() {
         if let Ok(data) = read_to_string(&cache_path) {
@@ -504,7 +511,7 @@ pub fn create_realtime_provider(
                     }
                 } else {
                     log::info!("[RealtimeSession] Cached session resumption token expired (>2 hours). Purging...");
-                    purge_session_cache();
+                    purge_session_cache(&state.paths);
                 }
             }
         }
@@ -578,8 +585,8 @@ pub fn create_realtime_provider(
 }
 
 /// Explicitly purges the disk cache file containing the session resumption token.
-pub fn purge_session_cache() {
-    let cache_path = cache_dir().join(SESSION_CACHE_FILENAME);
+pub fn purge_session_cache(paths: &crate::utils::paths::VoxPaths) {
+    let cache_path = paths.cache_dir().join(SESSION_CACHE_FILENAME);
     if cache_path.exists() {
         if let Err(e) = remove_file(&cache_path) {
             log::warn!(

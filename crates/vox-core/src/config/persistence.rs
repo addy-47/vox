@@ -12,7 +12,7 @@ use super::{
     files::{AgentConfigFile, ProvidersConfigFile, SettingsConfigFile},
     settings::VoxSettings,
 };
-use crate::utils::{jsonc, paths};
+use crate::utils::jsonc;
 
 fn atomic_write_json<T: Serialize>(path: &Path, value: &T, mode: Option<u32>) -> Result<()> {
     if let Some(parent) = path.parent() {
@@ -209,10 +209,10 @@ impl VoxSettings {
         }
     }
 
-    pub fn load() -> Self {
-        let settings_path = paths::settings_path();
-        let providers_path = paths::providers_path();
-        let agent_path = paths::agent_path();
+    pub fn load(paths: &crate::utils::paths::VoxPaths) -> Self {
+        let settings_path = paths.settings_path();
+        let providers_path = paths.providers_path();
+        let agent_path = paths.agent_path();
 
         if settings_path.exists() || providers_path.exists() || agent_path.exists() {
             let mut settings = Self::default();
@@ -267,12 +267,12 @@ impl VoxSettings {
         Self::default()
     }
 
-    pub fn save(&self) -> Result<()> {
+    pub fn save(&self, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
         let mut first_err = None;
 
-        let settings_path = paths::settings_path();
-        let providers_path = paths::providers_path();
-        let agent_path = paths::agent_path();
+        let settings_path = paths.settings_path();
+        let providers_path = paths.providers_path();
+        let agent_path = paths.agent_path();
 
         let settings_cfg = self.to_settings_config();
         let providers_cfg = self.to_providers_config();

@@ -15,7 +15,6 @@ use vox_core::core::{
         state::AppState,
     };
 use vox_core::services::tts::auth::redact_secret;
-use vox_core::utils::paths;
 
 
 /// Initial boot payload returned to the frontend during application initialization.
@@ -82,8 +81,8 @@ pub async fn get_settings<R: tauri::Runtime>(app: AppHandle<R>) -> Result<BootSt
         .read()
         .map_err(|e| VoxIpcError::Internal(e.to_string()))?
         .clone();
-    let models_dir_exists = paths::get().models.exists();
-    let settings_path = paths::get().settings.to_string_lossy().to_string();
+    let models_dir_exists = state.paths.models.exists();
+    let settings_path = state.paths.settings.to_string_lossy().to_string();
 
     log::debug!(
         "[Settings] Boot state requested. models_dir={}, settings={}",

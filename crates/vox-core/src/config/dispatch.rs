@@ -296,7 +296,7 @@ async fn handle_memory_side_effects(
                     .read()
                     .unwrap_or_else(|p| p.into_inner())
                     .clone();
-                ensure_memory_embedder(&settings, &state.runtime_handle);
+                ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
             }
         } else {
             state.runtime_handle.clone().spawn_blocking(|| {
@@ -536,11 +536,12 @@ pub async fn schedule_debounced_save(state: Arc<AppState>) {
         .unwrap_or_else(|p| p.into_inner())
         .clone();
 
+    let paths = Arc::clone(&state.paths);
     let handle = state.runtime_handle.clone().spawn(async move {
         tokio::time::sleep(Duration::from_millis(SETTINGS_SAVE_DEBOUNCE_MS)).await;
 
         // Use spawn_blocking to avoid stalling the async executor with synchronous I/O
-        let result = tokio::task::spawn_blocking(move || snapshot.save()).await;
+        let result = tokio::task::spawn_blocking(move || snapshot.save(&paths)).await;
 
         match result {
             Ok(Ok(_)) => log::debug!("[Settings] Debounced save completed."),

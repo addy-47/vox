@@ -549,6 +549,7 @@ mod tests {
                     onset_ms,
                     InteractionMode::Passive,
                     AudioOutputMode::Speaker,
+&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
                 ),
                 handles,
                 vad: VadBackend::Earshot(
@@ -896,6 +897,7 @@ mod tests {
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
+&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
         );
         state.window_active = true;
         state.window_speech_detected = true;
@@ -919,6 +921,7 @@ mod tests {
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
+&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
         );
         state.window_active = true;
         state.window_speech_detected = false;
@@ -942,6 +945,7 @@ mod tests {
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
+&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
         );
         state.window_active = true;
         state.window_speech_detected = true;

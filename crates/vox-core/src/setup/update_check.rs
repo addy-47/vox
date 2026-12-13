@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     setup::manifest::{AppManifest, VerifiedMarker, VoxManifest},
-    utils::paths,
-};
+    };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateReport {
@@ -53,8 +52,8 @@ fn is_newer_version(remote: &str, local: &str) -> bool {
 }
 
 /// Helper to load the cached AppManifest, falling back to network fetch if not cached.
-async fn get_app_manifest() -> anyhow::Result<AppManifest> {
-    let cache_path = paths::get().cache.join("app_manifest.json");
+async fn get_app_manifest(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<AppManifest> {
+    let cache_path = paths.cache.join("app_manifest.json");
     if cache_path.exists() {
         if let Ok(content) = read_to_string(&cache_path) {
             if let Ok(m) = serde_json::from_str::<AppManifest>(&content) {
@@ -77,8 +76,8 @@ async fn get_app_manifest() -> anyhow::Result<AppManifest> {
 }
 
 /// Helper to load the cached VoxManifest, falling back to network fetch if not cached.
-async fn get_models_manifest() -> anyhow::Result<VoxManifest> {
-    let cache_path = paths::get().cache.join("models_manifest.json");
+async fn get_models_manifest(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<VoxManifest> {
+    let cache_path = paths.cache.join("models_manifest.json");
     if cache_path.exists() {
         if let Ok(content) = read_to_string(&cache_path) {
             if let Ok(m) = serde_json::from_str::<VoxManifest>(&content) {
@@ -101,9 +100,9 @@ async fn get_models_manifest() -> anyhow::Result<VoxManifest> {
 }
 
 /// Performs a version comparison check by fetching the remote AppManifest from GitHub Pages
-pub async fn check_app_updates() -> anyhow::Result<UpdateReport> {
+pub async fn check_app_updates(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<UpdateReport> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let manifest = get_app_manifest().await?;
+    let manifest = get_app_manifest(paths).await?;
 
     let update_available = is_newer_version(&manifest.latest_version, &current_version);
 
@@ -125,8 +124,8 @@ pub struct ModelUpdateReport {
 }
 
 /// Performs a version and individual model checksum comparison check against HF remote manifest.
-pub async fn check_model_updates() -> anyhow::Result<ModelUpdateReport> {
-    let local_manifest_path = paths::get().models.join("models_manifest.json");
+pub async fn check_model_updates(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<ModelUpdateReport> {
+    let local_manifest_path = paths.models.join("models_manifest.json");
 
     let local_version = if local_manifest_path.exists() {
         if let Ok(content) = read_to_string(&local_manifest_path) {
@@ -142,11 +141,11 @@ pub async fn check_model_updates() -> anyhow::Result<ModelUpdateReport> {
         "0.0.0".to_string()
     };
 
-    let remote_manifest = get_models_manifest().await?;
+    let remote_manifest = get_models_manifest(paths).await?;
     let remote_version = remote_manifest.models_version.clone();
 
     let mut outdated_models = Vec::new();
-    let models_dir = paths::get().models.clone();
+    let models_dir = paths.models.clone();
 
     for group in &remote_manifest.model_groups {
         let mut group_ok = true;

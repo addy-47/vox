@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering},
         Arc,
@@ -29,7 +29,6 @@ use crate::{
             ParamRange, ProviderCaps, TtsVoiceSource, MAX_SPEED, MIN_SPEED, SUPERTONIC_MODEL_DIR,
         },
     },
-    utils::paths::model_dir,
 };
 
 pub const MODEL_FILE_TTS_KOKORO_MODEL: &str = "model.onnx";
@@ -64,6 +63,7 @@ impl AtomicF32 {
 
 /// Speech synthesis engine wrapping the Kokoro multi-language ONNX model via Sherpa-ONNX.
 pub struct KokoroEngine {
+    models_dir: PathBuf,
     tts: Mutex<OfflineTts>,
     speed: AtomicF32,
     voice: AtomicI32,
@@ -122,6 +122,7 @@ impl KokoroEngine {
         );
 
         Ok(Self {
+            models_dir: model_path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
             tts: Mutex::new(tts),
             speed: AtomicF32::new(speed.clamp(Self::SPEED_RANGE.min, Self::SPEED_RANGE.max)),
             voice: AtomicI32::new(clamped_voice),
@@ -195,7 +196,7 @@ impl TtsProvider for KokoroEngine {
             let speed = self.speed.load(Ordering::Relaxed);
             return self
                 .devanagari
-                .synthesize(text, ctx, &model_dir(SUPERTONIC_MODEL_DIR), speed);
+                .synthesize(text, ctx, &self.models_dir.join(SUPERTONIC_MODEL_DIR), speed);
         }
 
         let sid = self.voice.load(Ordering::Relaxed);

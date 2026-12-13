@@ -14,8 +14,7 @@ use sysinfo::{Disks, System};
 use crate::{
     config::VoxSettings,
     setup::manifest::{VerifiedMarker, VoxManifest},
-    utils::paths,
-};
+    };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeReport {
@@ -48,8 +47,8 @@ struct DiskSpace {
 /// Performs system validation.
 /// If a manifest is provided, it calculates required disk space dynamically.
 /// Otherwise, it uses a conservative 6GB fallback as per Part 1/2 directives.
-pub fn verify_runtime(manifest: Option<&VoxManifest>) -> RuntimeReport {
-    let p = paths::get();
+pub fn verify_runtime(manifest: Option<&VoxManifest>, paths: &crate::utils::paths::VoxPaths) -> RuntimeReport {
+    let p = paths;
 
     let write_access = check_write_access(&p.root);
     let required_bytes = manifest
@@ -63,7 +62,7 @@ pub fn verify_runtime(manifest: Option<&VoxManifest>) -> RuntimeReport {
     let models_dir_exists = p.models.exists();
     let (missing, models_verified) = check_model_integrity(&p.models, manifest);
     let setup_completed = p.settings.exists() && {
-        let settings = VoxSettings::load();
+        let settings = VoxSettings::load(paths);
         settings.system.setup_completed
     };
 

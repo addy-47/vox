@@ -20,7 +20,6 @@ use super::{
 use crate::{
     core::error::PersistenceError,
     persistence::VoxDb,
-    utils::paths::{brain_dir, tasks_dir, tool_outputs_dir},
 };
 
 pub const MAX_TOOL_OUTPUTS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
@@ -30,6 +29,7 @@ pub const MAX_TASKS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 /// Spawns the persistence worker on a dedicated OS thread holding an isolated database connection.
 pub fn spawn_persistence_worker(
     runtime_handle: tokio::runtime::Handle,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     vox_db: Arc<VoxDb>,
     is_db_healthy: Arc<AtomicBool>,
     persistence_rate: Arc<AtomicU32>,
@@ -53,13 +53,14 @@ pub fn spawn_persistence_worker(
                 }
             };
 
-            run_startup_sweeps(&conn, &rt_handle);
+            run_startup_sweeps(&conn, &rt_handle, &paths);
             log::info!("[Persistence::Worker] Worker started on dedicated connection");
 
             run_event_loop(
                 rx,
                 &conn,
                 &rt_handle,
+                &paths,
                 &is_db_healthy,
                 &persistence_rate,
                 &is_private_mode,
@@ -70,10 +71,10 @@ pub fn spawn_persistence_worker(
     tx
 }
 
-fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
+fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle, paths: &crate::utils::paths::VoxPaths) {
     // Brain orphan sweep runs before zero-turn cleanup: a zero-turn session cannot own
     // artifacts, and running it first prevents deleting a session that still has them.
-    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db)) {
+    if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db, paths)) {
         log::warn!(
             "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
             e
@@ -94,14 +95,14 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
         );
     }
 
-    if let Err(e) = rt_handle.block_on(sweep_tool_outputs_cache(db)) {
+    if let Err(e) = rt_handle.block_on(sweep_tool_outputs_cache(db, paths)) {
         log::warn!(
             "[Persistence::Worker] Tool outputs cache startup sweep failed (non-fatal): {}",
             e
         );
     }
 
-    if let Err(e) = rt_handle.block_on(sweep_tasks_cache(db)) {
+    if let Err(e) = rt_handle.block_on(sweep_tasks_cache(db, paths)) {
         log::warn!(
             "[Persistence::Worker] Tasks cache startup sweep failed (non-fatal): {}",
             e
@@ -109,8 +110,8 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle) {
     }
 }
 
-async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceError> {
-    let outputs_dir = tool_outputs_dir();
+async fn sweep_tool_outputs_cache(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+    let outputs_dir = paths.tool_outputs_dir();
     if !outputs_dir.exists() {
         return Ok(());
     }
@@ -247,8 +248,8 @@ async fn sweep_tool_outputs_cache(db: &Connection) -> Result<(), PersistenceErro
     Ok(())
 }
 
-async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
-    let tasks_dir = tasks_dir();
+async fn sweep_tasks_cache(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+    let tasks_dir = paths.tasks_dir();
     if !tasks_dir.exists() {
         return Ok(());
     }
@@ -375,8 +376,8 @@ async fn sweep_tasks_cache(db: &Connection) -> Result<(), PersistenceError> {
 ///
 /// Soft-deleted sessions keep their row (`deleted_at` set) and are preserved
 /// (`RULE-STORAGE-14`); only missing or hard-deleted sessions are swept.
-async fn sweep_brain_artifacts(db: &Connection) -> Result<(), PersistenceError> {
-    let artifacts_dir = brain_dir().join("artifacts");
+async fn sweep_brain_artifacts(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+    let artifacts_dir = paths.brain_dir().join("artifacts");
     if !artifacts_dir.exists() {
         return Ok(());
     }
@@ -436,6 +437,7 @@ fn run_event_loop(
     rx: Receiver<PersistenceEvent>,
     db: &Connection,
     rt_handle: &tokio::runtime::Handle,
+    _paths: &crate::utils::paths::VoxPaths,
     is_db_healthy: &Arc<AtomicBool>,
     persistence_rate: &Arc<AtomicU32>,
     is_private_mode: &Arc<AtomicBool>,

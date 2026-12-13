@@ -377,6 +377,7 @@ pub fn warm_up_llm(
     settings: &VoxSettings,
     params: &LlmExecutionParams,
     llm_path: &Path,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(), String> {
     if handles.llm_tx.is_some() {
         return Ok(());
@@ -389,6 +390,7 @@ pub fn warm_up_llm(
         Some(&settings.providers.llm),
         llm_path,
         params.context_window as u32,
+        paths,
     ) {
         Ok(p) => p,
         Err(e) => {

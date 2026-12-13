@@ -515,7 +515,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_model_capabilities_cache" => {
-            let result = catalog::get_model_capabilities_cache().await?;
+            let result = catalog::get_model_capabilities_cache(st).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "manage_models" => {
@@ -675,7 +675,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
         }
         "check_updates" => {
             let scope = args.get("scope").and_then(|v| v.as_str()).map(String::from);
-            let result = setup::check_updates(scope).await?;
+            let result = setup::check_updates(scope, st).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "fetch_manifest" => {

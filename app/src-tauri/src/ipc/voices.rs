@@ -19,7 +19,6 @@ use vox_core::services::tts::{
             start_recording, stop_recording, write_pcm_to_wav, UnifiedVoiceDto, VoiceScopeDto,
         },
     };
-use vox_core::utils::paths::voice_dir;
 
 
 pub type VoiceEntryDto = UnifiedVoiceDto;
@@ -111,6 +110,7 @@ pub async fn sync_remote_voices(state: State<'_, Arc<AppState>>) -> Result<usize
         && (active_model == "azure_tts" || active_model == "azure")
         && !azure_key.trim().is_empty();
     let sync_google = is_cloud && (active_model == "google_tts" || active_model == "google");
+    let paths = std::sync::Arc::clone(&state.paths);
     tokio::task::spawn(async move {
         if let Err(e) = voice::sync_edge_tts_voices_to_db(&conn).await {
             log::warn!("[Voices] Background Edge TTS sync failed: {}", e);
@@ -122,7 +122,7 @@ pub async fn sync_remote_voices(state: State<'_, Arc<AppState>>) -> Result<usize
             }
         }
         if sync_google {
-            if let Err(e) = voice::sync_google_tts_voices_to_db(&conn).await {
+            if let Err(e) = voice::sync_google_tts_voices_to_db(&conn, &paths).await {
                 log::warn!("[Voices] Background Google TTS sync failed: {}", e);
             }
         }
@@ -249,7 +249,7 @@ pub async fn set_active_voice(
             .map_err(|e| VoxIpcError::Internal(format!("Settings lock poisoned: {}", e)))?;
         settings.tts.active_voice_id = id.clone();
         settings
-            .save()
+            .save(&state.paths)
             .map_err(|e| VoxIpcError::Internal(format!("Failed to persist active voice: {}", e)))?;
     }
     let conn = state
@@ -299,7 +299,7 @@ pub async fn add_voice_from_file(
     }
 
     let id = uuid::Uuid::new_v4().to_string();
-    let voice_dir = voice_dir(&id);
+    let voice_dir = state.paths.voice_dir(&id);
     create_dir_all(&voice_dir)
         .map_err(|e| VoxIpcError::Internal(format!("Failed to create voice directory: {}", e)))?;
 
@@ -314,7 +314,8 @@ pub async fn add_voice_from_file(
     let baked_dir = voice_dir.join("baked");
     let dest_clone2 = dest.clone();
     let baked_dir_clone = baked_dir.clone();
-    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone))
+    let paths_clone = std::sync::Arc::clone(&state.paths);
+    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone))
         .await
         .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
         .map_err(VoxIpcError::Engine)?;
@@ -389,7 +390,7 @@ pub async fn add_voice_from_recording(
     }
 
     let id = uuid::Uuid::new_v4().to_string();
-    let voice_dir = voice_dir(&id);
+    let voice_dir = state.paths.voice_dir(&id);
     create_dir_all(&voice_dir)
         .map_err(|e| VoxIpcError::Internal(format!("Failed to create voice directory: {}", e)))?;
 
@@ -404,7 +405,8 @@ pub async fn add_voice_from_recording(
     let baked_dir = voice_dir.join("baked");
     let dest_clone2 = dest.clone();
     let baked_dir_clone = baked_dir.clone();
-    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone))
+    let paths_clone = std::sync::Arc::clone(&state.paths);
+    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone))
         .await
         .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
         .map_err(VoxIpcError::Engine)?;
@@ -474,7 +476,7 @@ pub async fn delete_voice(id: String, state: State<'_, Arc<AppState>>) -> Result
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
-    let dir = voice_dir(&id);
+    let dir = state.paths.voice_dir(&id);
     if dir.exists() {
         let _ = remove_dir_all(&dir);
     }

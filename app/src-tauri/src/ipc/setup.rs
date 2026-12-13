@@ -33,13 +33,16 @@ pub enum ManageModelsResult {
 
 /// Check for available Vox application updates, model updates, or both.
 #[tauri::command]
-pub async fn check_updates(scope: Option<String>) -> Result<UnifiedUpdateReport, VoxIpcError> {
+pub async fn check_updates(
+    scope: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<UnifiedUpdateReport, VoxIpcError> {
     let s = scope.unwrap_or_else(|| "all".to_string()).to_lowercase();
     let check_app = s == "all" || s == "app";
     let check_models = s == "all" || s == "models";
 
     let app = if check_app {
-        Some(check_app_updates().await.map_err(|e| {
+        Some(check_app_updates(&state.paths).await.map_err(|e| {
             log::error!("[IPC] App update check failed: {}", e);
             VoxIpcError::Network(e.to_string())
         })?)
@@ -48,7 +51,7 @@ pub async fn check_updates(scope: Option<String>) -> Result<UnifiedUpdateReport,
     };
 
     let models = if check_models {
-        Some(check_model_updates().await.map_err(|e| {
+        Some(check_model_updates(&state.paths).await.map_err(|e| {
             log::error!("[IPC] Model update check failed: {}", e);
             VoxIpcError::Network(e.to_string())
         })?)
@@ -91,7 +94,7 @@ pub async fn get_runtime_report(
     // borrows that inner `Option` as `Option<&VoxManifest>`. The plain
     // `.as_deref()` form does not compile here — it would require `VoxManifest:
     // Deref`, which it is not.
-    Ok(verify_runtime(manifest_guard.as_ref()))
+    Ok(verify_runtime(manifest_guard.as_ref(), &state.paths))
 }
 
 /// Return whether the first-run onboarding setup wizard has completed.
@@ -117,7 +120,7 @@ pub async fn complete_setup_wizard(
             .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
         settings.system.setup_completed = true;
         settings
-            .save()
+            .save(&state.paths)
             .map_err(|e| VoxIpcError::Internal(format!("Failed to save settings: {}", e)))?;
     }
 

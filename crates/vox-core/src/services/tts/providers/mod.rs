@@ -12,7 +12,9 @@ pub mod google_tts {
 }
 
 pub mod azure_tts {
-    pub use super::cloud_sidecar::azure_synthesize_to_wav as synthesize_to_wav;
+    pub use super::cloud_sidecar::{
+        azure_synthesize_to_wav as synthesize_to_wav, AzureSynthesizeRequest,
+    };
 }
 
 use std::sync::{

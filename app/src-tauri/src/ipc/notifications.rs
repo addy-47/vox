@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use vox_core::core::{
         error::VoxIpcError,
@@ -72,7 +72,7 @@ pub fn debug_fire_transient<R: tauri::Runtime>(
     app: AppHandle<R>,
     severity: Option<String>,
 ) -> Result<DebugTransientOutcome, VoxIpcError> {
-    if !probe_is_armed() {
+    if !probe_is_armed(&app.state::<Arc<AppState>>().paths) {
         log::debug!("[Notification::Probe] Not armed; skipping. See the command's doc comment.");
         return Ok(DebugTransientOutcome::Skipped);
     }
@@ -115,16 +115,16 @@ const PROBE_SENTINEL: &str = "dev_transient_probe";
 /// `adb` cannot write app-private storage on a release APK (`run-as` refuses a
 /// non-debuggable package), while `/sdcard/Android/data/<pkg>/` is shell-writable.
 #[cfg(desktop)]
-fn probe_is_armed() -> bool {
-    vox_core::utils::paths::get()
+fn probe_is_armed(paths: &vox_core::utils::paths::VoxPaths) -> bool {
+    paths
         .root
         .join("dev_transient_probe")
         .exists()
 }
 
 #[cfg(not(desktop))]
-fn probe_is_armed() -> bool {
-    if vox_core::utils::paths::get()
+fn probe_is_armed(paths: &vox_core::utils::paths::VoxPaths) -> bool {
+    if paths
         .root
         .join(PROBE_SENTINEL)
         .exists()

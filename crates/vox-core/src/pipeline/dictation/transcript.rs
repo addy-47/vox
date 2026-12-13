@@ -18,8 +18,7 @@ use crate::{
         notifications::lifecycle::{self, LifecycleCard},
         translit::transliterate_if_hi,
     },
-    utils::paths,
-};
+    };
 
 /// Routes finalized transcript directly to OS input simulation without invoking LLM or TTS.
 pub fn on_transcript_final(
@@ -94,7 +93,7 @@ pub fn on_transcript_final(
         .unwrap_or_else(|p| p.into_inner())
         .stt
         .transliterate_enabled;
-    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled);
+    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled, &state.paths);
 
     let output_mode = state
         .settings
@@ -115,7 +114,7 @@ pub fn on_transcript_final(
         .transcript_history
         .lock()
         .push_back(processed_text.clone());
-    append_to_cache_history(&processed_text);
+    append_to_cache_history(&processed_text, &state.paths);
 
     let settings_handle = std::sync::Arc::clone(&state.settings);
     let event_sink = std::sync::Arc::clone(&state.event_sink);
@@ -158,8 +157,8 @@ pub fn on_transcript_final(
 }
 
 /// Appends a finalized dictation transcript record into durable JSONL history.
-fn append_to_cache_history(text: &str) {
-    let file_path = paths::dictation_history_file();
+fn append_to_cache_history(text: &str, paths: &crate::utils::paths::VoxPaths) {
+    let file_path = paths.dictation_history_file();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

@@ -18,8 +18,7 @@ use crate::{
             SUPERTONIC_MODEL_DIR, ZIPVOICE_MODEL_DIR,
         },
     },
-    utils::paths,
-};
+    };
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(untagged)]
@@ -83,7 +82,7 @@ pub async fn check_llm_health(
 
     match config {
         LlmRuntimeTarget::Embedded => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let manifest_lock = state.manifest.read().await;
 
             let llm_path = if let Some(ref manifest) = *manifest_lock {
@@ -200,7 +199,7 @@ pub async fn check_stt_health(
 
     match config {
         SttProviderConfig::Embedded { model_type } => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let model_path = match model_type.as_str() {
                 "nvidia_nemotron" => models_dir.join(NEMOTRON_MODEL_DIR),
                 _ => models_dir.join(QWEN_ASR_MODEL_DIR),
@@ -268,7 +267,7 @@ pub async fn check_tts_health_with_reason(
 
     match config {
         TtsProviderConfig::Supertonic => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let exists = models_dir.join(SUPERTONIC_MODEL_DIR).exists();
             let reason = if exists {
                 None
@@ -278,7 +277,7 @@ pub async fn check_tts_health_with_reason(
             Ok((exists, reason))
         }
         TtsProviderConfig::Kokoro => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let exists = models_dir.join(KOKORO_MODEL_DIR).exists();
             let reason = if exists {
                 None
@@ -288,7 +287,7 @@ pub async fn check_tts_health_with_reason(
             Ok((exists, reason))
         }
         TtsProviderConfig::Chatterbox { .. } => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let exists = models_dir.join(CHATTERBOX_MODEL_DIR).exists();
             let reason = if exists {
                 None
@@ -349,7 +348,7 @@ pub async fn check_tts_health_with_reason(
             }
         }
         TtsProviderConfig::Zipvoice { .. } => {
-            let models_dir = paths::get().models.clone();
+            let models_dir = state.paths.models.clone();
             let exists = models_dir.join(ZIPVOICE_MODEL_DIR).exists();
             let reason = if exists {
                 None
@@ -400,7 +399,7 @@ pub async fn check_tts_health_with_reason(
                 ));
             }
             match sidecar::global_sidecar_supervisor()
-                .ensure_ready(sidecar::SidecarKind::TtsCloud, &[])
+                .ensure_ready(sidecar::SidecarKind::TtsCloud, &[], &state.paths)
                 .await
             {
                 Ok(sidecar_endpoint) => {

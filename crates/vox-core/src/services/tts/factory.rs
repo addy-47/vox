@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use turso::Connection;
 
@@ -13,7 +13,6 @@ use crate::{
         TtsSettings, ZipvoiceEngine, CHATTERBOX_MODEL_DIR, KOKORO_MODEL_DIR,
         ZIPVOICE_GUIDANCE_SCALE, ZIPVOICE_MODEL_DIR,
     },
-    utils::paths::model_dir,
 };
 
 /// Resolves capabilities for a provider id, erroring on an unrecognised one.
@@ -84,6 +83,7 @@ pub fn create_tts_provider(
     super_tts_path: &Path,
     reference_audio: Option<&str>,
     speed: f32,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
 ) -> Result<Box<dyn TtsProvider>, String> {
     let provider_config = settings.to_provider_config(providers, speed);
     let num_threads = compute::resolve_threads(Workload::Tts, execution_for(&provider_config));
@@ -99,7 +99,7 @@ pub fn create_tts_provider(
         }
         TtsProviderConfig::Kokoro => {
             log::info!("[TTS Factory] Initializing Kokoro Multi-Lang engine");
-            let kokoro_path = model_dir(KOKORO_MODEL_DIR);
+            let kokoro_path = paths.model_dir(KOKORO_MODEL_DIR);
             let voice = resolve_voice_index_for_provider("kokoro", &settings.active_voice_id)
                 .map_err(|e| format!("Failed to create Kokoro engine: {}", e))?;
             KokoroEngine::new(&kokoro_path, voice, speed, num_threads)
@@ -112,8 +112,8 @@ pub fn create_tts_provider(
             voice_id: _,
         } => {
             log::info!("[TTS Factory] Initializing Chatterbox engine");
-            let chatterbox_path = model_dir(CHATTERBOX_MODEL_DIR);
-            ChatterboxEngine::new(&chatterbox_path, language, *cb_speed, reference_audio)
+            let chatterbox_path = paths.model_dir(CHATTERBOX_MODEL_DIR);
+            ChatterboxEngine::new(&chatterbox_path, language, *cb_speed, reference_audio, paths.clone())
                 .map(|e| Box::new(e) as Box<dyn TtsProvider>)
                 .map_err(|e| format!("Failed to create Chatterbox engine: {}", e))
         }
@@ -140,7 +140,7 @@ pub fn create_tts_provider(
             resource_id,
         } => {
             log::info!("[TTS Factory] Initializing AzureTTS provider");
-            AzureTtsProvider::new_azure(region_or_endpoint, voice, key, resource_id.as_deref())
+            AzureTtsProvider::new_azure(region_or_endpoint, voice, key, resource_id.as_deref(), Arc::clone(&paths))
                 .map(|p| Box::new(p) as Box<dyn TtsProvider>)
                 .map_err(|e| format!("Failed to create AzureTTS provider: {}", e))
         }
@@ -149,7 +149,7 @@ pub fn create_tts_provider(
             project_override,
         } => {
             log::info!("[TTS Factory] Initializing GoogleTTS provider");
-            GoogleTtsProvider::new_google(voice, project_override.as_deref())
+            GoogleTtsProvider::new_google(voice, project_override.as_deref(), Arc::clone(&paths))
                 .map(|p| Box::new(p) as Box<dyn TtsProvider>)
                 .map_err(|e| format!("Failed to create GoogleTTS provider: {}", e))
         }
@@ -158,7 +158,7 @@ pub fn create_tts_provider(
             guidance_scale: _,
         } => {
             log::info!("[TTS Factory] Initializing ZipVoice engine");
-            let zipvoice_path = model_dir(ZIPVOICE_MODEL_DIR);
+            let zipvoice_path = paths.model_dir(ZIPVOICE_MODEL_DIR);
             let voices_dir = zipvoice_path.join("voices");
             let initial_ref = match resolve_zipvoice_reference(&voices_dir, voice_id.as_deref()) {
                 Ok(reference) => Some(reference),

@@ -97,6 +97,7 @@ pub struct RemoteSessionManager {
     pub(crate) cancel_token: Arc<parking_lot::Mutex<Option<CancellationToken>>>,
     pub(crate) on_state_change: Option<StateChangeCallback>,
     pub(crate) db: Arc<parking_lot::RwLock<Option<Arc<VoxDb>>>>,
+    pub(crate) paths: Arc<parking_lot::RwLock<Option<Arc<crate::utils::paths::VoxPaths>>>>,
     pub(crate) trust_store: Arc<parking_lot::RwLock<Option<Arc<TrustStore>>>>,
     pub(crate) pending_rpcs: PendingRpcMap,
     pub(crate) next_request_id: AtomicU64,
@@ -189,6 +190,7 @@ impl RemoteSessionManager {
             cancel_token: Arc::new(parking_lot::Mutex::new(None)),
             on_state_change: None,
             db: Arc::new(parking_lot::RwLock::new(None)),
+            paths: Arc::new(parking_lot::RwLock::new(None)),
             trust_store: Arc::new(parking_lot::RwLock::new(None)),
             pending_rpcs: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             next_request_id: AtomicU64::new(1),
@@ -251,6 +253,14 @@ impl RemoteSessionManager {
     /// Attaches the shared database handle for supervisor revocation sync.
     pub fn set_db(&self, db: Arc<VoxDb>) {
         *self.db.write() = Some(db);
+    }
+
+    pub fn set_paths(&self, paths: Arc<crate::utils::paths::VoxPaths>) {
+        *self.paths.write() = Some(paths);
+    }
+
+    pub fn paths(&self) -> Option<Arc<crate::utils::paths::VoxPaths>> {
+        self.paths.read().clone()
     }
 
     /// Attaches a custom command gateway for dispatching inbound remote commands.
@@ -575,6 +585,7 @@ impl RemoteSessionManager {
         let pause_session_fn = parking_lot::Mutex::new(self.pause_session_fn.lock().clone());
         let on_remote_event = Arc::clone(&self.on_remote_event);
         let current_pipeline_view = Arc::clone(&self.current_pipeline_view);
+        let paths = self.paths();
 
         tokio::spawn(async move {
             run_link_supervisor(LinkSupervisorParams {
@@ -589,6 +600,7 @@ impl RemoteSessionManager {
                 audio_link_slot,
                 active_host_addr,
                 db_opt,
+                paths,
                 pending_rpcs,
                 gateway,
                 last_snapshot,
@@ -688,17 +700,20 @@ impl RemoteSessionManager {
             return;
         };
 
+        let paths_arc = self.paths();
         tokio::spawn(async move {
             let _ = tokio::time::timeout(Duration::from_secs(4), async move {
-                if let Ok((ws, _identity, _candidate)) =
-                    super::dialer::perform_dial_handshake(&device, None).await
-                {
-                    let _ = ws
-                        .send_control(ControlMessage::LinkLoss(LinkLoss {
-                            reason: LinkLossReason::Revoked,
-                        }))
-                        .await;
-                    let _ = ws.close(LinkCloseReason::Local).await;
+                if let Some(paths) = &paths_arc {
+                    if let Ok((ws, _identity, _candidate)) =
+                        super::dialer::perform_dial_handshake(&device, None, paths).await
+                    {
+                        let _ = ws
+                            .send_control(ControlMessage::LinkLoss(LinkLoss {
+                                reason: LinkLossReason::Revoked,
+                            }))
+                            .await;
+                        let _ = ws.close(LinkCloseReason::Local).await;
+                    }
                 }
             })
             .await;

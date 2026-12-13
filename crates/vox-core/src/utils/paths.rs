@@ -5,10 +5,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use parking_lot::RwLock;
+pub const DB_FILENAME: &str = "vox.db";
+pub const SETTINGS_FILENAME: &str = "settings.jsonc";
+pub const PROVIDERS_FILENAME: &str = "providers.jsonc";
+pub const AGENT_FILENAME: &str = "agent.jsonc";
+pub const DICTATION_HISTORY_FILENAME: &str = "dictation.jsonl";
+pub const ICON_FILENAME: &str = "vox.png";
+/// The file the device's private key half lives in.
+///
+/// The key is never in the database: the database is exported and backed up.
+/// On desktop this is `~/.vox/device.key`; on Android the root is the
+/// app-private data directory, so the key is app-private storage.
+pub const DEVICE_KEY_FILENAME: &str = "device.key";
 
 /// Fully-resolved 6-tier filesystem layout for the Vox application.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct VoxPaths {
     pub root: PathBuf,
     pub config: PathBuf,
@@ -29,153 +40,353 @@ pub struct VoxPaths {
     pub logs: PathBuf,
     pub crashes: PathBuf,
     pub run: PathBuf,
+    pub runtime_dir: PathBuf,
+    pub pid: PathBuf,
     pub socket: PathBuf,
     pub trigger_script: PathBuf,
     pub icon: PathBuf,
     pub device_key: PathBuf,
 }
 
-static PATHS: RwLock<Option<VoxPaths>> = RwLock::new(None);
+/// Host-supplied storage roots (RULE-ARCH-03.4). The shell builds one
+/// config at boot (`from_env` on desktop, `from_app_data_dir` on Android)
+/// and the core resolves it into an owned [`VoxPaths`].
+#[derive(Debug, Clone)]
+pub struct HostPathsConfig {
+    pub root: PathBuf,
+    pub runtime_dir: Option<PathBuf>,
+}
 
-pub const DB_FILENAME: &str = "vox.db";
-pub const SETTINGS_FILENAME: &str = "settings.jsonc";
-pub const PROVIDERS_FILENAME: &str = "providers.jsonc";
-pub const AGENT_FILENAME: &str = "agent.jsonc";
-pub const DICTATION_HISTORY_FILENAME: &str = "dictation.jsonl";
-pub const ICON_FILENAME: &str = "vox.png";
-/// The file the device's private key half lives in.
-///
-/// The key is never in the database: the database is exported and backed up.
-/// On desktop this is `~/.vox/device.key`; on Android the root is the
-/// app-private data directory, so the key is app-private storage.
-pub const DEVICE_KEY_FILENAME: &str = "device.key";
-
-/// Initialize the path singleton. Must be called ONCE at startup,
-/// before any call to `paths::get()`.
-///
-/// **On Android this is not usable.** A NativeActivity process has no meaningful
-/// `$HOME`: `dirs::home_dir()` returns `/`, so the fallbacks below resolve to
-/// `/.vox` and every write fails with `Read-only file system`. The only correct
-/// source of app-private storage is the `Context` passed to the Activity, which
-/// Tauri's `app.path().app_data_dir()` reads. Android callers must use
-/// [`init_from_app_data_dir`] instead.
-pub fn init() {
-    if PATHS.read().is_some() {
-        return;
+impl HostPathsConfig {
+    /// Desktop env-derived config: `$VOX_HOME` else `~/.vox` (with the
+    /// existing local-data/current-dir fallbacks).
+    ///
+    /// **On Android this is not usable.** A NativeActivity process has no
+    /// meaningful `$HOME`: `dirs::home_dir()` returns `/`, so the fallbacks
+    /// resolve to `/.vox` and every write fails. Android shells must use
+    /// [`Self::from_app_data_dir`] with the Tauri app-private directory.
+    pub fn from_env() -> Self {
+        let root = if let Ok(env_path) = var("VOX_HOME") {
+            PathBuf::from(env_path)
+        } else {
+            #[cfg(target_os = "linux")]
+            {
+                if let Some(home) = dirs::home_dir() {
+                    home.join(".vox")
+                } else if let Some(data_dir) = dirs::data_local_dir() {
+                    data_dir.join("vox")
+                } else {
+                    current_dir().unwrap_or_default().join(".vox")
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                if let Some(data_dir) = dirs::data_local_dir() {
+                    data_dir.join("vox")
+                } else if let Some(home) = dirs::home_dir() {
+                    home.join(".vox")
+                } else {
+                    current_dir().unwrap_or_default().join(".vox")
+                }
+            }
+        };
+        Self {
+            root,
+            runtime_dir: None,
+        }
     }
 
-    let root = if let Ok(env_path) = var("VOX_HOME") {
-        PathBuf::from(env_path)
-    } else {
+    /// Android app-private config. Callers pass
+    /// `app.path().app_data_dir()`, which resolves through the Activity
+    /// `Context` to `/data/user/0/<pkg>/files` — writable and private.
+    pub fn from_app_data_dir(root: PathBuf) -> Self {
+        Self {
+            root,
+            runtime_dir: None,
+        }
+    }
+}
+
+/// Resolves the runtime directory (socket/pid dir) per RULE-ARCH-08A:
+/// `$VOX_RUNTIME_DIR` wins, then an explicitly configured `$VOX_HOME`
+/// root (`<root>/run`), then the platform default (`$XDG_RUNTIME_DIR/vox`
+/// on Linux, `<root>/run` elsewhere). Android always uses the sandbox
+/// `<root>/run`.
+pub fn resolve_runtime_dir(root: &Path) -> PathBuf {
+    if cfg!(target_os = "android") {
+        return root.join("run");
+    }
+    if let Ok(dir) = var("VOX_RUNTIME_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    if let Ok(home) = var("VOX_HOME") {
+        if Path::new(&home) == root {
+            return root.join("run");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(xdg) = var("XDG_RUNTIME_DIR") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("vox");
+        }
+    }
+    root.join("run")
+}
+
+/// Deterministic Windows named-pipe name for a control endpoint
+/// (`\\.\pipe\vox-<name>-<hash8>`), per RULE-ARCH-08A. Pure helper;
+/// no Windows transport is built on it this phase.
+#[cfg(windows)]
+pub fn windows_pipe_name(name: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in name.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!(r"\\.\pipe\vox-{}-{:08x}", name, hash)
+}
+
+impl VoxPaths {
+    /// Resolves a host config into the full owned layout.
+    pub fn resolve(config: HostPathsConfig) -> Self {
+        let root = config.root;
+        let runtime_dir = config
+            .runtime_dir
+            .unwrap_or_else(|| resolve_runtime_dir(&root));
+
+        let config_dir = root.join("config");
+        let settings = config_dir.join(SETTINGS_FILENAME);
+        let providers = config_dir.join(PROVIDERS_FILENAME);
+        let agent = config_dir.join(AGENT_FILENAME);
+
+        let data = root.join("data");
+        let data_db = data.join("db");
+        let db = data_db.join(DB_FILENAME);
+        let data_history = data.join("history");
+        let dictation_history = data_history.join(DICTATION_HISTORY_FILENAME);
+        let voices = data.join("voices");
+
+        let models = if let Ok(env_models) = var("VOX_MODELS_DIR") {
+            PathBuf::from(env_models)
+        } else {
+            root.join("models")
+        };
+
+        let cache = root.join("cache");
+        let brain = root.join("brain");
+        let temp = cache.join("temp");
+
+        let diagnostics = root.join("diagnostics");
+        let logs = diagnostics.join("logs");
+        let crashes = diagnostics.join("crashes");
+
+        let run = runtime_dir.clone();
+        let socket = runtime_dir.join("vox.sock");
+        let pid = runtime_dir.join("vox.pid");
+        let trigger_script = run.join("bin").join("vox-trigger");
+        let icon = cache.join(ICON_FILENAME);
+        let device_key = root.join(DEVICE_KEY_FILENAME);
+
+        Self {
+            root,
+            config: config_dir,
+            settings,
+            providers,
+            agent,
+            data,
+            data_db,
+            db,
+            data_history,
+            dictation_history,
+            voices,
+            models,
+            cache,
+            brain,
+            temp,
+            diagnostics,
+            logs,
+            crashes,
+            run,
+            runtime_dir,
+            pid,
+            socket,
+            trigger_script,
+            icon,
+            device_key,
+        }
+    }
+
+    /// Removes stale unix sockets from the runtime dir plus the legacy
+    /// root `vox.sock`. Called only from Exclusive-mode boot (E4), after
+    /// instance-lock acquisition; Client mode never sweeps.
+    pub fn sweep_stale_sockets(&self) {
+        if let Ok(entries) = read_dir(&self.runtime_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("sock") {
+                    let _ = remove_file(&path);
+                    log::debug!("[Storage] Swept stale socket {:?}", path);
+                }
+            }
+        }
+        let legacy_sock = self.root.join("vox.sock");
+        if legacy_sock.exists() {
+            let _ = remove_file(&legacy_sock);
+            log::debug!("[Storage] Swept legacy root socket {:?}", legacy_sock);
+        }
+    }
+
+    /// Ensures all required directories exist on disk with appropriate permissions.
+    pub fn ensure_dirs(&self) -> Result<()> {
+        create_dir_all(&self.root)?;
+        create_dir_all(&self.config)?;
+        create_dir_all(&self.data_db)?;
+        create_dir_all(&self.data_history)?;
+        create_dir_all(&self.voices)?;
+        create_dir_all(&self.models)?;
+        create_dir_all(&self.cache)?;
+        create_dir_all(&self.brain)?;
+        create_dir_all(self.brain.join("artifacts"))?;
+        create_dir_all(&self.temp)?;
+        create_dir_all(&self.logs)?;
+        create_dir_all(&self.crashes)?;
+        create_dir_all(&self.run)?;
+        create_dir_all(&self.runtime_dir)?;
+        create_dir_all(self.run.join("bin"))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.data_db, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&self.run, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&self.runtime_dir, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&self.brain, std::fs::Permissions::from_mode(0o700));
+        }
+
         #[cfg(target_os = "linux")]
         {
-            if let Some(home) = dirs::home_dir() {
-                home.join(".vox")
-            } else if let Some(data_dir) = dirs::data_local_dir() {
-                data_dir.join("vox")
-            } else {
-                current_dir().unwrap_or_default().join(".vox")
+            if !self.icon.exists() {
+                static VOX_ICON_BYTES: &[u8] =
+                    include_bytes!("../../../../app/src-tauri/icons/128x128.png");
+                let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
-        #[cfg(not(target_os = "linux"))]
+
+        Ok(())
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.models.clone()
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.db.clone()
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.settings.clone()
+    }
+
+    pub fn providers_path(&self) -> PathBuf {
+        self.providers.clone()
+    }
+
+    pub fn agent_path(&self) -> PathBuf {
+        self.agent.clone()
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.cache.clone()
+    }
+
+    pub fn brain_dir(&self) -> PathBuf {
+        self.brain.clone()
+    }
+
+    /// Returns the durable artifact directory for a session: `brain/artifacts/<session_id>/`.
+    pub fn brain_artifacts_dir(&self, session_id: i64) -> PathBuf {
+        self.brain_dir().join("artifacts").join(session_id.to_string())
+    }
+
+    pub fn tool_outputs_dir(&self) -> PathBuf {
+        self.cache_dir().join("tool_outputs")
+    }
+
+    pub fn session_tool_outputs_dir(&self, session_id: i64) -> PathBuf {
+        self.tool_outputs_dir().join(session_id.to_string())
+    }
+
+    pub fn tasks_dir(&self) -> PathBuf {
+        self.cache_dir().join("tasks")
+    }
+
+    pub fn session_tasks_dir(&self, session_id: i64) -> PathBuf {
+        self.tasks_dir().join(session_id.to_string())
+    }
+
+    pub fn task_log_path(&self, session_id: i64, task_id: &str) -> PathBuf {
+        self.session_tasks_dir(session_id)
+            .join(format!("{}.log", task_id))
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.data.clone()
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.logs.clone()
+    }
+
+    pub fn run_dir(&self) -> PathBuf {
+        self.run.clone()
+    }
+
+    pub fn socket_path(&self) -> PathBuf {
+        self.socket.clone()
+    }
+
+    /// The path of the device key file: `~/.vox/device.key` on desktop, and
+    /// app-private storage on Android.
+    pub fn device_key_path(&self) -> PathBuf {
+        self.device_key.clone()
+    }
+
+    pub fn dictation_history_file(&self) -> PathBuf {
+        self.dictation_history.clone()
+    }
+
+    pub fn voices_dir(&self) -> PathBuf {
+        self.voices.clone()
+    }
+
+    /// Returns the absolute path to a specific model subdirectory.
+    pub fn model_dir(&self, name: &str) -> PathBuf {
+        self.models.join(name)
+    }
+
+    /// Returns the directory for a specific voice entry: `~/.vox/data/voices/{id}/`
+    pub fn voice_dir(&self, id: &str) -> PathBuf {
+        self.voices.join(id)
+    }
+
+    /// Returns the path string to the application notification icon, falling back to a standard
+    /// desktop theme icon if unavailable.
+    pub fn notification_icon(&self) -> String {
+        #[cfg(target_os = "linux")]
         {
-            if let Some(data_dir) = dirs::data_local_dir() {
-                data_dir.join("vox")
-            } else if let Some(home) = dirs::home_dir() {
-                home.join(".vox")
-            } else {
-                current_dir().unwrap_or_default().join(".vox")
+            if !self.icon.exists() {
+                static VOX_ICON_BYTES: &[u8] =
+                    include_bytes!("../../../../app/src-tauri/icons/128x128.png");
+                let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
-    };
-
-    init_with_root(root);
-}
-
-/// Initialize paths from the Android app-private data directory.
-///
-/// Android has no usable `$HOME`, so the root cannot be derived from the
-/// environment (see [`init`]). Call this with
-/// `app.path().app_data_dir()`, which resolves through the Activity `Context`
-/// to `/data/user/0/<pkg>/files` — writable, and private to the app.
-pub fn init_from_app_data_dir(root: PathBuf) {
-    init_with_root(root);
-}
-
-/// Specialized initializer for testing or custom environments.
-pub fn init_with_root(root: PathBuf) {
-    let config = root.join("config");
-    let settings = config.join(SETTINGS_FILENAME);
-    let providers = config.join(PROVIDERS_FILENAME);
-    let agent = config.join(AGENT_FILENAME);
-
-    let data = root.join("data");
-    let data_db = data.join("db");
-    let db = data_db.join(DB_FILENAME);
-    let data_history = data.join("history");
-    let dictation_history = data_history.join(DICTATION_HISTORY_FILENAME);
-    let voices = data.join("voices");
-
-    let models = if let Ok(env_models) = var("VOX_MODELS_DIR") {
-        PathBuf::from(env_models)
-    } else {
-        root.join("models")
-    };
-
-    let cache = root.join("cache");
-    let brain = root.join("brain");
-    let temp = cache.join("temp");
-
-    let diagnostics = root.join("diagnostics");
-    let logs = diagnostics.join("logs");
-    let crashes = diagnostics.join("crashes");
-
-    let run = root.join("run");
-    let socket = run.join("vox.sock");
-    let trigger_script = run.join("bin").join("vox-trigger");
-    let icon = cache.join(ICON_FILENAME);
-    let device_key = root.join(DEVICE_KEY_FILENAME);
-
-    let paths = VoxPaths {
-        root,
-        config,
-        settings,
-        providers,
-        agent,
-        data,
-        data_db,
-        db,
-        data_history,
-        dictation_history,
-        voices,
-        models,
-        cache,
-        brain,
-        temp,
-        diagnostics,
-        logs,
-        crashes,
-        run,
-        socket,
-        trigger_script,
-        icon,
-        device_key,
-    };
-
-    let mut lock = PATHS.write();
-    *lock = Some(paths);
-}
-
-/// Returns a clone of the initialized `VoxPaths` singleton if initialized, or None.
-pub fn try_get() -> Option<VoxPaths> {
-    PATHS.read().clone()
-}
-
-/// Returns a clone of the initialized `VoxPaths` singleton.
-pub fn get() -> VoxPaths {
-    PATHS.read().clone().expect(
-        "[FATAL] paths::init() was not called before paths::get(). Check app startup order.",
-    )
+        if self.icon.exists() {
+            return self.icon.to_string_lossy().to_string();
+        }
+        "dialog-information".to_string()
+    }
 }
 
 /// Performs a one-way atomic migration of legacy root files into the 6-tier layout.
@@ -287,11 +498,6 @@ pub fn migrate_legacy_layout(root: &Path) {
         let _ = remove_dir_all(&legacy_cache_icons);
     }
 
-    let legacy_sock = root.join("vox.sock");
-    if legacy_sock.exists() {
-        let _ = remove_file(&legacy_sock);
-    }
-
     let legacy_lib = root.join("lib");
     if legacy_lib.exists() {
         let _ = remove_dir_all(&legacy_lib);
@@ -299,150 +505,3 @@ pub fn migrate_legacy_layout(root: &Path) {
     }
 }
 
-/// Ensures all required directories exist on disk with appropriate permissions.
-pub fn ensure_dirs() -> Result<()> {
-    let p = get();
-    create_dir_all(&p.root)?;
-    create_dir_all(&p.config)?;
-    create_dir_all(&p.data_db)?;
-    create_dir_all(&p.data_history)?;
-    create_dir_all(&p.voices)?;
-    create_dir_all(&p.models)?;
-    create_dir_all(&p.cache)?;
-    create_dir_all(&p.brain)?;
-    create_dir_all(p.brain.join("artifacts"))?;
-    create_dir_all(&p.temp)?;
-    create_dir_all(&p.logs)?;
-    create_dir_all(&p.crashes)?;
-    create_dir_all(&p.run)?;
-    create_dir_all(p.run.join("bin"))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p.data_db, std::fs::Permissions::from_mode(0o700));
-        let _ = std::fs::set_permissions(&p.run, std::fs::Permissions::from_mode(0o700));
-        let _ = std::fs::set_permissions(&p.brain, std::fs::Permissions::from_mode(0o700));
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        if !p.icon.exists() {
-            static VOX_ICON_BYTES: &[u8] = include_bytes!("../../../../app/src-tauri/icons/128x128.png");
-            let _ = std::fs::write(&p.icon, VOX_ICON_BYTES);
-        }
-    }
-
-    Ok(())
-}
-
-pub fn models_dir() -> PathBuf {
-    get().models.clone()
-}
-
-pub fn db_path() -> PathBuf {
-    get().db.clone()
-}
-
-pub fn settings_path() -> PathBuf {
-    get().settings.clone()
-}
-
-pub fn providers_path() -> PathBuf {
-    get().providers.clone()
-}
-
-pub fn agent_path() -> PathBuf {
-    get().agent.clone()
-}
-
-pub fn cache_dir() -> PathBuf {
-    get().cache.clone()
-}
-
-pub fn brain_dir() -> PathBuf {
-    get().brain.clone()
-}
-
-/// Returns the durable artifact directory for a session: `brain/artifacts/<session_id>/`.
-pub fn brain_artifacts_dir(session_id: i64) -> PathBuf {
-    brain_dir().join("artifacts").join(session_id.to_string())
-}
-
-pub fn tool_outputs_dir() -> PathBuf {
-    cache_dir().join("tool_outputs")
-}
-
-pub fn session_tool_outputs_dir(session_id: i64) -> PathBuf {
-    tool_outputs_dir().join(session_id.to_string())
-}
-
-pub fn tasks_dir() -> PathBuf {
-    cache_dir().join("tasks")
-}
-
-pub fn session_tasks_dir(session_id: i64) -> PathBuf {
-    tasks_dir().join(session_id.to_string())
-}
-
-pub fn task_log_path(session_id: i64, task_id: &str) -> PathBuf {
-    session_tasks_dir(session_id).join(format!("{}.log", task_id))
-}
-
-pub fn data_dir() -> PathBuf {
-    get().data.clone()
-}
-
-pub fn logs_dir() -> PathBuf {
-    get().logs.clone()
-}
-
-pub fn run_dir() -> PathBuf {
-    get().run.clone()
-}
-
-pub fn socket_path() -> PathBuf {
-    get().socket.clone()
-}
-
-/// The path of the device key file: `~/.vox/device.key` on desktop, and
-/// app-private storage on Android.
-pub fn device_key_path() -> PathBuf {
-    get().device_key.clone()
-}
-
-pub fn dictation_history_file() -> PathBuf {
-    get().dictation_history.clone()
-}
-
-pub fn voices_dir() -> PathBuf {
-    get().voices.clone()
-}
-
-/// Returns the absolute path to a specific model subdirectory.
-pub fn model_dir(name: &str) -> PathBuf {
-    get().models.join(name)
-}
-
-/// Returns the directory for a specific voice entry: `~/.vox/data/voices/{id}/`
-pub fn voice_dir(id: &str) -> PathBuf {
-    get().voices.join(id)
-}
-
-/// Returns the path string to the application notification icon, falling back to a standard
-/// desktop theme icon if uninitialized or unavailable.
-pub fn notification_icon() -> String {
-    if let Some(p) = try_get() {
-        #[cfg(target_os = "linux")]
-        {
-            if !p.icon.exists() {
-                static VOX_ICON_BYTES: &[u8] = include_bytes!("../../../../app/src-tauri/icons/128x128.png");
-                let _ = std::fs::write(&p.icon, VOX_ICON_BYTES);
-            }
-        }
-        if p.icon.exists() {
-            return p.icon.to_string_lossy().to_string();
-        }
-    }
-    "dialog-information".to_string()
-}

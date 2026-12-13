@@ -32,7 +32,6 @@ use crate::{
             ParamRange, ProviderCaps, TtsVoiceSource, MAX_SPEED, MIN_SPEED, SUPERTONIC_MODEL_DIR,
         },
     },
-    utils::paths::model_dir,
 };
 
 pub const MODEL_FILE_TTS_ZIPVOICE_ENCODER: &str = "encoder.int8.onnx";
@@ -147,6 +146,7 @@ pub struct ZipvoiceReference {
 
 /// Zero-shot conversational speech synthesis engine wrapping ZipVoice ONNX via Sherpa-ONNX.
 pub struct ZipvoiceEngine {
+    models_dir: PathBuf,
     tts: Mutex<OfflineTts>,
     speed: AtomicF32,
     guidance_scale: AtomicF32,
@@ -319,6 +319,7 @@ impl ZipvoiceEngine {
         );
 
         Ok(Self {
+            models_dir: model_path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
             tts: Mutex::new(tts),
             speed: AtomicF32::new(clamped_speed),
             guidance_scale: AtomicF32::new(clamped_guidance),
@@ -402,7 +403,7 @@ impl ZipvoiceEngine {
 
         let speed = self.speed.load(Ordering::Relaxed);
         self.devanagari
-            .synthesize(text, ctx, &model_dir(SUPERTONIC_MODEL_DIR), speed)
+            .synthesize(text, ctx, &self.models_dir.join(SUPERTONIC_MODEL_DIR), speed)
     }
 
     fn execute_synthesis(

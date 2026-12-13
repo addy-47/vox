@@ -57,15 +57,24 @@ pub fn default_engines() -> Vec<nexus::Engine> {
 }
 
 /// Adapter bridging Vox's in-process ONNX MiniLM singleton to the `nexus::traits::TextEmbedder` trait.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct VoxEmbedder;
+#[derive(Clone, Debug)]
+pub struct VoxEmbedder {
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+}
+
+impl VoxEmbedder {
+    pub fn new(paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Self {
+        Self { paths }
+    }
+}
 
 #[async_trait::async_trait]
 impl nexus::traits::TextEmbedder for VoxEmbedder {
     async fn embed_text(&self, text: &str) -> Result<Vec<f32>, nexus::NexusError> {
         let text_owned = text.to_string();
+        let paths = std::sync::Arc::clone(&self.paths);
         tokio::task::spawn_blocking(move || {
-            let _ = embedder::ensure_embedder_loaded(true);
+            let _ = embedder::ensure_embedder_loaded(true, &paths);
             embedder::generate_embedding(&text_owned)
                 .map_err(|e| nexus::NexusError::Embedding(e.to_string()))?
                 .ok_or_else(|| {
@@ -78,8 +87,9 @@ impl nexus::traits::TextEmbedder for VoxEmbedder {
 
     async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, nexus::NexusError> {
         let texts_owned: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
+        let paths = std::sync::Arc::clone(&self.paths);
         tokio::task::spawn_blocking(move || {
-            let _ = embedder::ensure_embedder_loaded(true);
+            let _ = embedder::ensure_embedder_loaded(true, &paths);
             let refs: Vec<&str> = texts_owned.iter().map(|s| s.as_str()).collect();
             embedder::generate_embeddings_batch(&refs)
                 .map_err(|e| nexus::NexusError::Embedding(e.to_string()))?

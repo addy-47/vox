@@ -78,6 +78,17 @@
 ## E3 — Owned `VoxPaths` (RED→GREEN)
 
 - Depends on: E2.
+- Status: DONE (see commit). Singleton deleted; `HostPathsConfig::from_env/from_app_data_dir`
+  + pure `resolve_runtime_dir` (RULE-ARCH-08A tiers; Windows pipe-name helper
+  compiled cfg(windows) only, transport deferred per R3). `sweep_stale_sockets`
+  defined, uncalled (E4 Exclusive boot). All frozen sites threaded via
+  `state.paths` / explicit `&VoxPaths` / stored `Arc<VoxPaths>`; helpers are
+  `VoxPaths` methods. Panic hook installs inside setup step 0 with the
+  resolved paths captured; native crash handler keeps its paths in a
+  `OnceLock` registration cell. `VoxEmbedder` and TTS sidecar providers store
+  `Arc<VoxPaths>`; `AzureSynthesizeRequest` bundling added for the new
+  argument limit. Header note: lib.rs:579 comment mentioning the old
+  accessor was rewritten with step 0.
 - `crates/vox-core/src/utils/paths.rs`
   - delete `static PATHS`, `get`, `try_get`, `init`, `init_from_app_data_dir`, `init_with_root` (test helper replaced by resolve-with-config in Phase 3)
   - +`HostPathsConfig { root, runtime_dir: Option<PathBuf> }`, `from_env()`, `from_app_data_dir(PathBuf)`, `resolve()` → `VoxPaths`
@@ -93,6 +104,22 @@
 - `VoxSettings::load` — gains `&VoxPaths` (callers: `AppState::new` via ports)
 - `app/src-tauri/src/lib.rs` — step 0: build `HostPathsConfig` (desktop `from_env`; mobile `from_app_data_dir(app.path().app_data_dir())`), `VoxPaths::resolve`, pass `Arc<VoxPaths>`; delete singleton init calls
 - Done: `rg 'paths::get|paths::try_get|static PATHS' crates/vox-core/src app/src-tauri/src` = 0; lib+bins clippy clean desktop + Android. NOTE: `app/src-tauri/tests/**` still calls deleted init fns (`common/paths.rs` TempPathsGuard, `common/harness.rs`, 3 seam files) — all-targets red until E3b (named, next item), same pattern as E1b.
+- Frozen site list (grep at batch start; `paths::get()` 44 + `paths::try_get()` 5 = 49):
+  core `paths::get()`: setup/health.rs 1, services/health.rs 6, setup/manager_ops.rs 5,
+  setup/runtime_check.rs 1, setup/update_check.rs 4, utils/paths.rs 2 (internal),
+  utils/crash.rs 1, core/engine.rs 4, services/memory/scheduler.rs 1,
+  services/dictation/hotkey.rs 1, services/llm/catalog/sync.rs 1,
+  services/llm/catalog/probe.rs 5, services/remote/audio/controller_runtime.rs 1.
+  core `paths::try_get()`: services/remote/security/key_store.rs 1, services/vad/actor.rs 1,
+  utils/crash.rs 1, persistence/voices.rs 2.
+  shell `paths::get()`: lib.rs 5, ipc/notifications.rs 2, ipc/memory.rs 1,
+  ipc/settings.rs 2, ipc/catalog.rs 1.
+  Helper-fn call sites (`paths::models_dir|db_path|…|notification_icon`): core 20
+  (harness artifact/manage_task/truncation, tts kokoro/zipvoice/voice/preview/factory,
+  translit, realtime actor, tasks manager, dictation transcript, config persistence 6),
+  shell 9 (lib.rs 3, toast.rs 3, ipc/voices.rs 1, ipc/persistence.rs 2).
+  All reconcile to 0 at gate (helpers become `VoxPaths` methods; internal
+  paths.rs helper bodies are deleted with the singleton).
 
 ## E3b — Test paths adaptation (Test Engineer · GREEN at end)
 

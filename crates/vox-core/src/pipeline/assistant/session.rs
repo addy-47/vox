@@ -18,7 +18,6 @@ use crate::{
         state::{AppState, InteractionOwner, InteractionState},
     },
     harness::{Harness, LlmExecutionParams},
-    utils::paths::get,
     persistence::{
         compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
         models::get_model_parameters,
@@ -138,7 +137,7 @@ fn start_realtime_session(
         .read()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
-    ensure_memory_embedder(&settings, &state.runtime_handle);
+    ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
 
     *rt_guard = Some(rt_actor);
     Ok(())
@@ -340,7 +339,7 @@ pub fn on_session_start(
                 .and_then(|g| g.as_ref().and_then(|e| e.llm_tx.clone()));
             if let Some(llm_tx) = llm_tx_opt {
                 let llm_params =
-                    state.runtime_handle.block_on(resolve_llm_execution_params(&state.db, &settings));
+                    state.runtime_handle.block_on(resolve_llm_execution_params(&state.db, &settings, &state.paths));
 
                 let supports_tools = resolve_model_tool_support(state, &settings);
                 let mut harness = Harness::new_modular(
@@ -639,7 +638,7 @@ pub fn on_end(state: &Arc<AppState>, ctx: &RoutingContext, force: bool) {
                 rt_actor.stop();
             }
         }
-        purge_session_cache();
+        purge_session_cache(&state.paths);
     }
 
     let conv_id = state.conversation_id.load(Ordering::Relaxed);
@@ -802,8 +801,8 @@ fn capability_kind(settings: &VoxSettings) -> &'static str {
 }
 
 /// Reads one model's probed capabilities from the on-disk capability cache.
-fn read_cached_capabilities(kind: &str, model_id: &str) -> Option<ModelCapabilities> {
-    let cache_file = get().cache.join("model_capabilities.json");
+fn read_cached_capabilities(kind: &str, model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<ModelCapabilities> {
+    let cache_file = paths.cache.join("model_capabilities.json");
     let content = fs::read_to_string(&cache_file).ok()?;
     let map = from_str::<HashMap<String, ModelCapabilities>>(&content).ok()?;
     map.get(&format!("{}:{}", kind, model_id)).cloned()
@@ -821,10 +820,11 @@ fn read_cached_capabilities(kind: &str, model_id: &str) -> Option<ModelCapabilit
 pub(crate) async fn resolve_llm_execution_params(
     db: &VoxDb,
     settings: &VoxSettings,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> LlmExecutionParams {
     let model_id = settings.llm.active_model();
     let user = load_user_model_params(db, model_id).await;
-    let auto = AutoMaxCeilings::resolve(settings, model_id);
+    let auto = AutoMaxCeilings::resolve(settings, model_id, paths);
 
     let context_window = user
         .context_window
@@ -906,8 +906,8 @@ struct AutoMaxCeilings {
 }
 
 impl AutoMaxCeilings {
-    fn resolve(settings: &VoxSettings, model_id: &str) -> Self {
-        let cached = read_cached_capabilities(capability_kind(settings), model_id);
+    fn resolve(settings: &VoxSettings, model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Self {
+        let cached = read_cached_capabilities(capability_kind(settings), model_id, paths);
         let baseline = get_baseline_spec(model_id);
         let preset_context = match settings.llm.runtime_target(Some(&settings.providers.llm)) {
             LlmRuntimeTarget::Server { provider_id, .. }
@@ -967,7 +967,7 @@ fn resolve_model_tool_support(
     let provider_kind = capability_kind(settings);
     let key = format!("{}:{}", provider_kind, active_model);
 
-    if let Some(caps) = read_cached_capabilities(provider_kind, active_model) {
+    if let Some(caps) = read_cached_capabilities(provider_kind, active_model, &state.paths) {
         match caps.supports_tools {
             Support::Supported => {
                 log::info!(

@@ -58,8 +58,7 @@ use crate::{
         },
     },
     setup::manifest::VoxManifest,
-    utils::paths,
-};
+    };
 
 /// Native audio and worker thread runtime bundle for the modular voice engine.
 pub struct VoxEngine {
@@ -90,6 +89,7 @@ fn ensure_persistence_worker(state: &AppState) {
         log::info!("[Core::Engine] Spawning persistence worker");
         let tx = spawn_persistence_worker(
             state.runtime_handle.clone(),
+            Arc::clone(&state.paths),
             Arc::clone(&state.db),
             Arc::clone(&state.telemetry.is_db_healthy),
             Arc::clone(&state.telemetry.latest_persistence_rate),
@@ -103,7 +103,7 @@ fn ensure_persistence_worker(state: &AppState) {
 async fn ensure_manifest_loaded(state: &AppState) {
     let mut m = state.manifest.write().await;
     if m.is_none() {
-        let manifest_path = paths::get().models.join("models_manifest.json");
+        let manifest_path = state.paths.models.join("models_manifest.json");
         if manifest_path.exists() {
             if let Ok(content) = read_to_string(&manifest_path) {
                 if let Ok(manifest) = serde_json::from_str::<VoxManifest>(&content) {
@@ -120,7 +120,7 @@ fn create_stt_instance(state: &AppState) -> Result<Box<dyn SttProvider>, String>
         .settings
         .read()
         .map_err(|e| format!("[Core::Engine] Settings lock poisoned: {}", e))?;
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     create_stt_instance_from_settings(&settings.stt, &models_dir)
         .map_err(|e| format!("[Core::Engine] {}", e))
 }
@@ -131,7 +131,7 @@ async fn create_vad_instance(state: &AppState) -> Result<VadBackend, String> {
         .settings
         .read()
         .map_err(|e| format!("[Core::Engine] Settings lock poisoned: {}", e))?;
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     let init_output = create_vad_instance_from_settings(&settings.vad, &models_dir)
         .map_err(|e| format!("[Core::Engine] {}", e))?;
 
@@ -322,6 +322,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
         .map_err(|e| format!("[Core::Engine] Failed to spawn AEC worker: {}", e))?;
 
         let vad_config = VadActorConfig {
+            paths: Arc::clone(&state.paths),
             initial_threshold: threshold,
             initial_noise_gate: noise_gate,
             initial_silence_duration_ms: silence_duration_ms,
@@ -563,7 +564,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let models_dir = paths::get().models.clone();
+        let models_dir = state.paths.models.clone();
         let llm = models_dir.join(QWEN_MODEL_DIR).join(QWEN_MODEL_FILE);
         let tts = models_dir.join(SUPERTONIC_MODEL_DIR);
         (llm, tts, s)
@@ -602,7 +603,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
     let mut new_llm_tx = None;
     let mut new_llm_handle = None;
     if needs_llm {
-        let llm_params = resolve_llm_execution_params(&state.db, &settings).await;
+        let llm_params = resolve_llm_execution_params(&state.db, &settings, &state.paths).await;
         warm_up_llm(
             LlmWarmUpHandles {
                 llm_tx: &mut new_llm_tx,
@@ -612,6 +613,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
             &settings,
             &llm_params,
             &llm_path,
+            &state.paths,
         )?;
     }
 
@@ -630,6 +632,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
                 turn_metrics: Some(Arc::clone(&state.turn_metrics)),
             },
             TtsWarmUpConfig {
+                paths: Arc::clone(&state.paths),
                 settings: &settings.tts,
                 providers: Some(&settings.providers.tts),
                 super_tts_path: &tts_path,
@@ -654,7 +657,7 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
         }
     }
 
-    ensure_memory_embedder(&settings, &state.runtime_handle);
+    ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
 
     {
         let lock = state.engine.lock().await;
@@ -682,10 +685,10 @@ impl Drop for WarmUpClaim<'_> {
     }
 }
 
-pub fn ensure_memory_embedder(settings: &VoxSettings, runtime_handle: &tokio::runtime::Handle) {
+pub fn ensure_memory_embedder(settings: &VoxSettings, runtime_handle: &tokio::runtime::Handle, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) {
     if settings.memory.context_retrieval_enabled && !is_embedder_loaded() {
-        runtime_handle.spawn_blocking(|| {
-            if let Err(e) = ensure_embedder_loaded(true) {
+        runtime_handle.spawn_blocking(move || {
+            if let Err(e) = ensure_embedder_loaded(true, &paths) {
                 log::warn!("[Core::Engine] Failed to pre-warm memory embedder: {}", e);
             } else {
                 log::info!("[Core::Engine] Memory embedder pre-warmed successfully");

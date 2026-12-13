@@ -31,10 +31,11 @@ use crate::{
 pub(crate) async fn dial_link(
     candidate: &str,
     host_device: &paired_devices::PairedDevice,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(WsLink, SenderIdentity), LinkError> {
     let url = discovery::dial_url(candidate, REMOTE_LISTEN_PORT);
     let ws_link = dial_with_timeout(&url, DIAL_CANDIDATE_TIMEOUT).await?;
-    let local_identity = drive_noise_handshake(&ws_link, &host_device.public_key).await?;
+    let local_identity = drive_noise_handshake(&ws_link, &host_device.public_key, paths).await?;
     Ok((ws_link, local_identity))
 }
 
@@ -42,8 +43,9 @@ pub(crate) async fn dial_link(
 pub(crate) async fn drive_noise_handshake(
     ws_link: &WsLink,
     host_public_key: &[u8],
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<SenderIdentity, LinkError> {
-    let key_store = KeyStore::default_path().map_err(|e| LinkError::Transport(e.to_string()))?;
+    let key_store = KeyStore::default_path(paths).map_err(|e| LinkError::Transport(e.to_string()))?;
     let device_key = key_store
         .load_or_create()
         .map_err(|e| LinkError::Transport(e.to_string()))?;
@@ -73,10 +75,11 @@ pub(crate) async fn try_dial_candidates(
     candidates: &[String],
     host_device: &paired_devices::PairedDevice,
     tag: &str,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(WsLink, SenderIdentity, String), Option<LinkError>> {
     let mut last_error = None;
     for candidate in candidates {
-        match dial_link(candidate, host_device).await {
+        match dial_link(candidate, host_device, paths).await {
             Ok((link, identity)) => return Ok((link, identity, candidate.clone())),
             Err(e) => {
                 log::warn!("[Remote] {tag} candidate {candidate} failed: {e}");
@@ -94,6 +97,7 @@ pub(crate) async fn try_dial_candidates(
 pub(crate) async fn perform_dial_handshake(
     host_device: &paired_devices::PairedDevice,
     address: Option<String>,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(WsLink, SenderIdentity, String), LinkError> {
     let mut candidates: Vec<String> = Vec::new();
     if let Some(addr) = address {
@@ -107,7 +111,7 @@ pub(crate) async fn perform_dial_handshake(
         candidates
     );
 
-    match try_dial_candidates(&candidates, host_device, "Dial").await {
+    match try_dial_candidates(&candidates, host_device, "Dial", paths).await {
         Ok(res) => return Ok(res),
         Err(e) => {
             let _ = e;
@@ -135,7 +139,7 @@ pub(crate) async fn perform_dial_handshake(
         mdns_candidates
     );
 
-    try_dial_candidates(&mdns_candidates, host_device, "mDNS")
+    try_dial_candidates(&mdns_candidates, host_device, "mDNS", paths)
         .await
         .map_err(|err| err.unwrap_or_else(|| LinkError::Transport("No dial candidates".into())))
 }
@@ -259,7 +263,11 @@ pub async fn dial_and_connect(
         manager.set_state(RemoteLinkState::Connecting);
     }
 
-    let (ws_link, local_identity, chosen_candidate) = perform_dial_handshake(&host_device, address)
+    let paths_arc = manager
+        .paths()
+        .ok_or_else(|| LinkError::Transport("paths not configured".to_string()))?;
+    let (ws_link, local_identity, chosen_candidate) =
+        perform_dial_handshake(&host_device, address, &paths_arc)
         .await
         .map_err(|e| {
             if !was_reconnecting {

@@ -34,7 +34,7 @@ pub fn init_dictation_hotkey_listener(
     #[cfg(target_os = "linux")]
     {
         *HOTKEY_SENDER.write() = Some(tx.clone());
-        init_linux_wayland_hotkey_daemon(shortcut_str, &runtime_handle);
+        init_linux_wayland_hotkey_daemon(shortcut_str, &runtime_handle, &state.paths);
     }
 
     runtime_handle.clone().spawn(async move {
@@ -183,8 +183,8 @@ pub fn init_dictation_hotkey_listener(
 }
 
 #[cfg(target_os = "linux")]
-fn init_linux_wayland_hotkey_daemon(shortcut_str: &str, runtime_handle: &tokio::runtime::Handle) {
-    let p = crate::utils::paths::get();
+fn init_linux_wayland_hotkey_daemon(shortcut_str: &str, runtime_handle: &tokio::runtime::Handle, paths: &crate::utils::paths::VoxPaths) {
+    let p = paths;
     let socket_path = p.socket.clone();
     let trigger_path = p.trigger_script.clone();
 

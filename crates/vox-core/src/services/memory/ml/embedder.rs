@@ -5,7 +5,6 @@ use ndarray::Array2;
 use parking_lot::Mutex;
 use tokenizers::Tokenizer;
 
-use crate::utils::paths::{init, models_dir, try_get};
 
 /// ONNX session container for running dense sentence text embeddings.
 pub struct TextEmbedder {
@@ -92,7 +91,7 @@ pub fn unload_embedder() {
 }
 
 /// Lazily loads the text embedding model into RAM only when required.
-pub fn ensure_embedder_loaded(memory_enabled: bool) -> Result<bool> {
+pub fn ensure_embedder_loaded(memory_enabled: bool, paths: &crate::utils::paths::VoxPaths) -> Result<bool> {
     if !memory_enabled {
         log::debug!("[Embedder] Memory subsystem disabled. Skipping model load.");
         return Ok(false);
@@ -100,12 +99,7 @@ pub fn ensure_embedder_loaded(memory_enabled: bool) -> Result<bool> {
     if EMBEDDER.read().is_some() {
         return Ok(true);
     }
-    let models_dir = if let Some(p) = try_get() {
-        p.models.clone()
-    } else {
-        init();
-        models_dir()
-    };
+    let models_dir = paths.models.clone();
 
     let minilm_dir = models_dir
         .join("embedding")

@@ -74,7 +74,7 @@ pub fn spawn_ingestion_sweep(
                 };
 
                 if let Err(e) =
-                    drain_ingestion_queue_with_progress(&conn, Some(&token), Some(progress_cb))
+                    drain_ingestion_queue_with_progress(&conn, Some(&token), Some(progress_cb), std::sync::Arc::clone(&state_arc.paths))
                         .await
                 {
                     log::warn!("[Memory::Ingestion] Ingestion sweep error: {}", e);

@@ -93,7 +93,7 @@ impl ToolDefinition for ManageTaskTool {
                         ));
                     }
 
-                    let log_path = crate::utils::paths::task_log_path(ctx.session_id, &task_id);
+                    let log_path = ctx.app_state.paths.task_log_path(ctx.session_id, &task_id);
                     let tail = ctx
                         .app_state
                         .tasks

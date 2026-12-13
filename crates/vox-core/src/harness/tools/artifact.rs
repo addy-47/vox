@@ -20,7 +20,6 @@ use crate::{
     persistence::artifacts::{
         fetch_artifact_by_id, fetch_session_artifacts, insert_artifact, update_artifact,
     },
-    utils::paths::brain_artifacts_dir,
 };
 
 const DEFAULT_KIND: &str = "report";
@@ -30,12 +29,12 @@ const VALID_KINDS: &[&str] = &["report", "plan", "document"];
 pub struct ArtifactTool;
 
 impl ArtifactTool {
-    fn artifact_dir(session_id: i64) -> PathBuf {
-        brain_artifacts_dir(session_id)
+    fn artifact_dir(session_id: i64, paths: &crate::utils::paths::VoxPaths) -> PathBuf {
+        paths.brain_artifacts_dir(session_id)
     }
 
-    async fn ensure_dir(session_id: i64) -> Result<PathBuf, ToolError> {
-        let dir = Self::artifact_dir(session_id);
+    async fn ensure_dir(session_id: i64, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf, ToolError> {
+        let dir = Self::artifact_dir(session_id, paths);
         tokio::fs::create_dir_all(&dir).await.map_err(io_error)?;
         #[cfg(unix)]
         {
@@ -67,7 +66,7 @@ impl ArtifactTool {
         let artifact_id = format!("art_{}_{}", ctx.session_id, uuid::Uuid::new_v4());
         let filename = format!("{artifact_id}.md");
 
-        let dir = Self::ensure_dir(ctx.session_id).await?;
+        let dir = Self::ensure_dir(ctx.session_id, &ctx.app_state.paths).await?;
         let artifact_path = dir.join(&filename);
         let (target, _guard) = resolve_and_lock(&ctx.app_state, &artifact_path).await;
         write_atomic(&target, content).await?;
@@ -113,7 +112,7 @@ impl ArtifactTool {
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
 
         let located = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
-        let dir = Self::ensure_dir(ctx.session_id).await?;
+        let dir = Self::ensure_dir(ctx.session_id, &ctx.app_state.paths).await?;
         let artifact_path = dir.join(&located.filename);
         let (target, _guard) = resolve_and_lock(&ctx.app_state, &artifact_path).await;
 
@@ -170,7 +169,7 @@ impl ArtifactTool {
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
         let summary = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
 
-        let artifact_path = Self::artifact_dir(ctx.session_id).join(&summary.filename);
+        let artifact_path = Self::artifact_dir(ctx.session_id, &ctx.app_state.paths).join(&summary.filename);
         let _guard = ctx.app_state.file_locks.read_lock(&artifact_path).await;
         let content = tokio::fs::read_to_string(&artifact_path)
             .await

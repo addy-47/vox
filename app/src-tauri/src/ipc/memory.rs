@@ -30,7 +30,6 @@ use vox_core::services::{
         },
         notifications::{notify, Action, NotificationCategory, NotificationParams},
     };
-use vox_core::utils::paths;
 
 
 /// Retrieves the active Personal Memory rendered as Markdown.
@@ -363,7 +362,7 @@ fn resolve_llm_provider(
     if let Some(provider) = state.llm_provider.read().clone() {
         return Ok(provider);
     }
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     let llm_path = models_dir.join(QWEN_MODEL_DIR).join(QWEN_MODEL_FILE);
     let providers_guard = state.settings.read().ok();
     let providers = providers_guard.as_ref().map(|s| &s.providers.llm);
@@ -372,6 +371,7 @@ fn resolve_llm_provider(
         providers,
         &llm_path,
         DEFAULT_LLM_CONTEXT_WINDOW,
+        &state.paths,
     )
     .map(Arc::from)
     .map_err(|e| VoxIpcError::Engine(format!("Failed to initialize LLM provider: {e}")))

@@ -10,7 +10,6 @@ use super::{
     errors::SecurityError,
     identity::{DeviceKey, X25519_KEY_BYTES},
 };
-use crate::utils::paths;
 
 /// The version byte of the key file format.
 ///
@@ -44,15 +43,8 @@ impl KeyStore {
     }
 
     /// The store at the platform's device key path.
-    pub fn default_path() -> Result<Self, SecurityError> {
-        let paths = paths::try_get().ok_or_else(|| SecurityError::KeyStoreIo {
-            action: "located",
-            source: io::Error::new(
-                io::ErrorKind::NotFound,
-                "the storage paths have not been initialised",
-            ),
-        })?;
-        Ok(Self::new(paths.device_key))
+    pub fn default_path(paths: &crate::utils::paths::VoxPaths) -> Result<Self, SecurityError> {
+        Ok(Self::new(paths.device_key.clone()))
     }
 
     /// The path of the key file.

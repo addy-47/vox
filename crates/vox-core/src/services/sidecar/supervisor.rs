@@ -10,7 +10,6 @@ use parking_lot::Mutex;
 use tokio::process::{Child, Command};
 
 use super::{download::ensure_sidecar_binary, types::SidecarKind};
-use crate::utils::paths::get as get_paths;
 
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -104,6 +103,7 @@ impl SidecarSupervisor {
         &self,
         kind: SidecarKind,
         extra_args: &[(&str, &str)],
+        paths: &crate::utils::paths::VoxPaths,
     ) -> Result<SidecarEndpoint> {
         // 1. Check if already running and healthy
         {
@@ -118,9 +118,9 @@ impl SidecarSupervisor {
         }
 
         // 2. Ensure binary exists
-        let bin_path = ensure_sidecar_binary(kind).await?;
+        let bin_path = ensure_sidecar_binary(kind, paths).await?;
 
-        let run_dir = get_paths().root.join("run");
+        let run_dir = paths.runtime_dir.clone();
         std::fs::create_dir_all(&run_dir)?;
         let socket_path = run_dir.join(format!("{}.sock", kind.binary_name()));
 

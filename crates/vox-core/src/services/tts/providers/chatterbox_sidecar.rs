@@ -15,6 +15,7 @@ use crate::services::{
 };
 
 pub struct ChatterboxSidecarProvider {
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     model_dir: PathBuf,
     speed: AtomicU32,
     reference_audio: Option<String>,
@@ -28,8 +29,10 @@ impl ChatterboxSidecarProvider {
         _language: &str,
         speed: f32,
         reference_audio: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     ) -> Result<Self> {
         Ok(Self {
+            paths,
             model_dir: model_path.to_path_buf(),
             speed: AtomicU32::new(speed.to_bits()),
             reference_audio: reference_audio.map(str::to_string),
@@ -58,11 +61,12 @@ impl TtsProvider for ChatterboxSidecarProvider {
         let ref_audio = self.reference_audio.clone();
         let playback = Arc::clone(ctx.playback);
         let cancel = ctx.cancel.clone();
+        let paths = std::sync::Arc::clone(&self.paths);
 
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async move {
                 let sidecar_endpoint = global_sidecar_supervisor()
-                    .ensure_ready(SidecarKind::TtsClone, &[("--model-dir", &model_dir_str)])
+                    .ensure_ready(SidecarKind::TtsClone, &[("--model-dir", &model_dir_str)], &paths)
                     .await
                     .map_err(|e| anyhow!("Failed to start Chatterbox sidecar: {}", e))?;
 

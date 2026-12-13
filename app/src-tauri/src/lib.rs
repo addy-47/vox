@@ -83,7 +83,7 @@ use vox_core::services::{
         vad::VadCommand,
     };
 use vox_core::setup::manifest::{AppManifest, VoxManifest};
-use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu, logging, paths};
+use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu, logging};
 use crate::{ipc::{
         audio::list_audio_devices,
         catalog::{
@@ -480,49 +480,6 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Global panic containment hook: Captures backtraces, logs at FATAL, and writes emergency reports without dying silently
-    set_hook(Box::new(|panic_info| {
-        let location = panic_info
-            .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_else(|| "unknown location".to_string());
-
-        let payload = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
-            s.clone()
-        } else {
-            "Box<Any> panic payload".to_string()
-        };
-
-        let backtrace = Backtrace::capture();
-        // Always write to stderr. On Android, stderr is surfaced by the platform
-        // under the `RustStdoutStderr` logcat tag, so a panic is always
-        // recoverable via `adb logcat`. `log::error!` below depends on `tracing`
-        // being initialised, which it is NOT during early bootstrap.
-        let report = format!(
-            "[FATAL PANIC] Thread '{}' panicked at '{}': {}\nBacktrace:\n{}",
-            current().name().unwrap_or("unnamed"),
-            location,
-            payload,
-            backtrace
-        );
-        eprintln!("{report}");
-        log::error!("{}", report);
-
-        // Emergency write to crashes directory if paths are available
-        if let Some(path) = vox_core::utils::crash::write_crash_report(
-            vox_core::utils::crash::CRASH_KIND_PANIC,
-            &format!("{} at {}", payload, location),
-            &backtrace.to_string(),
-        ) {
-            log::error!("[FATAL PANIC] Crash report written to {}", path);
-        }
-    }));
-
-    // Heap corruption and invalid accesses from native libraries abort without
-    // ever reaching the panic hook above, so they get their own handler.
-    vox_core::utils::crash::install_native_crash_handler();
 
     if let Err(e) = rustls::crypto::ring::default_provider().install_default() {
         log::debug!(
@@ -574,24 +531,77 @@ pub fn run() {
             // "Launch" action).
             log::info!("[Vox] Bootstrap: deferring 'main' webview construction until setup completes.");
 
-            // ── 0. Paths Singleton & Migration (must be first) ──────────────────────
-            // MUST precede every thread spawn below. Any thread touching
-            // paths::get() races this init and panics; on Android that panic lands
-            // before the panic hook could write a report, so it aborts the process.
+            // ── 0. Paths Resolution & Migration (must be first) ─────────────────────
+            // MUST precede every thread spawn below. Resolution is pure
+            // (env + supplied root); migration/ensure run before any spawn.
             //
             // Android needs the root supplied by the caller: the process has no
             // usable $HOME, so the env-derived fallback resolves to `/.vox` and
             // every write fails (Read-only file system).
-            #[cfg(mobile)]
-            paths::init_from_app_data_dir(
-                app.path()
-                    .app_data_dir()
-                    .expect("Android: Context-derived app_data_dir must resolve"),
+            let vox_paths: Arc<vox_core::utils::paths::VoxPaths> = Arc::new(
+                vox_core::utils::paths::VoxPaths::resolve({
+                    #[cfg(mobile)]
+                    {
+                        vox_core::utils::paths::HostPathsConfig::from_app_data_dir(
+                            app.path()
+                                .app_data_dir()
+                                .expect("Android: Context-derived app_data_dir must resolve"),
+                        )
+                    }
+                    #[cfg(not(mobile))]
+                    {
+                        vox_core::utils::paths::HostPathsConfig::from_env()
+                    }
+                }),
             );
-            #[cfg(desktop)]
-            paths::init();
-            paths::migrate_legacy_layout(&paths::get().root);
-            paths::ensure_dirs().ok();
+            vox_core::utils::paths::migrate_legacy_layout(&vox_paths.root);
+            vox_paths.ensure_dirs().ok();
+
+            // Global panic containment hook: Captures backtraces, logs at FATAL, and writes emergency reports without dying silently
+            let crash_paths = std::sync::Arc::clone(&vox_paths);
+            set_hook(Box::new(move |panic_info| {
+                let location = panic_info
+                    .location()
+                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "unknown location".to_string());
+
+                let payload = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+                    s.to_string()
+                } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "Box<Any> panic payload".to_string()
+                };
+
+                let backtrace = Backtrace::capture();
+                // Always write to stderr. On Android, stderr is surfaced by the platform
+                // under the `RustStdoutStderr` logcat tag, so a panic is always
+                // recoverable via `adb logcat`. `log::error!` below depends on `tracing`
+                // being initialised, which it is NOT during early bootstrap.
+                let report = format!(
+                    "[FATAL PANIC] Thread '{}' panicked at '{}': {}\nBacktrace:\n{}",
+                    current().name().unwrap_or("unnamed"),
+                    location,
+                    payload,
+                    backtrace
+                );
+                eprintln!("{report}");
+                log::error!("{}", report);
+
+                // Emergency write to crashes directory if paths are available
+                if let Some(path) = vox_core::utils::crash::write_crash_report(
+                    &crash_paths,
+                    vox_core::utils::crash::CRASH_KIND_PANIC,
+                    &format!("{} at {}", payload, location),
+                    &backtrace.to_string(),
+                ) {
+                    log::error!("[FATAL PANIC] Crash report written to {}", path);
+                }
+            }));
+
+            // Heap corruption and invalid accesses from native libraries abort without
+            // ever reaching the panic hook above, so they get their own handler.
+            vox_core::utils::crash::install_native_crash_handler(std::sync::Arc::clone(&vox_paths));
 
             // Notification channels must exist before any transient alert can be
             // posted; a notification naming an absent channel is silently dropped.
@@ -605,11 +615,12 @@ pub fn run() {
                 .ok();
 
             // ── 0.1 Logging (must be initialized immediately after paths) ───────────
-            let log_guard = logging::init(paths::logs_dir());
+            let log_guard = logging::init(vox_paths.logs_dir());
 
             // ── Background Manifest Caching (fetches once at boot) ──────────────────
-            tauri::async_runtime::spawn(async {
-                let cache_dir = paths::cache_dir();
+            let vox_paths_manifest = Arc::clone(&vox_paths);
+            tauri::async_runtime::spawn(async move {
+                let cache_dir = vox_paths_manifest.cache_dir();
 
                 // Fetch and cache App Manifest
                 match AppManifest::fetch().await {
@@ -712,7 +723,7 @@ pub fn run() {
 
             // ── 0.7 Database & Persistence Worker ──────────────────────────────────
             let rt_handle = tauri::async_runtime::handle().inner().clone();
-            let vox_db = match rt_handle.block_on(persistence::VoxDb::open(&paths::get().db)) {
+            let vox_db = match rt_handle.block_on(persistence::VoxDb::open(&vox_paths.db)) {
                 Ok(db) => db,
                 Err(e) => {
                     log::error!("[BOOTSTRAP] Failed to open main database: {}", e);
@@ -726,7 +737,7 @@ pub fn run() {
                     panic!("Database connection failed: {}", e);
                 }
             };
-            if let Err(e) = rt_handle.block_on(persistence::schema::run_migrations(&migration_conn)) {
+            if let Err(e) = rt_handle.block_on(persistence::schema::run_migrations(&migration_conn, &vox_paths)) {
                 log::error!("[BOOTSTRAP] Database migration failed: {}", e);
                 panic!("Database migration failed: {}", e);
             }
@@ -734,6 +745,7 @@ pub fn run() {
 
             let persist_tx = spawn_persistence_worker(
                 rt_handle.clone(),
+                Arc::clone(&vox_paths),
                 Arc::clone(&db),
                 Arc::clone(&telemetry_state.is_db_healthy),
                 Arc::clone(&telemetry_state.latest_persistence_rate),
@@ -764,7 +776,7 @@ pub fn run() {
                     alert_sink,
                     runtime_handle,
                     hotkey_driver,
-                    paths_root: vox_core::utils::paths::get().root,
+                    paths: Arc::clone(&vox_paths),
                 },
                 Some(log_guard),
                 Arc::clone(&telemetry_state),
@@ -782,8 +794,8 @@ pub fn run() {
             );
 
             // ── 0.9 Model Catalog Baseline (bundled snapshot + background models.dev sync)
-            load_local_baseline_cache();
-            spawn_catalog_sync(app_state.runtime_handle.clone());
+            load_local_baseline_cache(&vox_paths);
+            spawn_catalog_sync(app_state.runtime_handle.clone(), Arc::clone(&vox_paths));
 
             // ── 1.5 Monitoring Collector ──────────────────────────────────────────
             let state_arc = Arc::new(app_state);
@@ -908,8 +920,8 @@ pub fn run() {
 
                 {
                     let scope = app.asset_protocol_scope();
-                    let cache = vox_core::utils::paths::cache_dir();
-                    let root = vox_core::utils::paths::get().root;
+                    let cache = vox_paths.cache_dir();
+                    let root = vox_paths.root.clone();
                     let _ = scope.allow_directory(&cache, true);
                     let _ = scope.allow_directory(&root, true);
                     log::info!("[BOOTSTRAP] Configured asset protocol scope for cache ({}) and root ({})", cache.display(), root.display());
@@ -960,10 +972,10 @@ pub fn run() {
                             log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state for write.");
                             p.into_inner()
                         });
-                    if !settings.system.setup_completed && vox_core::setup::check_setup_health() {
+                    if !settings.system.setup_completed && vox_core::setup::check_setup_health(&vox_paths) {
                         log::info!("[BOOTSTRAP] Existing models detected. Auto-completing setup.");
                         settings.system.setup_completed = true;
-                        if let Err(e) = settings.save() {
+                        if let Err(e) = settings.save(&vox_paths) {
                             log::warn!("[BOOTSTRAP] Failed to save settings on auto-completion: {}", e);
                         }
                     }
@@ -1113,7 +1125,7 @@ pub fn run() {
                             .read()
                             .unwrap_or_else(|p| p.into_inner())
                             .clone();
-                        if let Err(e) = snapshot.save() {
+                        if let Err(e) = snapshot.save(&state.paths) {
                             log::error!("[Vox] Final settings flush failed: {}", e);
                         } else {
                             log::info!("[Vox] Final settings flush completed.");

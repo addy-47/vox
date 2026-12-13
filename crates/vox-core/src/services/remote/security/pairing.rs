@@ -574,8 +574,9 @@ pub fn mint_pairing_qr_svg(
 pub fn mint_pairing_invitation(
     coordinator: &PairingCoordinator,
     port: u16,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<(String, String, i64, i64), SecurityError> {
-    let key_store = KeyStore::default_path()?;
+    let key_store = KeyStore::default_path(paths)?;
     let device_key = key_store.load_or_create()?;
     let host_id = derive_device_id(device_key.public_key());
     let token = coordinator.issue_token(Instant::now())?;

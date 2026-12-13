@@ -1,4 +1,8 @@
-use tauri::{AppHandle, Runtime};
+use std::sync::Arc;
+
+use tauri::{AppHandle, Manager, Runtime};
+
+use vox_core::core::state::AppState;
 
 use vox_core::core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert};
 use vox_core::services::notifications::transient::PermissionStatus;
@@ -40,7 +44,10 @@ impl<R: Runtime> AlertSink for TauriAlertSink<R> {
         severity: Severity,
         duration_ms: u64,
     ) -> u32 {
-        crate::toast::show_replaceable_toast(title, message, severity, duration_ms)
+        let Some(state) = self.app.try_state::<Arc<AppState>>() else {
+            return 0;
+        };
+        crate::toast::show_replaceable_toast(title, message, severity, duration_ms, &state.paths)
     }
 
     fn update_replaceable(
@@ -51,7 +58,10 @@ impl<R: Runtime> AlertSink for TauriAlertSink<R> {
         severity: Severity,
         duration_ms: u64,
     ) {
-        crate::toast::update_replaceable_toast(server_id, title, message, severity, duration_ms);
+        let Some(state) = self.app.try_state::<Arc<AppState>>() else {
+            return;
+        };
+        crate::toast::update_replaceable_toast(server_id, title, message, severity, duration_ms, &state.paths);
     }
 }
 
@@ -62,12 +72,16 @@ fn deliver_desktop<R: Runtime>(
     app: &AppHandle<R>,
     alert: &TransientAlert<'_>,
 ) -> DeliveryOutcome {
+    let Some(state) = app.try_state::<Arc<AppState>>() else {
+        return DeliveryOutcome::Failed;
+    };
     match crate::toast::show_toast(
         app,
         alert.title,
         alert.message,
         alert.severity,
         alert.duration_ms,
+        &state.paths,
     ) {
         crate::toast::ToastDeliveryOutcome::Shown => DeliveryOutcome::Shown,
         crate::toast::ToastDeliveryOutcome::Failed => DeliveryOutcome::Failed,

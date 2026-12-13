@@ -19,8 +19,7 @@ use crate::{
         memory::personal::{consolidate_personal_memory, ConsolidateOutcome, ConsolidationRequest},
         notifications::{notify, Action, ActionPayload, NotificationCategory, NotificationParams},
     },
-    utils::paths,
-};
+    };
 
 const DAY_SECS: u64 = 86_400;
 
@@ -45,13 +44,14 @@ fn resolve_provider(state: &Arc<AppState>) -> Option<Arc<dyn LlmProvider>> {
         .read()
         .ok()
         .map(|s| (s.llm.clone(), s.providers.llm.clone()))?;
-    let models_dir = paths::get().models.clone();
+    let models_dir = state.paths.models.clone();
     let llm_path = models_dir.join(QWEN_MODEL_DIR).join(QWEN_MODEL_FILE);
     create_llm_provider_from_llm_settings(
         &llm_settings,
         Some(&llm_providers),
         &llm_path,
         DEFAULT_LLM_CONTEXT_WINDOW,
+        &state.paths,
     )
     .ok()
     .map(Arc::from)

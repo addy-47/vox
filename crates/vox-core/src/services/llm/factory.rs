@@ -30,6 +30,7 @@ pub fn create_llm_provider_from_llm_settings(
     providers: Option<&LlmProvidersConfig>,
     llm_path: &Path,
     ctx_size: u32,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<Box<dyn LlmProvider>, String> {
     let provider_config = llm_settings.to_provider_config(providers);
     let effective_ctx = LlmSettings::effective_ctx_size(ctx_size);
@@ -40,7 +41,7 @@ pub fn create_llm_provider_from_llm_settings(
             "cannot create LLM provider: cloud provider '{}' is not in the declarative manifest (RULE-PROV-01)",
             provider_id
         )),
-        LlmRuntimeTarget::Embedded => EmbeddedProvider::new(llm_path, effective_ctx, n_threads)
+        LlmRuntimeTarget::Embedded => EmbeddedProvider::new(llm_path, effective_ctx, n_threads, std::sync::Arc::new(paths.clone()))
             .map(|p| Box::new(p) as Box<dyn LlmProvider>)
             .map_err(|e| e.to_string()),
         LlmRuntimeTarget::Server {
@@ -76,11 +77,13 @@ pub fn create_llm_provider_from_llm_settings(
 pub fn create_llm_provider(
     settings: &VoxSettings,
     llm_path: &Path,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<Box<dyn LlmProvider>, String> {
     create_llm_provider_from_llm_settings(
         &settings.llm,
         Some(&settings.providers.llm),
         llm_path,
         DEFAULT_LLM_CONTEXT_WINDOW,
+        paths,
     )
 }

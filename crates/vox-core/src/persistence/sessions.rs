@@ -17,10 +17,7 @@ use super::{
     compactions::{fetch_latest_compaction_run, fetch_turns_for_compaction},
     personal_memory::get_personal_memory,
 };
-use crate::utils::{
-    json::parse_unified_compaction_json,
-    paths::{brain_artifacts_dir, session_tasks_dir, session_tool_outputs_dir},
-};
+use crate::utils::json::parse_unified_compaction_json;
 
 /// Data payload required to seed conversation continuation in working memory.
 #[derive(Debug, Clone)]
@@ -368,7 +365,7 @@ pub async fn set_session_title_if_unset(
 
 /// Deletes a session. If hard is true, executes hard deletion (cascades to turns and compactions);
 /// otherwise marks deleted_at timestamp (soft delete).
-pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> Result<()> {
+pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
     if hard {
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             .await?;
@@ -388,7 +385,7 @@ pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> R
         }
     }
 
-    let cache_dir = session_tool_outputs_dir(session_id);
+    let cache_dir = paths.session_tool_outputs_dir(session_id);
     if cache_dir.exists() {
         let _ = std::fs::remove_dir_all(&cache_dir);
         log::info!(
@@ -397,7 +394,7 @@ pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> R
         );
     }
 
-    let tasks_dir = session_tasks_dir(session_id);
+    let tasks_dir = paths.session_tasks_dir(session_id);
     if tasks_dir.exists() {
         let _ = std::fs::remove_dir_all(&tasks_dir);
         log::info!(
@@ -407,7 +404,7 @@ pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool) -> R
     }
 
     if hard {
-        let brain_dir = brain_artifacts_dir(session_id);
+        let brain_dir = paths.brain_artifacts_dir(session_id);
         if brain_dir.exists() {
             let _ = std::fs::remove_dir_all(&brain_dir);
             log::info!(

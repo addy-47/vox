@@ -42,8 +42,7 @@ use crate::{
         OutputConstraint, RemoteTransport, GEMMA_MODEL_DIR, QWEN_MODEL_DIR,
     },
     setup::manifest::VoxManifest,
-    utils::paths,
-};
+    };
 
 pub const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 60;
 pub const DEFAULT_VALIDATION_TIMEOUT_SECS: u64 = 8;
@@ -164,7 +163,7 @@ pub async fn list_models(
 
     match config {
         LlmRuntimeTarget::Embedded => {
-            let llm_dir = paths::get().models.join(QWEN_MODEL_DIR);
+            let llm_dir = state.paths.models.join(QWEN_MODEL_DIR);
             EmbeddedProvider::list_models_in_dir(&llm_dir).map_err(|e| e.to_string())
         }
         LlmRuntimeTarget::Server {
@@ -466,7 +465,7 @@ pub async fn probe_capabilities(
 
     let target = model_id.or(Some(active_model));
 
-    let mut caps = CapabilityProbeEngine::probe_capabilities(&config, target.as_deref(), kind)
+    let mut caps = CapabilityProbeEngine::probe_capabilities(&config, target.as_deref(), kind, &state.paths)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -478,7 +477,7 @@ pub async fn probe_capabilities(
         caps.checks.push(check);
     }
 
-    let cache_dir = paths::get().cache.clone();
+    let cache_dir = state.paths.cache.clone();
     let cache_file = cache_dir.join("model_capabilities.json");
 
     // A corrupt cache is quarantined aside (never silently dropped: its other
@@ -700,8 +699,8 @@ fn extract_probe_text(line: &str, transport: TransportType) -> Vec<String> {
 }
 
 /// Locates an embedded weight file by filename in the known model directories.
-fn locate_embedded_weights(model_id: &str) -> Option<std::path::PathBuf> {
-    let models = paths::get().models;
+fn locate_embedded_weights(model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<std::path::PathBuf> {
+    let models = paths.models.clone();
     [
         models.join(model_id),
         models.join(QWEN_MODEL_DIR).join(model_id),
@@ -780,8 +779,8 @@ async fn write_capability_cache(
 }
 
 /// Reads the on-disk capability cache without contacting any endpoint.
-pub async fn read_capabilities_cache() -> Result<CapabilityCacheRead, String> {
-    let cache_file = paths::get().cache.join("model_capabilities.json");
+pub async fn read_capabilities_cache(paths: &crate::utils::paths::VoxPaths) -> Result<CapabilityCacheRead, String> {
+    let cache_file = paths.cache.join("model_capabilities.json");
     if !cache_file.exists() {
         return Ok(CapabilityCacheRead {
             cached_map: HashMap::new(),
@@ -821,6 +820,7 @@ impl CapabilityProbeEngine {
         config: &LlmRuntimeTarget,
         target_model: Option<&str>,
         kind: &str,
+        paths: &crate::utils::paths::VoxPaths,
     ) -> Result<ModelCapabilities, Box<dyn Error + Send + Sync>> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -830,7 +830,7 @@ impl CapabilityProbeEngine {
         match config {
             LlmRuntimeTarget::Embedded => {
                 let model_id = target_model.unwrap_or("embedded-default.gguf");
-                Ok(Self::probe_local_embedded(model_id, now))
+                Ok(Self::probe_local_embedded(model_id, now, paths))
             }
             LlmRuntimeTarget::Unresolved { provider_id } => Err(format!(
                 "catalog provider '{}' is not in the declarative manifest (RULE-PROV-01)",
@@ -874,10 +874,10 @@ impl CapabilityProbeEngine {
     /// Only values present in the local models manifest or the GGUF file header are
     /// reported; everything else stays Unknown. The embedded engine implements no
     /// tool calls, so tool support is a declared No rather than a probe result.
-    pub fn probe_local_embedded(model_id: &str, now: u64) -> ModelCapabilities {
+    pub fn probe_local_embedded(model_id: &str, now: u64, paths: &crate::utils::paths::VoxPaths) -> ModelCapabilities {
         let started = Instant::now();
         let mut checks = Vec::new();
-        let manifest_path = paths::get().models.join("models_manifest.json");
+        let manifest_path = paths.models.join("models_manifest.json");
         let mut parameter_size: Option<String> = None;
 
         match std::fs::read_to_string(&manifest_path) {
@@ -923,7 +923,7 @@ impl CapabilityProbeEngine {
         }
 
         let gguf_started = Instant::now();
-        let (context_window, family) = match locate_embedded_weights(model_id) {
+        let (context_window, family) = match locate_embedded_weights(model_id, paths) {
             Some(path) => match read_gguf_facts(&path) {
                 Some(facts) => {
                     record_check(

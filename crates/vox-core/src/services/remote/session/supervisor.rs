@@ -48,6 +48,7 @@ pub(crate) struct LinkSupervisorParams {
     pub(crate) audio_link_slot: Arc<AsyncRwLock<Option<Arc<dyn RemoteLink>>>>,
     pub(crate) active_host_addr: Arc<parking_lot::RwLock<Option<String>>>,
     pub(crate) db_opt: Option<Arc<VoxDb>>,
+    pub(crate) paths: Option<Arc<crate::utils::paths::VoxPaths>>,
     pub(crate) pending_rpcs: PendingRpcMap,
     pub(crate) gateway: Arc<dyn CommandGateway>,
     pub(crate) last_snapshot: Arc<parking_lot::RwLock<Option<AttachSnapshot>>>,
@@ -92,14 +93,16 @@ fn handle_supervisor_session_token(params: &LinkSupervisorParams, token: Session
         .map(|p| p.device_id.clone());
     let host_addr = params.active_host_addr.read().clone();
     let cancel = params.cancel.clone();
+    let paths = params.paths.clone();
     tokio::spawn(async move {
-        dial_secondary_audio_socket(audio_slot, db_opt, peer_id, host_addr, token, cancel).await;
+        dial_secondary_audio_socket(audio_slot, db_opt, paths, peer_id, host_addr, token, cancel).await;
     });
 }
 
 async fn dial_secondary_audio_socket(
     audio_slot: Arc<AsyncRwLock<Option<Arc<dyn RemoteLink>>>>,
     db_opt: Option<Arc<VoxDb>>,
+    paths: Option<Arc<crate::utils::paths::VoxPaths>>,
     peer_id: Option<String>,
     host_addr: Option<String>,
     token: SessionToken,
@@ -114,7 +117,11 @@ async fn dial_secondary_audio_socket(
     let Ok(Some(device)) = paired_devices::get_paired_device(&conn, &id).await else {
         return;
     };
-    match super::dialer::dial_link(&addr, &device).await {
+    let Some(paths) = paths else {
+        log::warn!("[Remote] Controller audio link skipped: paths not configured");
+        return;
+    };
+    match super::dialer::dial_link(&addr, &device, &paths).await {
         Ok((ws_link, _)) => {
             let msg = ControlMessage::SessionToken(token);
             if let Err(e) = ws_link.send_control(msg).await {
@@ -125,11 +132,12 @@ async fn dial_secondary_audio_socket(
                 let link_arc: Arc<dyn RemoteLink> = Arc::new(ws_link);
                 *audio_slot.write().await = Some(Arc::clone(&link_arc));
 
-                let vad_settings = crate::config::VoxSettings::load().vad;
+                let vad_settings = crate::config::VoxSettings::load(&paths).vad;
                 if let Err(e) = crate::services::remote::audio::spawn_controller_audio_runtime(
                     link_arc,
                     cancel,
                     vad_settings,
+                    &paths,
                 ) {
                     log::error!("[Remote] Failed to spawn controller audio runtime: {e}");
                 }

@@ -108,8 +108,9 @@ pub struct IngestionCycleSummary {
 pub async fn drain_ingestion_queue(
     conn: &Connection,
     cancel: Option<&tokio_util::sync::CancellationToken>,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
 ) -> Result<IngestionCycleSummary> {
-    drain_ingestion_queue_with_progress(conn, cancel, None::<fn()>).await
+    drain_ingestion_queue_with_progress(conn, cancel, None::<fn()>, paths).await
 }
 
 /// Drains all items from the ingestion queue with an optional progress callback invoked after each batch.
@@ -117,6 +118,7 @@ pub async fn drain_ingestion_queue_with_progress<F>(
     conn: &Connection,
     cancel: Option<&tokio_util::sync::CancellationToken>,
     mut on_progress: Option<F>,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
 ) -> Result<IngestionCycleSummary>
 where
     F: FnMut() + Send,
@@ -159,7 +161,7 @@ where
                 }
             }
 
-            let s2 = run_stage2_cosine_dedup(conn).await?;
+            let s2 = run_stage2_cosine_dedup(conn, paths.clone()).await?;
             if s2.processed == 0 {
                 break;
             }
@@ -194,8 +196,8 @@ where
 }
 
 /// Executes a complete deduplication cycle: drains Stage 1 and Stage 2 batches to completion.
-pub async fn run_ingestion_cycle(conn: &Connection) -> Result<IngestionCycleSummary> {
-    drain_ingestion_queue(conn, None).await
+pub async fn run_ingestion_cycle(conn: &Connection, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<IngestionCycleSummary> {
+    drain_ingestion_queue(conn, None, paths).await
 }
 
 /// Reconciles crashed queue items on application boot.

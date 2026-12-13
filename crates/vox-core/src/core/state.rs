@@ -1,6 +1,5 @@
 use std::{
     fmt::{Display, Formatter, Result},
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::Sender,
@@ -171,7 +170,7 @@ pub struct AppStatePorts {
     pub alert_sink: Arc<dyn AlertSink>,
     pub runtime_handle: tokio::runtime::Handle,
     pub hotkey_driver: Arc<dyn HotkeyDriver>,
-    pub paths_root: PathBuf,
+    pub paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
 }
 
 pub struct AppState {
@@ -224,7 +223,7 @@ pub struct AppState {
     pub alert_sink: Arc<dyn AlertSink>,
     pub runtime_handle: tokio::runtime::Handle,
     pub hotkey_driver: Arc<dyn HotkeyDriver>,
-    pub paths_root: PathBuf,
+    pub paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
 }
 
 impl AppState {
@@ -239,9 +238,9 @@ impl AppState {
             alert_sink,
             runtime_handle,
             hotkey_driver,
-            paths_root,
+            paths,
         } = ports;
-        let settings = VoxSettings::load();
+        let settings = VoxSettings::load(&paths);
         telemetry
             .is_private_mode
             .store(settings.memory.private_mode, Ordering::Relaxed);
@@ -371,7 +370,7 @@ impl AppState {
                         .with_fanout_policy(fanout_policy)
                         .with_ranking_policy(ranking_policy)
                         .with_fetch_concurrency(5)
-                        .with_embedder(Arc::new(VoxEmbedder))
+                        .with_embedder(Arc::new(VoxEmbedder::new(Arc::clone(&paths))))
                         .build()
                         .expect("Failed to initialize NexusSearch client"),
                 )
@@ -387,7 +386,7 @@ impl AppState {
             alert_sink,
             runtime_handle,
             hotkey_driver,
-            paths_root,
+            paths,
         }
     }
 

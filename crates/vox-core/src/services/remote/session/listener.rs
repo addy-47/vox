@@ -70,7 +70,7 @@ pub fn spawn_host_listener(state: Arc<AppState>) {
 /// discovered `device_id` against `paired_devices`, and refresh stored hints.
 fn spawn_mdns_advertiser(state: Arc<AppState>) {
     state.runtime_handle.clone().spawn(async move {
-        let device_id = match KeyStore::default_path() {
+        let device_id = match KeyStore::default_path(&state.paths) {
             Ok(store) => match store.load_or_create() {
                 Ok(key) => derive_device_id(key.public_key()).as_str().to_string(),
                 Err(e) => {
@@ -679,7 +679,7 @@ pub async fn handle_inbound_tier2_with_key(
 }
 
 async fn handle_inbound_tier2(ws_link: WsLink, first_msg: Vec<u8>, state: Arc<AppState>) {
-    let device_key = match KeyStore::default_path().and_then(|ks| ks.load_or_create()) {
+    let device_key = match KeyStore::default_path(&state.paths).and_then(|ks| ks.load_or_create()) {
         Ok(k) => k,
         Err(e) => {
             log::warn!("[Remote] Could not load host key: {e}");
@@ -755,7 +755,7 @@ async fn handle_inbound_pairing(
     claimed_req: PairRequest,
     state: Arc<AppState>,
 ) {
-    let device_key = match KeyStore::default_path().and_then(|ks| ks.load_or_create()) {
+    let device_key = match KeyStore::default_path(&state.paths).and_then(|ks| ks.load_or_create()) {
         Ok(k) => k,
         Err(e) => {
             log::warn!("[Remote] Could not load host key: {e}");

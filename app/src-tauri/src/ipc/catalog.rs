@@ -20,7 +20,6 @@ use vox_core::setup::{
         manifest::{ModelGroup, VoxManifest},
         remote_server,
     };
-use vox_core::utils::paths;
 
 
 /// Categorized catalog of available local and cloud AI models.
@@ -52,7 +51,7 @@ pub async fn get_model_catalog<R: tauri::Runtime>(
     let manifest = if let Some(m) = manifest_opt {
         m
     } else {
-        let manifest_path = paths::get().models.join("models_manifest.json");
+        let manifest_path = state.paths.models.join("models_manifest.json");
         if manifest_path.exists() {
             let p = manifest_path.clone();
             let content = tokio::task::spawn_blocking(move || read_to_string(&p))
@@ -289,8 +288,10 @@ pub async fn probe_model_capabilities(
 /// Read the on-disk capability cache without probing any endpoint.
 /// Mounting a settings surface must never trigger a live probe as a side effect.
 #[tauri::command]
-pub async fn get_model_capabilities_cache() -> Result<CapabilityCacheRead, VoxIpcError> {
-    llm_catalog::read_capabilities_cache()
+pub async fn get_model_capabilities_cache(
+    state: State<'_, Arc<AppState>>,
+) -> Result<CapabilityCacheRead, VoxIpcError> {
+    llm_catalog::read_capabilities_cache(&state.paths)
         .await
         .map_err(VoxIpcError::Engine)
 }

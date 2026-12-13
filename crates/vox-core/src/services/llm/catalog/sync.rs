@@ -4,7 +4,6 @@ use once_cell::sync::Lazy;
 use reqwest::Client;
 
 use super::types::{CapabilityProvenance, ModelSpec};
-use crate::utils::paths;
 
 const MODELS_DEV_URL: &str = "https://models.dev/models.json";
 const SYNC_TIMEOUT_SECS: u64 = 10;
@@ -121,13 +120,13 @@ pub fn parse_catalog_json(json_str: &str) -> HashMap<String, ModelSpec> {
 }
 
 /// Returns the cache directory for model catalog baselines.
-fn catalog_cache_dir() -> PathBuf {
-    paths::get().cache.join("catalog")
+fn catalog_cache_dir(paths: &crate::utils::paths::VoxPaths) -> PathBuf {
+    paths.cache.join("catalog")
 }
 
 /// Initializes baseline registry from local persistent cache if available.
-pub fn load_local_baseline_cache() {
-    let cache_file = catalog_cache_dir().join("models_baseline.json");
+pub fn load_local_baseline_cache(paths: &crate::utils::paths::VoxPaths) {
+    let cache_file = catalog_cache_dir(paths).join("models_baseline.json");
     if cache_file.exists() {
         if let Ok(content) = std::fs::read_to_string(&cache_file) {
             let parsed_map = parse_catalog_json(&content);
@@ -157,9 +156,9 @@ pub fn get_baseline_spec(model_id: &str) -> Option<ModelSpec> {
 
 /// Spawns a background non-blocking task to synchronize the catalog from models.dev using ETag caching.
 /// The caller (shell boot) supplies its runtime handle explicitly.
-pub fn spawn_catalog_sync(runtime_handle: tokio::runtime::Handle) {
+pub fn spawn_catalog_sync(runtime_handle: tokio::runtime::Handle, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) {
     runtime_handle.spawn(async move {
-        if let Err(e) = sync_from_models_dev().await {
+        if let Err(e) = sync_from_models_dev(&paths).await {
             log::debug!(
                 "[Catalog::Sync] Background sync skipped or unavailable: {}",
                 e
@@ -169,8 +168,8 @@ pub fn spawn_catalog_sync(runtime_handle: tokio::runtime::Handle) {
 }
 
 /// Executes conditional HTTP fetch against models.dev.
-async fn sync_from_models_dev() -> anyhow::Result<()> {
-    let cache_dir = catalog_cache_dir();
+async fn sync_from_models_dev(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<()> {
+    let cache_dir = catalog_cache_dir(paths);
     tokio::fs::create_dir_all(&cache_dir).await?;
 
     let etag_file = cache_dir.join("models_baseline.etag");

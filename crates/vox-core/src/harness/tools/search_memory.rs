@@ -120,7 +120,7 @@ async fn perform_hybrid_search(
     };
 
     let query_embedding = {
-        if ensure_embedder_loaded(true).unwrap_or(false) {
+        if ensure_embedder_loaded(true, &ctx.app_state.paths).unwrap_or(false) {
             generate_embedding(query).unwrap_or(None)
         } else {
             None

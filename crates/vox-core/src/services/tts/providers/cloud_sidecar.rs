@@ -29,6 +29,7 @@ pub enum CloudProviderKind {
 }
 
 pub struct CloudTtsSidecarProvider {
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     kind: CloudProviderKind,
     speed: AtomicU32,
 }
@@ -36,8 +37,9 @@ pub struct CloudTtsSidecarProvider {
 impl CloudTtsSidecarProvider {
     pub const SPEED_RANGE: ParamRange = speed_range(MIN_SPEED, MAX_SPEED);
 
-    pub fn new_google(voice: &str, project_override: Option<&str>) -> Result<Self, String> {
+    pub fn new_google(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
         Ok(Self {
+            paths,
             kind: CloudProviderKind::Google {
                 voice: voice.to_string(),
                 project_override: project_override.map(str::to_string),
@@ -51,8 +53,10 @@ impl CloudTtsSidecarProvider {
         voice: &str,
         key: &str,
         resource_id: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     ) -> Result<Self, String> {
         Ok(Self {
+            paths,
             kind: CloudProviderKind::Azure {
                 region_or_endpoint: region_or_endpoint.to_string(),
                 voice: voice.to_string(),
@@ -87,7 +91,7 @@ impl TtsProvider for CloudTtsSidecarProvider {
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async move {
                 let sidecar_endpoint = global_sidecar_supervisor()
-                    .ensure_ready(SidecarKind::TtsCloud, &[])
+                    .ensure_ready(SidecarKind::TtsCloud, &[], &self.paths)
                     .await
                     .map_err(|e| anyhow!("Failed to start Cloud TTS sidecar: {}", e))?;
 
@@ -188,12 +192,12 @@ impl TtsProvider for CloudTtsSidecarProvider {
 pub struct GoogleTtsProvider(pub CloudTtsSidecarProvider);
 
 impl GoogleTtsProvider {
-    pub fn new(voice: &str, project_override: Option<&str>) -> Result<Self, String> {
-        CloudTtsSidecarProvider::new_google(voice, project_override).map(Self)
+    pub fn new(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
+        CloudTtsSidecarProvider::new_google(voice, project_override, paths).map(Self)
     }
 
-    pub fn new_google(voice: &str, project_override: Option<&str>) -> Result<Self, String> {
-        Self::new(voice, project_override)
+    pub fn new_google(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
+        Self::new(voice, project_override, paths)
     }
 }
 
@@ -220,8 +224,9 @@ impl AzureTtsProvider {
         voice: &str,
         key: &str,
         resource_id: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     ) -> Result<Self, String> {
-        CloudTtsSidecarProvider::new_azure(region_or_endpoint, voice, key, resource_id).map(Self)
+        CloudTtsSidecarProvider::new_azure(region_or_endpoint, voice, key, resource_id, paths).map(Self)
     }
 
     pub fn new_azure(
@@ -229,8 +234,9 @@ impl AzureTtsProvider {
         voice: &str,
         key: &str,
         resource_id: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     ) -> Result<Self, String> {
-        Self::new(region_or_endpoint, voice, key, resource_id)
+        Self::new(region_or_endpoint, voice, key, resource_id, paths)
     }
 }
 
@@ -255,9 +261,10 @@ pub async fn google_synthesize_to_wav(
     speed: f32,
     project_override: Option<&str>,
     target_path: &std::path::Path,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<()> {
     let sidecar_endpoint = global_sidecar_supervisor()
-        .ensure_ready(SidecarKind::TtsCloud, &[])
+        .ensure_ready(SidecarKind::TtsCloud, &[], paths)
         .await
         .map_err(|e| anyhow!("Failed to start Cloud TTS sidecar: {}", e))?;
 
@@ -292,17 +299,32 @@ pub async fn google_synthesize_to_wav(
     Ok(())
 }
 
+/// Parameters for one Azure preview synthesis.
+pub struct AzureSynthesizeRequest<'a> {
+    pub region_or_endpoint: &'a str,
+    pub voice: &'a str,
+    pub key: &'a str,
+    pub resource_id: Option<&'a str>,
+    pub text: &'a str,
+    pub speed: f32,
+    pub target_path: &'a std::path::Path,
+}
+
 pub async fn azure_synthesize_to_wav(
-    region_or_endpoint: &str,
-    voice: &str,
-    key: &str,
-    resource_id: Option<&str>,
-    text: &str,
-    speed: f32,
-    target_path: &std::path::Path,
+    req: AzureSynthesizeRequest<'_>,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<()> {
+    let AzureSynthesizeRequest {
+        region_or_endpoint,
+        voice,
+        key,
+        resource_id,
+        text,
+        speed,
+        target_path,
+    } = req;
     let sidecar_endpoint = global_sidecar_supervisor()
-        .ensure_ready(SidecarKind::TtsCloud, &[])
+        .ensure_ready(SidecarKind::TtsCloud, &[], paths)
         .await
         .map_err(|e| anyhow!("Failed to start Cloud TTS sidecar: {}", e))?;
 

@@ -258,7 +258,7 @@ pub fn on_transcript_final(
                 .read()
                 .map(|s| s.stt.transliterate_enabled)
                 .unwrap_or(false);
-            let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
+            let query = transliterate_if_hi(&raw_query, true, transliterate_enabled, &state.paths);
 
             state.pipeline_accumulator.lock().clear();
             state
@@ -338,7 +338,7 @@ pub fn on_transcript_final(
             .read()
             .map(|s| s.stt.transliterate_enabled)
             .unwrap_or(false);
-        let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
+        let query = transliterate_if_hi(&raw_query, true, transliterate_enabled, &state.paths);
 
         // Non-empty transcript on barge-in cancels the prior turn and advances to a new dialogue turn (RULE-EVT-08A / RULE-EVT-08 §2b).
         state.pipeline.cancel_active_turn();
@@ -459,7 +459,7 @@ pub fn on_transcript_final(
         .read()
         .map(|s| s.stt.transliterate_enabled)
         .unwrap_or(false);
-    let query = transliterate_if_hi(&raw_query, true, transliterate_enabled);
+    let query = transliterate_if_hi(&raw_query, true, transliterate_enabled, &state.paths);
 
     if ctx.pipeline_mode == PipelineMode::Modular && is_duplicate_user_turn(state, &query) {
         log::info!(

@@ -67,7 +67,6 @@ regex = "1.13"                                   # Regular expressions
 encoding_rs = "0.8.35"                           # Character encoding conversions
 base64 = "0.22.1"                                # Base64 encoder/decoder
 sha2 = "0.10"                                    # SHA-256 model verification
-walkdir = "2"                                    # Directory tree traversal
 tar = "0.4"                                      # Tar archive extraction
 flate2 = "1.0"                                   # Gzip decompression
 zip = "2.0"                                      # Zip archive extraction

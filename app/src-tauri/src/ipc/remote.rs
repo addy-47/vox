@@ -83,7 +83,7 @@ pub async fn pair_new_device(
     }
 
     let (payload, qr_data_url, expires_at, expires_at_ms) =
-        mint_pairing_invitation(&state.pairing_coordinator, 7700)
+        mint_pairing_invitation(&state.pairing_coordinator, 7700, &state.paths)
             .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
     Ok(PairNewDeviceDto {
         payload,

@@ -21,6 +21,7 @@ use crate::services::{
 };
 
 pub struct SidecarLlmProvider {
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     model_path: PathBuf,
     ctx_size: u32,
     n_threads: u32,
@@ -28,7 +29,7 @@ pub struct SidecarLlmProvider {
 }
 
 impl SidecarLlmProvider {
-    pub fn new(model_path: &Path, ctx_size: u32, n_threads: u32) -> Result<Self, LlmError> {
+    pub fn new(model_path: &Path, ctx_size: u32, n_threads: u32, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, LlmError> {
         let capabilities = ProviderCapabilities {
             temperature: Support::Supported,
             top_p: Support::Supported,
@@ -41,6 +42,7 @@ impl SidecarLlmProvider {
         };
 
         Ok(Self {
+            paths,
             model_path: model_path.to_path_buf(),
             ctx_size,
             n_threads,
@@ -101,7 +103,7 @@ impl LlmProvider for SidecarLlmProvider {
             ];
 
             let endpoint = global_sidecar_supervisor()
-                .ensure_ready(SidecarKind::Llm, &extra_args)
+                .ensure_ready(SidecarKind::Llm, &extra_args, &self.paths)
                 .await
                 .map_err(|e| LlmError::Engine(format!("Failed to start LLM sidecar: {}", e)))?;
 

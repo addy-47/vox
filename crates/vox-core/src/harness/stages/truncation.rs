@@ -19,6 +19,7 @@ impl TruncationStage {
     /// Returns `(preview_content, truncated, spillover_path)`.
     pub fn apply(
         session_id: i64,
+        paths: &crate::utils::paths::VoxPaths,
         call_id: &str,
         tool_name: &str,
         raw_output: &str,
@@ -45,7 +46,7 @@ impl TruncationStage {
             })
             .collect();
 
-        let spillover_dir = crate::utils::paths::session_tool_outputs_dir(session_id);
+        let spillover_dir = paths.session_tool_outputs_dir(session_id);
         if let Err(e) = std::fs::create_dir_all(&spillover_dir) {
             log::warn!(
                 "[TruncationStage] Failed to create spillover directory {:?}: {}",

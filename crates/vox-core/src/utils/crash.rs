@@ -5,7 +5,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::utils::paths;
 
 /// Kind recorded in the crash filename, so a native abort is distinguishable
 /// from a Rust panic when triaging.
@@ -17,18 +16,13 @@ pub const CRASH_KIND_NATIVE: &str = "native";
 /// This is deliberately a direct `std::fs::write` rather than a `tracing` emit:
 /// the non-blocking tracing worker may itself be the thing that died, and on a
 /// native abort there is no unwind to drain it.
-pub fn write_crash_report(kind: &str, summary: &str, backtrace: &str) -> Option<String> {
-    let crash_dir = paths::try_get().map(|p| p.crashes).unwrap_or_else(|| {
-        // `crashes_dir()` goes through `paths::get()`, which PANICS if paths is
-        // not initialised. When the panic being reported IS a paths init-order
-        // failure, that panics again inside the panic hook, and Rust aborts
-        // ("thread panicked while processing panic") — losing the message and
-        // the backtrace entirely. Fall back to a std path instead of re-panicking.
-        dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("vox")
-            .join("crashes")
-    });
+pub fn write_crash_report(
+    paths: &crate::utils::paths::VoxPaths,
+    kind: &str,
+    summary: &str,
+    backtrace: &str,
+) -> Option<String> {
+    let crash_dir = paths.crashes.clone();
 
     if create_dir_all(&crash_dir).is_err() {
         return None;
@@ -83,7 +77,9 @@ extern "C" fn native_crash_handler(signal: libc::c_int) {
         libc::SIGFPE => "SIGFPE",
         _ => "SIGNAL",
     };
-    let path = write_crash_report(CRASH_KIND_NATIVE, name, &backtrace);
+    let path = CRASH_PATHS
+        .get()
+        .and_then(|p| write_crash_report(p, CRASH_KIND_NATIVE, name, &backtrace));
     log::error!(
         target: "crash",
         "[FATAL NATIVE] {} captured; report: {}",
@@ -99,7 +95,11 @@ extern "C" fn native_crash_handler(signal: libc::c_int) {
     }
 }
 
-pub fn install_native_crash_handler() {
+static CRASH_PATHS: std::sync::OnceLock<std::sync::Arc<crate::utils::paths::VoxPaths>> =
+    std::sync::OnceLock::new();
+
+pub fn install_native_crash_handler(paths: std::sync::Arc<crate::utils::paths::VoxPaths>) {
+    let _ = CRASH_PATHS.set(paths);
     #[cfg(target_os = "linux")]
     INSTALL.call_once(|| unsafe {
         for sig in [

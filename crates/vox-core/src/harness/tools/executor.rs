@@ -106,6 +106,7 @@ impl ToolExecutor {
         let (preview_content, truncated, spillover_path) =
             crate::harness::stages::truncation::TruncationStage::apply(
                 ctx.session_id,
+                &ctx.app_state.paths,
                 &call.id,
                 &call.name,
                 &result.content,

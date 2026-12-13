@@ -14,7 +14,6 @@ use vox_core::persistence::{
             search_history as db_search_history, update_session_metadata,
         },
     };
-use vox_core::utils::paths;
 
 pub use vox_core::persistence::sessions::{HistorySearchHit, SessionRow, TurnRow};
 pub use crate::{ipc::pipeline::ContinueSessionResult};
@@ -24,7 +23,7 @@ pub use crate::{ipc::pipeline::ContinueSessionResult};
 pub async fn get_transcript_history(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<String>, VoxIpcError> {
-    let file_path = paths::dictation_history_file();
+    let file_path = state.paths.dictation_history_file();
     if !file_path.exists() {
         return Ok(Vec::new());
     }
@@ -156,7 +155,7 @@ pub async fn delete_session<R: tauri::Runtime>(
         .connect_with_foreign_keys()
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
-    delete_session_row(&conn, session_id, hard.unwrap_or(false))
+    delete_session_row(&conn, session_id, hard.unwrap_or(false), &state.paths)
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
 
@@ -235,7 +234,7 @@ pub async fn read_artifact(
         .map_err(|e| VoxIpcError::Database(e.to_string()))?
         .ok_or_else(|| VoxIpcError::NotFound(format!("Artifact {} not found", artifact_id)))?;
 
-    let path = paths::brain_artifacts_dir(summary.session_id).join(&summary.filename);
+    let path = state.paths.brain_artifacts_dir(summary.session_id).join(&summary.filename);
     let _guard = state.file_locks.read_lock(&path).await;
     let content = tokio::fs::read_to_string(&path).await?;
 

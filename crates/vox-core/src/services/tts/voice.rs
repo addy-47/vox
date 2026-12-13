@@ -25,7 +25,6 @@ use crate::{
             EDGE_TTS_USER_AGENT, EDGE_TTS_VOICES_URL_BASE, TTS_SAMPLE_RATE,
         },
     },
-    utils::paths::model_dir,
 };
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -292,11 +291,11 @@ pub fn write_pcm_to_wav(
 }
 
 /// Pre-bake Chatterbox speaker embedding tensors from a source reference WAV.
-pub fn pre_bake_speaker_tensors(source_wav: &Path, baked_dir: &Path) -> Result<(), String> {
+pub fn pre_bake_speaker_tensors(source_wav: &Path, baked_dir: &Path, paths: &crate::utils::paths::VoxPaths) -> Result<(), String> {
     create_dir_all(baked_dir)
         .map_err(|e| format!("Failed to create baked voice directory: {}", e))?;
 
-    let tts_model_dir = model_dir(CHATTERBOX_MODEL_DIR);
+    let tts_model_dir = paths.model_dir(CHATTERBOX_MODEL_DIR);
     let model_dir_str = tts_model_dir.to_string_lossy().to_string();
 
     tokio::task::block_in_place(|| {
@@ -305,6 +304,7 @@ pub fn pre_bake_speaker_tensors(source_wav: &Path, baked_dir: &Path) -> Result<(
                 .ensure_ready(
                     sidecar::SidecarKind::TtsClone,
                     &[("--model-dir", &model_dir_str)],
+                    paths,
                 )
                 .await
                 .map_err(|e| format!("Failed to start Chatterbox sidecar: {}", e))?;
@@ -1265,9 +1265,9 @@ pub async fn sync_azure_tts_voices_to_db(
 }
 
 /// Queries Google `voices:list` for streaming-capable Chirp 3: HD English voices via the sidecar.
-pub async fn fetch_remote_google_voices() -> Result<Vec<EdgeTtsVoiceEntry>, String> {
+pub async fn fetch_remote_google_voices(paths: &crate::utils::paths::VoxPaths) -> Result<Vec<EdgeTtsVoiceEntry>, String> {
     let sidecar_endpoint = sidecar::global_sidecar_supervisor()
-        .ensure_ready(sidecar::SidecarKind::TtsCloud, &[])
+        .ensure_ready(sidecar::SidecarKind::TtsCloud, &[], paths)
         .await
         .map_err(|e| format!("Google TTS sidecar not ready: {}", e))?;
 
@@ -1310,8 +1310,8 @@ pub async fn fetch_remote_google_voices() -> Result<Vec<EdgeTtsVoiceEntry>, Stri
 }
 
 /// Syncs live Google voices into the Turso voices table in a single transaction.
-pub async fn sync_google_tts_voices_to_db(conn: &turso::Connection) -> anyhow::Result<usize> {
-    let voices = fetch_remote_google_voices()
+pub async fn sync_google_tts_voices_to_db(conn: &turso::Connection, paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<usize> {
+    let voices = fetch_remote_google_voices(paths)
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     let count = voices.len();

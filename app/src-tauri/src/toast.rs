@@ -26,8 +26,9 @@ pub fn show_toast<R: tauri::Runtime>(
     message: &str,
     severity: Severity,
     duration_ms: Option<u64>,
+    _paths: &vox_core::utils::paths::VoxPaths,
 ) -> ToastDeliveryOutcome {
-    dispatch_native_notification(title, message, severity, duration_ms)
+    dispatch_native_notification(title, message, severity, duration_ms, _paths)
 }
 
 /// Dispatches a native OS desktop notification across supported target operating systems.
@@ -36,13 +37,14 @@ pub fn dispatch_native_notification(
     message: &str,
     _severity: Severity,
     duration_ms: Option<u64>,
+    _paths: &vox_core::utils::paths::VoxPaths,
 ) -> ToastDeliveryOutcome {
     let formatted_title = title.to_string();
     let formatted_message = format_notification_body(message);
 
     #[cfg(target_os = "linux")]
     {
-        dispatch_linux_notification(&formatted_title, &formatted_message, duration_ms)
+        dispatch_linux_notification(&formatted_title, &formatted_message, duration_ms, _paths)
     }
 
     #[cfg(target_os = "macos")]
@@ -74,8 +76,9 @@ fn dispatch_linux_notification(
     title: &str,
     message: &str,
     duration_ms: Option<u64>,
+    paths: &vox_core::utils::paths::VoxPaths,
 ) -> ToastDeliveryOutcome {
-    let icon_path = vox_core::utils::paths::notification_icon();
+    let icon_path = paths.notification_icon();
     let duration_str = duration_ms.unwrap_or(3500).to_string();
 
     let mut cmd = Command::new("notify-send");
@@ -180,13 +183,14 @@ pub fn show_replaceable_toast(
     message: &str,
     _severity: Severity,
     duration_ms: u64,
+    _paths: &vox_core::utils::paths::VoxPaths,
 ) -> u32 {
     let formatted_title = title.to_string();
     let formatted_message = format_notification_body(message);
 
     #[cfg(target_os = "linux")]
     {
-        first_show_linux(&formatted_title, &formatted_message, duration_ms)
+        first_show_linux(&formatted_title, &formatted_message, duration_ms, _paths)
     }
 
     #[cfg(target_os = "macos")]
@@ -221,6 +225,7 @@ pub fn update_replaceable_toast(
     message: &str,
     _severity: Severity,
     duration_ms: u64,
+    _paths: &vox_core::utils::paths::VoxPaths,
 ) {
     if server_id == 0 {
         return;
@@ -230,7 +235,7 @@ pub fn update_replaceable_toast(
 
     #[cfg(target_os = "linux")]
     {
-        replace_linux(server_id, &formatted_title, &formatted_message, duration_ms);
+        replace_linux(server_id, &formatted_title, &formatted_message, duration_ms, _paths);
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -247,8 +252,13 @@ pub fn update_replaceable_toast(
 
 /// Dispatches a first-show Linux card and captures the server ID via `notify-send --print-id`.
 #[cfg(target_os = "linux")]
-fn first_show_linux(title: &str, message: &str, duration_ms: u64) -> u32 {
-    let icon_path = vox_core::utils::paths::notification_icon();
+fn first_show_linux(
+    title: &str,
+    message: &str,
+    duration_ms: u64,
+    paths: &vox_core::utils::paths::VoxPaths,
+) -> u32 {
+    let icon_path = paths.notification_icon();
     let duration_str = duration_ms.to_string();
 
     let mut cmd = Command::new("notify-send");
@@ -276,8 +286,14 @@ fn first_show_linux(title: &str, message: &str, duration_ms: u64) -> u32 {
 
 /// Replaces a live Linux card in place via `notify-send --replace-id`.
 #[cfg(target_os = "linux")]
-fn replace_linux(server_id: u32, title: &str, message: &str, duration_ms: u64) {
-    let icon_path = vox_core::utils::paths::notification_icon();
+fn replace_linux(
+    server_id: u32,
+    title: &str,
+    message: &str,
+    duration_ms: u64,
+    paths: &vox_core::utils::paths::VoxPaths,
+) {
+    let icon_path = paths.notification_icon();
     let duration_str = duration_ms.to_string();
 
     let mut cmd = Command::new("notify-send");

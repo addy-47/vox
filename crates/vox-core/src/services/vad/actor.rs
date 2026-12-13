@@ -118,6 +118,7 @@ pub struct VadActorState {
 /// Configuration settings for the VAD actor.
 #[derive(Debug, Clone)]
 pub struct VadActorConfig {
+    pub paths: Arc<crate::utils::paths::VoxPaths>,
     pub initial_threshold: f32,
     pub initial_noise_gate: f32,
     pub initial_silence_duration_ms: u32,
@@ -156,6 +157,7 @@ impl VadActorState {
         speech_onset_ms: u32,
         mode: InteractionMode,
         audio_mode: AudioOutputMode,
+        paths: &crate::utils::paths::VoxPaths,
     ) -> Self {
         let operational_mode = match mode {
             InteractionMode::Passive => VadOperationalMode::ContinuousSegmentation,
@@ -186,13 +188,11 @@ impl VadActorState {
             pre_roll_buffer: PreRollBuffer::new(VAD_PRE_ROLL_CAPACITY),
             realtime_tx: None,
             turn_detector: {
-                crate::utils::paths::try_get().and_then(|paths| {
-                    let smart_turn_path = paths
-                        .models
-                        .join(super::MODEL_DIR_VAD)
-                        .join(super::MODEL_FILE_SMART_TURN);
-                    super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok()
-                })
+                let smart_turn_path = paths
+                    .models
+                    .join(super::MODEL_DIR_VAD)
+                    .join(super::MODEL_FILE_SMART_TURN);
+                super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok()
             },
             noise_floor_ema: 0.002,
             onset_score: 0.0,
@@ -415,6 +415,7 @@ where
             config.initial_speech_onset_ms,
             config.initial_mode,
             config.initial_audio_mode,
+            &config.paths,
         );
         let mut filter_bank = FilterBank::new(16000.0);
         let mut chunk = vec![0.0f32; VAD_CHUNK_SIZE];
@@ -530,6 +531,11 @@ mod tests {
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
+            &crate::utils::paths::VoxPaths::resolve(
+                crate::utils::paths::HostPathsConfig::from_app_data_dir(
+                    std::env::temp_dir(),
+                ),
+            ),
         );
         state.window_buffer = (0..1000).map(|i| i as f32).collect();
         state

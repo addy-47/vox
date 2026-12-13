@@ -29,7 +29,7 @@ use crate::{
         memory::compaction::runner::run_compaction,
         notifications::{notify, Action, ActionPayload, NotificationCategory, NotificationParams},
     },
-    utils::{json::parse_unified_compaction_json, paths::get},
+    utils::json::parse_unified_compaction_json,
 };
 
 /// Summary of a successfully executed compaction slice.
@@ -158,7 +158,7 @@ impl CompactionCoordinator {
             .map(|s| (s.llm.clone(), s.providers.llm.clone()))
             .unwrap_or_default();
 
-        let active_provider = match resolve_llm_provider(&llm_settings, Some(&llm_providers)) {
+        let active_provider = match resolve_llm_provider(&llm_settings, Some(&llm_providers), &state.paths) {
             Some(p) => p,
             None => {
                 let err_msg = "Failed to initialize LLM provider for compaction";
@@ -350,14 +350,16 @@ pub fn build_history_messages(turns: &[TurnRow], prior_summary: Option<&str>) ->
 fn resolve_llm_provider(
     settings: &LlmSettings,
     providers: Option<&LlmProvidersConfig>,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Option<Box<dyn LlmProvider>> {
-    let models_dir = get().models.clone();
+    let models_dir = paths.models.clone();
     let llm_path = models_dir.join(QWEN_MODEL_DIR).join(QWEN_MODEL_FILE);
     create_llm_provider_from_llm_settings(
         settings,
         providers,
         &llm_path,
         DEFAULT_LLM_CONTEXT_WINDOW,
+        paths,
     )
     .ok()
 }

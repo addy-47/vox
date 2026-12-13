@@ -23,8 +23,7 @@ use tokio::sync::RwLock as AsyncRwLock;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    utils::paths,
-    services::{
+        services::{
         audio::{
             device::{resolve_audio_host, resolve_output_device_and_config, AudioStream},
             resampler::upsample_2x_into,
@@ -60,6 +59,7 @@ pub fn spawn_controller_audio_runtime(
     audio_link: Arc<dyn RemoteLink>,
     cancel: CancellationToken,
     vad_settings: VadSettings,
+    paths: &crate::utils::paths::VoxPaths,
 ) -> Result<()> {
     log::info!("[Remote::ControllerAudio] Spawning controller audio runtime");
 
@@ -145,7 +145,7 @@ pub fn spawn_controller_audio_runtime(
     let audio_stream = AudioStream::new(shared_prod, Arc::clone(&ingestion_gate))?;
     audio_stream.start()?;
 
-    let models_dir = paths::get().models.clone();
+    let models_dir = paths.models.clone();
     let vad_init =
         create_vad_instance_from_settings(&vad_settings, &models_dir).unwrap_or_else(|e| {
             log::warn!("[Remote::ControllerAudio] VAD init error: {e}; falling back to Earshot");

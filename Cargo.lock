@@ -9591,7 +9591,6 @@ dependencies = [
  "tracing-subscriber",
  "turso",
  "uuid",
- "walkdir",
  "zeroize",
  "zip",
 ]

@@ -199,6 +199,7 @@ impl BackgroundTaskManager {
     pub fn spawn_supervised_task(
         &self,
         runtime_handle: &tokio::runtime::Handle,
+        paths: &crate::utils::paths::VoxPaths,
         session_id: i64,
         tool_call_id: Option<String>,
         command: String,
@@ -208,10 +209,10 @@ impl BackgroundTaskManager {
             session_id,
             &uuid::Uuid::new_v4().to_string()[..8]
         );
-        let tasks_dir = crate::utils::paths::session_tasks_dir(session_id);
+        let tasks_dir = paths.session_tasks_dir(session_id);
         std::fs::create_dir_all(&tasks_dir)?;
 
-        let log_path = crate::utils::paths::task_log_path(session_id, &task_id);
+        let log_path = paths.task_log_path(session_id, &task_id);
         let log_file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)

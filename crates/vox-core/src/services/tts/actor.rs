@@ -221,6 +221,7 @@ pub struct TtsWarmUpHandles<'a> {
 
 /// Immutable configuration parameters for warming up the TTS worker actor.
 pub struct TtsWarmUpConfig<'a> {
+    pub paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     pub settings: &'a TtsSettings,
     pub providers: Option<&'a TtsProvidersConfig>,
     pub super_tts_path: &'a Path,
@@ -245,6 +246,7 @@ pub fn warm_up_tts(
         cfg.super_tts_path,
         cfg.reference_audio,
         cfg.speed,
+        cfg.paths,
     )?;
 
     let (tx, rx) = mpsc::channel::<TtsCommand>();
