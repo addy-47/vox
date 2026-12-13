@@ -10,8 +10,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_SRC_TAURI="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PROJECT_ROOT="$(cd "${APP_SRC_TAURI}/../.." && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+APP_SRC_TAURI="${PROJECT_ROOT}/app/src-tauri"
 
 SERVER_FILE="${PROJECT_ROOT}/temp/server.txt"
 

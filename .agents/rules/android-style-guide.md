@@ -14,8 +14,8 @@ Durable architectural invariants, hardware platform contracts, and confirmed tec
 ### 1.1 Dual-Target Compile Gate
 Every code change touching cross-platform paths must pass the compile gate:
 ```bash
-cd app/src-tauri && ./scripts/verify-targets.sh          # Desktop + Android
-cd app/src-tauri && ./scripts/verify-targets.sh desktop  # Desktop only (when NDK absent)
+./scripts/verify-targets.sh          # Desktop + Android (from repo root)
+./scripts/verify-targets.sh desktop  # Desktop only (when NDK absent)
 ```
 - Compiles desktop and `aarch64-linux-android` sequentially in `--release` mode with `-D warnings`.
 - A task is unverified until this gate exits with code 0.

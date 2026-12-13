@@ -35,8 +35,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SHELL_PKG_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-REPO_DIR="$(cd "$SHELL_PKG_DIR/../.." && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+SHELL_PKG_DIR="$REPO_DIR/app/src-tauri"
 
 # Src roots (env-overridable for scratch-probe runs; defaults are the real trees).
 export LINT_ARCH_SHELL_SRC="${LINT_ARCH_SHELL_SRC:-$SHELL_PKG_DIR/src}"

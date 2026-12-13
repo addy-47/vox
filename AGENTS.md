@@ -17,7 +17,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 | ---- | ----- |
 | `app/src-tauri/src/` | No test logic. No benchmarks. Rust grammar order: `backend-style-guide.md §2.1`. |
 | `app/src-tauri/tests/` | Named `<feature>_test.rs`. Public `vox_lib` API only. |
-| `app/src-tauri/scripts/verify-targets.sh` | **The compile gate.** Always use this — never bare `cargo check` on a cross target. |
+| `scripts/verify-targets.sh` | **The compile gate.** Always use this — never bare `cargo check` on a cross target. |
 | `.agents/rules/` | Read the relevant rule file before acting in any named role. `android-style-guide.md` is mandatory for any change touching `cpal`, tray/menu, dictation, `utils/paths.rs`, model loading, `Cargo.toml` target tables, or any `cfg(`. |
 | `docs/specs/` | Authoritative behavioral contracts — SSOT. Never contradict. |
 | `docs/plans/phase15/` | Active phase. Plans and `work_log.md` live here. |
@@ -32,7 +32,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 
 0. **Compile Gate:** Always use script below , NEVER any shallow or ad-hoc cargo checks WITHOUT --release TO VERIFY AS THEY WILL COMPILE IN DEBUG AND WILL NOT USE OUR CACHE.
    ```bash
-   cd app/src-tauri && ./scripts/verify-targets.sh
+   ./scripts/verify-targets.sh
    ```
 1. **Sequential + Release:** Run benchmarks, evals, test suites, or any cargo command one at a time. Always `--release`.
 2. **Test runner (`cargo-nextest`):**

@@ -28,8 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-APP_SRC_TAURI = SCRIPT_DIR.parent
-PROJECT_ROOT = APP_SRC_TAURI.parent.parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+APP_SRC_TAURI = PROJECT_ROOT / "app" / "src-tauri"
 DEFAULT_MUTANTS = APP_SRC_TAURI / "tests" / "assets" / "mutants.json"
 DEFAULT_REPORT = PROJECT_ROOT / "docs" / "tests" / "mutation_report.md"
 SERVER_FILE = PROJECT_ROOT / "temp" / "server.txt"
@@ -155,7 +155,7 @@ def write_report(results, mode, mutants_path, smoke, phase=None):
         "**Status:** " + (phase or ("SMOKE TEST ONLY — not a full campaign" if smoke else "FULL CAMPAIGN")),
         f"**Mode:** {mode}  ",
         f"**Mutant set:** `{display_path(mutants_path)}`  ",
-        f"**Runner:** `app/src-tauri/scripts/mutation-runner.py`",
+        f"**Runner:** `scripts/mutation-runner.py`",
         "",
         "| Mutant | Test | Killed | Seconds | Note |",
         "| :--- | :--- | :---: | ---: | :--- |",

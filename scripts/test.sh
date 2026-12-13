@@ -14,7 +14,12 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_DIR}"
+
+SHELL_TESTS="${REPO_DIR}/app/src-tauri/tests"
+CORE_TESTS="${REPO_DIR}/crates/vox-core/tests"
 
 TIER="${1:-default}"
 SEAM="${2:-}"
@@ -37,7 +42,11 @@ run() {
 }
 
 binaries() {
-  find tests -maxdepth 1 -name '*_test.rs' -printf '%f\n' | sed 's/\.rs$//' | sort
+  # Seam binaries live in two trees since the B3 migration (shell-bound
+  # seams stay in app/src-tauri/tests; pure seams moved to vox-core).
+  { find "${SHELL_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n';
+    find "${CORE_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n'; } \
+    | sed 's/\.rs$//' | sort -u
 }
 
 is_remote() {
@@ -48,7 +57,7 @@ is_remote() {
 }
 
 in_default_tier() {
-  grep -qxF "$1" tests/tier-default.txt 2>/dev/null
+  grep -qxF "$1" "${SHELL_TESTS}/tier-default.txt" 2>/dev/null
 }
 
 echo "VOX_MODELS_DIR=$VOX_MODELS_DIR"
@@ -68,7 +77,7 @@ case "$TIER" in
       [ -z "$t" ] && continue
       case "$t" in \#*) continue ;; esac
       run --test "$t"
-    done < tests/tier-default.txt
+    done < "${SHELL_TESTS}/tier-default.txt"
     ;;
   models)
     # Every non-remote binary, with model weights reachable. Default-tier binaries are

@@ -30,7 +30,7 @@ You own the Vox native Rust backend (`crates/vox-core/src/`, `cli/`, and `app/sr
    - **Batch First, Compile Once:** Implement all batch files before invoking `cargo`. Incremental compile loops per file or batch are strictly forbidden.
 3. **Verification Gate:**
    - 🛑 **HARD BAN: NEVER RUN 'cargo nextest list' UNDER ANY CIRCUMSTANCES.** It hangs in headless agent shells.
-   - Run `cd app/src-tauri && ./scripts/verify-targets.sh`.
+   - Run `./scripts/verify-targets.sh` (from repo root).
    - Verify zero warnings under `-D warnings`.
    - When running tests to verify implementation, run the target test binary once. Do NOT loop individual subtests.
 

@@ -11,7 +11,7 @@
 #   scripts/verify-targets.sh desktop         # desktop only (no NDK needed)
 #   scripts/verify-targets.sh link            # + Android RELEASE LINK (slow, ~20min cold)
 #
-# The toolchain env lives in `scripts/android-env.sh` — this script sources it.
+# The toolchain env lives in `app/src-tauri/scripts/android-env.sh` — this script sources it.
 # Source that file directly before running `pnpm tauri android build`, which does
 # NOT set BINDGEN_EXTRA_CLANG_ARGS on its own.
 #
@@ -19,13 +19,15 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_DIR}"
 
 MODE="${1:-both}"
 
 # First gate: Static architectural invariants
-echo "==> backend architectural invariant lint: ./scripts/lint-arch.sh"
-./scripts/lint-arch.sh
+echo "==> backend architectural invariant lint: ${REPO_DIR}/scripts/lint-arch.sh"
+"${REPO_DIR}/scripts/lint-arch.sh"
 
 # `-D warnings` is essential: plain `cargo clippy` exits 0 even when it prints
 # warnings, so without it the success message could lie. It applies to workspace
@@ -38,11 +40,11 @@ echo "==> backend architectural invariant lint: ./scripts/lint-arch.sh"
 # reuses the same fingerprint/cache instead of recompiling Vox on every flag
 # change. clippy and cargo build use different rustc wrappers, so one rebuild
 # between the clippy pass and the build pass is possible.
-echo "==> desktop clippy (all targets): cargo clippy --all-targets --release --no-default-features -D warnings -D clippy::disallowed_methods"
-cargo clippy --all-targets --release --no-default-features -- -D warnings -D clippy::disallowed_methods
+echo "==> desktop clippy (all targets): cargo clippy -p vox-core -p Vox --all-targets --release --no-default-features -D warnings -D clippy::disallowed_methods"
+cargo clippy -p vox-core -p Vox --all-targets --release --no-default-features -- -D warnings -D clippy::disallowed_methods
 
 echo "==> desktop build (Vox binary + sidecars)"
-cargo build --release --no-default-features --bin Vox
+cargo build -p Vox --bin Vox --release --no-default-features
 cargo build --release --no-default-features -p vox-llm -p vox-tts-clone -p vox-tts-cloud
 
 if [[ "$MODE" == "desktop" ]]; then
@@ -51,11 +53,11 @@ if [[ "$MODE" == "desktop" ]]; then
     exit 0
 fi
 
-# shellcheck source=scripts/android-env.sh
-source ./scripts/android-env.sh
+# shellcheck source=app/src-tauri/scripts/android-env.sh
+source "${REPO_DIR}/app/src-tauri/scripts/android-env.sh"
 
-echo "==> android: cargo clippy --target aarch64-linux-android --lib --release -D warnings -D clippy::disallowed_methods"
-cargo clippy --target "$ANDROID_TARGET" --lib --release -- -D warnings -D clippy::disallowed_methods
+echo "==> android: cargo clippy -p vox-core -p Vox --target aarch64-linux-android --lib --release -D warnings -D clippy::disallowed_methods"
+cargo clippy -p vox-core -p Vox --target "$ANDROID_TARGET" --lib --release -- -D warnings -D clippy::disallowed_methods
 
 echo
 echo "OK: both targets compile with 0 warnings / 0 errors."
@@ -66,9 +68,9 @@ if [[ "$MODE" == "link" ]]; then
     # This is the gate that caught duplicate ggml symbols between llama-cpp-sys-4
     # and chatterbox-rs, which `cargo check` structurally cannot see.
     echo
-    echo "==> android release LINK: cargo build --target aarch64-linux-android --release --bin Vox"
-    cargo build --target "$ANDROID_TARGET" --release --bin Vox
+    echo "==> android release LINK: cargo build -p Vox --target aarch64-linux-android --release --bin Vox"
+    cargo build -p Vox --target "$ANDROID_TARGET" --release --bin Vox
     echo
     echo "OK: arm64-v8a binary linked."
-    file "target/$ANDROID_TARGET/release/Vox"
+    file "${REPO_DIR}/app/src-tauri/target/$ANDROID_TARGET/release/Vox"
 fi
