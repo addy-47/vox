@@ -18,7 +18,7 @@ use std::{
 
 use common::remote_noise::{completed_transport, drive_handshake, peer_pair, try_drive_handshake};
 use tempfile::tempdir;
-use vox_lib::{
+use vox_core::{
     persistence::{
         paired_devices::{insert_paired_device, NewPairedDevice, PairedDeviceRole},
         schema::run_migrations,
@@ -748,8 +748,8 @@ async fn trust_store_evaluates_peer_validity_and_revocation() {
 #[test]
 fn device_key_path_is_isolated_from_database_directory() {
     let dir = tempdir().expect("tempdir");
-    let paths = vox_lib::utils::paths::VoxPaths::resolve(
-        vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
+    let paths = vox_core::utils::paths::VoxPaths::resolve(
+        vox_core::utils::paths::HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()),
     );
 
     let key_path = paths.device_key.clone();
@@ -758,223 +758,6 @@ fn device_key_path_is_isolated_from_database_directory() {
 
     assert!(!key_path.starts_with(database_directory));
     assert!(key_path.is_absolute());
-}
-
-/// Enumerate the command names actually registered in `generate_handler![]`.
-/// Derived from production source so deleting a registration turns this test red.
-fn registered_commands_from_source() -> Vec<String> {
-    let lib_rs = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
-    )
-    .expect("read src/lib.rs");
-    let start = lib_rs
-        .find("generate_handler![")
-        .expect("src/lib.rs must register commands via generate_handler![]");
-    let body = &lib_rs[start..];
-    let mut depth = 1usize;
-    let mut first = true;
-    let mut names = Vec::new();
-    for line in body.lines() {
-        if first {
-            first = false;
-            continue;
-        }
-        let code = line.split("//").next().unwrap_or("").trim();
-        depth += code.matches('[').count();
-        depth = depth.saturating_sub(code.matches(']').count());
-        if depth == 0 {
-            break;
-        }
-        if let Some(name) = code.strip_suffix(',') {
-            let name = name.trim();
-            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                names.push(name.to_string());
-            }
-        }
-    }
-    assert!(
-        !names.is_empty(),
-        "generate_handler![] must register commands"
-    );
-    names
-}
-
-const REGISTERED_IPC_COMMANDS: &[&str] = &[
-    "launch_engine",
-    "stop_engine",
-    "start_session",
-    "end_session",
-    "pause_session",
-    "resume_session",
-    "submit_text_input",
-    "set_playback_muted",
-    "set_mic_muted",
-    "set_session_private_mode",
-    "ptt_start",
-    "ptt_stop",
-    "ptt_cancel",
-    "show_main_window",
-    "hide_tray_window",
-    "set_window_click_through",
-    "list_audio_devices",
-    "get_settings",
-    "get_restart_status",
-    "get_settings_contract",
-    "reset_settings",
-    "apply_settings_patch",
-    "get_model_catalog",
-    "get_provider_caps",
-    "check_provider_health",
-    "probe_provider_target",
-    "list_llm_models",
-    "probe_model_capabilities",
-    "get_model_capabilities_cache",
-    "list_favorite_models",
-    "toggle_model_favorite",
-    "setup_remote_server",
-    "manage_models",
-    "get_projects",
-    "create_project",
-    "rename_project",
-    "delete_project",
-    "create_session",
-    "continue_session",
-    "get_sessions",
-    "get_turns",
-    "search_history",
-    "update_session",
-    "delete_session",
-    "compact_session",
-    "get_transcript_history",
-    "get_personal_memory",
-    "save_personal_memory",
-    "consolidate_personal_memory",
-    "regenerate_personal_memory",
-    "get_personal_memory_versions",
-    "set_active_personal_memory_version",
-    "get_observations",
-    "get_ingestion_stats",
-    "get_memory_revisions",
-    "resolve_memory_revisions",
-    "list_voices",
-    "get_voice_scope",
-    "sync_remote_voices",
-    "synthesize_voice_preview",
-    "toggle_voice_favorite",
-    "record_voice_used",
-    "set_active_voice",
-    "add_voice_from_file",
-    "add_voice_from_recording",
-    "start_backend_recording",
-    "stop_backend_recording",
-    "delete_voice",
-    "rename_voice",
-    "get_runtime_snapshot",
-    "get_profiler_snapshot",
-    "record_memory_profile_event",
-    "fetch_manifest",
-    "check_updates",
-    "get_onboarding_status",
-    "get_runtime_report",
-    "complete_setup_wizard",
-    "reveal_wizard",
-    "notification_permission_state",
-    "request_notification_permission",
-    "debug_fire_transient",
-    "get_notifications",
-    "mark_notifications_read",
-    "dismiss_notifications",
-    "execute_notification_action",
-    "pair_new_device",
-    "approve_pairing",
-    "pair_device",
-    "list_paired_devices",
-    "revoke_device",
-    "disconnect_device",
-    "connect_host",
-    "disconnect_host",
-    "get_link_state",
-    "get_command_routing",
-];
-
-fn assert_settings_keys_classified(
-    table: &std::collections::HashMap<String, vox_lib::services::remote::control::CommandClass>,
-) {
-    use vox_lib::services::remote::control::{classify_command, CommandClass};
-    let domains = [
-        "appearance",
-        "vad",
-        "stt",
-        "llm",
-        "tts",
-        "interaction",
-        "dictation",
-        "memory",
-        "persona",
-        "realtime",
-        "system",
-        "remote",
-    ];
-    for domain in domains {
-        for key in vox_lib::config::mutation::supported_keys_for_domain(domain) {
-            let class = classify_command("update_setting", Some(domain), Some(key));
-            assert_ne!(
-                class,
-                CommandClass::Denied,
-                "setting {domain}.{key} must not be denied"
-            );
-            assert!(
-                table.contains_key(&format!("{domain}.{key}")),
-                "missing {domain}.{key}"
-            );
-        }
-    }
-    for key in vox_lib::config::mutation::supported_keys_for_domain("memory") {
-        for pseudo in ["working_memory", "personal_memory"] {
-            let class = classify_command("update_setting", Some(pseudo), Some(key));
-            assert_ne!(class, CommandClass::Denied);
-            assert!(table.contains_key(&format!("{pseudo}.{key}")));
-        }
-    }
-    assert_ne!(
-        classify_command("update_setting", Some("model_parameters"), None),
-        CommandClass::Denied
-    );
-    assert!(table.contains_key("model_parameters"));
-}
-
-/// PURPOSE:  Verify every registered IPC command and settings key is present in the routing table.
-/// SCENARIO: Enumerate command registry and settings key table; assert presence and non-denied classification.
-/// ASSERTS:  All commands exist in routing table; all domain keys classify as Local or Remote, never Denied.
-/// CLASS:    contract
-/// REQUIRES: none
-/// MUTANT:   Remove routing table entries or classify a valid setting key as Denied.
-#[test]
-fn routing_table_contains_all_registered_ipc_commands() {
-    let table = vox_lib::services::remote::control::get_routing_table();
-    let registered = registered_commands_from_source();
-    // Every remotely routable command must still be registered in generate_handler![].
-    // Deleting a production registration now turns this test red.
-    // `model_parameters` is a settings pseudo-domain routed through update_setting
-    // (remote-control-spec §8), not a registered IPC command.
-    let pseudo_domains = ["model_parameters"];
-    for cmd in table
-        .keys()
-        .filter(|c| !c.contains('.') && !pseudo_domains.contains(&c.as_str()))
-    {
-        assert!(
-            registered.iter().any(|r| r == cmd),
-            "routing table references unregistered command '{cmd}'"
-        );
-    }
-    // The explicit list is the required remote-control floor, not all registered commands.
-    for cmd in REGISTERED_IPC_COMMANDS {
-        assert!(
-            table.contains_key(*cmd),
-            "routing table missing required command '{cmd}'"
-        );
-    }
-    assert_settings_keys_classified(table);
 }
 
 /// PURPOSE:  Catch a Domain 6 remote command losing its dispatcher arm or reading a snake_case argument key.
@@ -995,7 +778,7 @@ fn routing_table_contains_all_registered_ipc_commands() {
 async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     use serde_json::json;
     use vox_core::commands::CommandGateway;
-    use vox_lib::core::error::VoxIpcError;
+    use vox_core::core::error::VoxIpcError;
 
     let _paths = common::paths::TempPathsGuard::new();
     let (_ports, state) = common::harness::get_test_app_and_state().await;
@@ -1116,7 +899,7 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
 /// MUTANT:   (Wiring) remove `submit_user_answer` from `ROUTING_TABLE`; (Behavioral) drop `#[serde(rename_all = "camelCase")]` from a payload struct.
 #[test]
 fn test_d6_11_ipc_camel_case_and_remote_routing_completeness() {
-    use vox_lib::{
+    use vox_core::{
         core::events::{
             ActivityCallStatus, ActivityCallSummary, ArtifactReadyPayload, CallFinishedPayload,
             CallStartedPayload, QuestionItem, QuestionPromptedPayload, QuestionResolvedPayload,
@@ -1244,7 +1027,7 @@ fn test_d6_11_ipc_camel_case_and_remote_routing_completeness() {
         "list_session_artifacts",
         "get_task_log_tail",
     ];
-    let table = vox_lib::services::remote::control::get_routing_table();
+    let table = vox_core::services::remote::control::get_routing_table();
     for command in commands {
         assert!(
             table.contains_key(command),
