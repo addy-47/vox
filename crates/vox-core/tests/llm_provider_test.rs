@@ -17,7 +17,7 @@ use std::sync::{
 };
 
 use parking_lot::Mutex;
-use vox_lib::{
+use vox_core::{
     core::{
         defaults::DEFAULT_SYSTEM_PROMPT_MODULAR,
         events::{EventSink, IpcEvent, PipelineMode, TrayWindowAction},
@@ -603,7 +603,7 @@ async fn stream_routing_coalesces_token_ipc_without_loss() {
 
         assert!(matches!(
             join,
-            Ok(vox_lib::harness::stages::streaming::StreamPassOutcome::Completed { .. })
+            Ok(vox_core::harness::stages::streaming::StreamPassOutcome::Completed { .. })
         ));
 
         let payloads: Vec<String> = captured

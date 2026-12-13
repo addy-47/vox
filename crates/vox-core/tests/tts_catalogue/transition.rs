@@ -18,7 +18,7 @@ use std::{
 };
 
 use ringbuf::traits::Consumer;
-use vox_lib::{
+use vox_core::{
     core::{events::VoxEvent, state::InteractionState},
     harness::{Harness, TRANSITION_MESSAGES_EN},
     pipeline::{assistant::transcript::on_transcript_final, RoutingContext},
@@ -304,7 +304,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
             "You are a helpful voice assistant.".to_string(),
             None,
             &settings,
-            vox_lib::harness::LlmExecutionParams {
+            vox_core::harness::LlmExecutionParams {
                 context_window: 8192,
                 max_output_tokens: Some(512),
                 reasoning_enabled: false,
@@ -387,7 +387,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
             "System prompt for new session".to_string(),
             None,
             &settings,
-            vox_lib::harness::LlmExecutionParams {
+            vox_core::harness::LlmExecutionParams {
                 context_window: 8192,
                 max_output_tokens: Some(512),
                 reasoning_enabled: false,

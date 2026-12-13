@@ -24,7 +24,7 @@ use common::{
     paths::TempPathsGuard,
 };
 use tempfile::tempdir;
-use vox_lib::setup::{
+use vox_core::setup::{
     manager_ops::{delete_model_file, is_model_file_present},
     manifest::VerifiedMarker,
     model_manager::{ModelManager, ModelSetupStatus, ModelStatusEmitter, SetupStep},

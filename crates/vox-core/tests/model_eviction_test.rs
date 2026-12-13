@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use vox_lib::{
+use vox_core::{
     config::VoxSettings,
     core::events::VoxEvent,
     services::{
@@ -211,7 +211,7 @@ async fn tts_warmup_populates_worker_handles() {
         assert!(supertonic_model_dir.exists());
 
         let mut settings = VoxSettings::default();
-        settings.tts.active = vox_lib::config::ActiveSelection {
+        settings.tts.active = vox_core::config::ActiveSelection {
             category: "embedded".to_string(),
             provider: None,
             model: "supertonic".to_string(),
@@ -283,7 +283,7 @@ async fn tts_cooldown_clears_sender_and_joins_worker() {
         assert!(supertonic_model_dir.exists());
 
         let mut settings = VoxSettings::default();
-        settings.tts.active = vox_lib::config::ActiveSelection {
+        settings.tts.active = vox_core::config::ActiveSelection {
             category: "embedded".to_string(),
             provider: None,
             model: "supertonic".to_string(),

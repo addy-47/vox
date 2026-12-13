@@ -27,7 +27,7 @@ use std::{
 };
 
 use ringbuf::traits::Consumer;
-use vox_lib::{
+use vox_core::{
     core::events::VoxEvent,
     services::tts::{
         providers::{
@@ -69,7 +69,7 @@ fn fresh_install_resolves_to_supertonic() {
          answers HTTP 403 for every client"
     );
 
-    let settings = vox_lib::config::VoxSettings::default();
+    let settings = vox_core::config::VoxSettings::default();
     assert_eq!(
         settings.tts.active.model, "supertonic",
         "A fresh install must select the Supertonic provider"
@@ -82,7 +82,7 @@ fn fresh_install_resolves_to_supertonic() {
 
     let provider_config = settings
         .tts
-        .to_provider_config(None, vox_lib::core::defaults::DEFAULT_TTS_SPEED);
+        .to_provider_config(None, vox_core::core::defaults::DEFAULT_TTS_SPEED);
     assert_eq!(
         provider_config,
         TtsProviderConfig::Supertonic,
@@ -90,8 +90,8 @@ fn fresh_install_resolves_to_supertonic() {
     );
 
     // The default voice must resolve inside the Supertonic catalogue.
-    let index = vox_lib::services::tts::voice::resolve_catalog_index(
-        &vox_lib::services::tts::voice::get_supertonic_voice_profiles(),
+    let index = vox_core::services::tts::voice::resolve_catalog_index(
+        &vox_core::services::tts::voice::get_supertonic_voice_profiles(),
         &settings.tts.active_voice_id,
     );
     assert!(
@@ -122,9 +122,9 @@ async fn supertonic_path_produces_non_silent_samples() {
         );
 
         // The default voice id resolves to the catalogue index used below.
-        let settings = vox_lib::config::VoxSettings::default();
-        let voice_index = vox_lib::services::tts::voice::resolve_catalog_index(
-            &vox_lib::services::tts::voice::get_supertonic_voice_profiles(),
+        let settings = vox_core::config::VoxSettings::default();
+        let voice_index = vox_core::services::tts::voice::resolve_catalog_index(
+            &vox_core::services::tts::voice::get_supertonic_voice_profiles(),
             &settings.tts.active_voice_id,
         );
 
@@ -253,7 +253,7 @@ fn edge_tts_path_returns_the_explicit_availability_error() {
 /// MUTANT:   Drop the Edge TTS entry from the catalogue.
 #[test]
 fn edge_tts_is_still_in_the_provider_catalogue() {
-    let manifest = vox_lib::setup::manifest::VoxManifest::bundled();
+    let manifest = vox_core::setup::manifest::VoxManifest::bundled();
     let tts_groups: Vec<_> = manifest
         .model_groups
         .iter()
@@ -270,15 +270,15 @@ fn edge_tts_is_still_in_the_provider_catalogue() {
     );
 
     // The provider stays selectable: its capabilities still resolve.
-    let caps = vox_lib::services::tts::caps_for_id("edge_tts").expect("edge_tts caps");
+    let caps = vox_core::services::tts::caps_for_id("edge_tts").expect("edge_tts caps");
     assert_eq!(caps.voices, TtsVoiceSource::Edge);
     assert_eq!(
         caps.execution,
-        vox_lib::services::tts::TtsExecutionKind::Cloud
+        vox_core::services::tts::TtsExecutionKind::Cloud
     );
 
     // The voice catalogue is unchanged.
-    let voices = vox_lib::services::tts::voice::get_manifest_voices();
+    let voices = vox_core::services::tts::voice::get_manifest_voices();
     assert!(
         !voices.is_empty(),
         "The bundled voice catalogue must expose at least one manifest voice"
@@ -311,7 +311,7 @@ fn provider_factory_resolves_exactly_one_provider() {
     let model_dir = common::paths::get_supertonic_model_dir();
 
     // 1. The default selection resolves to Supertonic.
-    let default_settings = vox_lib::config::VoxSettings::default();
+    let default_settings = vox_core::config::VoxSettings::default();
     assert_eq!(
         default_settings.tts.to_provider_config(None, 1.0),
         TtsProviderConfig::Supertonic
@@ -331,7 +331,7 @@ fn provider_factory_resolves_exactly_one_provider() {
         "The Edge TTS selection must resolve to the Edge TTS provider, not to another one"
     );
 
-    let edge_provider = vox_lib::services::tts::create_tts_provider(
+    let edge_provider = vox_core::services::tts::create_tts_provider(
         &edge_settings.tts,
         None,
         &model_dir,

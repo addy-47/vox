@@ -21,7 +21,7 @@ use std::{
 
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
-use vox_lib::{
+use vox_core::{
     core::{
         events::{InteractionMode, PipelineMode},
         metrics::TurnMetricsCollector,
@@ -97,8 +97,8 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
         let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
         let (stt_tx, _stt_rx) = mpsc::channel();
         let (vad_tx, _vad_rx) = mpsc::channel();
-        let (llm_tx, llm_rx) = mpsc::channel::<vox_lib::services::llm::LlmCommand>();
-        let (pipeline_tx, _pipeline_rx) = mpsc::channel::<vox_lib::core::events::VoxEvent>();
+        let (llm_tx, llm_rx) = mpsc::channel::<vox_core::services::llm::LlmCommand>();
+        let (pipeline_tx, _pipeline_rx) = mpsc::channel::<vox_core::core::events::VoxEvent>();
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -132,7 +132,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::harness::LlmExecutionParams::default(),
+                vox_core::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
@@ -174,9 +174,9 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
             query: "Let's discuss Rust async concurrency".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_core::core::events::EventSink>,
             app_state: Arc::clone(&state),
-            routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
+            routing_ctx: vox_core::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,
             tts_tx: Some(tts_tx),
             pipeline_tx: Some(pipeline_tx),
@@ -195,7 +195,7 @@ async fn terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity() {
 
         // 1. Assert Outcome is Completed with spoken response
         match outcome {
-            vox_lib::harness::TurnOutcome::Completed {
+            vox_core::harness::TurnOutcome::Completed {
                 turn_id,
                 assistant_response,
             } => {
@@ -328,8 +328,8 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
         let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
         let (stt_tx, _stt_rx) = mpsc::channel();
         let (vad_tx, _vad_rx) = mpsc::channel();
-        let (llm_tx, llm_rx) = mpsc::channel::<vox_lib::services::llm::LlmCommand>();
-        let (pipeline_tx, _pipeline_rx) = mpsc::channel::<vox_lib::core::events::VoxEvent>();
+        let (llm_tx, llm_rx) = mpsc::channel::<vox_core::services::llm::LlmCommand>();
+        let (pipeline_tx, _pipeline_rx) = mpsc::channel::<vox_core::core::events::VoxEvent>();
 
         {
             let mut settings = state.settings.write().unwrap();
@@ -363,7 +363,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::harness::LlmExecutionParams::default(),
+                vox_core::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
@@ -402,9 +402,9 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
             query: "What graphics card do I have?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_core::core::events::EventSink>,
             app_state: Arc::clone(&state),
-            routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
+            routing_ctx: vox_core::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,
             tts_tx: Some(tts_tx),
             pipeline_tx: Some(pipeline_tx),
@@ -503,7 +503,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
             cancel: cancel_atomic,
             app_state: Arc::clone(&state),
             event_tx: pipeline_tx,
-            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_core::core::events::EventSink>,
             turn_metrics: Arc::new(TurnMetricsCollector::new()),
         };
 
@@ -518,7 +518,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
             .unwrap();
 
         response_tx
-            .send(vox_lib::services::llm::actor::LlmResponse::ToolCall(
+            .send(vox_core::services::llm::actor::LlmResponse::ToolCall(
                 CanonicalToolCall {
                     id: "call_buffered_1".to_string(),
                     name: "search_memory".to_string(),
@@ -529,7 +529,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
             ))
             .unwrap();
         response_tx
-            .send(vox_lib::services::llm::actor::LlmResponse::Finished)
+            .send(vox_core::services::llm::actor::LlmResponse::Finished)
             .unwrap();
         drop(response_tx);
 
@@ -541,7 +541,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
         .expect("Stream route failed");
 
         match outcome {
-            vox_lib::harness::stages::streaming::StreamPassOutcome::ToolCallsReceived {
+            vox_core::harness::stages::streaming::StreamPassOutcome::ToolCallsReceived {
                 preamble_text,
                 calls,
                 ..
@@ -572,7 +572,7 @@ async fn tool_call_preserves_the_buffered_preamble_clause() {
 fn turn1_title_request() -> GenerationRequest {
     GenerationRequest {
         input: ConversationInput {
-            messages: vec![vox_lib::harness::ChatMessage::new(
+            messages: vec![vox_core::harness::ChatMessage::new(
                 Role::User,
                 "Hello Vox!".to_string(),
             )],
@@ -941,7 +941,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
         let (stt_tx, _stt_rx) = mpsc::channel();
         let (vad_tx, _vad_rx) = mpsc::channel();
-        let (llm_tx, llm_rx) = mpsc::channel::<vox_lib::services::llm::LlmCommand>();
+        let (llm_tx, llm_rx) = mpsc::channel::<vox_core::services::llm::LlmCommand>();
         let (pipeline_tx, _pipeline_rx) = mpsc::channel();
 
         {
@@ -975,7 +975,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
                 prompt,
                 None,
                 &settings,
-                vox_lib::harness::LlmExecutionParams::default(),
+                vox_core::harness::LlmExecutionParams::default(),
                 llm_tx.clone(),
                 true,
             ));
@@ -1017,9 +1017,9 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
             query: "What shipped in Rust 2026?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),
-            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_lib::core::events::EventSink>,
+            emitter: Arc::clone(&ports.event_sink) as Arc<dyn vox_core::core::events::EventSink>,
             app_state: Arc::clone(&state),
-            routing_ctx: vox_lib::pipeline::RoutingContext::from_app_state(&state),
+            routing_ctx: vox_core::pipeline::RoutingContext::from_app_state(&state),
             owner: InteractionOwner::Assistant,
             tts_tx: Some(tts_tx),
             pipeline_tx: Some(pipeline_tx),

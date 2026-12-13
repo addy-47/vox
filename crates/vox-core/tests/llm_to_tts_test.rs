@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-use vox_lib::{
+use vox_core::{
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
         state::{InteractionOwner, InteractionState},
@@ -43,7 +43,7 @@ use vox_lib::{
 /// test: scripted or real LLM worker, router consuming the pipeline channel.
 struct SeamRig {
     ports: common::harness::TestPorts,
-    state: Arc<vox_lib::core::state::AppState>,
+    state: Arc<vox_core::core::state::AppState>,
     pipeline_tx: mpsc::Sender<VoxEvent>,
     tts_rx: mpsc::Receiver<TtsCommand>,
     llm_tx: mpsc::Sender<LlmCommand>,
@@ -54,7 +54,7 @@ struct SeamRig {
 }
 
 impl SeamRig {
-    async fn new(provider: Arc<dyn vox_lib::services::llm::LlmProvider>) -> Self {
+    async fn new(provider: Arc<dyn vox_core::services::llm::LlmProvider>) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (ports, state) = common::harness::get_test_app_and_state().await;
 
@@ -98,7 +98,7 @@ impl SeamRig {
                 prompt,
                 None,
                 &settings,
-                vox_lib::harness::LlmExecutionParams {
+                vox_core::harness::LlmExecutionParams {
                     context_window: 8192,
                     max_output_tokens: Some(300),
                     reasoning_enabled: false,
@@ -140,7 +140,7 @@ impl SeamRig {
         self.llm_join.join().expect("llm thread panicked");
         // Kill any vox-llm child spawned through the production supervisor; its
         // provider drop does not terminate the process.
-        vox_lib::services::sidecar::global_sidecar_supervisor().shutdown_all();
+        vox_core::services::sidecar::global_sidecar_supervisor().shutdown_all();
     }
 
     fn turn_request(&self, query: &str, turn_id: u32) -> TurnExecutionRequest {
@@ -162,7 +162,7 @@ impl SeamRig {
             accumulator: Arc::clone(&self.state.pipeline_accumulator),
             pending_synthesis_jobs: Arc::clone(&self.state.pipeline.pending_tts_jobs),
             emitter: Arc::clone(&self.ports.event_sink)
-                as Arc<dyn vox_lib::core::events::EventSink>,
+                as Arc<dyn vox_core::core::events::EventSink>,
             routing_ctx: self.routing_ctx(),
             app_state: Arc::clone(&self.state),
         }
@@ -352,7 +352,7 @@ async fn harness_turn_streams_clauses_to_tts_and_commits_history() {
         let provider = Arc::new(
             EmbeddedProvider::new(&qwen_model_path, 8192, 4, common::paths::resolve_env_paths())
                 .expect("Failed to load local Qwen GGUF model via EmbeddedProvider"),
-        ) as Arc<dyn vox_lib::services::llm::LlmProvider>;
+        ) as Arc<dyn vox_core::services::llm::LlmProvider>;
         let rig = SeamRig::new(provider).await;
         let turn_id = 201;
 
