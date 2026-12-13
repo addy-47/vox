@@ -3,25 +3,47 @@
 # Static architectural invariant gate for Vox backend.
 # Enforces non-negotiable architectural boundaries defined in docs/specs/
 #
+# Since the E2 extraction the backend lives in two crates: the Tauri shell
+# (app/src-tauri/src) and vox-core (crates/vox-core/src). Every per-file
+# check below runs over BOTH src roots with per-root relative-path logic
+# (persistence/, utils/paths.rs SSOT, services/audio hot-path, remote
+# protocol dir, RC constants site, harness tier paths, atomics exemption).
+# Cross-root invariants (RC-SSO, last_seen_at single writer, RULE-ARCH-12
+# corpus) aggregate over both roots plus the shell package's
+# tests/benches/evals trees.
+#
 # Invariants checked:
-#   1. RULE-DB-01: Single Boundary — No SQL statements outside src/persistence/
+#   1. RULE-DB-01: Single Boundary — No SQL statements outside persistence/
 #   2. RULE-DB-01 & RULE-DB-03: Gateway Isolation — No direct db.connect() outside src/persistence/ and lib.rs bootstrap
-#   3. RULE-STORAGE-01: Path SSOT — No hardcoded ~/.vox or vox.db paths outside src/utils/paths.rs
+#   3. RULE-STORAGE-01: Path SSOT — No hardcoded ~/.vox or vox.db paths outside utils/paths.rs
 #   4. RULE-CONC-01: Named Threads — No bare std::thread::spawn without Builder::name()
 #   5. RULE-DB-04 & RULE-NOTIF-08: Hot-Path Isolation — No DB or notification calls in services/audio/
 #   6. RAIL-RC-05: Protocol Purity — services/remote/protocol/ imports no runtime, framework or filesystem
 #   7. RC-SSO: Single Definition Site — Every remote-control domain constant is defined exactly once
 #   8. RULE-DB-04: One Write Path — `last_seen_at` is written from exactly one place
 #   9. VERIFY-RC-15: Link Neutrality — tests/common/ names no concrete link implementation
+#      (shell package only: the shared conformance suite lives in
+#       app/src-tauri/tests/common; vox-core has no tests/common tree)
 #  10. RULE-HARN-01: 4-Tier Cognitive Boundary — harness/stages/tools must not exist; loop.rs and steps.rs must not contain TtsCommand, LlmCommand, or PersistenceEvent; loop.rs must not import stages or tools
 #  11. RULE-CONC-02: Encapsulated Cancellation — No direct turn_cancel_token().cancel() outside pipeline/atomics.rs
+#  12. RULE-ARCH-12: No unreferenced public functions (corpus: both crates + tests/benches/evals)
+#  13. RULE-ARCH-11: vox-core imports no tauri/gtk/webkit2gtk/clap and calls no
+#      println!/eprintln! in production code (test-fn regions exempt, matching
+#      RULE-ARCH-12's cfg(test) handling); cli/vox-cli + cli/vox-trigger, when
+#      present, import no tauri/gtk/webkit2gtk
 #
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-SRC_DIR="$ROOT_DIR/src"
+SHELL_PKG_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_DIR="$(cd "$SHELL_PKG_DIR/../.." && pwd)"
+
+# Src roots (env-overridable for scratch-probe runs; defaults are the real trees).
+export LINT_ARCH_SHELL_SRC="${LINT_ARCH_SHELL_SRC:-$SHELL_PKG_DIR/src}"
+export LINT_ARCH_CORE_SRC="${LINT_ARCH_CORE_SRC:-$REPO_DIR/crates/vox-core/src}"
+export LINT_ARCH_REPO_DIR="${LINT_ARCH_REPO_DIR:-$REPO_DIR}"
+export LINT_ARCH_SHELL_PKG_DIR="${LINT_ARCH_SHELL_PKG_DIR:-$SHELL_PKG_DIR}"
 
 python3 - << 'EOF'
 import os
@@ -29,18 +51,37 @@ import re
 import sys
 from collections import Counter
 
-src_dir = os.path.abspath("src")
+shell_src = os.path.abspath(os.environ["LINT_ARCH_SHELL_SRC"])
+core_src = os.path.abspath(os.environ["LINT_ARCH_CORE_SRC"])
+repo_dir = os.path.abspath(os.environ["LINT_ARCH_REPO_DIR"])
+shell_pkg = os.path.abspath(os.environ["LINT_ARCH_SHELL_PKG_DIR"])
+SRC_ROOTS = [shell_src, core_src]
+
 failures = 0
 
 # The remote-control domain constants, collected from their single definition
 # site during the walk below.
 domain_constants = []
 
+
 def report_violation(rule, file_path, line_no, msg):
     global failures
-    rel_path = os.path.relpath(file_path, os.getcwd())
+    rel_path = os.path.relpath(file_path, repo_dir)
     print(f"\033[1;31m✖ [{rule}]\033[0m {rel_path}:{line_no} — {msg}")
     failures += 1
+
+
+def rust_files(directory):
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if name.endswith(".rs"):
+                yield os.path.join(root, name)
+
+
+def read_file(path):
+    with open(path, "r", encoding="utf-8", errors="ignore") as fp:
+        return fp.read()
+
 
 # Patterns
 SQL_REGEX = re.compile(
@@ -52,24 +93,26 @@ BARE_SPAWN_REGEX = re.compile(r'(\bthread::spawn\(|\bstd::thread::spawn\()')
 
 print("==> Scanning backend architectural invariants...")
 
-for root, _, files in os.walk(src_dir):
-    for f in files:
-        if not f.endswith(".rs"):
-            continue
-        file_path = os.path.join(root, f)
-        rel_to_src = os.path.relpath(file_path, src_dir)
+# ---------------------------------------------------------------------------
+# Per-file checks, parameterized by src root (relative logic is per-root).
+# ---------------------------------------------------------------------------
+
+for src_dir in SRC_ROOTS:
+    if not os.path.isdir(src_dir):
+        continue
+    for file_path in rust_files(src_dir):
+        filename = os.path.basename(file_path)
+        rel_to_src = os.path.relpath(file_path, src_dir).replace(os.sep, "/")
 
         # Skip tests or mocks
-        if "test" in f or "mock" in f:
+        if "test" in filename or "mock" in filename:
             continue
 
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fp:
-            content = fp.read()
-            lines = content.splitlines()
+        content = read_file(file_path)
+        lines = content.splitlines()
 
         is_persistence = rel_to_src.startswith("persistence/")
         is_paths_rs = rel_to_src == "utils/paths.rs"
-        is_lib_rs = rel_to_src == "lib.rs"
         is_audio = rel_to_src.startswith("services/audio/")
 
         # 1. RULE-DB-01: No SQL outside persistence/
@@ -79,7 +122,7 @@ for root, _, files in os.walk(src_dir):
                 if m:
                     report_violation("RULE-DB-01", file_path, i, f"Direct SQL query outside persistence layer: {line.strip()}")
 
-        # 2. RULE-STORAGE-01: No hardcoded ~/.vox paths outside utils/paths.rs
+        # 3. RULE-STORAGE-01: No hardcoded ~/.vox paths outside utils/paths.rs
         if not is_paths_rs:
             for i, line in enumerate(lines, 1):
                 m = STORAGE_PATH_REGEX.search(line)
@@ -98,7 +141,7 @@ for root, _, files in os.walk(src_dir):
                 if "db.connect" in line or "notify(" in line:
                     report_violation("RULE-DB-04", file_path, i, f"Database/Notification call in real-time audio hot-path: {line.strip()}")
 
-        # 7. RC-SSO: the remote-control domain constants live in one place.
+        # 7 (collect). RC-SSO: the remote-control domain constants live in one place.
         if rel_to_src == "services/remote/mod.rs":
             for name in re.findall(r'pub const ([A-Z][A-Z_0-9]*)\s*:', content):
                 domain_constants.append(name)
@@ -188,7 +231,7 @@ def used_paths(source):
     return paths
 
 # ---------------------------------------------------------------------------
-# 6. RAIL-RC-05: the protocol module is pure
+# 6. RAIL-RC-05: the protocol module is pure (per root; absent dirs skip)
 # ---------------------------------------------------------------------------
 
 FORBIDDEN_PROTOCOL_IMPORTS = (
@@ -202,42 +245,36 @@ FORBIDDEN_PROTOCOL_IMPORTS = (
     "std::process",
 )
 
-protocol_dir = os.path.join(src_dir, "services", "remote", "protocol")
-if os.path.isdir(protocol_dir):
-    for entry in sorted(os.listdir(protocol_dir)):
-        if not entry.endswith(".rs"):
-            continue
-        path = os.path.join(protocol_dir, entry)
-        with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-            content = fp.read()
-        for imported in used_paths(content):
-            root = imported.split("::")[0]
-            forbidden = root in ("tokio", "tauri") or imported.startswith(
-                FORBIDDEN_PROTOCOL_IMPORTS[2:]
-            )
-            if forbidden:
-                report_violation(
-                    "RAIL-RC-05",
-                    path,
-                    1,
-                    f"the protocol module must be pure; it imports `{imported}`",
+for src_dir in SRC_ROOTS:
+    protocol_dir = os.path.join(src_dir, "services", "remote", "protocol")
+    if os.path.isdir(protocol_dir):
+        for path in sorted(rust_files(protocol_dir)):
+            content = read_file(path)
+            for imported in used_paths(content):
+                root = imported.split("::")[0]
+                forbidden = root in ("tokio", "tauri") or imported.startswith(
+                    FORBIDDEN_PROTOCOL_IMPORTS[2:]
                 )
+                if forbidden:
+                    report_violation(
+                        "RAIL-RC-05",
+                        path,
+                        1,
+                        f"the protocol module must be pure; it imports `{imported}`",
+                    )
 
 # ---------------------------------------------------------------------------
 # 7. RC-SSO: every remote-control domain constant has one definition site
+#    (counted across both roots; the constants themselves live in vox-core)
 # ---------------------------------------------------------------------------
 
 if domain_constants:
     unique_constants = list(dict.fromkeys(domain_constants))
     definition_counts = {}
     definition_sites = {}
-    for root, _, files in os.walk(src_dir):
-        for name in files:
-            if not name.endswith(".rs"):
-                continue
-            path = os.path.join(root, name)
-            with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-                content = fp.read()
+    for src_dir in SRC_ROOTS:
+        for path in rust_files(src_dir):
+            content = read_file(path)
             for constant in unique_constants:
                 pattern = r"\b(?:pub\s+)?(?:const|static)\s+" + constant + r"\b"
                 hits = len(re.findall(pattern, content))
@@ -249,24 +286,20 @@ if domain_constants:
         if count != 1:
             report_violation(
                 "RC-SSO",
-                definition_sites.get(constant, os.path.join(src_dir, "services/remote/mod.rs")),
+                definition_sites.get(constant, os.path.join(core_src, "services/remote/mod.rs")),
                 1,
                 f"the domain constant `{constant}` must have exactly one definition site, "
                 f"found {count}",
             )
 
 # ---------------------------------------------------------------------------
-# 8. RULE-DB-04: `last_seen_at` has exactly one write path
+# 8. RULE-DB-04: `last_seen_at` has exactly one write path (both roots)
 # ---------------------------------------------------------------------------
 
 last_seen_writes = []
-for root, _, files in os.walk(src_dir):
-    for name in files:
-        if not name.endswith(".rs"):
-            continue
-        path = os.path.join(root, name)
-        with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-            content = fp.read()
+for src_dir in SRC_ROOTS:
+    for path in rust_files(src_dir):
+        content = read_file(path)
         flat = re.sub(r"\s+", " ", content)
         for match in re.finditer(
             r"UPDATE\s+paired_devices\s+SET\s+last_seen_at", flat, re.IGNORECASE
@@ -293,99 +326,94 @@ elif not os.path.abspath(last_seen_writes[0][0]).endswith("paired_devices.rs"):
 
 # ---------------------------------------------------------------------------
 # 9. VERIFY-RC-15: shared conformance suite names no concrete link implementation
+#    Shell package only: tests/common lives under app/src-tauri/tests; the
+#    vox-core tree has no tests/common directory to scan.
 # ---------------------------------------------------------------------------
 
-tests_common_dir = os.path.abspath(os.path.join("tests", "common"))
+tests_common_dir = os.path.join(shell_pkg, "tests", "common")
 if os.path.isdir(tests_common_dir):
-    for root, _, files in os.walk(tests_common_dir):
-        for name in files:
-            if not name.endswith(".rs"):
-                continue
-            path = os.path.join(root, name)
-            with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-                content = fp.read().lower()
-            if "loopbacklink" in content:
-                report_violation(
-                    "VERIFY-RC-15",
-                    path,
-                    1,
-                    "the shared test infrastructure must not name a link implementation (`LoopbackLink`)",
-                )
-
-# ---------------------------------------------------------------------------
-# 10. RULE-HARN-01: 4-tier cognitive boundary & actor command isolation
-# ---------------------------------------------------------------------------
-
-legacy_tools_dir = os.path.join(src_dir, "harness", "stages", "tools")
-if os.path.exists(legacy_tools_dir):
-    report_violation(
-        "RULE-HARN-01",
-        legacy_tools_dir,
-        1,
-        "harness/stages/tools must not exist; tools must be promoted to sibling directory harness/tools",
-    )
-
-stages_mod_path = os.path.join(src_dir, "harness", "stages", "mod.rs")
-if os.path.exists(stages_mod_path):
-    with open(stages_mod_path, "r", encoding="utf-8", errors="ignore") as fp:
-        stages_mod_content = fp.read()
-    if "pub use crate::harness::tools" in stages_mod_content or "mod tools;" in stages_mod_content:
-        report_violation(
-            "RULE-HARN-01",
-            stages_mod_path,
-            1,
-            "harness/stages/mod.rs must not re-export or declare `tools`; tools must be an isolated sibling",
-        )
-
-for target_rel in ("harness/loop.rs", "harness/steps.rs"):
-    target_path = os.path.join(src_dir, target_rel)
-    if os.path.exists(target_path):
-        with open(target_path, "r", encoding="utf-8", errors="ignore") as fp:
-            target_content = fp.read()
-        target_lines = target_content.splitlines()
-        for idx, line in enumerate(target_lines, 1):
-            for cmd in ("TtsCommand", "LlmCommand", "PersistenceEvent"):
-                if cmd in line:
-                    report_violation(
-                        "RULE-HARN-01",
-                        target_path,
-                        idx,
-                        f"{target_rel} must not reference raw actor command `{cmd}`",
-                    )
-
-loop_path = os.path.join(src_dir, "harness", "loop.rs")
-if os.path.exists(loop_path):
-    with open(loop_path, "r", encoding="utf-8", errors="ignore") as fp:
-        loop_content = fp.read()
-    for imported in used_paths(loop_content):
-        if (
-            "harness::stages" in imported
-            or "harness::tools" in imported
-            or imported.startswith("stages::")
-            or imported.startswith("tools::")
-        ):
+    for path in rust_files(tests_common_dir):
+        content = read_file(path).lower()
+        if "loopbacklink" in content:
             report_violation(
-                "RULE-HARN-01",
-                loop_path,
+                "VERIFY-RC-15",
+                path,
                 1,
-                f"loop.rs (Tier 2) must not import stages or tools directly; found `{imported}`",
+                "the shared test infrastructure must not name a link implementation (`LoopbackLink`)",
             )
 
 # ---------------------------------------------------------------------------
-# 11. RULE-CONC-02: No direct turn_cancel_token().cancel() outside atomics.rs
+# 10. RULE-HARN-01: 4-tier cognitive boundary & actor command isolation
+#     (per root; only vox-core carries harness/)
 # ---------------------------------------------------------------------------
 
-for root, _, files in os.walk(src_dir):
-    for name in files:
-        if not name.endswith(".rs"):
-            continue
-        path = os.path.join(root, name)
-        rel_to_src = os.path.relpath(path, src_dir)
+for src_dir in SRC_ROOTS:
+    if not os.path.isdir(src_dir):
+        continue
+    legacy_tools_dir = os.path.join(src_dir, "harness", "stages", "tools")
+    if os.path.exists(legacy_tools_dir):
+        report_violation(
+            "RULE-HARN-01",
+            legacy_tools_dir,
+            1,
+            "harness/stages/tools must not exist; tools must be promoted to sibling directory harness/tools",
+        )
+
+    stages_mod_path = os.path.join(src_dir, "harness", "stages", "mod.rs")
+    if os.path.exists(stages_mod_path):
+        stages_mod_content = read_file(stages_mod_path)
+        if "pub use crate::harness::tools" in stages_mod_content or "mod tools;" in stages_mod_content:
+            report_violation(
+                "RULE-HARN-01",
+                stages_mod_path,
+                1,
+                "harness/stages/mod.rs must not re-export or declare `tools`; tools must be an isolated sibling",
+            )
+
+    for target_rel in ("harness/loop.rs", "harness/steps.rs"):
+        target_path = os.path.join(src_dir, target_rel)
+        if os.path.exists(target_path):
+            target_lines = read_file(target_path).splitlines()
+            for idx, line in enumerate(target_lines, 1):
+                for cmd in ("TtsCommand", "LlmCommand", "PersistenceEvent"):
+                    if cmd in line:
+                        report_violation(
+                            "RULE-HARN-01",
+                            target_path,
+                            idx,
+                            f"{target_rel} must not reference raw actor command `{cmd}`",
+                        )
+
+    loop_path = os.path.join(src_dir, "harness", "loop.rs")
+    if os.path.exists(loop_path):
+        loop_content = read_file(loop_path)
+        for imported in used_paths(loop_content):
+            if (
+                "harness::stages" in imported
+                or "harness::tools" in imported
+                or imported.startswith("stages::")
+                or imported.startswith("tools::")
+            ):
+                report_violation(
+                    "RULE-HARN-01",
+                    loop_path,
+                    1,
+                    f"loop.rs (Tier 2) must not import stages or tools directly; found `{imported}`",
+                )
+
+# ---------------------------------------------------------------------------
+# 11. RULE-CONC-02: No direct turn_cancel_token().cancel() outside atomics.rs
+#     (per root; the pipeline/atomics.rs exemption is root-relative)
+# ---------------------------------------------------------------------------
+
+for src_dir in SRC_ROOTS:
+    if not os.path.isdir(src_dir):
+        continue
+    for path in rust_files(src_dir):
+        rel_to_src = os.path.relpath(path, src_dir).replace(os.sep, "/")
         if rel_to_src == "pipeline/atomics.rs":
             continue
-        with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-            content = fp.read()
-        lines = content.splitlines()
+        lines = read_file(path).splitlines()
         for idx, line in enumerate(lines, 1):
             if "turn_cancel_token().cancel()" in line:
                 report_violation(
@@ -397,9 +425,74 @@ for root, _, files in os.walk(src_dir):
                 )
 
 # ---------------------------------------------------------------------------
+# 13. RULE-ARCH-11: vox-core stays free of shell/UI framework imports and of
+#     stdout/stderr printing in production code; cli/* crates (when present)
+#     stay free of tauri/gtk/webkit2gtk imports.
+# ---------------------------------------------------------------------------
+
+FORBIDDEN_CORE_IMPORT_ROOTS = ("tauri", "gtk", "webkit2gtk", "clap")
+FORBIDDEN_CLI_IMPORT_ROOTS = ("tauri", "gtk", "webkit2gtk")
+
+if os.path.isdir(core_src):
+    for path in rust_files(core_src):
+        content = read_file(path)
+        for imported in used_paths(content):
+            if imported.split("::")[0] in FORBIDDEN_CORE_IMPORT_ROOTS:
+                report_violation(
+                    "RULE-ARCH-11",
+                    path,
+                    1,
+                    f"vox-core must not import shell/UI/CLI frameworks; it imports `{imported}`",
+                )
+
+# println!/eprintln! in production code. #[test] fn regions are exempt
+# (test metric prints), tracked by brace depth like a mini state machine.
+PRINTLN_REGEX = re.compile(r"\b(?:println|eprintln)!\s*\(")
+if os.path.isdir(core_src):
+    for path in rust_files(core_src):
+        depth = 0
+        test_pending = False
+        test_depth = None
+        for idx, line in enumerate(read_file(path).splitlines(), 1):
+            opens = line.count("{")
+            closes = line.count("}")
+            if "#[test]" in line or "#[tokio::test]" in line:
+                test_pending = True
+            if test_pending and re.search(r"\bfn\s+\w+", line) and opens > closes:
+                test_depth = depth + opens - closes
+                test_pending = False
+            in_test = test_depth is not None and depth >= test_depth
+            if not in_test and PRINTLN_REGEX.search(line):
+                report_violation(
+                    "RULE-ARCH-11",
+                    path,
+                    idx,
+                    f"vox-core production code must not print to stdout/stderr: {line.strip()}",
+                )
+            depth += opens - closes
+            if test_depth is not None and depth < test_depth:
+                test_depth = None
+
+for cli_name in ("vox-cli", "vox-trigger"):
+    cli_src = os.path.join(repo_dir, "cli", cli_name, "src")
+    if not os.path.isdir(cli_src):
+        continue
+    for path in rust_files(cli_src):
+        content = read_file(path)
+        for imported in used_paths(content):
+            if imported.split("::")[0] in FORBIDDEN_CLI_IMPORT_ROOTS:
+                report_violation(
+                    "RULE-ARCH-11",
+                    path,
+                    1,
+                    f"{cli_name} must not import shell/UI frameworks; it imports `{imported}`",
+                )
+
+# ---------------------------------------------------------------------------
 # 12. RULE-ARCH-12: No unreferenced public functions
 # A public function with no call site is dead API surface. It also catches
 # wiring gaps where a setter/registration function exists but is never called.
+# Corpus: both crates' src trees + the shell package's tests/benches/evals.
 # ---------------------------------------------------------------------------
 
 def strip_rust_comments(text):
@@ -428,19 +521,20 @@ def strip_rust_comments(text):
     return "\n".join(out)
 
 
-def rust_files(directory):
-    for root, _, files in os.walk(directory):
-        for name in files:
-            if name.endswith(".rs"):
-                yield os.path.join(root, name)
-
-
 # Benches and evals are valid callers of public library API.
-extra_dirs = [d for d in ("tests", "benches", "evals") if os.path.isdir(d)]
+extra_dirs = [
+    os.path.join(shell_pkg, d)
+    for d in ("tests", "benches", "evals")
+    if os.path.isdir(os.path.join(shell_pkg, d))
+]
 corpus = []
-for path in list(rust_files(src_dir)) + [p for d in extra_dirs for p in rust_files(d)]:
-    with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-        corpus.append(strip_rust_comments(fp.read()))
+corpus_paths = []
+for src_dir in SRC_ROOTS:
+    if os.path.isdir(src_dir):
+        corpus_paths.extend(rust_files(src_dir))
+corpus_paths.extend(p for d in extra_dirs for p in rust_files(d))
+for path in corpus_paths:
+    corpus.append(strip_rust_comments(read_file(path)))
 all_rust = "\n".join(corpus)
 word_counts = Counter(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", all_rust))
 
@@ -449,30 +543,32 @@ PUB_FN_REGEX = re.compile(
 )
 IGNORE_NAMES = {"new", "default", "drop", "main", "fmt", "from", "clone", "eq"}
 
-for path in rust_files(src_dir):
-    rel_to_src = os.path.relpath(path, src_dir)
-    if rel_to_src.replace(os.sep, "/").startswith("ipc/"):
+for src_dir in SRC_ROOTS:
+    if not os.path.isdir(src_dir):
         continue
-    with open(path, "r", encoding="utf-8", errors="ignore") as fp:
-        lines = fp.read().splitlines()
-    for idx, line in enumerate(lines):
-        match = PUB_FN_REGEX.match(line)
-        if not match:
+    for path in rust_files(src_dir):
+        rel_to_src = os.path.relpath(path, src_dir).replace(os.sep, "/")
+        if rel_to_src.startswith("ipc/"):
             continue
-        name = match.group(1)
-        if name in IGNORE_NAMES:
-            continue
-        context = "\n".join(lines[max(0, idx - 6):idx])
-        if "tauri::command" in context or "#[cfg(test)]" in context or "mod tests" in context:
-            continue
-        if word_counts[name] <= 1:
-            report_violation(
-                "RULE-ARCH-12",
-                path,
-                idx + 1,
-                f"public function `{name}` has no call site in src/ or tests/; "
-                "wire it or remove it",
-            )
+        lines = read_file(path).splitlines()
+        for idx, line in enumerate(lines):
+            match = PUB_FN_REGEX.match(line)
+            if not match:
+                continue
+            name = match.group(1)
+            if name in IGNORE_NAMES:
+                continue
+            context = "\n".join(lines[max(0, idx - 6):idx])
+            if "tauri::command" in context or "#[cfg(test)]" in context or "mod tests" in context:
+                continue
+            if word_counts[name] <= 1:
+                report_violation(
+                    "RULE-ARCH-12",
+                    path,
+                    idx + 1,
+                    f"public function `{name}` has no call site in src/ or tests/; "
+                    "wire it or remove it",
+                )
 
 print("------------------------------------------------------------------------")
 if failures > 0:
