@@ -26,7 +26,7 @@ use vox_core::{
     config::{AudioOutputMode, VoxSettings},
     core::{
         events::{HotkeyAction, InteractionMode, IpcEvent, TrayWindowAction, VoxEvent},
-        runtime::{HostMode, RuntimeProfile},
+        runtime::{BootOverride, HostMode, RuntimeProfile},
         state::{InteractionOwner, InteractionState},
     },
     pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
@@ -40,7 +40,7 @@ use vox_core::{
     utils::paths::{HostPathsConfig, VoxPaths},
 };
 
-use common::harness::{boot_runtime_test, TestPorts};
+use common::harness::{boot_runtime_test, boot_runtime_test_with_override, TestPorts};
 
 const SEEDED_HOTKEY: &str = "Ctrl+Alt+D";
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -62,6 +62,24 @@ fn seed_settings(paths: &VoxPaths, output_mode: DictationOutputMode) {
     let mut settings = VoxSettings::default();
     settings.dictation.enabled = true;
     settings.dictation.interaction_mode = DictationInteractionMode::Ptt;
+    settings.dictation.hotkey = SEEDED_HOTKEY.to_string();
+    settings.dictation.output_mode = output_mode;
+    settings.save(paths).expect("seed settings file");
+}
+
+/// Seeds a settings file with an explicit dictation enabled flag and
+/// interaction/output modes, for boot-state seams that vary the seeded
+/// trio. Stands in for a user's on-disk settings at process start.
+fn seed_dictation_settings(
+    paths: &VoxPaths,
+    enabled: bool,
+    interaction_mode: DictationInteractionMode,
+    output_mode: DictationOutputMode,
+) {
+    paths.ensure_dirs().expect("ensure dirs");
+    let mut settings = VoxSettings::default();
+    settings.dictation.enabled = enabled;
+    settings.dictation.interaction_mode = interaction_mode;
     settings.dictation.hotkey = SEEDED_HOTKEY.to_string();
     settings.dictation.output_mode = output_mode;
     settings.save(paths).expect("seed settings file");
@@ -302,10 +320,15 @@ async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
 ///           behavior: `EmbeddedSttProvider::new` defers weight loading to
 ///           first inference, so the on-demand engine boot on press still
 ///           succeeds; only an actual transcription would fail to load.
-/// ASSERTS:  Boot succeeds and registers; after the second sentinel proves
-///           the listener finished press #1, the engine slot is `Some`
-///           (lazy on-demand boot), no `TranscriptFinal` was emitted, and
-///           no tray action was recorded.
+/// ASSERTS:  Boot succeeds and registers; press #1 reaches Listening
+///           (router accepts PttStart from the boot-initialized Ready)
+///           and press #2 — sent past the listener's 600ms auto-repeat
+///           guard, so it is a Release — returns dictation to Ready
+///           via the no-speech/error recovery paths; the engine slot
+///           is `Some` (lazy on-demand boot), no `TranscriptFinal` was
+///           emitted, and no tray action was recorded. (The pre-F3
+///           second-Listening-sentinel proof encoded the old
+///           Idle-at-boot defect and was replaced by this cycle proof.)
 /// CLASS:    error-path
 /// REQUIRES: none
 /// MUTANT:   Eagerly construct the Nemotron engine inside
@@ -374,20 +397,38 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    // Respect the listener's 300ms re-trigger throttle, then press again:
-    // the sequential listener loop can only emit sentinel 2 after press #1
-    // (including its failed engine boot) has fully completed.
-    while pressed_at.elapsed() < Duration::from_millis(350) {
+    // Press #1 completion proof (post-F3): the router accepted PttStart
+    // from the boot-initialized Ready state and moved dictation to
+    // Listening. Bounded poll on the production state read.
+    let deadline = Instant::now() + DEADLINE;
+    while state.pipeline.dictation_state() != InteractionState::Listening {
+        assert!(
+            Instant::now() < deadline,
+            "first press must reach Listening (PttStart accepted), saw {:?}",
+            state.pipeline.dictation_state()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // Respect the listener's 600ms auto-repeat guard (and 300ms
+    // re-trigger throttle) measured from press #1, so press #2 is a
+    // true Release rather than an ignored toggle.
+    while pressed_at.elapsed() < Duration::from_millis(700) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     press_tx
         .send(HotkeyAction::Toggle)
         .expect("second press via captured mock driver sender");
+
+    // Cycle completion proof: Release -> PttStop -> the no-speech Ready
+    // short-circuit, or STT load failure -> error recovery to Ready.
+    // Bounded poll on the production state read.
     let deadline = Instant::now() + DEADLINE;
-    while dictation_notifications(&ports) < 2 {
+    while state.pipeline.dictation_state() != InteractionState::Ready {
         assert!(
             Instant::now() < deadline,
-            "second press must produce a second sentinel, proving press #1 completed"
+            "second press (Release) must return dictation to Ready, saw {:?}",
+            state.pipeline.dictation_state()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -406,6 +447,214 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
     assert!(
         ports.event_sink.tray_actions.lock().is_empty(),
         "Paste output must record no tray action"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  With dictation enabled on disk, boot must leave the
+///           dictation atomic at Ready before any press, or the first
+///           hotkey press on a headless host races a not-yet-armed
+///           pipeline (HITL defect: shell used to patch this up).
+/// SCENARIO: Seed settings (enabled, PTT, Paste), boot
+///           VoiceHost+Exclusive; no press, no shell, no setter called
+///           by the test.
+/// SEAM:     VoxRuntime::boot -> AppState construction init ->
+///           state.pipeline.dictation_state().
+/// USES:     boot_runtime_test rig; production state read only.
+/// ASSERTS:  Immediately after boot, dictation_state() == Ready.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   In `PipelineAtomics::new` (pipeline/atomics.rs), initialize
+///           `dictation_state_atomic` to Idle unconditionally (ignore
+///           the `dictation_enabled` argument).
+#[tokio::test]
+async fn enabled_seeded_boot_leaves_dictation_ready_without_press() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_dictation_settings(
+        &paths,
+        true,
+        DictationInteractionMode::Ptt,
+        DictationOutputMode::Paste,
+    );
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed");
+
+    assert_eq!(
+        runtime.state().pipeline.dictation_state(),
+        InteractionState::Ready,
+        "enabled seeded settings must boot dictation at Ready"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  With dictation disabled on disk, boot must leave the
+///           dictation atomic at Idle, or a disabled feature presents
+///           as armed to every hotkey/router consumer.
+/// SCENARIO: Seed settings (disabled, PTT, Paste), boot
+///           VoiceHost+Exclusive; no press, no override.
+/// SEAM:     VoxRuntime::boot -> AppState construction init ->
+///           state.pipeline.dictation_state().
+/// USES:     boot_runtime_test rig; production state read only.
+/// ASSERTS:  Immediately after boot, dictation_state() == Idle.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   In `PipelineAtomics::new` (pipeline/atomics.rs), initialize
+///           `dictation_state_atomic` to Ready unconditionally (ignore
+///           the `dictation_enabled` argument).
+#[tokio::test]
+async fn disabled_seeded_boot_leaves_dictation_idle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_dictation_settings(
+        &paths,
+        false,
+        DictationInteractionMode::Ptt,
+        DictationOutputMode::Paste,
+    );
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed");
+
+    assert_eq!(
+        runtime.state().pipeline.dictation_state(),
+        InteractionState::Idle,
+        "disabled seeded settings must boot dictation at Idle"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  An ephemeral `dictation_arm=true` override must move the
+///           boot-initialized Idle atomic to Ready, or `vox serve
+///           --mode/--output` arms registration without arming state.
+/// SCENARIO: Seed settings (disabled, PTT, Paste); boot
+///           VoiceHost+Exclusive with
+///           BootOverride{ dictation_arm: Some(true) }.
+/// SEAM:     VoxRuntime::boot -> apply_boot_override ->
+///           transition_dictation -> dictation_state().
+/// USES:     boot_runtime_test_with_override rig; production state
+///           read only (the test never calls a setter).
+/// ASSERTS:  Immediately after boot, dictation_state() == Ready even
+///           though the on-disk settings remain disabled.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Delete the `transition_dictation(target, state)` call in
+///           `apply_boot_override` (core/runtime.rs) — the settings
+///           flag flips but the atomic stays Idle.
+#[tokio::test]
+async fn override_arm_true_on_disabled_seed_leaves_dictation_ready() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_dictation_settings(
+        &paths,
+        false,
+        DictationInteractionMode::Ptt,
+        DictationOutputMode::Paste,
+    );
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test_with_override(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+        BootOverride {
+            dictation_arm: Some(true),
+            ..BootOverride::default()
+        },
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot with override must succeed");
+
+    assert_eq!(
+        runtime.state().pipeline.dictation_state(),
+        InteractionState::Ready,
+        "arm override must move dictation from Idle to Ready at boot"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  An ephemeral `dictation_arm=false` override must move the
+///           boot-initialized Ready atomic to Idle, or a serve run
+///           that disarms dictation still accepts presses as armed.
+/// SCENARIO: Seed settings (enabled, PTT, Paste); boot
+///           VoiceHost+Exclusive with
+///           BootOverride{ dictation_arm: Some(false) }.
+/// SEAM:     VoxRuntime::boot -> apply_boot_override ->
+///           transition_dictation -> dictation_state().
+/// USES:     boot_runtime_test_with_override rig; production state
+///           read only (the test never calls a setter).
+/// ASSERTS:  Immediately after boot, dictation_state() == Idle even
+///           though the on-disk settings remain enabled.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Swap the transition targets in `apply_boot_override`
+///           (arm -> Idle, disarm -> Ready) — both override seams then
+///           read the opposite state.
+#[tokio::test]
+async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_dictation_settings(
+        &paths,
+        true,
+        DictationInteractionMode::Ptt,
+        DictationOutputMode::Paste,
+    );
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test_with_override(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+        BootOverride {
+            dictation_arm: Some(false),
+            ..BootOverride::default()
+        },
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot with override must succeed");
+
+    assert_eq!(
+        runtime.state().pipeline.dictation_state(),
+        InteractionState::Idle,
+        "disarm override must move dictation from Ready to Idle at boot"
     );
 
     drop(runtime);
