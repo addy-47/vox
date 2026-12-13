@@ -21,7 +21,7 @@ use std::{
 use common::{remote_conformance::run_link_conformance, remote_samples::sample_ping};
 use futures_util::{task::noop_waker, SinkExt};
 use tokio_tungstenite::tungstenite::Message;
-use vox_lib::services::remote::{
+use vox_core::services::remote::{
     link::{
         bind, dial, LinkCloseReason, LinkError, LoopbackLink, RawLink, RemoteLink,
         LOOPBACK_CHANNEL_CAPACITY,

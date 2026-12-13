@@ -23,7 +23,7 @@ use common::{harness::get_test_app_and_state, paths::TempPathsGuard};
 use futures_util::{SinkExt, StreamExt};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_tungstenite::tungstenite::Message;
-use vox_lib::{
+use vox_core::{
     core::{error::PipelineImpact, events::InteractionMode, state::InteractionState},
     services::realtime::{
         create_realtime_provider, purge_session_cache, spawn_harness, FrameAction, HarnessConfig,
@@ -587,7 +587,7 @@ async fn expired_session_cache_is_purged_on_provider_creation() {
 
         {
             let mut settings = state.settings.write().unwrap();
-            settings.realtime.active = vox_lib::config::ActiveSelection {
+            settings.realtime.active = vox_core::config::ActiveSelection {
                 category: "cloud".to_string(),
                 provider: Some("gemini_live".to_string()),
                 model: "gemini-2.0-flash".to_string(),
@@ -634,7 +634,7 @@ async fn unexpired_session_cache_is_retained_on_provider_creation() {
 
         {
             let mut settings = state.settings.write().unwrap();
-            settings.realtime.active = vox_lib::config::ActiveSelection {
+            settings.realtime.active = vox_core::config::ActiveSelection {
                 category: "cloud".to_string(),
                 provider: Some("gemini_live".to_string()),
                 model: "gemini-2.0-flash".to_string(),
