@@ -3126,7 +3126,7 @@ async fn step_inbox_drains_immediate_messages_and_retains_turn_boundary_messages
 #[test]
 fn lint_arch_script_blocks_forbidden_actor_commands() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let script_path = manifest_dir.join("scripts/lint-arch.sh");
+    let script_path = manifest_dir.join("../../scripts/lint-arch.sh");
     assert!(script_path.exists(), "scripts/lint-arch.sh must exist");
 
     let script_content = std::fs::read_to_string(&script_path).expect("read lint-arch.sh");
