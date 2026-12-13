@@ -31,14 +31,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Manager};
 use vox_lib::{
     config::AudioOutputMode,
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
-    ipc::pipeline as ipc_pipeline,
     pipeline::{
         assistant::ptt::{ptt_cancel, ptt_start, ptt_stop},
         dictation::{
@@ -53,16 +51,10 @@ use vox_lib::{
     },
 };
 
-/// Retained shell handle: only the `ptt_ipc_dictation_seam` subtest drives
-/// the shell `#[tauri::command]` wrappers in `ipc::pipeline`, which receive
-/// `AppHandle` + a `tauri::State` guard that can only be obtained from a
-/// managed mock app. Every core-bound call in this file takes `&state`.
-type MockApp = AppHandle<tauri::test::MockRuntime>;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
 struct Rig {
-    shell_app: MockApp,
     state: Arc<AppState>,
     stt_rx: mpsc::Receiver<SttCommand>,
     event_tx: mpsc::Sender<VoxEvent>,
@@ -87,7 +79,6 @@ impl Rig {
     async fn new_with_backend(vad_backend: vox_lib::services::vad::VadBackend) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (_ports, state) = common::harness::get_test_app_and_state().await;
-        let shell_app = common::harness::get_test_shell_app(&state);
 
         let vad_config = VadActorConfig {
             paths: state.paths.clone(),
@@ -129,7 +120,6 @@ impl Rig {
             vox_lib::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
-            shell_app,
             state,
             stt_rx,
             event_tx,
@@ -660,34 +650,35 @@ async fn silero_vad_drives_dictation_ptt_speech_pipeline() {
     rig.close();
 }
 
-/// PURPOSE:  Tauri IPC commands `ptt_start` and `ptt_stop` must resolve Dictation owner
+/// PURPOSE:  Core commands `ptt_start` and `ptt_stop` (the bodies behind the Tauri
+///           IPC wrappers) must resolve Dictation owner
 ///           and transition dictation pipeline states from Listening -> Thinking -> Ready.
-/// SCENARIO: Dictation mode enabled; invoke ipc::pipeline::ptt_start,
-///           stream audio, invoke ipc::pipeline::ptt_stop.
+/// SCENARIO: Dictation mode enabled; invoke commands::pipeline::ptt_start,
+///           stream audio, invoke commands::pipeline::ptt_stop.
 /// ASSERTS:  dictation_state transitions Listening -> Thinking -> Ready; Final is dispatched to STT;
 ///           no events are silently dropped.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Invert owner check in ipc::pipeline::ptt_stop.
+/// MUTANT:   Invert owner check in commands::pipeline::ptt_stop.
 #[tokio::test]
 async fn ptt_ipc_dictation_seam() {
     let mut rig = Rig::new().await;
     rig.dictation_mode();
 
-    // 1. PTT Start and Stop via IPC commands in Dictation mode
+    // 1. PTT Start and Stop via core commands in Dictation mode
     {
-        ipc_pipeline::ptt_start(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
+        vox_core::commands::pipeline::ptt_start(&rig.state)
             .await
-            .expect("ipc ptt_start for dictation must succeed");
+            .expect("core ptt_start for dictation must succeed");
 
         rig.wait_dictation(InteractionState::Listening, "ipc dictation start")
             .await;
 
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
 
-        ipc_pipeline::ptt_stop(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
+        vox_core::commands::pipeline::ptt_stop(&rig.state)
             .await
-            .expect("ipc ptt_stop for dictation must succeed");
+            .expect("core ptt_stop for dictation must succeed");
 
         rig.wait_dictation(InteractionState::Thinking, "ipc dictation stop")
             .await;
@@ -707,18 +698,18 @@ async fn ptt_ipc_dictation_seam() {
 
     // 2. Second turn via IPC commands to ensure re-arm and state transition
     {
-        ipc_pipeline::ptt_start(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
+        vox_core::commands::pipeline::ptt_start(&rig.state)
             .await
-            .expect("ipc ptt_start second turn must succeed");
+            .expect("core ptt_start second turn must succeed");
 
         rig.wait_dictation(InteractionState::Listening, "ipc dictation start #2")
             .await;
 
         common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
 
-        ipc_pipeline::ptt_stop(rig.shell_app.clone(), rig.shell_app.state::<Arc<AppState>>())
+        vox_core::commands::pipeline::ptt_stop(&rig.state)
             .await
-            .expect("ipc ptt_stop second turn must succeed");
+            .expect("core ptt_stop second turn must succeed");
 
         rig.wait_dictation(InteractionState::Thinking, "ipc dictation stop #2")
             .await;

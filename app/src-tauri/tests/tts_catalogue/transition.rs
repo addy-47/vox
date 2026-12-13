@@ -44,9 +44,6 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
     tokio::time::timeout(test_timeout, async {
         let _guard = common::paths::TempPathsGuard::new();
         let (_ports, state) = common::harness::get_test_app_and_state().await;
-        // Retained shell seam: `ipc::settings::update_setting` is a
-        // `#[tauri::command]` taking `AppHandle` and resolving `State`.
-        let app = common::harness::get_test_shell_app(&state);
 
         let supertonic_model_dir = common::paths::get_supertonic_model_dir();
         assert!(
@@ -163,17 +160,17 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
             })
             .expect("Failed to send first Generate command");
 
-        // Send hot-swap command through real Settings IPC entry seam.
+        // Send hot-swap command through the core settings command (the IPC wrapper's body).
         //
         // The voice id MUST name a voice of the ACTIVE provider. The voice
         // index is resolved against the active provider's catalogue, so a
         // Kokoro id here would resolve to the Supertonic default instead of
         // the voice the caller asked for. "alex" is Supertonic's entry 2.
-        vox_lib::ipc::settings::update_setting(
+        vox_core::commands::settings::update_setting(
+            &state,
             "tts".to_string(),
             "voice_id".to_string(),
             serde_json::json!("alex"),
-            app.clone(),
         )
         .await
         .expect("Failed to update voice setting via IPC");

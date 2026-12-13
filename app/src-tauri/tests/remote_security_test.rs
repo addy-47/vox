@@ -979,9 +979,11 @@ fn routing_table_contains_all_registered_ipc_commands() {
 
 /// PURPOSE:  Catch a Domain 6 remote command losing its dispatcher arm or reading a snake_case argument key.
 /// SCENE:    A paired controller sends each Domain 6 command to the host dispatcher.
-/// SEAM:     ipc::dispatcher::dispatch_command (shell) driven with a real MockRuntime
-///           AppHandle managing a ports-built AppState. Retained shell fixture:
-///           dispatch_command resolves `tauri::State` from the handle.
+/// SEAM:     vox_core::commands::CommandGateway::dispatch (core, state-only)
+///           driven with a ports-built AppState. The Remote-classified D6
+///           commands pass the remote gateway's classify step unchanged
+///           (routing.rs), so dispatching the core gateway directly asserts
+///           the same arms/errors the remote path surfaces.
 /// ASSERTS:  Each command reaches its production implementation with a concrete Ok/Err
 ///           (never "Unknown command"), and snake_case arguments are refused by naming the
 ///           camelCase key.
@@ -992,18 +994,15 @@ fn routing_table_contains_all_registered_ipc_commands() {
 #[tokio::test]
 async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     use serde_json::json;
-    use vox_lib::{core::error::VoxIpcError, ipc::dispatcher::dispatch_command};
+    use vox_core::commands::CommandGateway;
+    use vox_lib::core::error::VoxIpcError;
 
     let _paths = common::paths::TempPathsGuard::new();
     let (_ports, state) = common::harness::get_test_app_and_state().await;
-    // Retained shell seam: `dispatch_command` takes `&AppHandle<R>` and
-    // resolves its `State` guard from it (`ipc/dispatcher.rs:19-25`).
-    let app = common::harness::get_test_shell_app(&state);
 
     // submit_user_answer: the arm runs and refuses an inactive session.
-    let submit = dispatch_command(
-        &app,
-        state.as_ref(),
+    let submit = CommandGateway::dispatch(
+        &state,
         "submit_user_answer",
         &json!({
             "sessionId": 999,
@@ -1027,9 +1026,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     );
 
     // get_session_timeline: empty session hydrates empty collections.
-    let timeline = dispatch_command(
-        &app,
-        state.as_ref(),
+    let timeline = CommandGateway::dispatch(
+        &state,
         "get_session_timeline",
         &json!({ "sessionId": 42 }),
     )
@@ -1039,9 +1037,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     assert_eq!(timeline["artifacts"], json!([]));
 
     // read_artifact: the arm queries the DB and reports the missing id.
-    let artifact = dispatch_command(
-        &app,
-        state.as_ref(),
+    let artifact = CommandGateway::dispatch(
+        &state,
         "read_artifact",
         &json!({ "artifactId": "missing-artifact" }),
     )
@@ -1054,9 +1051,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     );
 
     // list_session_artifacts: empty session lists nothing.
-    let listed = dispatch_command(
-        &app,
-        state.as_ref(),
+    let listed = CommandGateway::dispatch(
+        &state,
         "list_session_artifacts",
         &json!({ "sessionId": 42 }),
     )
@@ -1065,9 +1061,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     assert_eq!(listed, json!([]));
 
     // get_task_log_tail: the arm queries the DB and reports the missing task.
-    let tail = dispatch_command(
-        &app,
-        state.as_ref(),
+    let tail = CommandGateway::dispatch(
+        &state,
         "get_task_log_tail",
         &json!({ "taskId": "missing-task", "lines": 10 }),
     )
@@ -1080,9 +1075,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     );
 
     // camelCase is the wire contract: snake_case keys are not silently accepted.
-    let snake_turn = dispatch_command(
-        &app,
-        state.as_ref(),
+    let snake_turn = CommandGateway::dispatch(
+        &state,
         "submit_user_answer",
         &json!({
             "sessionId": 1,
@@ -1100,9 +1094,8 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
         "the camelCase key must be named, got {snake_turn}"
     );
 
-    let snake_task = dispatch_command(
-        &app,
-        state.as_ref(),
+    let snake_task = CommandGateway::dispatch(
+        &state,
         "get_task_log_tail",
         &json!({ "task_id": "t" }),
     )
