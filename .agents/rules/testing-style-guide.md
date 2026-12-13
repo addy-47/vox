@@ -45,10 +45,36 @@ Every integration test file compiles and links as its own binary. Compilation is
 
 - A subtest is a test function. It covers one behavior, one scenario, one invariant.
 - A new behavior does not get a new file. It gets a new subtest in the seam's file.
-- Do not split a seam across files because the file is long. Split only when the seam genuinely splits into two production boundaries.
+- Do not split a seam across binaries because the file is long. Split the source into grouped modules instead (§2.1); split binaries only when the seam genuinely splits into two production boundaries.
 - Do not merge two seams into one binary because their tests look similar. The seam is the unit of ownership.
 
 A seam file that cannot reach 10 subtests is either under-tested or not a seam. Investigate before accepting it.
+
+### 2.1 Split source, never the binary (grouped modules)
+
+A seam binary may — and, past roughly 800 lines or 20 subtests, must — split its *source* into grouped submodule files. The binary count never changes: one binary per seam, always.
+
+Layout (the `tts_catalogue`, `audio_capture`, `playback`, `harness_loop` seams are the precedents):
+
+```text
+tests/<seam>_test.rs          crate root: //! header, `mod common;`, #[path] mods,
+                              rig setup, and helpers shared by more than one group
+tests/<seam>/<group>.rs       one scenario family per file, `use super::*;` on line 1
+```
+
+Binding rules:
+
+- **Declaration:** modules are declared in the root with `#[path = "<seam>/<group>.rs"] mod <group>;`. Crate-root files resolve bare `mod <group>;` beside the root file, not in the stem directory — the `#[path]` attribute is what makes the stem directory work.
+- **Grouping:** by scenario family (the family already visible in subtest names and intent `CLASS` fields), never by arbitrary line ranges. Group names are `snake_case` family names (`barge_in`, `d6_tools`, `crash_reconciliation`).
+- **Lift, don't rewrite:** splitting relocates whole items verbatim — doc/intent block, attributes, and body together. Assertions are never edited during a split. A block-multiset audit (item texts before == root + modules after) is the proof; binary and subtest counts are unchanged by a correct split, so any count change means the lift is wrong.
+- **Helpers:** items used by more than one group stay in the root. A helper used by exactly one group may move with that group. Every helper remains bound by §6 (substitutable by a production call).
+- **Imports:** the root keeps only what root items use. An import used solely by submodule tests moves into those submodule files. No `#[allow(unused_imports)]` — clippy `-D warnings` over all targets is the gate.
+- **Small seams stay single-file.** Below the threshold, one file is the leaner structure; splitting there is churn, not organization.
+
+### 2.2 Where a seam binary lives
+
+- Binaries whose subtests drive only `vox-core` production code (mock host ports, headless rigs) live in `crates/vox-core/tests/`.
+- A binary stays in `app/src-tauri/tests/` only for subtests that structurally need the real Tauri shell: `tauri::test::mock_app()` handles, shell adapters (e.g. `TauriEventSink`), or source-parity checks over shell registration macros (`generate_handler!`). When one subtest in an otherwise pure seam is shell-bound, split the binary at that subtest (shell subtest stays, the rest move) — the `remote_connection_test` fanout split is the precedent. The shell-resident residue must name its shell dependency in its file header.
 
 ---
 
