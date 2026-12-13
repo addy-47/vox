@@ -24,7 +24,7 @@ use vox_core::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
             IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
         },
-        runtime::{BootError, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
+        runtime::{BootError, HostMode, RuntimeProfile, VoxRuntime},
         state::AppWindow,
     },
     services::{
@@ -51,6 +51,10 @@ use vox_core::{
         },
     },
 };
+
+#[path = "ports.rs"]
+pub mod ports;
+pub use ports::{make_test_ports, test_runtime_handle, TestPorts};
 
 pub type RbProducer = Caching<Arc<HeapRb<f32>>, true, false>;
 
@@ -390,73 +394,6 @@ impl HotkeyDriver for MockHotkeyDriver {
         self.senders.lock().push(hotkey_tx);
         Ok(())
     }
-}
-
-/// Shared multi-thread test runtime. The handle handed to `AppState` must
-/// stay valid for the whole test, so the runtime is leaked for the process
-/// lifetime instead of being rebuilt (and dropped) per fixture.
-pub fn test_runtime_handle() -> tokio::runtime::Handle {
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("Failed to build shared test runtime")
-        })
-        .handle()
-        .clone()
-}
-
-/// The mock host ports handed to `VoxRuntime::boot` by every core-bound
-/// fixture. After boot the returned `VoxRuntime` is stored here so it stays
-/// alive for the whole test scope and drops before the `TempPathsGuard`
-/// (locals drop in reverse declaration order at scope end).
-pub struct TestPorts {
-    pub event_sink: Arc<MockEventSink>,
-    pub alert_sink: Arc<MockAlertSink>,
-    pub hotkey_driver: Arc<MockHotkeyDriver>,
-    pub runtime_handle: tokio::runtime::Handle,
-    pub runtime: Option<VoxRuntime>,
-}
-
-impl TestPorts {
-    pub fn new() -> Self {
-        Self {
-            event_sink: Arc::new(MockEventSink::new()),
-            alert_sink: Arc::new(MockAlertSink::new()),
-            hotkey_driver: Arc::new(MockHotkeyDriver::new()),
-            runtime_handle: test_runtime_handle(),
-            runtime: None,
-        }
-    }
-
-    /// Builds the production `VoxPorts` value from these test doubles.
-    pub fn to_vox_ports(
-        &self,
-        paths: Arc<vox_core::utils::paths::VoxPaths>,
-    ) -> VoxPorts {
-        VoxPorts {
-            event_sink: Arc::clone(&self.event_sink) as Arc<dyn EventSink>,
-            alert_sink: Arc::clone(&self.alert_sink) as Arc<dyn AlertSink>,
-            runtime_handle: self.runtime_handle.clone(),
-            hotkey_driver: Arc::clone(&self.hotkey_driver) as Arc<dyn HotkeyDriver>,
-            paths,
-        }
-    }
-}
-
-impl Default for TestPorts {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Mock-ports factory for core-bound fixtures: fresh capturing/recording
-/// doubles on the shared test runtime. Replaces the deleted
-/// `get_test_app_handle()` MockRuntime fixture.
-pub fn make_test_ports() -> TestPorts {
-    TestPorts::new()
 }
 
 /// Boots a real `VoxRuntime` with explicit profile/mode on the shared test
