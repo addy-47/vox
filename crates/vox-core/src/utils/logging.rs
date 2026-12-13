@@ -28,7 +28,7 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             EnvFilter::new("info,ort=warn,onnxruntime=warn,sherpa_onnx=warn,ort_sys=warn,onnx=warn,turso=warn,cpal=warn")
         }))
-        .with(fmt::layer().with_ansi(true).with_target(false))
+        .with(fmt::layer().with_writer(std::io::stderr).with_ansi(true).with_target(false))
         .with(
             fmt::layer()
                 .with_writer(non_blocking)

@@ -256,7 +256,7 @@ impl AppState {
             engine,
             realtime_engine: TokioMutex::new(None),
             owner: Arc::new(AtomicU32::new(InteractionOwner::Dictation as u32)),
-            hud_visible: Arc::new(AtomicBool::new(true)),
+            hud_visible: Arc::new(AtomicBool::new(false)),
             memory: MemoryAppState::new(),
             settings: Arc::new(RwLock::new(settings.clone())),
             pipeline: PipelineAtomics::new(),

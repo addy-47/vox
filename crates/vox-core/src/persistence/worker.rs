@@ -26,7 +26,9 @@ pub const MAX_TOOL_OUTPUTS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_TOOL_OUTPUT_FILE_AGE_SECS: u64 = 7 * 24 * 3600;
 pub const MAX_TASKS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 
-/// Spawns the persistence worker on a dedicated OS thread holding an isolated database connection.
+/// Spawns the persistence worker and detaches its thread handle.
+/// Boot paths that must prove drain at shutdown use
+/// [`spawn_persistence_worker_with_handle`] instead.
 pub fn spawn_persistence_worker(
     runtime_handle: tokio::runtime::Handle,
     paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
@@ -35,9 +37,31 @@ pub fn spawn_persistence_worker(
     persistence_rate: Arc<AtomicU32>,
     is_private_mode: Arc<AtomicBool>,
 ) -> Sender<PersistenceEvent> {
+    let (tx, _handle) = spawn_persistence_worker_with_handle(
+        runtime_handle,
+        paths,
+        vox_db,
+        is_db_healthy,
+        persistence_rate,
+        is_private_mode,
+    );
+    tx
+}
+
+/// Spawns the persistence worker on a dedicated OS thread holding an
+/// isolated database connection, returning the thread handle so the
+/// owner can bounded-join it at shutdown.
+pub fn spawn_persistence_worker_with_handle(
+    runtime_handle: tokio::runtime::Handle,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    vox_db: Arc<VoxDb>,
+    is_db_healthy: Arc<AtomicBool>,
+    persistence_rate: Arc<AtomicU32>,
+    is_private_mode: Arc<AtomicBool>,
+) -> (Sender<PersistenceEvent>, std::thread::JoinHandle<()>) {
     let (tx, rx) = bounded::<PersistenceEvent>(PERSISTENCE_CHANNEL_CAPACITY);
 
-    Builder::new()
+    let handle = Builder::new()
         .name("vox-persistence".to_string())
         .spawn(move || {
             let rt_handle = runtime_handle;
@@ -68,7 +92,7 @@ pub fn spawn_persistence_worker(
         })
         .expect("[Persistence::Worker] Failed to spawn worker thread");
 
-    tx
+    (tx, handle)
 }
 
 fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle, paths: &crate::utils::paths::VoxPaths) {

@@ -13,6 +13,28 @@ use crate::{
     },
 };
 
+/// Camel-to-snake renames inside nested `provider` configs.
+/// ProviderConfigPayload is untagged and LlmRuntimeTarget /
+/// SttProviderConfig / TtsProviderConfig are internally tagged flat
+/// structs, so fields sit at the provider object's top level. Union
+/// traced from those serde shapes (Llm Server/Cloud/Unresolved, Stt
+/// Embedded/Cloud, Tts variants).
+const PROVIDER_RENAMES: &[(&str, &str)] = &[
+    ("baseUrl", "base_url"),
+    ("providerName", "provider_name"),
+    ("providerId", "provider_id"),
+    ("apiKey", "api_key"),
+    ("modelType", "model_type"),
+    ("sampleRate", "sample_rate"),
+    ("interimResults", "interim_results"),
+    ("voiceId", "voice_id"),
+    ("remotePath", "remote_path"),
+    ("guidanceScale", "guidance_scale"),
+    ("regionOrEndpoint", "region_or_endpoint"),
+    ("resourceId", "resource_id"),
+    ("projectOverride", "project_override"),
+];
+
 /// One newline-terminated JSON request on the control socket (RULE-CLI-05).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ControlRequest {
@@ -277,8 +299,8 @@ async fn domain_response(state: &Arc<AppState>, request: &ControlRequest) -> Con
 /// `get_task_log_tail`) intentionally have no entry and pass through
 /// unchanged. No blanket rename: it would break the camel arms. Nested
 /// payloads translate one level only (`manage_models.payload`,
-/// `resolve_memory_revisions.request`); deeper struct fields keep the
-/// gateway's own serde shape.
+/// `resolve_memory_revisions.request`, notification `filter`, provider
+/// configs); deeper struct fields keep the gateway's own serde shape.
 fn translate_args(command: &str, args: &serde_json::Value) -> serde_json::Value {
     let (renames, nested_key): (&[(&str, &str)], Option<&str>) = match command {
         "manage_models" => (
@@ -340,21 +362,52 @@ fn translate_args(command: &str, args: &serde_json::Value) -> serde_json::Value 
         ),
         "synthesize_voice_preview" | "toggle_voice_favorite" | "record_voice_used"
         | "set_active_voice" => (&[("voiceId", "voice_id")], None),
+        // NotificationFilter { ids, group_key, category, action_type }
+        // (persistence/notifications.rs); nested under `filter`.
+        "mark_notifications_read" | "dismiss_notifications" => (
+            &[("groupKey", "group_key"), ("actionType", "action_type")],
+            Some("filter"),
+        ),
         _ => (&[], None),
     };
-    if renames.is_empty() {
-        return args.clone();
-    }
-    match nested_key {
-        Some(key) if args.get(key).is_some() => {
-            let mut translated = args.as_object().cloned().unwrap_or_default();
-            if let Some(nested) = translated.get(key).cloned() {
-                translated.insert(key.to_string(), rename_keys(&nested, renames));
+    let translated = if renames.is_empty() {
+        args.clone()
+    } else {
+        match nested_key {
+            Some(key) if args.get(key).is_some() => {
+                let mut translated = args.as_object().cloned().unwrap_or_default();
+                if let Some(nested) = translated.get(key).cloned() {
+                    translated.insert(key.to_string(), rename_keys(&nested, renames));
+                }
+                serde_json::Value::Object(translated)
             }
-            serde_json::Value::Object(translated)
+            _ => rename_keys(args, renames),
         }
-        _ => rename_keys(args, renames),
+    };
+    // Provider configs ride nested under `provider` on these three arms
+    // (probe_model_capabilities also renames top-level keys above, hence
+    // the post-step rather than a table entry).
+    match command {
+        "check_provider_health" | "list_llm_models" | "probe_model_capabilities" => {
+            rename_inside(&translated, "provider", PROVIDER_RENAMES)
+        }
+        _ => translated,
     }
+}
+
+fn rename_inside(
+    value: &serde_json::Value,
+    key: &str,
+    renames: &[(&str, &str)],
+) -> serde_json::Value {
+    let Some(object) = value.as_object() else {
+        return value.clone();
+    };
+    let mut translated = object.clone();
+    if let Some(nested) = translated.get(key).cloned() {
+        translated.insert(key.to_string(), rename_keys(&nested, renames));
+    }
+    serde_json::Value::Object(translated)
 }
 
 fn rename_keys(value: &serde_json::Value, renames: &[(&str, &str)]) -> serde_json::Value {

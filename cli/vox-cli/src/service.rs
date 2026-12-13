@@ -79,8 +79,20 @@ pub fn start(args: &ServeArgs) -> i32 {
             .map(|response| response.ok)
             .unwrap_or(false)
         {
-            anstream::println!("vox service: running (ready)");
-            return 0;
+            // Re-check the child: a probe can be answered by a previous
+            // host while this child already exited (lock conflict) —
+            // propagate its code instead of false-greening.
+            match child.try_wait() {
+                Ok(Some(status)) => return status.code().unwrap_or(1),
+                Ok(None) => {
+                    anstream::println!("vox service: running (ready)");
+                    return 0;
+                }
+                Err(e) => {
+                    anstream::eprintln!("vox service: failed to poll child: {e}");
+                    return 1;
+                }
+            }
         }
         if Instant::now() >= deadline {
             anstream::eprintln!(
@@ -123,7 +135,7 @@ pub fn stop() -> i32 {
     }
     let deadline = Instant::now() + RELEASE_TIMEOUT;
     loop {
-        if !paths.socket.exists() {
+        if !paths.socket.exists() && pid_lock_released(&paths.pid) {
             anstream::println!("vox service: stopped");
             return 0;
         }
@@ -150,8 +162,20 @@ pub fn status() -> i32 {
 }
 
 pub fn restart(args: &ServeArgs) -> i32 {
+    // Stop result intentionally ignored: stop() already tolerates a
+    // not-running host (exit 0), and a stop that timed out surfaces as
+    // the start child's lock-conflict exit code (3).
     let _ = stop();
     start(args)
+}
+
+/// True when no live host holds the instance lock: the pid file is gone
+/// or its advisory `try_lock` succeeds (probe file is dropped at once).
+fn pid_lock_released(pid_path: &std::path::Path) -> bool {
+    let Ok(file) = OpenOptions::new().write(true).open(pid_path) else {
+        return true;
+    };
+    file.try_lock().is_ok()
 }
 
 fn serve_flag_args(args: &ServeArgs) -> Vec<String> {
@@ -163,6 +187,9 @@ fn serve_flag_args(args: &ServeArgs) -> Vec<String> {
     if let Some(output) = args.output {
         out.push("--output".to_string());
         out.push(output_arg_str(output).to_string());
+    }
+    if args.auto_setup {
+        out.push("--auto-setup".to_string());
     }
     out
 }

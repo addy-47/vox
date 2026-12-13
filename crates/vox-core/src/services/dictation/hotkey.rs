@@ -217,6 +217,19 @@ fn vox_shortcut_to_gnome(shortcut: &str) -> String {
     format!("{}{}", mods.join(""), key)
 }
 
+/// Shell-parseable GNOME binding command: the trigger binary plus its
+/// `toggle` action. The path is single-quoted when it contains a space
+/// or quote so the compositor shell parse cannot split it.
+#[cfg(target_os = "linux")]
+fn gnome_trigger_command(trigger_path: &std::path::Path) -> String {
+    let raw = trigger_path.to_string_lossy();
+    if raw.contains([' ', '\'', '"']) {
+        format!("'{}' toggle", raw.replace('\'', "'\\''"))
+    } else {
+        format!("{raw} toggle")
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
     let gnome_binding = vox_shortcut_to_gnome(shortcut_str);
@@ -245,7 +258,7 @@ fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
             "set",
             &format!("{}:{}", schema, path),
             "command",
-            &trigger_path.to_string_lossy(),
+            &gnome_trigger_command(trigger_path),
         ])
         .output();
 
@@ -289,5 +302,28 @@ fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
                 array_str
             );
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::path::Path;
+
+    use super::gnome_trigger_command;
+
+    #[test]
+    fn plain_path_appends_toggle_action() {
+        assert_eq!(
+            gnome_trigger_command(Path::new("/run/bin/vox-trigger")),
+            "/run/bin/vox-trigger toggle"
+        );
+    }
+
+    #[test]
+    fn spaced_path_is_single_quoted_with_toggle() {
+        assert_eq!(
+            gnome_trigger_command(Path::new("/my dir/vox-trigger")),
+            "'/my dir/vox-trigger' toggle"
+        );
     }
 }

@@ -5,6 +5,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, AtomicU64},
         Arc,
     },
+    time::{Duration, Instant},
 };
 
 use tokio::sync::Notify;
@@ -20,7 +21,7 @@ use crate::{
         telemetry::{spawn_system_monitor, spawn_telemetry_emitter, TelemetryState},
         TelemetryAggregator, TelemetryAggregatorHandles,
     },
-    persistence::{schema, worker::spawn_persistence_worker, VoxDb},
+    persistence::{schema, worker::spawn_persistence_worker_with_handle, VoxDb},
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     utils::{logging, paths::VoxPaths},
 };
@@ -110,6 +111,8 @@ pub struct VoxRuntime {
     _log_guard: Option<WorkerGuard>,
     shutdown_signal: Arc<Notify>,
     _control_abort: Option<tokio::task::AbortHandle>,
+    _persistence_worker: Option<std::thread::JoinHandle<()>>,
+    pre_override_dictation: Option<(bool, DictationInteractionMode, DictationOutputMode)>,
 }
 
 impl VoxRuntime {
@@ -158,7 +161,7 @@ impl VoxRuntime {
             .map_err(|e| BootError::DatabaseMigration(e.to_string()))?;
         let db = Arc::new(vox_db);
 
-        let persist_tx = spawn_persistence_worker(
+        let (persist_tx, persistence_handle) = spawn_persistence_worker_with_handle(
             ports.runtime_handle.clone(),
             Arc::clone(&paths),
             Arc::clone(&db),
@@ -202,7 +205,7 @@ impl VoxRuntime {
         app_state.persist_tx = parking_lot::Mutex::new(Some(persist_tx));
         let state = Arc::new(app_state);
 
-        apply_boot_override(&state, &boot_override);
+        let pre_override_dictation = apply_boot_override(&state, &boot_override);
         let shutdown_signal = Arc::new(Notify::new());
         let mut control_abort: Option<tokio::task::AbortHandle> = None;
 
@@ -328,6 +331,8 @@ impl VoxRuntime {
             _log_guard: Some(log_guard),
             shutdown_signal,
             _control_abort: control_abort,
+            _persistence_worker: Some(persistence_handle),
+            pre_override_dictation,
         })
     }
 
@@ -353,10 +358,33 @@ impl VoxRuntime {
         let pending_save = state
             .runtime_handle
             .block_on(async { state.save_debounce.lock().await.take() });
-        if let Some(handle) = pending_save {
+        if let Some((enabled, interaction_mode, output_mode)) = self.pre_override_dictation {
+            // An ephemeral override is live in memory: abort any pending
+            // debounced save (its snapshot carries the override trio) and
+            // persist a scrubbed live snapshot instead, mirroring the GUI
+            // Exit flush (abort + synchronous save). Later in-run setting
+            // commands can still persist the trio — boot/shutdown alone
+            // never do.
+            if let Some(handle) = pending_save {
+                handle.abort();
+            }
+            let mut snapshot = state
+                .settings
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            snapshot.dictation.enabled = enabled;
+            snapshot.dictation.interaction_mode = interaction_mode;
+            snapshot.dictation.output_mode = output_mode;
+            if let Err(e) = snapshot.save(&state.paths) {
+                log::warn!("[Shutdown] Scrubbed settings flush failed: {}", e);
+            } else {
+                log::info!("[Shutdown] Scrubbed settings flush completed");
+            }
+        } else if let Some(handle) = pending_save {
             let _ = state.runtime_handle.block_on(handle);
+            log::info!("[Shutdown] Pending settings save flushed");
         }
-        log::info!("[Shutdown] Pending settings save flushed");
 
         if let Err(e) = crate::core::engine::stop_audio_engine_sync(&state) {
             log::warn!("[Shutdown] Audio engine stop failed: {}", e);
@@ -369,6 +397,19 @@ impl VoxRuntime {
         let persist_tx = state.persist_tx.lock().take();
         if let Some(tx) = persist_tx {
             let _ = tx.send(crate::persistence::PersistenceEvent::Shutdown);
+        }
+        // Bounded join proof: poll is_finished up to 5s, never block
+        // forever on a wedged worker (handle drops detached on timeout).
+        if let Some(handle) = &self._persistence_worker {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !handle.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                log::info!("[Shutdown] Persistence worker exited (drain proven)");
+            } else {
+                log::warn!("[Shutdown] Persistence worker did not exit within 5s; detaching");
+            }
         }
 
         if let Some(abort) = &self._control_abort {
@@ -387,17 +428,25 @@ impl VoxRuntime {
 /// (RULE-CLI-07). Never calls `save`: a later settings command may
 /// persist the then-current snapshot, but boot/shutdown alone must
 /// leave the settings file byte-identical.
-fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
+fn apply_boot_override(
+    state: &Arc<AppState>,
+    boot_override: &BootOverride,
+) -> Option<(bool, DictationInteractionMode, DictationOutputMode)> {
     if boot_override.dictation_arm.is_none()
         && boot_override.dictation_interaction_mode.is_none()
         && boot_override.dictation_output_mode.is_none()
     {
-        return;
+        return None;
     }
     let mut settings = state
         .settings
         .write()
         .unwrap_or_else(|p| p.into_inner());
+    let pre_override = (
+        settings.dictation.enabled,
+        settings.dictation.interaction_mode,
+        settings.dictation.output_mode,
+    );
     if let Some(arm) = boot_override.dictation_arm {
         settings.dictation.enabled = arm;
     }
@@ -413,6 +462,7 @@ fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
         boot_override.dictation_interaction_mode,
         boot_override.dictation_output_mode
     );
+    Some(pre_override)
 }
 
 /// Builds the telemetry atomics + aggregator worker (moved verbatim

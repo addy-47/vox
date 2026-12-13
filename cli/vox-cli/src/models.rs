@@ -73,11 +73,22 @@ pub fn pull(model_id: &str) -> i32 {
             return 1;
         }
         anstream::eprintln!("vox models: downloading {model_id} (progress on stderr)...");
+        let setup_running = Arc::clone(&state.setup_running);
         let mut waited_secs = 0u64;
         loop {
             if model_exists(handle, state, model_id) {
                 anstream::println!("vox models: {model_id} installed");
                 return 0;
+            }
+            // Fail fast: the download task already ended (flag cleared by
+            // manager_ops on completion/failure) yet nothing installed —
+            // polling to the total bound would only hide the failure.
+            let running = handle.block_on(async { *setup_running.lock().await });
+            if !running {
+                anstream::eprintln!(
+                    "vox models: download for {model_id} ended without installing; see diagnostics logs"
+                );
+                return 1;
             }
             if waited_secs >= PULL_TIMEOUT_SECS {
                 anstream::eprintln!(

@@ -74,6 +74,10 @@ pub struct ServeArgs {
     /// Ephemeral dictation output for this run.
     #[arg(long, value_enum)]
     pub output: Option<OutputArg>,
+    /// Boot even when dictation models are missing (warns instead of
+    /// exiting 4); models still load lazily on first press.
+    #[arg(long)]
+    pub auto_setup: bool,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

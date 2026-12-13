@@ -64,10 +64,17 @@ pub fn run(args: &ServeArgs) -> i32 {
         match check_dictation_models(&paths) {
             DictationModelsCheck::Ready => {}
             check => {
-                anstream::eprintln!(
-                    "vox serve: dictation models missing ({check:?}); run `vox models pull <id>` first (see `vox models list`)"
-                );
-                return 4;
+                if args.auto_setup {
+                    anstream::eprintln!(
+                        "vox serve: warning: dictation models missing ({check:?}); \
+                         continuing due to --auto-setup (run `vox models pull <id>`)"
+                    );
+                } else {
+                    anstream::eprintln!(
+                        "vox serve: dictation models missing ({check:?}); run `vox models pull <id>` first (see `vox models list`)"
+                    );
+                    return 4;
+                }
             }
         }
     }
