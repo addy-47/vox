@@ -75,16 +75,19 @@ pub fn run(args: &ServeArgs) -> i32 {
     let stdout_transcripts = effective_output.unwrap_or(settings.dictation.output_mode)
         == DictationOutputMode::Stdout;
 
-    let runtime_handle = match tokio::runtime::Builder::new_multi_thread()
+    // The Runtime binding must outlive boot + wait + shutdown: dropping
+    // it starts runtime shutdown and cancels the spawn_blocking boot.
+    let tokio_runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {
-        Ok(runtime) => runtime.handle().clone(),
+        Ok(runtime) => runtime,
         Err(e) => {
             anstream::eprintln!("vox serve: failed to build tokio runtime: {e}");
             return 1;
         }
     };
+    let runtime_handle = tokio_runtime.handle().clone();
 
     let ports = VoxPorts {
         event_sink: Arc::new(CliEventSink::new(stdout_transcripts)),
@@ -124,11 +127,8 @@ pub fn run(args: &ServeArgs) -> i32 {
 
     install_sibling_trigger(&paths);
 
-    // Known small race: the core fires `notify_waiters`, which does not
-    // store a permit — a shutdown RPC landing between server bind and
-    // this registration would be missed. Registration happens
-    // immediately after boot, before any operator-driven stop can
-    // realistically arrive; a core-side `notify_one` would close it.
+    // The core fires `notify_one`, which stores a permit, so a shutdown
+    // RPC landing between server bind and this registration is not lost.
     let shutdown_signal = runtime.shutdown_signal();
     #[cfg(unix)]
     runtime_handle.block_on(async move {
