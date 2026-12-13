@@ -43,6 +43,14 @@ pub async fn route_transcript(
         }
         DictationOutputMode::Clipboard => dispatch_to_clipboard(settings, event_sink, alert_sink, db, text).await,
         DictationOutputMode::Paste => dispatch_to_paste(settings, event_sink, alert_sink, db, text).await,
+        DictationOutputMode::Stdout => {
+            // Event-only mode: the transcript already reaches the host via
+            // IpcEvent::TranscriptFinal; no injection, no clipboard writes.
+            log::info!(
+                "[Dictation::Trace] OutputRouter: Stdout mode active; transcript delivered via EventSink only"
+            );
+            Ok(())
+        }
     }
 }
 

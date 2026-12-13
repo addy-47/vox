@@ -19,6 +19,9 @@ pub enum DictationOutputMode {
     Paste,
     Clipboard,
     Tray,
+    /// Ephemeral CLI override only (`--output stdout`); never persisted
+    /// by the shell that sets it (RULE-DICT-05).
+    Stdout,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]

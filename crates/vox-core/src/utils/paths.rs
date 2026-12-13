@@ -43,7 +43,7 @@ pub struct VoxPaths {
     pub runtime_dir: PathBuf,
     pub pid: PathBuf,
     pub socket: PathBuf,
-    pub trigger_script: PathBuf,
+    pub trigger_bin: PathBuf,
     pub icon: PathBuf,
     pub device_key: PathBuf,
 }
@@ -184,6 +184,26 @@ pub fn windows_pipe_name(name: &str, scoped_path: Option<&Path>) -> String {
     }
 }
 
+/// Resolves the installed `vox-trigger` binary for GNOME bindings:
+/// exe-sibling first (the installed layout), else the runtime `run/bin`
+/// path the CLI shell installs into.
+pub fn resolve_trigger_bin(paths: &VoxPaths) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling_name = if cfg!(windows) {
+                "vox-trigger.exe"
+            } else {
+                "vox-trigger"
+            };
+            let sibling = dir.join(sibling_name);
+            if sibling.exists() {
+                return sibling;
+            }
+        }
+    }
+    paths.trigger_bin.clone()
+}
+
 impl VoxPaths {
     /// Resolves a host config into the full owned layout.
     pub fn resolve(config: HostPathsConfig) -> Self {
@@ -221,7 +241,7 @@ impl VoxPaths {
         let run = runtime_dir.clone();
         let socket = runtime_dir.join("vox.sock");
         let pid = runtime_dir.join("vox.pid");
-        let trigger_script = run.join("bin").join("vox-trigger");
+        let trigger_bin = run.join("bin").join("vox-trigger");
         let icon = cache.join(ICON_FILENAME);
         let device_key = root.join(DEVICE_KEY_FILENAME);
 
@@ -248,7 +268,7 @@ impl VoxPaths {
             runtime_dir,
             pid,
             socket,
-            trigger_script,
+            trigger_bin,
             icon,
             device_key,
         }
@@ -500,8 +520,8 @@ pub fn migrate_legacy_layout(root: &Path) {
         log::info!("[Storage] Migrated logs to diagnostics/logs");
     }
 
-    // No bin/vox-trigger migration arm: `ensure_trigger_script`
-    // regenerates the trigger at the runtime-dir path on every boot.
+    // No bin/vox-trigger migration arm: the trigger binary is installed
+    // at the runtime-dir path by the CLI shell, never generated here.
 
     let legacy_icons = root.join("icons");
     let legacy_icon_file = legacy_icons.join("vox.png");

@@ -16,8 +16,9 @@ pub fn init_dictation_hotkey_listener(
     _hotkey: &str,
     _runtime_handle: tokio::runtime::Handle,
     _hotkey_driver: std::sync::Arc<dyn crate::core::events::HotkeyDriver>,
-) -> Result<(), String> {
-    Ok(())
+) -> Result<tokio::sync::mpsc::UnboundedSender<crate::core::events::HotkeyAction>, String> {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    Ok(tx)
 }
 
 /// Post-speech silence that auto-finalizes a PTT dictation turn (feature spec §10.3).

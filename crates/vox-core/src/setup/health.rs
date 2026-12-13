@@ -17,11 +17,27 @@ pub enum DictationModelsCheck {
     MissingVadAndStt,
 }
 
-/// Stub: reports `Ready` unconditionally until the real disk check lands
-/// with the control-server batch. The typed missing variants already
-/// exist so callers can match on them now.
-pub fn check_dictation_models(_paths: &crate::utils::paths::VoxPaths) -> DictationModelsCheck {
-    DictationModelsCheck::Ready
+/// Real VAD+STT disk check for armed dictation (RULE-CLI-08). STT accepts
+/// the Nemotron encoder or the Qwen ASR encoder, mirroring
+/// `check_setup_health`; LLM/TTS are never required here.
+pub fn check_dictation_models(paths: &crate::utils::paths::VoxPaths) -> DictationModelsCheck {
+    let p = paths;
+    let vad_ok = p.models.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD).exists();
+    let stt_ok = p
+        .models
+        .join(NEMOTRON_MODEL_DIR)
+        .join(MODEL_FILE_ASR_ENCODER)
+        .exists()
+        || p.models
+            .join(QWEN_ASR_MODEL_DIR)
+            .join(MODEL_FILE_ASR_ENCODER)
+            .exists();
+    match (vad_ok, stt_ok) {
+        (true, true) => DictationModelsCheck::Ready,
+        (false, true) => DictationModelsCheck::MissingVad,
+        (true, false) => DictationModelsCheck::MissingStt,
+        (false, false) => DictationModelsCheck::MissingVadAndStt,
+    }
 }
 
 pub fn check_setup_health(paths: &crate::utils::paths::VoxPaths) -> bool {

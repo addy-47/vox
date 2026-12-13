@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use tokio::sync::Notify;
 use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::{
@@ -107,6 +108,8 @@ pub struct VoxRuntime {
     state: Arc<AppState>,
     _lock: Option<InstanceLock>,
     _log_guard: Option<WorkerGuard>,
+    shutdown_signal: Arc<Notify>,
+    _control_abort: Option<tokio::task::AbortHandle>,
 }
 
 impl VoxRuntime {
@@ -114,13 +117,13 @@ impl VoxRuntime {
     /// legacy migrate → Exclusive lock → stale-socket sweep (Exclusive
     /// only) → logging init → DB open + migrations → persistence worker
     /// → remote manager → state → profile spawns. The boot override is
-    /// accepted but not yet applied; the control-server batch applies it
-    /// in memory before profile spawns.
+    /// applied in memory right after state construction, before any
+    /// profile spawn reads dictation settings; it is never persisted.
     pub fn boot(
         profile: RuntimeProfile,
         mode: HostMode,
         ports: VoxPorts,
-        _boot_override: BootOverride,
+        boot_override: BootOverride,
     ) -> Result<Self, BootError> {
         let paths = Arc::clone(&ports.paths);
         paths
@@ -199,6 +202,10 @@ impl VoxRuntime {
         app_state.persist_tx = parking_lot::Mutex::new(Some(persist_tx));
         let state = Arc::new(app_state);
 
+        apply_boot_override(&state, &boot_override);
+        let shutdown_signal = Arc::new(Notify::new());
+        let mut control_abort: Option<tokio::task::AbortHandle> = None;
+
         if profile == RuntimeProfile::VoiceHost {
             crate::services::llm::catalog::load_local_baseline_cache(&paths);
             crate::services::llm::catalog::spawn_catalog_sync(
@@ -275,26 +282,43 @@ impl VoxRuntime {
                     crate::services::remote::session::spawn_host_listener(Arc::clone(&state));
                 }
             }
-            // The vox.sock listener binds inside hotkey init; Client mode
-            // must never touch it (RULE-ARCH-10), so init is Exclusive-only.
+            // Exclusive arm: dictation hotkey listener (only when dictation
+            // is armed in memory, settings or override) plus the control
+            // server, which binds independent of dictation state so
+            // status/shutdown work while dictation is Idle (RULE-CLI-08).
+            // Client mode must never touch the socket (RULE-ARCH-10).
             if mode == HostMode::Exclusive {
-                let s = state
-                    .settings
-                    .read()
-                    .unwrap_or_else(|p| {
-                        log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
-                        p.into_inner()
-                    });
-                if s.dictation.enabled {
-                    if let Err(e) = crate::services::dictation::init_dictation_hotkey_listener(
+                let (dictation_enabled, hotkey) = {
+                    let s = state
+                        .settings
+                        .read()
+                        .unwrap_or_else(|p| {
+                            log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
+                            p.into_inner()
+                        });
+                    (s.dictation.enabled, s.dictation.hotkey.clone())
+                };
+                let mut hotkey_tx = None;
+                if dictation_enabled {
+                    match crate::services::dictation::init_dictation_hotkey_listener(
                         Arc::clone(&state),
-                        &s.dictation.hotkey,
+                        &hotkey,
                         ports.runtime_handle.clone(),
                         Arc::clone(&ports.hotkey_driver),
                     ) {
-                        log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
+                        Ok(tx) => hotkey_tx = Some(tx),
+                        Err(e) => {
+                            log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
+                        }
                     }
                 }
+                let control_handle = ports.runtime_handle.spawn(crate::core::control::run_control_server(
+                    paths.socket.clone(),
+                    Arc::clone(&state),
+                    hotkey_tx,
+                    Arc::clone(&shutdown_signal),
+                ));
+                control_abort = Some(control_handle.abort_handle());
             }
         }
 
@@ -302,6 +326,8 @@ impl VoxRuntime {
             state,
             _lock: lock,
             _log_guard: Some(log_guard),
+            shutdown_signal,
+            _control_abort: control_abort,
         })
     }
 
@@ -309,13 +335,84 @@ impl VoxRuntime {
         &self.state
     }
 
-    /// Graceful teardown (RULE-CLI-11). Stub: the real teardown order
-    /// (flush settings, stop capture/engine, sidecar shutdown, drain
-    /// persistence, unlink `vox.sock`, release lock) lands with the
-    /// control-server batch; drop remains the only teardown until then.
-    pub fn shutdown(self) {
-        drop(self);
+    /// Signal fired by the control server's `shutdown` RPC after the
+    /// reply is written, so the hosting shell can run teardown itself.
+    pub fn shutdown_signal(&self) -> Arc<Notify> {
+        Arc::clone(&self.shutdown_signal)
     }
+
+    /// Graceful teardown in RULE-CLI-11 order: flush the pending
+    /// debounced settings save, stop capture/engine, shut down managed
+    /// sidecars, drain the persistence worker, abort the control
+    /// server, unlink `vox.sock`, then release the instance lock by
+    /// drop. Must be called from a blocking (non-runtime) thread: it
+    /// block_on's the runtime handle, like `boot`.
+    pub fn shutdown(self) {
+        let state = Arc::clone(&self.state);
+
+        let pending_save = state
+            .runtime_handle
+            .block_on(async { state.save_debounce.lock().await.take() });
+        if let Some(handle) = pending_save {
+            let _ = state.runtime_handle.block_on(handle);
+        }
+        log::info!("[Shutdown] Pending settings save flushed");
+
+        if let Err(e) = crate::core::engine::stop_audio_engine_sync(&state) {
+            log::warn!("[Shutdown] Audio engine stop failed: {}", e);
+        }
+
+        crate::services::sidecar::global_sidecar_supervisor().shutdown_all();
+
+        // Engine stop already sends PersistenceEvent::Shutdown when an
+        // engine was running; drain the worker here when it never was.
+        let persist_tx = state.persist_tx.lock().take();
+        if let Some(tx) = persist_tx {
+            let _ = tx.send(crate::persistence::PersistenceEvent::Shutdown);
+        }
+
+        if let Some(abort) = &self._control_abort {
+            abort.abort();
+        }
+        let _ = std::fs::remove_file(&state.paths.socket);
+        self.shutdown_signal.notify_waiters();
+
+        log::info!("[Shutdown] VoxRuntime teardown complete");
+        // Remaining fields drop here in declaration order; the instance
+        // lock releases last by drop.
+    }
+}
+
+/// Applies the ephemeral dictation override to in-memory settings only
+/// (RULE-CLI-07). Never calls `save`: a later settings command may
+/// persist the then-current snapshot, but boot/shutdown alone must
+/// leave the settings file byte-identical.
+fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
+    if boot_override.dictation_arm.is_none()
+        && boot_override.dictation_interaction_mode.is_none()
+        && boot_override.dictation_output_mode.is_none()
+    {
+        return;
+    }
+    let mut settings = state
+        .settings
+        .write()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some(arm) = boot_override.dictation_arm {
+        settings.dictation.enabled = arm;
+    }
+    if let Some(mode) = boot_override.dictation_interaction_mode {
+        settings.dictation.interaction_mode = mode;
+    }
+    if let Some(output) = boot_override.dictation_output_mode {
+        settings.dictation.output_mode = output;
+    }
+    log::info!(
+        "[Boot] Applied ephemeral dictation override arm={:?} mode={:?} output={:?}",
+        boot_override.dictation_arm,
+        boot_override.dictation_interaction_mode,
+        boot_override.dictation_output_mode
+    );
 }
 
 /// Builds the telemetry atomics + aggregator worker (moved verbatim
