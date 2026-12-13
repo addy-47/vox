@@ -57,3 +57,9 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
 
 - **Manifest URL 404**: the model-manifest URL now fails with an accurate error (fixed in `4a6bcfe`: `error_for_status` + URL/status context), but the live URL itself returns 404. Needs an owner decision: republish the manifest at that URL or repoint the constant. Do not paper over with a fallback URL.
 - **`download_sidecar` archive decode**: same missing status-check class as the fixed manifest fetch — a non-2xx body is fed to the archive decoder instead of failing with URL/status context. Was left unfixed by a user scope-stop. Fix mirrors `4a6bcfe` exactly (status check before decode, error carries URL + status).
+
+## 8. Gateway Arg Convention Normalization (found in Layer 2A C1)
+
+- **Problem**: `CommandGateway` arms read mixed arg conventions — most snake_case (`session_id` at `gateway.rs:37`), several camelCase (`required_i64(args, "sessionId")` at `gateway.rs:240,253,263`). Transports cope today by convention knowledge spread across wrappers; the Layer 2A control server carries a per-command translation table for exactly this reason (plan C2).
+- **Requirements**: normalize every gateway arm to one internal convention (snake_case), translate camelCase→snake_case once at each transport boundary (Tauri wrapper, remote gateway, control server), update frontend IPC callers if they bypass the wrapper, prove with existing seams (`ipc_command_registration`, `remote_security`, control_protocol) plus a frontend build.
+- **Target**: its own ZBC batch after Layer 2A; do not fold into control-server work.
