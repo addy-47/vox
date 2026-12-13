@@ -22,11 +22,10 @@
 #   7. RC-SSO: Single Definition Site — Every remote-control domain constant is defined exactly once
 #   8. RULE-DB-04: One Write Path — `last_seen_at` is written from exactly one place
 #   9. VERIFY-RC-15: Link Neutrality — tests/common/ names no concrete link implementation
-#      (shell package only: the shared conformance suite lives in
-#       app/src-tauri/tests/common; vox-core has no tests/common tree)
+#      (both trees: app/src-tauri/tests/common and crates/vox-core/tests/common)
 #  10. RULE-HARN-01: 4-Tier Cognitive Boundary — harness/stages/tools must not exist; loop.rs and steps.rs must not contain TtsCommand, LlmCommand, or PersistenceEvent; loop.rs must not import stages or tools
 #  11. RULE-CONC-02: Encapsulated Cancellation — No direct turn_cancel_token().cancel() outside pipeline/atomics.rs
-#  12. RULE-ARCH-12: No unreferenced public functions (corpus: both crates + tests/benches/evals)
+#  12. RULE-ARCH-12: No unreferenced public functions (corpus: both crates' src + shell tests/benches/evals + vox-core tests)
 #  13. RULE-ARCH-11: vox-core imports no tauri/gtk/webkit2gtk/clap and calls no
 #      println!/eprintln! in production code (test-fn regions exempt, matching
 #      RULE-ARCH-12's cfg(test) handling); cli/vox-cli + cli/vox-trigger, when
@@ -326,21 +325,24 @@ elif not os.path.abspath(last_seen_writes[0][0]).endswith("paired_devices.rs"):
 
 # ---------------------------------------------------------------------------
 # 9. VERIFY-RC-15: shared conformance suite names no concrete link implementation
-#    Shell package only: tests/common lives under app/src-tauri/tests; the
-#    vox-core tree has no tests/common directory to scan.
+#    Both tests/common trees: the shell package keeps shell-only helpers;
+#    crates/vox-core/tests/common is the shared suite for migrated seams.
 # ---------------------------------------------------------------------------
 
-tests_common_dir = os.path.join(shell_pkg, "tests", "common")
-if os.path.isdir(tests_common_dir):
-    for path in rust_files(tests_common_dir):
-        content = read_file(path).lower()
-        if "loopbacklink" in content:
-            report_violation(
-                "VERIFY-RC-15",
-                path,
-                1,
-                "the shared test infrastructure must not name a link implementation (`LoopbackLink`)",
-            )
+for tests_common_dir in (
+    os.path.join(shell_pkg, "tests", "common"),
+    os.path.join(repo_dir, "crates", "vox-core", "tests", "common"),
+):
+    if os.path.isdir(tests_common_dir):
+        for path in rust_files(tests_common_dir):
+            content = read_file(path).lower()
+            if "loopbacklink" in content:
+                report_violation(
+                    "VERIFY-RC-15",
+                    path,
+                    1,
+                    "the shared test infrastructure must not name a link implementation (`LoopbackLink`)",
+                )
 
 # ---------------------------------------------------------------------------
 # 10. RULE-HARN-01: 4-tier cognitive boundary & actor command isolation
@@ -492,7 +494,8 @@ for cli_name in ("vox-cli", "vox-trigger"):
 # 12. RULE-ARCH-12: No unreferenced public functions
 # A public function with no call site is dead API surface. It also catches
 # wiring gaps where a setter/registration function exists but is never called.
-# Corpus: both crates' src trees + the shell package's tests/benches/evals.
+# Corpus: both crates' src trees + the shell package's tests/benches/evals
+# + crates/vox-core/tests (migrated seams are valid callers there too).
 # ---------------------------------------------------------------------------
 
 def strip_rust_comments(text):
@@ -521,12 +524,17 @@ def strip_rust_comments(text):
     return "\n".join(out)
 
 
-# Benches and evals are valid callers of public library API.
+# Benches and evals are valid callers of public library API. The vox-core
+# tests tree is a caller too: migrated seams live there now, so a pub fn
+# whose only callers moved to crates/vox-core/tests must not read as dead.
 extra_dirs = [
     os.path.join(shell_pkg, d)
     for d in ("tests", "benches", "evals")
     if os.path.isdir(os.path.join(shell_pkg, d))
 ]
+core_tests_dir = os.path.join(repo_dir, "crates", "vox-core", "tests")
+if os.path.isdir(core_tests_dir):
+    extra_dirs.append(core_tests_dir)
 corpus = []
 corpus_paths = []
 for src_dir in SRC_ROOTS:
