@@ -183,6 +183,26 @@
 ## E6 — `CommandGateway` absorption (RED→GREEN, atomic)
 
 - Depends on: E5.
+- Status: DONE (see commit). Handler bodies moved to
+  `crates/vox-core/src/commands/*` state-only (git-mv preserved);
+  `commands/gateway.rs` holds the former dispatcher match;
+  `services/remote/control/gateway.rs` is the core remote gateway
+  (holds `Arc<AppState>` only); shell `ipc/*` are thin
+  `#[tauri::command]` wrappers with unchanged names/signatures.
+  Carve-outs verified absent from the former dispatcher match
+  (grep = 0) and kept shell-side: `show_main_window`,
+  `hide_tray_window`, `set_window_click_through` (tray.rs untouched),
+  `reveal_wizard`, `complete_setup_wizard` (shell setup.rs).
+  Shell-capability sites resolved without handler AppHandle params:
+  tray menu refresh via new `TrayWindowAction::UpdateMenu` sink
+  action; notification permission via defaulted `AlertSink`
+  permission methods (shell overrides); profiler window-existence
+  flags passed as typed bools by the wrapper (gateway passes
+  visibility atomics — remote-path diagnostic approximation);
+  `setup_remote_server` resource dir resolved by its wrapper and
+  passed as a `PathBuf` arg. VoiceHost boot now sets the core
+  gateway and spawns the host listener (Exclusive-gated); shell
+  post-boot keeps only `set_on_remote_event`. Tests RED until E6b.
 - `crates/vox-core/src/commands/mod.rs` — NEW: module decls + re-exports
 - `crates/vox-core/src/commands/gateway.rs` — NEW: `CommandGateway::dispatch(&Arc<AppState>, &str, &Value) -> Result<Value, VoxIpcError>` (former dispatcher match)
 - `crates/vox-core/src/commands/{pipeline,settings,memory,catalog,persistence,projects,notifications,voices,setup,monitoring,audio,remote}.rs` — handler bodies moved from shell `ipc/*.rs`, signatures state-only (no `AppHandle`/`State` params)

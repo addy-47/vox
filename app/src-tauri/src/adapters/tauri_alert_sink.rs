@@ -47,6 +47,14 @@ impl<R: Runtime> AlertSink for TauriAlertSink<R> {
         crate::toast::show_replaceable_toast(title, message, severity, duration_ms, &self.paths)
     }
 
+    fn permission_status(&self) -> PermissionStatus {
+        permission_status(&self.app)
+    }
+
+    fn request_permission(&self) -> PermissionStatus {
+        request_permission(&self.app)
+    }
+
     fn update_replaceable(
         &self,
         server_id: u32,

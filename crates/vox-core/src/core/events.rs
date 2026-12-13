@@ -609,6 +609,9 @@ pub enum TrayWindowAction {
     ShowAndNotify,
     /// Close and destroy the tray HUD window.
     Destroy,
+    /// Recompute tray menu item states from current settings (E6: the
+    /// settings handlers live in core; the menu itself is shell-owned).
+    UpdateMenu,
 }
 
 /// Host port for delivering canonical IPC events to the hosting surface
@@ -664,6 +667,20 @@ pub trait AlertSink: Send + Sync {
         severity: Severity,
         duration_ms: u64,
     ) -> u32;
+
+    /// Platform notification permission state. Default `NotApplicable`
+    /// (desktop semantics); the shell sink overrides on platforms with a
+    /// prompt (Android). Added in E6 with a default impl so existing
+    /// AlertSink implementors (incl. test mocks) keep compiling.
+    fn permission_status(&self) -> crate::services::notifications::transient::PermissionStatus {
+        crate::services::notifications::transient::PermissionStatus::NotApplicable
+    }
+
+    /// Requests the platform notification permission, resolving to the
+    /// resulting state. Default `NotApplicable`; see `permission_status`.
+    fn request_permission(&self) -> crate::services::notifications::transient::PermissionStatus {
+        crate::services::notifications::transient::PermissionStatus::NotApplicable
+    }
 
     /// Replaces the lifecycle card carrying `server_id` in place.
     fn update_replaceable(

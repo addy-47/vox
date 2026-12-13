@@ -1,31 +1,36 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use tauri::{AppHandle, Wry};
-
-use vox_core::core::state::AppState;
-use vox_core::services::remote::{
+use crate::{
+    commands,
+    core::state::AppState,
+    services::remote::{
         control::{classify_command, CommandClass},
         protocol::{
             errors::RemoteErrorCode,
             messages::{ControlMessage, ErrResponse, Req, Res},
         },
         security::redact_settings_value,
-        session::CommandGateway,
-    };
-use crate::{ipc};
+        session::CommandGateway as RemoteCommandGatewayTrait,
+    },
+};
 
-/// Shell adapter: forwards remote requests to the local dispatcher.
-pub struct RealCommandGateway {
-    pub app_handle: AppHandle<Wry>,
-    pub state: Arc<AppState>,
+/// Core remote command gateway (D8): holds only `Arc<AppState>`, enforces
+/// the routing/redaction policy, then delegates to
+/// `commands::CommandGateway::dispatch`. Replaces the shell
+/// `adapters/remote_gateway.rs` (M2 closed: no AppHandle re-resolution).
+pub struct RemoteCommandGateway {
+    state: Arc<AppState>,
 }
 
-#[async_trait]
-impl CommandGateway for RealCommandGateway {
-    async fn dispatch(&self, req: Req) -> ControlMessage {
-        let app = self.app_handle.clone();
+impl RemoteCommandGateway {
+    pub fn new(state: Arc<AppState>) -> Self {
+        Self { state }
+    }
+}
 
+#[async_trait::async_trait]
+impl RemoteCommandGatewayTrait for RemoteCommandGateway {
+    async fn dispatch(&self, req: Req) -> ControlMessage {
         let domain = req.args.get("domain").and_then(|v| v.as_str());
         let key = req.args.get("key").and_then(|v| v.as_str());
 
@@ -58,7 +63,7 @@ impl CommandGateway for RealCommandGateway {
             });
         }
 
-        match ipc::dispatcher::dispatch_command(&app, &self.state, &req.command, &req.args).await {
+        match commands::CommandGateway::dispatch(&self.state, &req.command, &req.args).await {
             Ok(mut val) => {
                 if req.command == "get_settings" {
                     if let Some(settings) = val.get_mut("settings") {

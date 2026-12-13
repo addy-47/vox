@@ -245,6 +245,18 @@ impl VoxRuntime {
                         }
                     }));
             }
+            {
+                state.remote_manager.set_gateway(Arc::new(
+                    crate::services::remote::control::gateway::RemoteCommandGateway::new(
+                        Arc::clone(&state),
+                    ),
+                ));
+                // Host listener binds a network socket: Exclusive only
+                // (RULE-ARCH-10), inside the VoiceHost profile (D8/E6).
+                if mode == HostMode::Exclusive {
+                    crate::services::remote::session::spawn_host_listener(Arc::clone(&state));
+                }
+            }
             // The vox.sock listener binds inside hotkey init; Client mode
             // must never touch it (RULE-ARCH-10), so init is Exclusive-only.
             if mode == HostMode::Exclusive {

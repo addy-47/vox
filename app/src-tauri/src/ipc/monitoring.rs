@@ -1,25 +1,22 @@
-use std::sync::Arc;
+use vox_core::core::{ error::VoxIpcError, state::{AppState, AppWindow}, };
+use vox_core::monitoring::{ MemoryProfileLogEvent, ProfilerSnapshot, RuntimeSnapshot, };
 
+use std::sync::Arc;
 use tauri::State;
 
-use vox_core::core::{
-        error::VoxIpcError,
-        state::{AppState, AppWindow},
-    };
-use vox_core::monitoring::{
-        collect_profiler_snapshot, persist_memory_profile_event, MemoryProfileLogEvent,
-        ProfilerSnapshot, RuntimeSnapshot,
-    };
 
 
-/// Get the most recent runtime snapshot.
-/// Throttled pull-based IPC for frontend monitoring.
 #[tauri::command]
 pub fn get_runtime_snapshot(state: State<'_, Arc<AppState>>) -> Option<RuntimeSnapshot> {
-    state.monitoring.get_latest()
+    vox_core::commands::monitoring::get_runtime_snapshot(state.inner())
 }
 
-/// Fetch an immediate, on-demand high-accuracy memory snapshot of the Vox process tree.
+#[tauri::command]
+pub async fn record_memory_profile_event(event: MemoryProfileLogEvent) -> Result<(), VoxIpcError> {
+    vox_core::commands::monitoring::record_memory_profile_event(event).await
+}
+
+
 #[tauri::command]
 pub async fn get_profiler_snapshot<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -30,19 +27,5 @@ pub async fn get_profiler_snapshot<R: tauri::Runtime>(
     let has_tray = app.get_webview_window(AppWindow::Tray.as_str()).is_some();
     let has_wizard = app.get_webview_window(AppWindow::Wizard.as_str()).is_some();
 
-    tokio::task::spawn_blocking(move || collect_profiler_snapshot(has_main, has_tray, has_wizard))
-        .await
-        .map_err(|e| {
-            VoxIpcError::Internal(format!("Failed to collect memory profiler snapshot: {e}"))
-        })
-}
-
-/// Record a structured frontend memory profile event to tracing and persisted JSONL log.
-#[tauri::command]
-pub async fn record_memory_profile_event(event: MemoryProfileLogEvent) -> Result<(), VoxIpcError> {
-    tokio::task::spawn_blocking(move || persist_memory_profile_event(&event))
-        .await
-        .map_err(|e| VoxIpcError::Internal(format!("Failed to record memory profile event: {e}")))?
-        .map_err(VoxIpcError::Internal)?;
-    Ok(())
+    vox_core::commands::monitoring::get_profiler_snapshot(has_main, has_tray, has_wizard).await
 }

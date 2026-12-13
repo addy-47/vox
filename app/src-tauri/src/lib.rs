@@ -200,6 +200,7 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
             } = event
             {
                 let app = tray.app_handle().clone();
+                let launch_state_arc = app.state::<Arc<AppState>>().inner().clone();
                 let dictation_enabled = {
                     let state: State<'_, Arc<AppState>> = app.state();
                     let s = state.settings.read().unwrap_or_else(|p| {
@@ -210,7 +211,7 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
                 };
                 if dictation_enabled {
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = launch_engine(app).await {
+                        if let Err(e) = vox_core::commands::pipeline::launch_engine(&launch_state_arc).await {
                             log::warn!("[Tray] Failed to launch engine on tray click: {}", e);
                         }
                     });
@@ -818,7 +819,7 @@ pub fn run() {
 
                 if setup_completed && dictation_enabled && dictation_mode == DictationInteractionMode::Passive {
                     log::info!("[BOOTSTRAP] Passive Dictation enabled. Auto-launching audio/STT engine...");
-                    if let Err(e) = launch_engine(handle).await {
+                    if let Err(e) = vox_core::commands::pipeline::launch_engine(&state_arc).await {
                         log::error!("[BOOTSTRAP] Engine auto-launch failed: {}", e);
                     }
                 } else if setup_completed && dictation_enabled && dictation_mode == DictationInteractionMode::Ptt {
@@ -911,7 +912,7 @@ pub fn run() {
 
                         if !dictation_enabled && state.pipeline.state() == InteractionState::Idle {
                             log::info!("[Window] Main window hidden, Dictation is disabled, and assistant is Idle. Offloading engine...");
-                            if let Err(e) = stop_engine(handle).await {
+                            if let Err(e) = vox_core::commands::pipeline::stop_engine(state.inner()).await {
                                 log::warn!("[Window] Failed to stop engine on window hide: {}", e);
                             }
                         } else {

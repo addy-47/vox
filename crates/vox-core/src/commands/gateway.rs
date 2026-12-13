@@ -1,53 +1,54 @@
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
-use tauri::{AppHandle, Manager, State};
-
-use vox_core::core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState};
-use vox_core::persistence::notifications::NotificationFilter;
-use vox_core::services::{health::ProviderConfigPayload, llm::config::LlmRuntimeTarget};
-use crate::{ipc::{
-        catalog,
-        memory::{self, ResolveRevisionsRequest},
-        monitoring, notifications, persistence, pipeline, projects, settings,
+use crate::{
+    commands::{
+        catalog, memory::{self, ResolveRevisionsRequest}, monitoring, notifications,
+        persistence, pipeline, projects, settings,
         setup::{self, ManageModelsPayload},
         voices,
-    }};
+    },
+    core::{error::VoxIpcError, events::UserQuestionAnswer, state::AppState},
+    persistence::notifications::NotificationFilter,
+    services::{health::ProviderConfigPayload, llm::config::LlmRuntimeTarget},
+};
 
-/// Unified command executor servicing both local webview calls and remote network requests.
-pub async fn dispatch_command<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    _state: &AppState,
-    command: &str,
-    args: &serde_json::Value,
-) -> Result<serde_json::Value, VoxIpcError> {
-    let st: State<'_, Arc<AppState>> = app.state();
+/// Unified command executor servicing both local webview calls and remote
+/// network requests. Absorbed from the shell `ipc/dispatcher.rs` in E6:
+/// state-only dispatch, no AppHandle re-resolution (M2 closed).
+pub struct CommandGateway;
 
+impl CommandGateway {
+    pub async fn dispatch(
+        state: &Arc<AppState>,
+        command: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, VoxIpcError> {
     match command {
         // ─── Pipeline Core ───────────────────────────────────────────────────
         "launch_engine" => {
-            pipeline::launch_engine(app.clone()).await?;
+            pipeline::launch_engine(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "stop_engine" => {
-            pipeline::stop_engine(app.clone()).await?;
+            pipeline::stop_engine(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "start_session" => {
             let session_id = args.get("session_id").and_then(|v| v.as_i64());
-            pipeline::start_session(session_id, app.clone(), st).await?;
+            pipeline::start_session(session_id, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "end_session" => {
             let force = args.get("force").and_then(|v| v.as_bool());
-            pipeline::end_session(app.clone(), st, force).await?;
+            pipeline::end_session(state, force).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "pause_session" => {
-            pipeline::pause_session(app.clone(), st).await?;
+            pipeline::pause_session(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "resume_session" => {
-            pipeline::resume_session(app.clone(), st).await?;
+            pipeline::resume_session(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "submit_text_input" => {
@@ -56,19 +57,19 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            pipeline::submit_text_input(query, app.clone(), st).await?;
+            pipeline::submit_text_input(query, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
 
         // ─── Pipeline Controls ───────────────────────────────────────────────
         "set_playback_muted" => {
             let muted = args.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
-            pipeline::set_playback_muted(muted, app.clone(), st).await?;
+            pipeline::set_playback_muted(muted, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "set_mic_muted" => {
             let muted = args.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
-            pipeline::set_mic_muted(muted, app.clone(), st).await?;
+            pipeline::set_mic_muted(muted, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "set_session_private_mode" => {
@@ -76,25 +77,25 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            pipeline::set_session_private_mode(enabled, app.clone(), st).await?;
+            pipeline::set_session_private_mode(enabled, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "ptt_start" => {
-            pipeline::ptt_start(app.clone(), st).await?;
+            pipeline::ptt_start(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "ptt_stop" => {
-            pipeline::ptt_stop(app.clone(), st).await?;
+            pipeline::ptt_stop(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "ptt_cancel" => {
-            pipeline::ptt_cancel(app.clone(), st).await?;
+            pipeline::ptt_cancel(state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
 
         // ─── Settings ────────────────────────────────────────────────────────
         "get_settings" => {
-            let boot = settings::get_settings(app.clone()).await?;
+            let boot = settings::get_settings(state).await?;
             serde_json::to_value(&boot).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_settings_contract" => {
@@ -102,7 +103,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             serde_json::to_value(&contract).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_restart_status" => {
-            let status = settings::get_restart_status(st).await?;
+            let status = settings::get_restart_status(state).await?;
             serde_json::to_value(&status).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "update_setting" => {
@@ -120,7 +121,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("value")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            let result = settings::update_setting(domain, key, value, app.clone()).await?;
+            let result = settings::update_setting(state, domain, key, value).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "set_appearance" => {
@@ -146,24 +147,24 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .map(String::from);
             let result = settings::set_appearance(
+                state,
                 theme,
                 preset,
                 dark_accent,
                 light_accent,
                 dark_bg,
                 light_bg,
-                app.clone(),
             )
             .await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "reset_settings" => {
-            let result = settings::reset_settings(app.clone()).await?;
+            let result = settings::reset_settings(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "apply_settings_patch" => {
             let patch = args.get("patch").cloned().unwrap_or(serde_json::json!({}));
-            let result = settings::apply_settings_patch(patch, app.clone()).await?;
+            let result = settings::apply_settings_patch(state, patch).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
 
@@ -173,12 +174,12 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = pipeline::create_session(project_id, st).await?;
+            let result = pipeline::create_session(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "continue_session" => {
             let session_id = args.get("session_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let result = pipeline::continue_session(session_id, st).await?;
+            let result = pipeline::continue_session(session_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "update_session" => {
@@ -189,14 +190,14 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            persistence::update_session(app.clone(), session_id, title, is_pinned, project_id, st)
+            persistence::update_session(session_id, title, is_pinned, project_id, state)
                 .await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "delete_session" => {
             let session_id = args.get("session_id").and_then(|v| v.as_i64()).unwrap_or(0);
             let hard = args.get("hard").and_then(|v| v.as_bool());
-            persistence::delete_session(app.clone(), session_id, hard, st).await?;
+            persistence::delete_session(session_id, hard, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "get_sessions" => {
@@ -204,12 +205,12 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = persistence::get_sessions(project_id, st).await?;
+            let result = persistence::get_sessions(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_turns" => {
             let session_id = args.get("session_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let result = persistence::get_turns(session_id, st).await?;
+            let result = persistence::get_turns(session_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "search_history" => {
@@ -223,16 +224,16 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .map(String::from);
             let limit = args.get("limit").and_then(|v| v.as_u64()).map(|u| u as u32);
-            let result = persistence::search_history(query, project_id, limit, st).await?;
+            let result = persistence::search_history(query, project_id, limit, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "compact_session" => {
             let session_id = args.get("session_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let result = persistence::compact_session(app.clone(), session_id, st).await?;
+            let result = persistence::compact_session(session_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_transcript_history" => {
-            let result = persistence::get_transcript_history(st).await?;
+            let result = persistence::get_transcript_history(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "submit_user_answer" => {
@@ -244,35 +245,35 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let answers = parse_answers(args, skipped)?;
-            pipeline::submit_user_answer(session_id, turn_id, call_id, answers, skipped, st)
+            pipeline::submit_user_answer(session_id, turn_id, call_id, answers, skipped, state)
                 .await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "get_session_timeline" => {
             let session_id = required_i64(args, "sessionId")?;
-            let result = pipeline::get_session_timeline(session_id, st).await?;
+            let result = pipeline::get_session_timeline(session_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "read_artifact" => {
             let artifact_id = required_string(args, "artifactId")?;
-            let result = persistence::read_artifact(artifact_id, st).await?;
+            let result = persistence::read_artifact(artifact_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "list_session_artifacts" => {
             let session_id = required_i64(args, "sessionId")?;
-            let result = persistence::list_session_artifacts(session_id, st).await?;
+            let result = persistence::list_session_artifacts(session_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_task_log_tail" => {
             let task_id = required_string(args, "taskId")?;
             let lines = args.get("lines").and_then(|v| v.as_u64()).map(|u| u as u32);
-            let result = pipeline::get_task_log_tail(task_id, lines, st).await?;
+            let result = pipeline::get_task_log_tail(task_id, lines, state).await?;
             Ok(serde_json::json!(result))
         }
 
         // ─── Projects ────────────────────────────────────────────────────────
         "get_projects" => {
-            let result = projects::get_projects(st).await?;
+            let result = projects::get_projects(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "create_project" => {
@@ -281,7 +282,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let result = projects::create_project(st, name).await?;
+            let result = projects::create_project(state, name).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "rename_project" => {
@@ -295,7 +296,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            projects::rename_project(st, id, name).await?;
+            projects::rename_project(state, id, name).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "delete_project" => {
@@ -304,7 +305,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            projects::delete_project(st, id).await?;
+            projects::delete_project(state, id).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
 
@@ -314,7 +315,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = memory::get_personal_memory(project_id, st).await?;
+            let result = memory::get_personal_memory(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "save_personal_memory" => {
@@ -332,11 +333,10 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .map(String::from);
             let result = memory::save_personal_memory(
-                app.clone(),
                 content,
                 expected_version,
                 project_id,
-                st,
+                state,
             )
             .await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
@@ -351,7 +351,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .map(String::from);
             let forced = args.get("forced").and_then(|v| v.as_bool());
             let result =
-                memory::consolidate_personal_memory(app.clone(), comments, project_id, forced, st)
+                memory::consolidate_personal_memory(comments, project_id, forced, state)
                     .await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
@@ -360,7 +360,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = memory::regenerate_personal_memory(app.clone(), project_id, st).await?;
+            let result = memory::regenerate_personal_memory(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_personal_memory_versions" => {
@@ -368,7 +368,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = memory::get_personal_memory_versions(project_id, st).await?;
+            let result = memory::get_personal_memory_versions(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "set_active_personal_memory_version" => {
@@ -378,7 +378,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .map(String::from);
             let result =
-                memory::set_active_personal_memory_version(app.clone(), version, project_id, st)
+                memory::set_active_personal_memory_version(version, project_id, state)
                     .await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
@@ -401,11 +401,11 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .map(String::from);
             let result =
-                memory::get_observations(project_id, status, limit, offset, obs_type, st).await?;
+                memory::get_observations(project_id, status, limit, offset, obs_type, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_ingestion_stats" => {
-            let result = memory::get_ingestion_stats(st).await?;
+            let result = memory::get_ingestion_stats(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_memory_revisions" => {
@@ -413,7 +413,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("project_id")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = memory::get_memory_revisions(project_id, st).await?;
+            let result = memory::get_memory_revisions(project_id, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "resolve_memory_revisions" => {
@@ -424,13 +424,13 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                     project_id: None,
                     decisions: Vec::new(),
                 });
-            let result = memory::resolve_memory_revisions(app.clone(), request, st).await?;
+            let result = memory::resolve_memory_revisions(request, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
 
         // ─── Models & Catalog ────────────────────────────────────────────────
         "get_model_catalog" => {
-            let result = catalog::get_model_catalog(app.clone()).await?;
+            let result = catalog::get_model_catalog(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_provider_caps" => {
@@ -451,11 +451,11 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             let provider: Option<ProviderConfigPayload> = args
                 .get("provider")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            let result = catalog::check_provider_health(st, kind, provider).await?;
+            let result = catalog::check_provider_health(state, kind, provider).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "list_favorite_models" => {
-            let result = catalog::list_favorite_models(st).await?;
+            let result = catalog::list_favorite_models(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "toggle_model_favorite" => {
@@ -464,7 +464,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let result = catalog::toggle_model_favorite(model_id, st).await?;
+            let result = catalog::toggle_model_favorite(model_id, state).await?;
             serde_json::to_value(result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "probe_provider_target" => {
@@ -487,7 +487,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .map(String::from);
             let model = args.get("model").and_then(|v| v.as_str()).map(String::from);
             let result =
-                catalog::probe_provider_target(st, kind, provider_id, base_url, api_key, model)
+                catalog::probe_provider_target(state, kind, provider_id, base_url, api_key, model)
                     .await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
@@ -495,7 +495,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             let provider: Option<LlmRuntimeTarget> = args
                 .get("provider")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            let result = catalog::list_llm_models(st, provider).await?;
+            let result = catalog::list_llm_models(state, provider).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "probe_model_capabilities" => {
@@ -511,11 +511,11 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_u64())
                 .map(|u| u as u32);
             let result =
-                catalog::probe_model_capabilities(st, provider, model_id, target_cap).await?;
+                catalog::probe_model_capabilities(state, provider, model_id, target_cap).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_model_capabilities_cache" => {
-            let result = catalog::get_model_capabilities_cache(st).await?;
+            let result = catalog::get_model_capabilities_cache(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "manage_models" => {
@@ -525,14 +525,14 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             .map_err(|e| {
                 VoxIpcError::InvalidArgument(format!("Invalid manage_models payload: {e}"))
             })?;
-            let result = setup::manage_models(app.clone(), st, payload).await?;
+            let result = setup::manage_models(state, payload).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
 
         // ─── Voices ──────────────────────────────────────────────────────────
         "list_voices" => {
             let scope = args.get("scope").and_then(|v| v.as_str()).map(String::from);
-            let result = voices::list_voices(scope, st).await?;
+            let result = voices::list_voices(scope, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_voice_scope" => {
@@ -544,7 +544,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "sync_remote_voices" => {
-            let n = voices::sync_remote_voices(st).await?;
+            let n = voices::sync_remote_voices(state).await?;
             Ok(serde_json::json!({ "synced": n }))
         }
         "synthesize_voice_preview" => {
@@ -561,7 +561,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("engine")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let result = voices::synthesize_voice_preview(voice_id, prompt, engine, st).await?;
+            let result = voices::synthesize_voice_preview(voice_id, prompt, engine, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "toggle_voice_favorite" => {
@@ -570,7 +570,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let result = voices::toggle_voice_favorite(voice_id, st).await?;
+            let result = voices::toggle_voice_favorite(voice_id, state).await?;
             serde_json::to_value(result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "record_voice_used" => {
@@ -579,7 +579,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            voices::record_voice_used(voice_id, st).await?;
+            voices::record_voice_used(voice_id, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "set_active_voice" => {
@@ -588,7 +588,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            voices::set_active_voice(voice_id, st).await?;
+            voices::set_active_voice(voice_id, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "delete_voice" => {
@@ -597,7 +597,7 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            voices::delete_voice(id, st).await?;
+            voices::delete_voice(id, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "rename_voice" => {
@@ -611,17 +611,17 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            voices::rename_voice(id, name, st).await?;
+            voices::rename_voice(id, name, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
 
         // ─── Notifications ───────────────────────────────────────────────────
         "notification_permission_state" => {
-            let result = notifications::notification_permission_state(app.clone())?;
+            let result = notifications::notification_permission_state(state)?;
             serde_json::to_value(result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "request_notification_permission" => {
-            let result = notifications::request_notification_permission(app.clone())?;
+            let result = notifications::request_notification_permission(state)?;
             serde_json::to_value(result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "debug_fire_transient" => {
@@ -629,25 +629,25 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("severity")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            let outcome = notifications::debug_fire_transient(app.clone(), severity)?;
+            let outcome = notifications::debug_fire_transient(state, severity)?;
             serde_json::to_value(outcome).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_notifications" => {
-            let result = notifications::get_notifications(st).await?;
+            let result = notifications::get_notifications(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "mark_notifications_read" => {
             let filter: Option<NotificationFilter> = args
                 .get("filter")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            notifications::mark_notifications_read(filter, st).await?;
+            notifications::mark_notifications_read(filter, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "dismiss_notifications" => {
             let filter: Option<NotificationFilter> = args
                 .get("filter")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            notifications::dismiss_notifications(filter, st).await?;
+            notifications::dismiss_notifications(filter, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
         "execute_notification_action" => {
@@ -660,40 +660,47 @@ pub async fn dispatch_command<R: tauri::Runtime>(
                 .get("action")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            notifications::execute_notification_action(app.clone(), id, action, st).await?;
+            notifications::execute_notification_action(id, action, state).await?;
             Ok(serde_json::json!({ "status": "ok" }))
         }
 
         // ─── Monitoring & Setup ──────────────────────────────────────────────
         "get_runtime_snapshot" => {
-            let snap = monitoring::get_runtime_snapshot(st);
+            let snap = monitoring::get_runtime_snapshot(state);
             serde_json::to_value(&snap).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_profiler_snapshot" => {
-            let result = monitoring::get_profiler_snapshot(app.clone()).await?;
-            serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
+            let snap = monitoring::get_profiler_snapshot(
+                state.main_visible.load(Ordering::Relaxed),
+                state.hud_visible.load(Ordering::Relaxed),
+                state.wizard_visible.load(Ordering::Relaxed),
+            )
+            .await?;
+            serde_json::to_value(&snap).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "check_updates" => {
             let scope = args.get("scope").and_then(|v| v.as_str()).map(String::from);
-            let result = setup::check_updates(scope, st).await?;
+            let result = setup::check_updates(scope, state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "fetch_manifest" => {
-            let result = setup::fetch_manifest(st).await?;
+            let result = setup::fetch_manifest(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_onboarding_status" => {
-            let result = setup::get_onboarding_status(st).await?;
+            let result = setup::get_onboarding_status(state).await?;
             serde_json::to_value(result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
         "get_runtime_report" => {
-            let result = setup::get_runtime_report(st).await?;
+            let result = setup::get_runtime_report(state).await?;
             serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
         }
+
 
         _ => Err(VoxIpcError::InvalidArgument(format!(
             "Unknown command: {command}"
         ))),
+    }
     }
 }
 

@@ -1,8 +1,10 @@
 use tauri::{AppHandle, Emitter, Runtime};
 
+use std::sync::Arc;
+
 use vox_core::core::{
     events::{EventSink, IpcEvent, TrayWindowAction},
-    state::AppWindow,
+    state::{AppState, AppWindow},
 };
 
 /// Tauri shell implementation of the core `EventSink` host port.
@@ -71,6 +73,15 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                 }
                 TrayWindowAction::Destroy => {
                     crate::tray::destroy_tray_window(&app);
+                }
+                TrayWindowAction::UpdateMenu => {
+                    use tauri::Manager;
+
+                    let shell_state = app.try_state::<crate::ShellState>();
+                    let app_state = app.try_state::<Arc<AppState>>();
+                    if let (Some(shell_state), Some(app_state)) = (shell_state, app_state) {
+                        crate::tray::update_tray_menu_state(&shell_state, &app_state);
+                    }
                 }
             }
         });
