@@ -39,7 +39,7 @@ use std::{
     fs::write,
     panic::set_hook,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::Ordering,
         Arc,
     },
     thread::{current, sleep, Builder as ThreadBuilder},
@@ -55,25 +55,15 @@ use crate::tray::setup_linux_virtual_layer;
 use vox_core::core::{
         error::VoxIpcError,
         events::VoxEvent,
-        state::{AppState, InteractionState, RuntimeStatus, TelemetryState},
+        state::{AppState, InteractionState, RuntimeStatus},
     };
-use vox_core::monitoring::{
-        snapshots::spawn_monitoring_collector,
-        telemetry::{
-            spawn_system_monitor, spawn_telemetry_emitter, TelemetryAggregator,
-            TelemetryAggregatorHandles,
-        },
-    };
-use vox_core::persistence::{worker::spawn_persistence_worker, PersistenceEvent};
+use vox_core::persistence::PersistenceEvent;
 use vox_core::pipeline::dictation::{DictationInteractionMode, DictationOutputMode};
 use vox_core::services::{
-        dictation::init_dictation_hotkey_listener,
-        llm::catalog::{load_local_baseline_cache, spawn_catalog_sync},
         memory::{
             compaction::reconcile_uncompacted_sessions_on_boot,
-            reconcile_crashed_queue_on_boot,
-            scheduler::{check_missed_consolidation_on_boot, spawn_consolidation_scheduler},
-            spawn_ingestion_sweep, warmup_tokenizer,
+            scheduler::check_missed_consolidation_on_boot,
+            warmup_tokenizer,
         },
         remote::{
             control::{classify_command, is_desktop_command_permitted, CommandClass},
@@ -83,7 +73,7 @@ use vox_core::services::{
         vad::VadCommand,
     };
 use vox_core::setup::manifest::{AppManifest, VoxManifest};
-use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu, logging};
+use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu};
 use crate::{ipc::{
         audio::list_audio_devices,
         catalog::{
@@ -614,9 +604,6 @@ pub fn run() {
                 .spawn(warmup_tokenizer)
                 .ok();
 
-            // ── 0.1 Logging (must be initialized immediately after paths) ───────────
-            let log_guard = logging::init(vox_paths.logs_dir());
-
             // ── Background Manifest Caching (fetches once at boot) ──────────────────
             let vox_paths_manifest = Arc::clone(&vox_paths);
             tauri::async_runtime::spawn(async move {
@@ -653,106 +640,11 @@ pub fn run() {
                 }
             });
 
-            // ── 0.6 Telemetry Aggregator ───────────────────────────────────────────
-            let latest_energy = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_vad_prob = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_low = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_mid = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_high = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_playback_energy = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_playback_low = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_playback_mid = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_playback_high = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_sys_cpu = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_sys_ram = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_vox_cpu = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_vox_ram = Arc::new(AtomicU32::new(0));
-            let latest_stt_ms = Arc::new(AtomicU32::new(0));
-            let latest_ttft_ms = Arc::new(AtomicU32::new(0));
-            let latest_voice_latency_ms = Arc::new(AtomicU32::new(0));
-            let latest_threads = Arc::new(AtomicU32::new(0));
-            let latest_tts_rtf = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let latest_playback_start_ms = Arc::new(AtomicU32::new(0));
-            let latest_persistence_rate = Arc::new(AtomicU32::new(0f32.to_bits()));
-            let is_db_healthy = Arc::new(AtomicBool::new(true));
-            let is_private_mode = Arc::new(AtomicBool::new(false));
-            let dropped_telemetry_events = Arc::new(AtomicU64::new(0));
-
-            let (telemetry_worker, telemetry_tx) = TelemetryAggregator::new(
-                TelemetryAggregatorHandles {
-                    latest_energy: Arc::clone(&latest_energy),
-                    latest_vad_prob: Arc::clone(&latest_vad_prob),
-                    latest_low: Arc::clone(&latest_low),
-                    latest_mid: Arc::clone(&latest_mid),
-                    latest_high: Arc::clone(&latest_high),
-                    latest_sys_cpu: Arc::clone(&latest_sys_cpu),
-                    latest_sys_ram: Arc::clone(&latest_sys_ram),
-                    latest_vox_cpu: Arc::clone(&latest_vox_cpu),
-                    latest_vox_ram: Arc::clone(&latest_vox_ram),
-                    dropped_events: Arc::clone(&dropped_telemetry_events),
-                },
-            );
-            telemetry_worker.start();
-
-            let telemetry_state = Arc::new(TelemetryState {
-                telemetry_tx,
-                latest_energy,
-                latest_vad_prob,
-                latest_low,
-                latest_mid,
-                latest_high,
-                latest_playback_energy,
-                latest_playback_low,
-                latest_playback_mid,
-                latest_playback_high,
-                latest_sys_cpu,
-                latest_sys_ram,
-                latest_vox_cpu,
-                latest_vox_ram,
-                latest_stt_ms,
-                latest_ttft_ms,
-                latest_voice_latency_ms,
-                latest_threads,
-                latest_tts_rtf,
-                latest_playback_start_ms,
-                latest_persistence_rate,
-                is_db_healthy,
-                is_private_mode,
-                dropped_telemetry_events,
-            });
-
-            // ── 0.7 Database & Persistence Worker ──────────────────────────────────
-            let rt_handle = tauri::async_runtime::handle().inner().clone();
-            let vox_db = match rt_handle.block_on(persistence::VoxDb::open(&vox_paths.db)) {
-                Ok(db) => db,
-                Err(e) => {
-                    log::error!("[BOOTSTRAP] Failed to open main database: {}", e);
-                    panic!("Database initialization failed: {}", e);
-                }
-            };
-            let migration_conn = match vox_db.connect() {
-                Ok(conn) => conn,
-                Err(e) => {
-                    log::error!("[BOOTSTRAP] Failed to vend migration connection: {}", e);
-                    panic!("Database connection failed: {}", e);
-                }
-            };
-            if let Err(e) = rt_handle.block_on(persistence::schema::run_migrations(&migration_conn, &vox_paths)) {
-                log::error!("[BOOTSTRAP] Database migration failed: {}", e);
-                panic!("Database migration failed: {}", e);
-            }
-            let db = Arc::new(vox_db);
-
-            let persist_tx = spawn_persistence_worker(
-                rt_handle.clone(),
-                Arc::clone(&vox_paths),
-                Arc::clone(&db),
-                Arc::clone(&telemetry_state.is_db_healthy),
-                Arc::clone(&telemetry_state.latest_persistence_rate),
-                Arc::clone(&telemetry_state.is_private_mode),
-            );
-
-            // ── 1. App State ────────────────────────────────────────────────────────
+            // ── 1. Core Runtime Boot ──────────────────────────────────────────────
+            // VoxRuntime::boot owns telemetry, DB, persistence worker, core
+            // state construction, and all VoiceHost spawns. The shell only
+            // builds adapters/ports and keeps the runtime alive in managed
+            // state for the app lifetime.
             let runtime_handle = tauri::async_runtime::handle().inner().clone();
             let event_sink: Arc<dyn vox_core::core::events::EventSink> = Arc::new(
                 crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone()),
@@ -770,36 +662,26 @@ pub fn run() {
                 }
             };
 
-            let mut app_state = AppState::new(
-                vox_core::core::state::AppStatePorts {
+            let runtime = match vox_core::core::runtime::VoxRuntime::boot(
+                vox_core::core::runtime::RuntimeProfile::VoiceHost,
+                vox_core::core::runtime::HostMode::Exclusive,
+                vox_core::core::runtime::VoxPorts {
                     event_sink,
                     alert_sink,
-                    runtime_handle,
                     hotkey_driver,
+                    runtime_handle,
                     paths: Arc::clone(&vox_paths),
                 },
-                Some(log_guard),
-                Arc::clone(&telemetry_state),
-                db,
-            );
-            app_state.persist_tx = parking_lot::Mutex::new(Some(persist_tx));
-
-            // ── 0.8 Hardware GPU & Tier Resolution ─────────────────────────────────
-            let local_gpu_info = detect_local_gpu();
-            log::info!(
-                "[BOOTSTRAP] Hardware GPU Detection: vendor='{}', device='{}', tier='{}'",
-                local_gpu_info.vendor,
-                local_gpu_info.device_name,
-                local_gpu_info.resolved_tier
-            );
-
-            // ── 0.9 Model Catalog Baseline (bundled snapshot + background models.dev sync)
-            load_local_baseline_cache(&vox_paths);
-            spawn_catalog_sync(app_state.runtime_handle.clone(), Arc::clone(&vox_paths));
-
-            // ── 1.5 Monitoring Collector ──────────────────────────────────────────
-            let state_arc = Arc::new(app_state);
+            ) {
+                Ok(runtime) => runtime,
+                Err(e) => {
+                    log::error!("[BOOTSTRAP] VoxRuntime boot failed: {}", e);
+                    return Err(Box::new(e));
+                }
+            };
+            let state_arc = runtime.state().clone();
             app.manage(state_arc.clone());
+            app.manage(runtime);
             app.manage(ShellState::default());
             {
                 let app_handle_for_remote_events = app.handle().clone();
@@ -810,83 +692,15 @@ pub fn run() {
                 ));
             }
 
-            spawn_monitoring_collector(Arc::clone(&state_arc));
-            spawn_system_monitor(Arc::clone(&state_arc));
-            spawn_telemetry_emitter(Arc::clone(&state_arc));
-            if let Ok(conn) = state_arc.db.connect() {
-                tauri::async_runtime::spawn(async move {
-                    let _ = reconcile_crashed_queue_on_boot(&conn).await;
-                });
-            }
-            spawn_ingestion_sweep(Arc::clone(&state_arc), None);
-            let is_daily_cadence = state_arc
-                .settings
-                .read()
-                .map(|s| s.memory.consolidation_cadence == "daily")
-                .unwrap_or(false);
-            if is_daily_cadence {
-                spawn_consolidation_scheduler(Arc::clone(&state_arc));
-            }
-            ipc::remote::spawn_remote_host_listener(Arc::clone(&state_arc));
-            {
-                use crate::adapters::remote_gateway::RealCommandGateway;
-                let gw = Arc::new(RealCommandGateway {
-                    app_handle: app.handle().clone(),
-                    state: Arc::clone(&state_arc),
-                });
-                state_arc.remote_manager.set_gateway(gw);
-            }
-            {
-                let remote_mgr = Arc::clone(&state_arc.remote_manager);
-                let app_for_pause = app.handle().clone();
-                remote_mgr.set_pause_session_fn(Arc::new(move || {
-                    let state: State<'_, Arc<AppState>> = app_for_pause.state();
-                    if state.pipeline.state() != InteractionState::Idle {
-                        let event_tx = state.event_tx.lock().clone();
-                        if let Some(tx) = event_tx {
-                            let _ = tx.send(VoxEvent::PauseSession);
-                        }
-                    }
-                }));
-            }
-            {
-                let db_clone = Arc::clone(&state_arc.db);
-                let remote_mgr = Arc::clone(&state_arc.remote_manager);
-                let settings_clone = Arc::clone(&state_arc.settings);
-                tauri::async_runtime::spawn(async move {
-                    let accepts = settings_clone
-                        .read()
-                        .map(|s| s.remote.accepts_controllers)
-                        .unwrap_or(false);
-                    if remote_mgr.role() == vox_core::services::remote::session::SessionRole::Host && !accepts {
-                        remote_mgr.set_peer_identity(None);
-                        remote_mgr.set_state(vox_core::services::remote::session::RemoteLinkState::Disabled);
-                        return;
-                    }
-                    remote_mgr.hydrate_from_db(&db_clone).await;
-                });
-            }
+            // ── 0.8 Hardware GPU & Tier Resolution ─────────────────────────────────
+            let local_gpu_info = detect_local_gpu();
+            log::info!(
+                "[BOOTSTRAP] Hardware GPU Detection: vendor='{}', device='{}', tier='{}'",
+                local_gpu_info.vendor,
+                local_gpu_info.device_name,
+                local_gpu_info.resolved_tier
+            );
 
-            // ── 1.6 Dictation Global Hotkey Registration ──────────────────────────
-            {
-                let s = state_arc
-                    .settings
-                    .read()
-                    .unwrap_or_else(|p| {
-                        log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
-                        p.into_inner()
-                    });
-                if s.dictation.enabled {
-                    if let Err(e) = init_dictation_hotkey_listener(
-                        Arc::clone(&state_arc),
-                        &s.dictation.hotkey,
-                        state_arc.runtime_handle.clone(),
-                        Arc::clone(&state_arc.hotkey_driver),
-                    ) {
-                        log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
-                    }
-                }
-            }
 
             // ── 1. System Tray ───────────────────────────────────────────────────────
             setup_platform_tray(app)?;

@@ -1,0 +1,345 @@
+use std::{
+    fs::File,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, AtomicU64},
+        Arc,
+    },
+};
+
+use tracing_appender::non_blocking::WorkerGuard;
+
+use crate::{
+    core::{
+        events::{AlertSink, EventSink, HotkeyDriver},
+        state::{build_remote_manager, AppState, AppStatePorts},
+    },
+    monitoring::{
+        telemetry::{spawn_system_monitor, spawn_telemetry_emitter, TelemetryState},
+        TelemetryAggregator, TelemetryAggregatorHandles,
+    },
+    persistence::{schema, worker::spawn_persistence_worker, VoxDb},
+    utils::{logging, paths::VoxPaths},
+};
+
+/// Which slice of the runtime to boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeProfile {
+    /// Full voice host: engine, hotkeys, monitoring, remote listener.
+    VoiceHost,
+    /// Text-only agent surface: DB, persistence, memory, tasks. No audio
+    /// engine, router, hotkey, monitoring, catalog, or remote listener
+    /// threads start; the harness stays `None` until first turn (lazy,
+    /// existing AppState semantics).
+    HeadlessTextAgent,
+}
+
+/// Host admission mode (RULE-ARCH-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostMode {
+    /// Own the machine: instance lock, stale-socket sweep, `vox.sock`.
+    Exclusive,
+    /// Attach alongside a live host: no lock, no sweep, no socket bind.
+    Client,
+}
+
+/// Boot failure. `ExclusiveLockHeld` is the fail-closed duplicate-host path.
+#[derive(Debug, thiserror::Error)]
+pub enum BootError {
+    #[error("another Vox instance already holds the exclusive lock ({0})")]
+    ExclusiveLockHeld(PathBuf),
+    #[error("runtime directory io failed: {0}")]
+    RuntimeDir(String),
+    #[error("database open failed: {0}")]
+    DatabaseOpen(String),
+    #[error("database migration failed: {0}")]
+    DatabaseMigration(String),
+}
+
+/// Host ports plus boot plumbing injected by the shell (RULE-ARCH-03).
+pub struct VoxPorts {
+    pub event_sink: Arc<dyn EventSink>,
+    pub alert_sink: Arc<dyn AlertSink>,
+    pub hotkey_driver: Arc<dyn HotkeyDriver>,
+    pub runtime_handle: tokio::runtime::Handle,
+    pub paths: Arc<VoxPaths>,
+}
+
+/// Advisory pid-file lock held for the runtime's lifetime (Exclusive mode).
+pub struct InstanceLock {
+    _file: File,
+}
+
+impl InstanceLock {
+    fn try_acquire(paths: &VoxPaths) -> Result<Self, BootError> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&paths.pid)
+            .map_err(|e| BootError::RuntimeDir(e.to_string()))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                log::warn!("[Boot] Exclusive lock already held at {:?}", paths.pid);
+                Err(BootError::ExclusiveLockHeld(paths.pid.clone()))
+            }
+            Err(e) => Err(BootError::RuntimeDir(e.to_string())),
+        }
+    }
+}
+
+/// A booted core runtime. Owns the state, the instance lock (Exclusive
+/// mode), and the log guard for the process lifetime.
+pub struct VoxRuntime {
+    state: Arc<AppState>,
+    _lock: Option<InstanceLock>,
+    _log_guard: Option<WorkerGuard>,
+}
+
+impl VoxRuntime {
+    /// Boots the core synchronously in the documented order: dirs +
+    /// legacy migrate → Exclusive lock → stale-socket sweep (Exclusive
+    /// only) → logging init → DB open + migrations → persistence worker
+    /// → remote manager → state → profile spawns.
+    pub fn boot(
+        profile: RuntimeProfile,
+        mode: HostMode,
+        ports: VoxPorts,
+    ) -> Result<Self, BootError> {
+        let paths = Arc::clone(&ports.paths);
+        paths
+            .ensure_dirs()
+            .map_err(|e| BootError::RuntimeDir(e.to_string()))?;
+        crate::utils::paths::migrate_legacy_layout(&paths.root);
+
+        let lock = match mode {
+            HostMode::Exclusive => {
+                let lock = InstanceLock::try_acquire(&paths)?;
+                paths.sweep_stale_sockets();
+                Some(lock)
+            }
+            HostMode::Client => None,
+        };
+
+        let log_guard = logging::init(paths.logs_dir());
+        let telemetry_state = build_telemetry_state();
+
+        let vox_db = ports
+            .runtime_handle
+            .block_on(VoxDb::open(&paths.db))
+            .map_err(|e| BootError::DatabaseOpen(e.to_string()))?;
+        let migration_conn = vox_db.connect().map_err(|e| BootError::DatabaseOpen(e.to_string()))?;
+        ports
+            .runtime_handle
+            .block_on(schema::run_migrations(&migration_conn, &paths))
+            .map_err(|e| BootError::DatabaseMigration(e.to_string()))?;
+        let db = Arc::new(vox_db);
+
+        let persist_tx = spawn_persistence_worker(
+            ports.runtime_handle.clone(),
+            Arc::clone(&paths),
+            Arc::clone(&db),
+            Arc::clone(&telemetry_state.is_db_healthy),
+            Arc::clone(&telemetry_state.latest_persistence_rate),
+            Arc::clone(&telemetry_state.is_private_mode),
+        );
+
+        let settings_snapshot = crate::config::VoxSettings::load(&paths);
+        let accepts_controllers = settings_snapshot.remote.accepts_controllers;
+        let trust_store = Arc::new(crate::services::remote::security::TrustStore::new());
+        let engine = Arc::new(tokio::sync::Mutex::new(None));
+        let remote_manager = build_remote_manager(
+            Arc::clone(&trust_store),
+            Arc::clone(&db),
+            Arc::clone(&ports.event_sink),
+            ports.runtime_handle.clone(),
+            engine.clone(),
+            accepts_controllers,
+        );
+
+        let mut app_state = AppState::new(
+            AppStatePorts {
+                event_sink: ports.event_sink.clone(),
+                alert_sink: ports.alert_sink.clone(),
+                runtime_handle: ports.runtime_handle.clone(),
+                hotkey_driver: Arc::clone(&ports.hotkey_driver),
+                paths: Arc::clone(&paths),
+            },
+            remote_manager,
+            trust_store,
+            engine,
+            None,
+            Arc::clone(&telemetry_state),
+            Arc::clone(&db),
+        );
+        app_state.persist_tx = parking_lot::Mutex::new(Some(persist_tx));
+        let state = Arc::new(app_state);
+
+        if profile == RuntimeProfile::VoiceHost {
+            crate::services::llm::catalog::load_local_baseline_cache(&paths);
+            crate::services::llm::catalog::spawn_catalog_sync(
+                ports.runtime_handle.clone(),
+                Arc::clone(&paths),
+            );
+            crate::monitoring::spawn_monitoring_collector(Arc::clone(&state));
+            spawn_system_monitor(Arc::clone(&state));
+            spawn_telemetry_emitter(Arc::clone(&state));
+            if let Ok(conn) = state.db.connect() {
+                ports.runtime_handle.spawn(async move {
+                    let _ = crate::persistence::queue::reconcile_crashed_queue_on_boot(&conn).await;
+                });
+            }
+            crate::services::memory::ingestion::sweep::spawn_ingestion_sweep(
+                Arc::clone(&state),
+                None,
+            );
+            let is_daily_cadence = state
+                .settings
+                .read()
+                .map(|s| s.memory.consolidation_cadence == "daily")
+                .unwrap_or(false);
+            if is_daily_cadence {
+                crate::services::memory::scheduler::spawn_consolidation_scheduler(Arc::clone(
+                    &state,
+                ));
+            }
+            {
+                let state_for_hydrate = Arc::clone(&state);
+                ports.runtime_handle.spawn(async move {
+                    let accepts = state_for_hydrate
+                        .settings
+                        .read()
+                        .map(|s| s.remote.accepts_controllers)
+                        .unwrap_or(false);
+                    let remote_mgr = &state_for_hydrate.remote_manager;
+                    if remote_mgr.role()
+                        == crate::services::remote::session::SessionRole::Host
+                        && !accepts
+                    {
+                        remote_mgr.set_peer_identity(None);
+                        remote_mgr.set_state(
+                            crate::services::remote::session::RemoteLinkState::Disabled,
+                        );
+                        return;
+                    }
+                    remote_mgr.hydrate_from_db(&state_for_hydrate.db).await;
+                });
+            }
+            {
+                let state_for_pause = Arc::clone(&state);
+                state
+                    .remote_manager
+                    .set_pause_session_fn(Arc::new(move || {
+                        let state = Arc::clone(&state_for_pause);
+                        if state.pipeline.state() != crate::core::state::InteractionState::Idle {
+                            let event_tx = state.event_tx.lock().clone();
+                            if let Some(tx) = event_tx {
+                                let _ = tx.send(crate::core::events::VoxEvent::PauseSession);
+                            }
+                        }
+                    }));
+            }
+            // The vox.sock listener binds inside hotkey init; Client mode
+            // must never touch it (RULE-ARCH-10), so init is Exclusive-only.
+            if mode == HostMode::Exclusive {
+                let s = state
+                    .settings
+                    .read()
+                    .unwrap_or_else(|p| {
+                        log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
+                        p.into_inner()
+                    });
+                if s.dictation.enabled {
+                    if let Err(e) = crate::services::dictation::init_dictation_hotkey_listener(
+                        Arc::clone(&state),
+                        &s.dictation.hotkey,
+                        ports.runtime_handle.clone(),
+                        Arc::clone(&ports.hotkey_driver),
+                    ) {
+                        log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            state,
+            _lock: lock,
+            _log_guard: Some(log_guard),
+        })
+    }
+
+    pub fn state(&self) -> &Arc<AppState> {
+        &self.state
+    }
+}
+
+/// Builds the telemetry atomics + aggregator worker (moved verbatim
+/// from the old shell boot sequence in E4).
+fn build_telemetry_state() -> Arc<TelemetryState> {
+    let latest_energy = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_vad_prob = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_low = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_mid = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_high = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_playback_energy = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_playback_low = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_playback_mid = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_playback_high = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_sys_cpu = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_sys_ram = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_vox_cpu = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_vox_ram = Arc::new(AtomicU32::new(0));
+    let latest_stt_ms = Arc::new(AtomicU32::new(0));
+    let latest_ttft_ms = Arc::new(AtomicU32::new(0));
+    let latest_voice_latency_ms = Arc::new(AtomicU32::new(0));
+    let latest_threads = Arc::new(AtomicU32::new(0));
+    let latest_tts_rtf = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let latest_playback_start_ms = Arc::new(AtomicU32::new(0));
+    let latest_persistence_rate = Arc::new(AtomicU32::new(0f32.to_bits()));
+    let is_db_healthy = Arc::new(AtomicBool::new(true));
+    let is_private_mode = Arc::new(AtomicBool::new(false));
+    let dropped_telemetry_events = Arc::new(AtomicU64::new(0));
+
+    let (telemetry_worker, telemetry_tx) = TelemetryAggregator::new(TelemetryAggregatorHandles {
+        latest_energy: Arc::clone(&latest_energy),
+        latest_vad_prob: Arc::clone(&latest_vad_prob),
+        latest_low: Arc::clone(&latest_low),
+        latest_mid: Arc::clone(&latest_mid),
+        latest_high: Arc::clone(&latest_high),
+        latest_sys_cpu: Arc::clone(&latest_sys_cpu),
+        latest_sys_ram: Arc::clone(&latest_sys_ram),
+        latest_vox_cpu: Arc::clone(&latest_vox_cpu),
+        latest_vox_ram: Arc::clone(&latest_vox_ram),
+        dropped_events: Arc::clone(&dropped_telemetry_events),
+    });
+    telemetry_worker.start();
+
+    Arc::new(TelemetryState {
+        telemetry_tx,
+        latest_energy,
+        latest_vad_prob,
+        latest_low,
+        latest_mid,
+        latest_high,
+        latest_playback_energy,
+        latest_playback_low,
+        latest_playback_mid,
+        latest_playback_high,
+        latest_sys_cpu,
+        latest_sys_ram,
+        latest_vox_cpu,
+        latest_vox_ram,
+        latest_stt_ms,
+        latest_ttft_ms,
+        latest_voice_latency_ms,
+        latest_threads,
+        latest_tts_rtf,
+        latest_playback_start_ms,
+        latest_persistence_rate,
+        is_db_healthy,
+        is_private_mode,
+        dropped_telemetry_events,
+    })
+}

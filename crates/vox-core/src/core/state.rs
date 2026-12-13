@@ -227,8 +227,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(
+    pub(crate) fn new(
         ports: AppStatePorts,
+        remote_manager: Arc<RemoteSessionManager>,
+        trust_store: Arc<TrustStore>,
+        engine: Arc<TokioMutex<Option<VoxEngine>>>,
         log_guard: Option<WorkerGuard>,
         telemetry: Arc<TelemetryState>,
         db: Arc<VoxDb>,
@@ -248,68 +251,6 @@ impl AppState {
         let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink), runtime_handle.clone()));
         let manifest = Arc::new(TokioRwLock::new(None));
 
-        let trust_store = Arc::new(TrustStore::new());
-        // The engine slot and the manager's audio-link slot are pre-built
-        // shared Arcs: the state-change callback captures clones of both
-        // before the manager exists in shared form, so no handle
-        // re-resolution is needed (B0-P4 two-step wiring).
-        let engine: Arc<TokioMutex<Option<VoxEngine>>> = Arc::new(TokioMutex::new(None));
-        let remote_manager = {
-            let session_role = if cfg!(desktop) {
-                SessionRole::Host
-            } else {
-                SessionRole::Controller
-            };
-
-            let mut manager = RemoteSessionManager::new(session_role);
-            manager.set_db(Arc::clone(&db));
-            let audio_link_slot = manager.audio_link_slot();
-            {
-                let event_sink_cb = Arc::clone(&event_sink);
-                let handle_cb = runtime_handle.clone();
-                let engine_cb = Arc::clone(&engine);
-                let on_state_change: StateChangeCallback = Arc::new(move |state, peer| {
-                    let dto = state.to_dto(
-                        peer.map(|p| p.device_id.as_str()),
-                        peer.map(|p| p.display_name.as_str()),
-                    );
-                    let _ = event_sink_cb.emit(IpcEvent::RemoteStateChanged(dto));
-
-                    // Hot-swap audio capture and sink on remote connect/disconnect (US-RC-02).
-                    let new_state = state.clone();
-                    let engine_cb_spawn = Arc::clone(&engine_cb);
-                    let audio_link_slot_spawn = Arc::clone(&audio_link_slot);
-                    handle_cb.spawn(async move {
-                        let mut lock = engine_cb_spawn.lock().await;
-                        if let Some(ref mut engine) = *lock {
-                            if new_state == RemoteLinkState::Connected {
-                                let sink = Arc::new(NetworkAudioSink::new(
-                                    audio_link_slot_spawn,
-                                    Arc::new(std::sync::atomic::AtomicU64::new(1)),
-                                ));
-                                engine.playback_engine.set_remote_sink(Some(sink));
-                                let _ = engine.audio_stream.pause();
-                            } else if new_state == RemoteLinkState::Paired
-                                || new_state == RemoteLinkState::Unpaired
-                            {
-                                engine.playback_engine.set_remote_sink(None);
-                                let _ = engine.audio_stream.start();
-                            }
-                        }
-                    });
-                });
-                manager.on_state_change = Some(on_state_change);
-            }
-
-            let manager = Arc::new(manager);
-            manager.set_trust_store(Arc::clone(&trust_store));
-
-            if session_role == SessionRole::Host && !settings.remote.accepts_controllers {
-                manager.set_state(RemoteLinkState::Disabled);
-            }
-
-            manager
-        };
 
         Self {
             engine,
@@ -398,4 +339,75 @@ impl AppState {
             PipelineMode::Realtime => settings.persona.realtime_prompt.clone(),
         }
     }
+}
+
+/// Builds the remote session manager with its state-change callback wired
+/// to the injected ports. Extracted from `AppState::new` in E4 so boot owns
+/// construction order (E5 wraps this with the CoreEventBus).
+pub(crate) fn build_remote_manager(
+    trust_store: Arc<TrustStore>,
+    db: Arc<VoxDb>,
+    event_sink: Arc<dyn EventSink>,
+    runtime_handle: tokio::runtime::Handle,
+    engine: Arc<TokioMutex<Option<VoxEngine>>>,
+    accepts_controllers: bool,
+) -> Arc<RemoteSessionManager> {
+    // The engine slot and the manager's audio-link slot are pre-built
+    // shared Arcs: the state-change callback captures clones of both
+    // before the manager exists in shared form, so no handle
+    // re-resolution is needed (B0-P4 two-step wiring).
+    let session_role = if cfg!(desktop) {
+        SessionRole::Host
+    } else {
+        SessionRole::Controller
+    };
+
+    let mut manager = RemoteSessionManager::new(session_role);
+    manager.set_db(Arc::clone(&db));
+    let audio_link_slot = manager.audio_link_slot();
+    {
+        let event_sink_cb = Arc::clone(&event_sink);
+        let handle_cb = runtime_handle.clone();
+        let engine_cb = Arc::clone(&engine);
+        let on_state_change: StateChangeCallback = Arc::new(move |state, peer| {
+            let dto = state.to_dto(
+                peer.map(|p| p.device_id.as_str()),
+                peer.map(|p| p.display_name.as_str()),
+            );
+            let _ = event_sink_cb.emit(IpcEvent::RemoteStateChanged(dto));
+
+            // Hot-swap audio capture and sink on remote connect/disconnect (US-RC-02).
+            let new_state = state.clone();
+            let engine_cb_spawn = Arc::clone(&engine_cb);
+            let audio_link_slot_spawn = Arc::clone(&audio_link_slot);
+            handle_cb.spawn(async move {
+                let mut lock = engine_cb_spawn.lock().await;
+                if let Some(ref mut engine) = *lock {
+                    if new_state == RemoteLinkState::Connected {
+                        let sink = Arc::new(NetworkAudioSink::new(
+                            audio_link_slot_spawn,
+                            Arc::new(std::sync::atomic::AtomicU64::new(1)),
+                        ));
+                        engine.playback_engine.set_remote_sink(Some(sink));
+                        let _ = engine.audio_stream.pause();
+                    } else if new_state == RemoteLinkState::Paired
+                        || new_state == RemoteLinkState::Unpaired
+                    {
+                        engine.playback_engine.set_remote_sink(None);
+                        let _ = engine.audio_stream.start();
+                    }
+                }
+            });
+        });
+        manager.on_state_change = Some(on_state_change);
+    }
+
+    let manager = Arc::new(manager);
+    manager.set_trust_store(Arc::clone(&trust_store));
+
+    if session_role == SessionRole::Host && !accepts_controllers {
+        manager.set_state(RemoteLinkState::Disabled);
+    }
+
+    manager
 }

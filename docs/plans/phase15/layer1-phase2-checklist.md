@@ -137,6 +137,13 @@
 ## E4 — `VoxRuntime::boot` + modes + menu-to-shell (RED→GREEN)
 
 - Depends on: E3.
+- Status: DONE (see commit; lib+bins gates per brief, full
+  `verify-targets.sh` is the E7 gate). Boot order preserved from the
+  shell trace; `AppState::new` is `pub(crate)` taking the pre-built
+  remote manager (`build_remote_manager` extracted); logging guard
+  lives in `VoxRuntime` (`AppState::_log_guard` stays `None` from boot).
+  Client mode contains no sweep/lock/socket-bind call (hotkey init is
+  Exclusive-gated in boot); HeadlessTextAgent skips every voice spawn.
 - `crates/vox-core/src/core/runtime.rs` — NEW: `RuntimeProfile`, `HostMode`, `VoxPorts`, `BootError::ExclusiveLockHeld`, `InstanceLock` (`File::try_lock`), `VoxRuntime { state(), .. }`, `VoxRuntime::boot(profile, mode, ports)`
 - `crates/vox-core/src/core/state.rs`
   - `AppState::new` → `pub(crate)`; +manager-builder extraction (`build_remote_manager` pub(crate) for E5 ordering)

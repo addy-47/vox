@@ -4,6 +4,7 @@ pub mod engine;
 pub mod error;
 pub mod events;
 pub mod metrics;
+pub mod runtime;
 pub mod state;
 
 pub use engine::VoxEngine;
