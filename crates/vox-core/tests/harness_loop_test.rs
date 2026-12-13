@@ -25,8 +25,7 @@ use std::{
 
 use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
-use tauri::Manager;
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::{
         error::{PipelineError, PipelineImpact},
@@ -44,7 +43,7 @@ use vox_lib::{
         },
         Role, TurnOutcome,
     },
-    ipc::{
+    commands::{
         persistence::read_artifact,
         pipeline::{continue_session, get_session_timeline, submit_user_answer},
     },
@@ -221,7 +220,7 @@ async fn critical_threshold_plays_the_compaction_filler() {
             prompt,
             None,
             &settings,
-            vox_lib::harness::LlmExecutionParams {
+            vox_core::harness::LlmExecutionParams {
                 context_window: 8192,
                 max_output_tokens: Some(512),
                 reasoning_enabled: false,
@@ -275,10 +274,10 @@ async fn critical_threshold_plays_the_compaction_filler() {
             .expect("Expected filler TtsCommand::Generate on critical threshold");
 
     match filler_cmd {
-        vox_lib::services::tts::TtsCommand::Generate { turn_id, text } => {
+        vox_core::services::tts::TtsCommand::Generate { turn_id, text } => {
             assert_eq!(turn_id, 46);
             assert!(
-                vox_lib::harness::TRANSITION_MESSAGES_EN.contains(&text.as_str()),
+                vox_core::harness::TRANSITION_MESSAGES_EN.contains(&text.as_str()),
                 "filler text '{}' must be from TRANSITION_MESSAGES_EN",
                 text
             );
@@ -559,8 +558,8 @@ async fn preamble_audio_playback_retains_working_state_during_tool_execution() {
         rig.state.pipeline.set_state(InteractionState::Working);
         rig.state
             .pipeline
-            .set_current_activity(Some(&vox_lib::core::events::ActivityEnvelope {
-                kind: vox_lib::core::events::ActivityKind::Tool,
+            .set_current_activity(Some(&vox_core::core::events::ActivityEnvelope {
+                kind: vox_core::core::events::ActivityKind::Tool,
                 name: "test_tool".to_string(),
                 call_id: Some("call-1".to_string()),
             }));
@@ -2111,7 +2110,7 @@ async fn mid_loop_critical_budget_triggers_compaction_while_preserving_active_tu
                 prompt,
                 None,
                 &settings,
-                vox_lib::harness::LlmExecutionParams {
+                vox_core::harness::LlmExecutionParams {
                     context_window: 8192,
                     max_output_tokens: Some(512),
                     reasoning_enabled: false,
@@ -3374,8 +3373,8 @@ async fn tool_active_false_barge_in_restores_working_with_intact_activity() {
         let turn_id = 1404;
 
         rig.state.pipeline.turn_id.store(turn_id, Ordering::Relaxed);
-        let envelope = vox_lib::core::events::ActivityEnvelope {
-            kind: vox_lib::core::events::ActivityKind::Tool,
+        let envelope = vox_core::core::events::ActivityEnvelope {
+            kind: vox_core::core::events::ActivityKind::Tool,
             name: "search_memory".to_string(),
             call_id: Some("call-1404".to_string()),
         };
@@ -4206,7 +4205,7 @@ async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_t
         rig.send_event(VoxEvent::TaskFinished {
             task_id: task_id.to_string(),
             session_id: rig.session_id,
-            status: vox_lib::core::events::TaskStatus::Completed {
+            status: vox_core::core::events::TaskStatus::Completed {
                 exit_code: 0,
                 duration_ms: 1500,
                 completed_at: now,
@@ -4423,7 +4422,7 @@ async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speec
         rig.send_event(VoxEvent::TaskFinished {
             task_id: format!("{}-ready", task_id),
             session_id: rig.session_id,
-            status: vox_lib::core::events::TaskStatus::Completed {
+            status: vox_core::core::events::TaskStatus::Completed {
                 exit_code: 0,
                 duration_ms: 3000,
                 completed_at: now,
@@ -4452,7 +4451,7 @@ async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speec
         rig.send_event(VoxEvent::TaskFinished {
             task_id: format!("{}-paused", task_id),
             session_id: rig.session_id,
-            status: vox_lib::core::events::TaskStatus::Completed {
+            status: vox_core::core::events::TaskStatus::Completed {
                 exit_code: 0,
                 duration_ms: 4000,
                 completed_at: now,
@@ -4556,7 +4555,7 @@ async fn task_finished_in_working_buffers_in_step_inbox_without_releasing_active
         rig.send_event(VoxEvent::TaskFinished {
             task_id: "task-009".to_string(),
             session_id: rig.session_id,
-            status: vox_lib::core::events::TaskStatus::Completed {
+            status: vox_core::core::events::TaskStatus::Completed {
                 exit_code: 0,
                 duration_ms: 1200,
                 completed_at: now,
@@ -4741,7 +4740,7 @@ async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disenga
         assert!(grandchild_pid > 0, "grandchild PID must be written and parsed");
 
         // Start idle monitor with 60ms timeout
-        vox_lib::pipeline::lifecycle::spawn_idle_monitor_with_timeouts(
+        vox_core::pipeline::lifecycle::spawn_idle_monitor_with_timeouts(
             Arc::clone(&rig.state),
             Duration::from_millis(100),
             Duration::from_millis(60),
@@ -4943,7 +4942,7 @@ async fn supervised_task_natural_exit_emits_task_finished_with_completed_status_
                     ev,
                     VoxEvent::TaskFinished {
                         task_id: id,
-                        status: vox_lib::core::events::TaskStatus::Completed { exit_code: 0, .. },
+                        status: vox_core::core::events::TaskStatus::Completed { exit_code: 0, .. },
                         ..
                     } if id.as_str() == task_id
                 )
@@ -5133,7 +5132,7 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
                     ev,
                     VoxEvent::TaskFinished {
                         task_id: id,
-                        status: vox_lib::core::events::TaskStatus::Completed { exit_code: 0, .. },
+                        status: vox_core::core::events::TaskStatus::Completed { exit_code: 0, .. },
                         ..
                     } if id.as_str() == task_id
                 )
@@ -6304,10 +6303,10 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         // test observes the exact VadCommand the production PTT path dispatches.
         let vad_config = VadActorConfig {
             paths: rig.state.paths.clone(),
-            initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
-            initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
-            initial_silence_duration_ms: vox_lib::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
-            initial_speech_onset_ms: vox_lib::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+            initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+            initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+            initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
+            initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
             initial_mode: InteractionMode::PTT,
             initial_audio_mode: AudioOutputMode::Headset,
         };
@@ -6316,7 +6315,7 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         let (vad_cmd_tx, mut producer, vad_join) = common::harness::setup_vad_actor(
             common::harness::create_test_vad_backend(
                 VadBackendOption::Earshot,
-                vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
+                vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
             ),
             stt_tx.clone(),
             vad_config,
@@ -6582,14 +6581,14 @@ async fn test_d6_08_ask_user_double_submit_and_stop_turn_teardown() {
             selected: vec!["A".to_string()],
             custom_text: None,
         };
-        let state = rig.shell_app.state::<Arc<vox_lib::core::state::AppState>>();
+        let state = Arc::clone(&rig.state);
         let first = submit_user_answer(
             rig.session_id,
             turn_id,
             call_id.clone(),
             vec![answer.clone()],
             false,
-            state.clone(),
+            &state,
         )
         .await;
         assert!(
@@ -6602,7 +6601,7 @@ async fn test_d6_08_ask_user_double_submit_and_stop_turn_teardown() {
             call_id,
             vec![answer],
             false,
-            state.clone(),
+            &state,
         )
         .await;
         assert!(
@@ -6727,7 +6726,7 @@ async fn test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_u
                 engine,
                 rig.pipeline_tx.clone(),
                 Arc::clone(&rig.state),
-                Arc::clone(&rig.sink) as Arc<dyn vox_lib::core::events::EventSink>,
+                Arc::clone(&rig.sink) as Arc<dyn vox_core::core::events::EventSink>,
             )
             .expect("realtime actor must start");
 
@@ -6904,7 +6903,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
         );
 
         assert_eq!(
-            vox_lib::persistence::schema::SCHEMA_VERSION,
+            vox_core::persistence::schema::SCHEMA_VERSION,
             20,
             "the database schema must be v20"
         );
@@ -6958,10 +6957,9 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             "wiping the cache must not touch Vox Brain artifacts"
         );
 
-        // Shell command wrappers take `tauri::State` guards: obtain via the
-        // rig's retained managed shell app (see HarnessRig::shell_app).
-        let state = rig.shell_app.state::<Arc<vox_lib::core::state::AppState>>();
-        let resumed = continue_session(session_id, state.clone())
+        // Shell command wrappers take the shared AppState directly.
+        let state = Arc::clone(&rig.state);
+        let resumed = continue_session(session_id, &state)
             .await
             .expect("continue_session must hydrate the session");
         assert_eq!(
@@ -6993,17 +6991,17 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
                 .activities
                 .iter()
                 .all(|activity| activity.status
-                    == vox_lib::core::events::ActivityCallStatus::Completed),
+                    == vox_core::core::events::ActivityCallStatus::Completed),
             "hydrated activities must keep their completed status"
         );
 
-        let timeline = get_session_timeline(session_id, state.clone())
+        let timeline = get_session_timeline(session_id, &state)
             .await
             .expect("get_session_timeline must hydrate");
         assert_eq!(timeline.artifacts.len(), 1);
         assert_eq!(timeline.activities.len(), resumed.activities.len());
 
-        let document = read_artifact(artifact_summary.artifact_id.clone(), state.clone())
+        let document = read_artifact(artifact_summary.artifact_id.clone(), &state)
             .await
             .expect("read_artifact must load the Markdown body");
         assert!(
@@ -7013,7 +7011,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
         );
 
         let conn = rig.state.db.connect().expect("db connect");
-        vox_lib::persistence::sessions::delete_session(&conn, session_id, false, &rig.state.paths)
+        vox_core::persistence::sessions::delete_session(&conn, session_id, false, &rig.state.paths)
             .await
             .expect("soft delete");
         assert!(
@@ -7021,7 +7019,7 @@ async fn test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydra
             "soft delete must preserve Vox Brain artifacts"
         );
 
-        vox_lib::persistence::sessions::delete_session(&conn, session_id, true, &rig.state.paths)
+        vox_core::persistence::sessions::delete_session(&conn, session_id, true, &rig.state.paths)
             .await
             .expect("hard delete");
         assert!(
