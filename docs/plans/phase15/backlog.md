@@ -43,3 +43,17 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
   - **Configured state**: read the existing configured signal (`Google` = ADC present, `Azure` = stored key + region) and show it on the card without hiding the card.
   - **Credential entry**: a `Configure` action per cloud engine that opens a key/region form; no provider concept in the grid, only per-engine credentials.
   - **Failure surfacing**: a synthesis failure for a cloud engine must name the missing credential and link to the form.
+
+## 6. Remote CommandGateway Parity (reviewer M4, pre-existing at base)
+
+- **Problem**: `RemoteCommandGateway` (remote-control spec surface) is missing 5 command arms present in `CommandGateway`, and collapses all errors to `Denied`. Flagged by the Layer 1 clean-room reviewer (work_log:192) and classified **pre-existing at base `f1de71ec8`** — not introduced by the vox-core extraction. Deferred from Layer 2A by HITL ruling D11 (2026-12-13): `vox.sock` domain dispatch calls `CommandGateway` directly, so the headless CLI does not inherit this gap.
+- **Requirements**:
+  - Add the 5 missing arms to the remote gateway table with identical `CommandClass` routing per `remote-control-spec.md`.
+  - Preserve typed errors (`InvalidState`/`NotFound`/`InvalidArgument`) instead of collapsing to `Denied`, matching `CommandGateway::dispatch` results.
+  - Seam: extend the remote_security D6 subtests to drive `RemoteCommandGateway` itself (today D6-16 drives `CommandGateway::dispatch` directly because the wrapper collapse would weaken variant assertions — work_log:160).
+- **Target**: Layer 3 (v2.0 remote parity) or earlier if remote-control work resumes.
+
+## 7. Sidecar Download Residuals (from Layer 1 close-out, work_log:212)
+
+- **Manifest URL 404**: the model-manifest URL now fails with an accurate error (fixed in `4a6bcfe`: `error_for_status` + URL/status context), but the live URL itself returns 404. Needs an owner decision: republish the manifest at that URL or repoint the constant. Do not paper over with a fallback URL.
+- **`download_sidecar` archive decode**: same missing status-check class as the fixed manifest fetch — a non-2xx body is fed to the archive decoder instead of failing with URL/status context. Was left unfixed by a user scope-stop. Fix mirrors `4a6bcfe` exactly (status check before decode, error carries URL + status).
