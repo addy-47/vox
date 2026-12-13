@@ -24,7 +24,7 @@ use vox_lib::{
         state::AppWindow,
     },
     services::{
-        audio::{playback::PlaybackEngineHandles, PlaybackEngine},
+        audio::PlaybackEngine,
         llm::actor::LlmCommand,
         stt::actor::SttCommand,
         tts::actor::TtsCommand,
