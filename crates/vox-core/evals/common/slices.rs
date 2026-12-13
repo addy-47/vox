@@ -21,7 +21,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use vox_lib::{
+use vox_core::{
     harness::{ChatMessage, ContextBudgetStage, ContextStatus, PromptTag, Role},
     services::memory::ml::estimate_tokens,
 };

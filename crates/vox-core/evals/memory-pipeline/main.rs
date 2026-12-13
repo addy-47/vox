@@ -303,8 +303,8 @@ async fn main() -> Result<()> {
     // The candidate model identity reaches the request builder (catalog lookups,
     // output constraints, seed), not just the transport. Without this the builder
     // silently evaluates every candidate under the embedded default's spec.
-    let pipeline_settings = vox_lib::services::llm::LlmSettings {
-        active: vox_lib::config::ActiveSelection {
+    let pipeline_settings = vox_core::services::llm::LlmSettings {
+        active: vox_core::config::ActiveSelection {
             category: "server".to_string(),
             provider: Some("custom".to_string()),
             model: args.pipeline_model.clone(),

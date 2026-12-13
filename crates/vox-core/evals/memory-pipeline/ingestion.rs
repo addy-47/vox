@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
-use vox_lib::services::memory::ingestion::{
+use vox_core::services::memory::ingestion::{
     run_ingestion_cycle, DedupDecision, DedupNearMiss, IngestionCycleSummary,
 };
 
@@ -40,7 +40,7 @@ pub async fn evaluate_ingestion_stage(
 ) -> Result<IngestionEvalSummary> {
     let conn = eval_db.conn()?;
 
-    let cycle: IngestionCycleSummary = run_ingestion_cycle(&conn, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(vox_lib::utils::paths::HostPathsConfig::from_env())))
+    let cycle: IngestionCycleSummary = run_ingestion_cycle(&conn, std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(vox_core::utils::paths::HostPathsConfig::from_env())))
         .await
         .map_err(|e| anyhow!("Failed to run ingestion cycle: {}", e))?;
 
@@ -111,11 +111,11 @@ fn build_judge_prompt(
     decisions: &[DedupDecision],
     near_misses: &[DedupNearMiss],
 ) -> String {
-    let stage_name = |s: vox_lib::services::memory::ingestion::DedupStage| match s {
-        vox_lib::services::memory::ingestion::DedupStage::Stage1Exact => {
+    let stage_name = |s: vox_core::services::memory::ingestion::DedupStage| match s {
+        vox_core::services::memory::ingestion::DedupStage::Stage1Exact => {
             "STAGE 1 (exact token Jaccard, threshold 1.0)"
         }
-        vox_lib::services::memory::ingestion::DedupStage::Stage2Cosine => {
+        vox_core::services::memory::ingestion::DedupStage::Stage2Cosine => {
             "STAGE 2 (MiniLM embedding cosine, threshold 0.95)"
         }
     };

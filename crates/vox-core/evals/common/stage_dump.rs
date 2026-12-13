@@ -87,7 +87,7 @@ pub fn build_run_manifest(
         "created_utc": chrono::Utc::now().to_rfc3339(),
         "git": { "sha": sha, "dirty": dirty },
         "system_info": system_info(),
-        "versions": { "vox_lib": env!("CARGO_PKG_VERSION") },
+        "versions": { "vox_core": env!("CARGO_PKG_VERSION") },
         "argv": argv,
         "config": extra,
     }))
@@ -154,7 +154,7 @@ pub fn preview(text: &str, max_chars: usize) -> Value {
 }
 
 pub fn estimate_tokens(text: &str) -> usize {
-    vox_lib::services::memory::ml::estimate_tokens(text)
+    vox_core::services::memory::ml::estimate_tokens(text)
 }
 
 /// Naive host extraction for source-diversity counting only — not a security boundary.

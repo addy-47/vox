@@ -62,14 +62,14 @@ struct CliArgs {
     slug: Option<String>,
 
     /// ZipVoice-only: flow-matching steps (defaults to the engine's ZIPVOICE_STEPS).
-    #[arg(long, default_value_t = vox_lib::services::tts::providers::zipvoice::ZIPVOICE_STEPS)]
+    #[arg(long, default_value_t = vox_core::services::tts::providers::zipvoice::ZIPVOICE_STEPS)]
     zv_steps: i32,
 
     /// ZipVoice-only: classifier-free guidance scale. Defaults to the engine's
     /// ZIPVOICE_GUIDANCE_SCALE so a "default" bench run measures what production runs.
     #[arg(
         long,
-        default_value_t = vox_lib::services::tts::providers::zipvoice::ZIPVOICE_GUIDANCE_SCALE
+        default_value_t = vox_core::services::tts::providers::zipvoice::ZIPVOICE_GUIDANCE_SCALE
     )]
     zv_guidance: f32,
 
@@ -81,7 +81,7 @@ struct CliArgs {
     /// DEFAULT_ZIPVOICE_T_SHIFT so bench and production cannot diverge.
     #[arg(
         long,
-        default_value_t = vox_lib::services::tts::providers::zipvoice::DEFAULT_ZIPVOICE_T_SHIFT
+        default_value_t = vox_core::services::tts::providers::zipvoice::DEFAULT_ZIPVOICE_T_SHIFT
     )]
     zv_t_shift: f32,
 
@@ -211,7 +211,7 @@ fn load_benchmark_prompts(args: &CliArgs) -> Vec<TtsBenchmarkPrompt> {
             .enumerate()
             .map(|(i, text)| TtsBenchmarkPrompt {
                 filename: format!("text{:02}", i + 1),
-                lang: if vox_lib::services::translit::is_devanagari(&text) {
+                lang: if vox_core::services::translit::is_devanagari(&text) {
                     "HI".to_string()
                 } else {
                     "EN".to_string()
@@ -226,7 +226,7 @@ fn load_benchmark_prompts(args: &CliArgs) -> Vec<TtsBenchmarkPrompt> {
             .clip
             .clone()
             .unwrap_or_else(|| "custom_prompt.txt".to_string());
-        let lang = if vox_lib::services::translit::is_devanagari(custom) {
+        let lang = if vox_core::services::translit::is_devanagari(custom) {
             "HI"
         } else {
             "EN"
@@ -391,8 +391,8 @@ fn main() {
         if supertonic_dir.exists() {
             let supertonic_path_str = supertonic_dir.to_string_lossy().to_string();
             let voice = base_voice;
-            let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> = Box::new(
-                vox_lib::services::tts::TtsEngine::new(&supertonic_dir, voice, 1.0, 2)
+            let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> = Box::new(
+                vox_core::services::tts::TtsEngine::new(&supertonic_dir, voice, 1.0, 2)
                     .expect("Failed to init Supertonic"),
             );
             let run = benchmark_tts_provider(
@@ -418,8 +418,8 @@ fn main() {
         if kokoro_dir.exists() && kokoro_dir.join("model.onnx").exists() {
             let kd_str = kokoro_dir.to_string_lossy().to_string();
             let voice = base_voice;
-            let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> = Box::new(
-                vox_lib::services::tts::KokoroEngine::new(&kokoro_dir, voice, 1.0, 2)
+            let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> = Box::new(
+                vox_core::services::tts::KokoroEngine::new(&kokoro_dir, voice, 1.0, 2)
                     .expect("Failed to init Kokoro"),
             );
             let run = benchmark_tts_provider(
@@ -444,9 +444,9 @@ fn main() {
         if chatterbox_dir.join("t3-q4_0.gguf").exists() {
             let cd_str = chatterbox_dir.to_string_lossy().to_string();
             let voice = base_voice;
-            let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> = Box::new(
-                vox_lib::services::tts::ChatterboxEngine::new(&chatterbox_dir, "en", 1.0, None, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+            let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> = Box::new(
+                vox_core::services::tts::ChatterboxEngine::new(&chatterbox_dir, "en", 1.0, None, std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                    vox_core::utils::paths::HostPathsConfig::from_env(),
                 )))
                     .expect("Failed to init Chatterbox"),
             );
@@ -471,7 +471,7 @@ fn main() {
             let zd_str = zipvoice_dir.to_string_lossy().to_string();
             let voice = base_voice;
             let voices_dir = zipvoice_pack_dir.clone();
-            let pack = vox_lib::services::tts::providers::zipvoice::load_voice_pack(&voices_dir)
+            let pack = vox_core::services::tts::providers::zipvoice::load_voice_pack(&voices_dir)
                 .unwrap_or_default();
             if pack.is_empty() {
                 eprintln!(
@@ -479,7 +479,7 @@ fn main() {
                     voices_dir
                 );
             }
-            let tuning = vox_lib::services::tts::providers::zipvoice::ZipvoiceTuning {
+            let tuning = vox_core::services::tts::providers::zipvoice::ZipvoiceTuning {
                 steps: args.zv_steps,
                 guidance_scale: args.zv_guidance,
                 feat_scale: args.zv_feat_scale,
@@ -494,12 +494,12 @@ fn main() {
                     }
                 }
                 let initial_ref =
-                    vox_lib::services::tts::providers::zipvoice::resolve_zipvoice_reference(
+                    vox_core::services::tts::providers::zipvoice::resolve_zipvoice_reference(
                         &voices_dir,
                         Some(&entry.slug),
                     )
                     .ok();
-                let engine = vox_lib::services::tts::ZipvoiceEngine::new(
+                let engine = vox_core::services::tts::ZipvoiceEngine::new(
                     &zipvoice_dir,
                     1.0,
                     1.0,
@@ -508,7 +508,7 @@ fn main() {
                 )
                 .expect("Failed to init ZipVoice");
                 engine.set_tuning(&tuning);
-                let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> =
+                let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> =
                     Box::new(engine);
                 // Precision tag derived from the model dir so fp32/fp16 runs are never
                 // mistaken for the default int8 run in reports or wav filenames.
@@ -578,11 +578,11 @@ fn main() {
 
         for (voice_name, desc) in google_voices {
             if let Ok(provider_impl) =
-                vox_lib::services::tts::GoogleTtsProvider::new(voice_name, Some("vox-agent-001"), std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+                vox_core::services::tts::GoogleTtsProvider::new(voice_name, Some("vox-agent-001"), std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                    vox_core::utils::paths::HostPathsConfig::from_env(),
                 )))
             {
-                let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> =
+                let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> =
                     Box::new(provider_impl);
                 let tag = format!("google_tts_{}", voice_name.replace("en-US-Chirp3-HD-", ""));
                 let run = benchmark_tts_provider(
@@ -625,11 +625,11 @@ fn main() {
         } else {
             for (voice_name, desc) in azure_voices {
                 if let Ok(provider_impl) =
-                    vox_lib::services::tts::AzureTtsProvider::new(&region, voice_name, &key, None, std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-                    vox_lib::utils::paths::HostPathsConfig::from_env(),
+                    vox_core::services::tts::AzureTtsProvider::new(&region, voice_name, &key, None, std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                    vox_core::utils::paths::HostPathsConfig::from_env(),
                 )))
                 {
-                    let provider: Box<dyn vox_lib::services::tts::providers::TtsProvider> =
+                    let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> =
                         Box::new(provider_impl);
                     let tag = format!("azure_tts_{}", voice_name.replace("en-US-", ""));
                     let run = benchmark_tts_provider(

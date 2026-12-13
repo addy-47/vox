@@ -73,7 +73,7 @@ pub fn resolve_clip_path(input: &str, default_dir: Option<&Path>) -> Result<Path
         PathBuf::from("../test-clips").join(input),
         PathBuf::from("../../test-clips").join(input),
         PathBuf::from("tests/assets").join(input),
-        PathBuf::from("app/src-tauri/tests/assets").join(input),
+        PathBuf::from("crates/vox-core/tests/assets").join(input),
     ];
 
     for c in &candidates {

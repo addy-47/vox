@@ -19,7 +19,7 @@ use std::{
 use anyhow::{anyhow, Context as _, Result};
 use parking_lot::Mutex;
 use serde::Serialize;
-use vox_lib::{
+use vox_core::{
     core::{
         error::DictationError,
         events::{
@@ -113,7 +113,7 @@ impl HotkeyDriver for EvalHotkeyDriver {
 #[allow(dead_code)]
 pub struct EvalHarnessContext {
     /// Booted runtime owning `state`; kept alive for the eval's lifetime.
-    pub runtime: vox_lib::core::runtime::VoxRuntime,
+    pub runtime: vox_core::core::runtime::VoxRuntime,
     pub state: Arc<AppState>,
     pub event_sink: Arc<EvalEventSink>,
     pub session_id: i64,
@@ -123,9 +123,9 @@ pub struct EvalHarnessContext {
     pub event_rx: Arc<Mutex<mpsc::Receiver<VoxEvent>>>,
     pub llm_tx: mpsc::Sender<LlmCommand>,
     pub llm_provider: Arc<dyn LlmProvider>,
-    pub db: Arc<vox_lib::persistence::VoxDb>,
+    pub db: Arc<vox_core::persistence::VoxDb>,
     /// TTS settings, so the eval drives the same provider the app would.
-    pub tts_settings: vox_lib::services::tts::TtsSettings,
+    pub tts_settings: vox_core::services::tts::TtsSettings,
 }
 
 pub struct EvalConfig {
@@ -184,7 +184,7 @@ pub async fn setup_isolated_eval_context(
         emitted: Arc::new(Mutex::new(Vec::new())),
     });
 
-    let vox_ports = vox_lib::core::runtime::VoxPorts {
+    let vox_ports = vox_core::core::runtime::VoxPorts {
         event_sink: Arc::clone(&event_sink) as Arc<dyn EventSink>,
         alert_sink: Arc::new(EvalAlertSink) as Arc<dyn AlertSink>,
         runtime_handle: eval_runtime_handle(),
@@ -197,9 +197,9 @@ pub async fn setup_isolated_eval_context(
     // `ToolCallExecuted` events are silently dropped, leaving
     // `session_tool_calls` empty and the latency ledger blind).
     let runtime = tokio::task::spawn_blocking(move || {
-        vox_lib::core::runtime::VoxRuntime::boot(
-            vox_lib::core::runtime::RuntimeProfile::HeadlessTextAgent,
-            vox_lib::core::runtime::HostMode::Client,
+        vox_core::core::runtime::VoxRuntime::boot(
+            vox_core::core::runtime::RuntimeProfile::HeadlessTextAgent,
+            vox_core::core::runtime::HostMode::Client,
             vox_ports,
         )
     })
@@ -273,7 +273,7 @@ pub fn build_modular_harness(
         ctx.state.resolve_base_prompt(),
         None,
         &settings,
-        vox_lib::harness::LlmExecutionParams {
+        vox_core::harness::LlmExecutionParams {
             max_output_tokens: Some(2000),
             ..Default::default()
         },
@@ -287,7 +287,7 @@ pub fn build_modular_harness(
     if let Some(name) = tool_filter {
         let available: Vec<String> = harness
             .tool_registry()
-            .canonical_definitions(vox_lib::core::events::PipelineMode::Modular)
+            .canonical_definitions(vox_core::core::events::PipelineMode::Modular)
             .into_iter()
             .map(|d| d.name)
             .collect();
@@ -312,13 +312,13 @@ pub fn build_turn_request(
     ctx: &EvalHarnessContext,
     turn_id: u32,
     query: String,
-    tts_tx: &mpsc::Sender<vox_lib::services::tts::TtsCommand>,
+    tts_tx: &mpsc::Sender<vox_core::services::tts::TtsCommand>,
     pending_synthesis_jobs: &Arc<std::sync::atomic::AtomicU32>,
 ) -> TurnExecutionRequest {
     TurnExecutionRequest {
         query,
         turn_id,
-        owner: vox_lib::core::state::InteractionOwner::Assistant,
+        owner: vox_core::core::state::InteractionOwner::Assistant,
         cancel: tokio_util::sync::CancellationToken::new(),
         stream_cancel: tokio_util::sync::CancellationToken::new(),
         routing_ctx: RoutingContext::from_app_state(&ctx.state),

@@ -17,7 +17,7 @@ use common::{
     llm_harness::{benchmark_llm_provider, LlmBenchmarkParams, LlmBenchmarkReport},
     reporting::{generate_run_id, save_json_report, BenchmarkSystemInfo},
 };
-use vox_lib::{
+use vox_core::{
     core::defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR},
     services::llm::{embedded::EmbeddedProvider, QWEN_MODEL_DIR, QWEN_MODEL_FILE},
 };
@@ -117,8 +117,8 @@ fn main() {
             &qwen_path,
             DEFAULT_LLM_CONTEXT_WINDOW,
             4,
-            Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-                vox_lib::utils::paths::HostPathsConfig::from_env(),
+            Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                vox_core::utils::paths::HostPathsConfig::from_env(),
             )),
         ) {
             Ok(p) => Arc::new(p),

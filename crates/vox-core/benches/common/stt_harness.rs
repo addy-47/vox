@@ -10,7 +10,7 @@ use ringbuf::{
     traits::{Observer, Producer, Split},
     HeapRb,
 };
-use vox_lib::{
+use vox_core::{
     config::AudioOutputMode,
     core::events::{InteractionMode, VoxEvent},
     services::{
@@ -81,8 +81,8 @@ pub fn benchmark_streaming_provider(
     let (mut producer, consumer) = rb.split();
 
     let vad_config = VadActorConfig {
-        paths: Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        paths: Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+            vox_core::utils::paths::HostPathsConfig::from_env(),
         )),
         initial_threshold: 0.3,
         initial_noise_gate: 0.001,
@@ -112,14 +112,14 @@ pub fn benchmark_streaming_provider(
         purged_frames_counter: Arc::new(AtomicU64::new(0)),
         ingestion_gate: Arc::new(AtomicBool::new(true)),
         owner_atomic: Arc::new(AtomicU32::new(
-            vox_lib::core::events::InteractionOwner::Assistant as u32,
+            vox_core::core::events::InteractionOwner::Assistant as u32,
         )),
     };
 
     let earshot_engine =
-        vox_lib::services::vad::earshot_vad::EarshotVadEngine::new(vad_config.initial_threshold)
+        vox_core::services::vad::earshot_vad::EarshotVadEngine::new(vad_config.initial_threshold)
             .expect("Failed to create EarshotVadEngine");
-    let vad_backend = vox_lib::services::vad::VadBackend::Earshot(earshot_engine);
+    let vad_backend = vox_core::services::vad::VadBackend::Earshot(earshot_engine);
 
     let vad_handle = std::thread::Builder::new()
         .name("bench-vad-actor".to_string())

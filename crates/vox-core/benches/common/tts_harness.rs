@@ -8,7 +8,7 @@ use std::{
 };
 
 use ringbuf::{traits::Split, HeapRb};
-use vox_lib::{
+use vox_core::{
     core::events::VoxEvent,
     services::{
         audio::{playback::PlaybackEngineHandles, PlaybackEngine, PLAYBACK_BUFFER_SAMPLES},

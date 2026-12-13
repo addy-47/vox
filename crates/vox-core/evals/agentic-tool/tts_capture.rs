@@ -48,7 +48,7 @@ use ringbuf::{
     HeapRb,
 };
 use serde::Serialize;
-use vox_lib::{
+use vox_core::{
     core::events::VoxEvent,
     services::{
         audio::{
@@ -89,13 +89,13 @@ pub struct TtsCapture {
 #[allow(dead_code)]
 pub fn build_provider(settings: &TtsSettings) -> Result<Box<dyn TtsProvider>> {
     let mut s = settings.clone();
-    s.active = vox_lib::config::ActiveSelection {
+    s.active = vox_core::config::ActiveSelection {
         category: "embedded".to_string(),
         provider: None,
         model: "kokoro".to_string(),
     };
-    let model_dir = vox_lib::utils::paths::VoxPaths::resolve(
-        vox_lib::utils::paths::HostPathsConfig::from_env(),
+    let model_dir = vox_core::utils::paths::VoxPaths::resolve(
+        vox_core::utils::paths::HostPathsConfig::from_env(),
     )
     .model_dir("");
     create_tts_provider(
@@ -104,8 +104,8 @@ pub fn build_provider(settings: &TtsSettings) -> Result<Box<dyn TtsProvider>> {
         &model_dir,
         None,
         1.0,
-        std::sync::Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+            vox_core::utils::paths::HostPathsConfig::from_env(),
         )),
     )
         .map_err(|e| anyhow!("Failed to initialize Kokoro for eval capture: {}", e))
@@ -393,14 +393,14 @@ impl TtsProvider for RecordingProvider {
         Self: Sized,
     {
         ProviderCaps {
-            voices: vox_lib::services::tts::config::TtsVoiceSource::Catalog,
+            voices: vox_core::services::tts::config::TtsVoiceSource::Catalog,
             clone: false,
-            speed_range: vox_lib::services::tts::ParamRange {
+            speed_range: vox_core::services::tts::ParamRange {
                 min: 0.5,
                 max: 2.0,
                 step: 0.05,
             },
-            execution: vox_lib::services::tts::TtsExecutionKind::Embedded,
+            execution: vox_core::services::tts::TtsExecutionKind::Embedded,
         }
     }
 

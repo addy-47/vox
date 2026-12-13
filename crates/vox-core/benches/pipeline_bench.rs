@@ -30,7 +30,7 @@ use common::{
     utils::{downsample_48k_to_24k, write_wav_f32},
 };
 use ringbuf::traits::Producer;
-use vox_lib::{
+use vox_core::{
     config::{ActiveSelection, VoxSettings},
     core::{
         events::{InteractionMode, PipelineMode, VoxEvent},
@@ -261,7 +261,7 @@ fn main() {
         .name("bench-feed-producer".to_string())
         .spawn(move || {
             if is_ptt {
-                let _ = vox_lib::pipeline::assistant::ptt::ptt_start(&state_feed);
+                let _ = vox_core::pipeline::assistant::ptt::ptt_start(&state_feed);
                 println!(
                     "  [FEED] PTT window opened; streaming {} input samples",
                     audio_feed.len()
@@ -290,7 +290,7 @@ fn main() {
                 tokio::runtime::Runtime::new()
                     .unwrap()
                     .block_on(async move {
-                        let _ = vox_lib::pipeline::assistant::ptt::ptt_stop(&state_c).await;
+                        let _ = vox_core::pipeline::assistant::ptt::ptt_stop(&state_c).await;
                     });
                 *ptt_stop_time_feed.lock() = Some(Instant::now());
                 println!("  [FEED] PTT window closed (PttStop dispatched)");
@@ -508,7 +508,7 @@ fn main() {
                     h.messages()
                         .iter()
                         .rev()
-                        .find(|m| m.role == vox_lib::harness::Role::Assistant)
+                        .find(|m| m.role == vox_core::harness::Role::Assistant)
                         .map(|m| m.content.clone())
                 })
                 .unwrap_or_default()

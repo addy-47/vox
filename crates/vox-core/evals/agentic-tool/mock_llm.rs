@@ -38,7 +38,7 @@ use std::{
 
 use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
-use vox_lib::services::llm::CanonicalToolCall;
+use vox_core::services::llm::CanonicalToolCall;
 
 /// What the mock returns for one request.
 #[derive(Debug, Clone)]

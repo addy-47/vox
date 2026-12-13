@@ -16,7 +16,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use vox_lib::{
+use vox_core::{
     harness::{ChatMessage, Role},
     services::llm::{
         ConversationInput, GenerationOptions, GenerationPurpose, GenerationRequest, LlmProvider,

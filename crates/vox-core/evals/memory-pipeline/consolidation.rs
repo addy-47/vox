@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
-use vox_lib::{
+use vox_core::{
     config::settings::MemorySettings,
     persistence::{
         facts::{fetch_active_observations_by_type, ObservationRecord},
@@ -90,7 +90,7 @@ pub async fn evaluate_consolidation_stage(
     provider: &RecordingLlmProvider,
     judge: &JudgeClient,
     case_dir: &Path,
-    llm_settings: &vox_lib::services::llm::LlmSettings,
+    llm_settings: &vox_core::services::llm::LlmSettings,
 ) -> Result<ConsolidationEvalSummary> {
     provider.set_context(case_id, "consolidation");
     let conn = eval_db.conn()?;
@@ -131,7 +131,7 @@ pub async fn evaluate_consolidation_stage(
     };
 
     let (outcome, telemetry) =
-        vox_lib::services::memory::personal::consolidate_personal_memory_with_telemetry(request)
+        vox_core::services::memory::personal::consolidate_personal_memory_with_telemetry(request)
             .await
             .map_err(|e| anyhow!("Personal memory consolidation failed: {}", e))?;
 
@@ -165,12 +165,12 @@ pub async fn evaluate_consolidation_stage(
             .collect();
         for op in &telemetry.resolved_ops {
             match op {
-                vox_lib::services::memory::personal::ResolvedOp::UpdateBlock {
+                vox_core::services::memory::personal::ResolvedOp::UpdateBlock {
                     block_id, ..
                 } => {
                     set.insert(block_id.clone());
                 }
-                vox_lib::services::memory::personal::ResolvedOp::DeleteBlock {
+                vox_core::services::memory::personal::ResolvedOp::DeleteBlock {
                     block_id, ..
                 } => {
                     set.insert(block_id.clone());

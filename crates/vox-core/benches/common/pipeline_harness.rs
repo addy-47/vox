@@ -11,7 +11,7 @@ use std::{
 };
 
 use ringbuf::{traits::Split, HeapRb};
-use vox_lib::{
+use vox_core::{
     config::{AudioOutputMode, VoxSettings},
     core::{
         error::DictationError,
@@ -47,7 +47,7 @@ const BENCH_DB_FILENAME: &str = "bench.db";
 pub struct BenchPathsGuard {
     _dir: tempfile::TempDir,
     prev_vox_home: Option<String>,
-    paths: Arc<vox_lib::utils::paths::VoxPaths>,
+    paths: Arc<vox_core::utils::paths::VoxPaths>,
 }
 
 impl BenchPathsGuard {
@@ -58,10 +58,10 @@ impl BenchPathsGuard {
         // Seed benchmark database from benches/assets/bench_vox.db if available
         let candidates = [
             PathBuf::from("benches/assets/bench_vox.db"),
-            PathBuf::from("app/src-tauri/benches/assets/bench_vox.db"),
+            PathBuf::from("crates/vox-core/benches/assets/bench_vox.db"),
             PathBuf::from("../benches/assets/bench_vox.db"),
             PathBuf::from("tests/assets/test_vox.db"),
-            PathBuf::from("app/src-tauri/tests/assets/test_vox.db"),
+            PathBuf::from("crates/vox-core/tests/assets/test_vox.db"),
         ];
         for c in &candidates {
             if c.exists() {
@@ -88,8 +88,8 @@ impl BenchPathsGuard {
 
         let prev_vox_home = std::env::var("VOX_HOME").ok();
         std::env::set_var("VOX_HOME", &temp_path);
-        let paths = Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-            vox_lib::utils::paths::HostPathsConfig::from_app_data_dir(temp_path.clone()),
+        let paths = Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+            vox_core::utils::paths::HostPathsConfig::from_app_data_dir(temp_path.clone()),
         ));
 
         Self {
@@ -102,7 +102,7 @@ impl BenchPathsGuard {
 
 impl BenchPathsGuard {
     /// Returns the owned paths resolved for this guard's root.
-    pub fn paths(&self) -> Arc<vox_lib::utils::paths::VoxPaths> {
+    pub fn paths(&self) -> Arc<vox_core::utils::paths::VoxPaths> {
         Arc::clone(&self.paths)
     }
 }
@@ -254,7 +254,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let discard_request_pb = Arc::new(AtomicBool::new(false));
     let turn_armed_pb = Arc::new(AtomicBool::new(false));
 
-    let telemetry_pb = vox_lib::services::audio::PlaybackTelemetryHandles {
+    let telemetry_pb = vox_core::services::audio::PlaybackTelemetryHandles {
         energy: state.telemetry.latest_playback_energy.clone(),
         low: state.telemetry.latest_playback_low.clone(),
         mid: state.telemetry.latest_playback_mid.clone(),
@@ -309,7 +309,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let (in_prod, in_cons) = input_rb.split();
     let in_prod_arc = Arc::new(parking_lot::Mutex::new(in_prod));
 
-    let vad_engine = EarshotVadEngine::new(vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD)
+    let vad_engine = EarshotVadEngine::new(vox_core::core::defaults::DEFAULT_VAD_THRESHOLD)
         .expect("Failed to initialize Earshot VAD");
     let vad_backend = VadBackend::Earshot(vad_engine);
     let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
@@ -333,7 +333,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let nemotron_dir = _bench_guard
         .paths()
         .models
-        .join(vox_lib::services::stt::NEMOTRON_MODEL_DIR);
+        .join(vox_core::services::stt::NEMOTRON_MODEL_DIR);
     let stt_provider = Box::new(
         EmbeddedSttProvider::new(&nemotron_dir, "nvidia_nemotron", 4)
             .expect("Failed to load Nemotron provider"),
@@ -355,10 +355,10 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
 
     let vad_config = VadActorConfig {
         paths: _bench_guard.paths(),
-        initial_threshold: vox_lib::core::defaults::DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: vox_lib::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
+        initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: settings.vad.silence_duration_ms,
-        initial_speech_onset_ms: vox_lib::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
+        initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,
         initial_audio_mode: AudioOutputMode::Headset,
     };
@@ -408,7 +408,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         })
         .expect("Failed to spawn bench-event-tee");
 
-    let router_handle = vox_lib::pipeline::router::spawn_router(Arc::clone(&state), router_rx)
+    let router_handle = vox_core::pipeline::router::spawn_router(Arc::clone(&state), router_rx)
         .expect("Failed to spawn router");
 
     // BENCH-ONLY tee: wrap pipeline_tx so LLM/TTS worker events (LlmFinished, Cancelled,
@@ -457,7 +457,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     *state.engine.blocking_lock() = Some(engine);
 
     // Warm up modular LLM + TTS workers asynchronously
-    vox_lib::core::engine::ensure_modular_workers_sync(&state)
+    vox_core::core::engine::ensure_modular_workers_sync(&state)
         .expect("Failed to warm up modular workers");
     (
         event_sink,

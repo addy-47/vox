@@ -18,7 +18,7 @@ use common::{
     reporting::{generate_run_id, save_benchmark_report, BenchmarkReport, BenchmarkSystemInfo},
     stt_harness::{benchmark_streaming_provider, BenchmarkClip},
 };
-use vox_lib::services::stt::{EmbeddedSttProvider, SttProvider};
+use vox_core::services::stt::{EmbeddedSttProvider, SttProvider};
 
 #[derive(Parser, Debug)]
 #[command(

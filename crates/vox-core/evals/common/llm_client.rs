@@ -15,7 +15,7 @@ use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use vox_lib::{
+use vox_core::{
     harness::Role,
     services::llm::{
         ConnectionConfig, GenerationOptions, GenerationRequest, LlmError, LlmProvider,
@@ -117,7 +117,7 @@ impl LlmProvider for RecordingLlmProvider {
         &'a self,
     ) -> Pin<
         Box<
-            dyn Future<Output = Result<Vec<vox_lib::services::llm::LlmModelInfo>, LlmError>>
+            dyn Future<Output = Result<Vec<vox_core::services::llm::LlmModelInfo>, LlmError>>
                 + Send
                 + 'a,
         >,

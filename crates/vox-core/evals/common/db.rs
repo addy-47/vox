@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use turso::Connection;
-use vox_lib::persistence::{schema::run_migrations, VoxDb};
+use vox_core::persistence::{schema::run_migrations, VoxDb};
 
 use super::datasets::SessionTurn;
 
@@ -32,8 +32,8 @@ impl EvalDbGuard {
             .connect()
             .map_err(|e| anyhow!("Failed to connect to eval database: {}", e))?;
 
-        let paths = Arc::new(vox_lib::utils::paths::VoxPaths::resolve(
-            vox_lib::utils::paths::HostPathsConfig::from_env(),
+        let paths = Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+            vox_core::utils::paths::HostPathsConfig::from_env(),
         ));
         run_migrations(&conn, &paths)
             .await
