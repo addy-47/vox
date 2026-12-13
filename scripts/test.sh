@@ -5,8 +5,8 @@
 # Usage:
 #   ./scripts/test.sh default          # unit + structural seams, no models, no network
 #   ./scripts/test.sh models           # seams that load ONNX/GGUF weights
-#   ./scripts/test.sh all              # every non-remote binary, sequential, non-ignored
-#   ./scripts/test.sh remote           # the gated remote control binaries
+#   ./scripts/test.sh all              # every binary, sequential, non-ignored (default tier)
+#   ./scripts/test.sh remote           # only the remote control binaries
 #   ./scripts/test.sh seam <binary>    # one seam binary, e.g. seam vad_segmentation_test
 #
 # Environment:
@@ -21,7 +21,7 @@ cd "${REPO_DIR}"
 SHELL_TESTS="${REPO_DIR}/app/src-tauri/tests"
 CORE_TESTS="${REPO_DIR}/crates/vox-core/tests"
 
-TIER="${1:-default}"
+TIER="${1:-all}"
 SEAM="${2:-}"
 
 export VOX_MODELS_DIR="${VOX_MODELS_DIR:-$HOME/.vox/models}"
@@ -90,11 +90,9 @@ case "$TIER" in
     done < <(binaries)
     ;;
   all)
-    # Every non-remote binary. The remote control feature is work in progress, so its
-    # binaries are gated behind the `remote` tier.
+    # Every binary, including the remote control seams. `all` means all.
     run --lib
     while IFS= read -r t; do
-      is_remote "$t" && continue
       run --test "$t"
     done < <(binaries)
     ;;
