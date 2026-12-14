@@ -322,8 +322,9 @@ export const HaloApp: React.FC = () => {
   if (isLoading || !settings) return null;
 
   return (
-    <div 
+    <div
       className="halo-container w-full h-full select-none overflow-hidden relative flex flex-col"
+      style={{ alignItems: "center", paddingRight: 0 }}
     >
       <AnimatePresence>
         {visibilityState !== 'HIDDEN' && (
@@ -334,7 +335,7 @@ export const HaloApp: React.FC = () => {
             animate={visibilityState}
             exit="HIDDEN"
             transition={{ duration: 0.15, ease: "easeOut" }}
-      className="w-[380px] h-[250px] flex flex-col glass-card overflow-hidden rounded-2xl transition-all "
+      className="w-[520px] h-[180px] flex flex-col glass-card overflow-hidden rounded-full transition-all "
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
             style={{ 

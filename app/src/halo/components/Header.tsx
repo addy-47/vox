@@ -20,7 +20,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onCopy, onClose, onTogglePtt, pttBusy = false, micError = null
 }) => {
   return (
-    <div className="px-6 py-4 flex items-center justify-between relative z-10" data-tauri-drag-region>
+    <div className="px-6 py-3 flex items-center justify-between relative z-10" data-tauri-drag-region>
       <div className="flex items-center gap-2.5">
         <div className="relative flex items-center justify-center">
           <div

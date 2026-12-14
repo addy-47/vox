@@ -1,7 +1,8 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Activity } from 'lucide-react';
 import { LiveWaveform } from '@/shared/components/common';
+import { StreamingText } from './streaming-text';
 import { cn } from '@/shared/lib/utils';
 import { HALO_COPY } from '@/data/haloCopy';
 import type { InteractionState } from '@/services/eventsService';
@@ -29,6 +30,11 @@ export const TranscriptRenderer: React.FC<TranscriptRendererProps> = React.memo(
   const isThinking = interactionState === "Thinking";
   const showWaveform = (isListening || isThinking) && !displayText;
 
+  const wordCount = useMemo(
+    () => (displayText.trim() ? displayText.trim().split(/\s+/).length : 0),
+    [displayText],
+  );
+
   return (
     <div 
       ref={scrollRef} 
@@ -42,7 +48,7 @@ export const TranscriptRenderer: React.FC<TranscriptRendererProps> = React.memo(
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.98 }}
-            className="w-full flex flex-col items-center gap-6 px-4"
+            className="w-full flex flex-col items-center gap-3 px-4"
           >
             <LiveWaveform
               active={isListening}
@@ -75,16 +81,12 @@ export const TranscriptRenderer: React.FC<TranscriptRendererProps> = React.memo(
             animate={{ opacity: 1, y: 0 }}
             className="w-full space-y-2"
           >
-            <div className="text-[18px] leading-snug font-medium tracking-tight text-[rgb(var(--foreground))]/90 whitespace-pre-wrap">
-              {displayText}
-              {(isListening || isThinking) && (
-                <motion.span 
-                  animate={{ opacity: [0, 1, 0] }}
-                  transition={{ repeat: Infinity, duration: 0.8 }}
-                  className="inline-block w-[2px] h-[1em] ml-1 align-middle bg-[rgb(var(--accent))] rounded-full"
-                />
-              )}
-            </div>
+            <StreamingText
+              segments={[{ text: displayText }]}
+              count={wordCount}
+              streaming={isListening}
+              className="min-h-0 max-w-none text-[18px] leading-snug font-medium tracking-tight text-[rgb(var(--foreground))]/90"
+            />
           </motion.div>
         )}
 

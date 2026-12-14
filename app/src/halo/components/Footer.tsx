@@ -28,7 +28,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
   historyCount 
 }) => {
   return (
-    <div className="px-7 py-4 mt-auto flex items-center justify-between z-10 min-h-[60px]">
+    <div className="px-7 py-3 mt-auto flex items-center justify-between z-10 min-h-[44px]">
        <div className="flex items-center gap-3">
           {stats ? (
             <>

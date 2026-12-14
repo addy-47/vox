@@ -15,9 +15,8 @@ mod desktop {
     use vox_core::core::state::{AppState, AppWindow};
 
 
-    const HALO_HUD_WIDTH_LOGICAL: f64 = 380.0;
-    const HALO_HUD_HEIGHT_LOGICAL: f64 = 250.0;
-    const HALO_PADDING_X_LOGICAL: f64 = 16.0;
+    const HALO_HUD_WIDTH_LOGICAL: f64 = 520.0;
+    const HALO_HUD_HEIGHT_LOGICAL: f64 = 180.0;
     const HALO_PADDING_Y_LOGICAL: f64 = 16.0;
 
     /// Ensures the "halo" WebviewWindow exists, lazily constructing it if it was closed to save RAM.
@@ -40,7 +39,7 @@ mod desktop {
             }
         };
         #[cfg(not(target_os = "linux"))]
-        let (init_w, init_h) = (420.0, 250.0);
+        let (init_w, init_h) = (520.0, 180.0);
 
         let window = WebviewWindowBuilder::new(
             app,
@@ -174,7 +173,7 @@ mod desktop {
         update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     }
 
-    /// Positions the halo window at the top-right of the screen.
+    /// Positions the halo window at the top-center of the screen.
     ///
     /// On Linux, this triggers the "virtual layer" setup for click-through support.
     pub async fn position_halo_window<R: tauri::Runtime>(window: &WebviewWindow<R>) {
@@ -186,7 +185,7 @@ mod desktop {
         #[cfg(not(target_os = "linux"))]
         {
             use tauri_plugin_positioner::{Position, WindowExt};
-            if let Err(e) = window.move_window(Position::TopRight) {
+            if let Err(e) = window.move_window(Position::TopCenter) {
                 log::debug!("[Halo] Failed to position window: {}", e);
             }
         }
@@ -233,18 +232,16 @@ mod desktop {
                 // Logical units from CSS/React (Sync with HaloApp.tsx and index.css)
                 let hud_w_logical = HALO_HUD_WIDTH_LOGICAL;
                 let hud_h_logical = HALO_HUD_HEIGHT_LOGICAL;
-                let padding_x_logical = HALO_PADDING_X_LOGICAL;
                 let padding_y_logical = HALO_PADDING_Y_LOGICAL;
 
                 // Convert to physical pixels for region math
                 let hud_w = (hud_w_logical * scale_factor) as i32;
                 let hud_h = (hud_h_logical * scale_factor) as i32;
-                let padding_x = (padding_x_logical * scale_factor) as i32;
                 let padding_y = (padding_y_logical * scale_factor) as i32;
 
                 let screen_w = size.width as i32;
 
-                let x = screen_w - hud_w - padding_x;
+                let x = (screen_w - hud_w) / 2;
                 let y = padding_y;
 
                 let rect = cairo::RectangleInt::new(x, y, hud_w, hud_h);
