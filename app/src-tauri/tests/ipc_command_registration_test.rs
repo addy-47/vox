@@ -655,3 +655,51 @@ fn routing_table_contains_all_registered_ipc_commands() {
     }
     assert_settings_keys_classified(table);
 }
+
+/// PURPOSE:  The halo HUD window label must be listed in the Tauri
+///           capability windows, or the pill webview runs without core
+///           permissions and dies silently at runtime (final-review B1).
+/// SCENARIO: Parse `capabilities/default.json` and inspect its
+///           `windows` label array (source-parse precedent, same as the
+///           registration scanner above).
+/// SEAM:     shell capability declaration -> webview permission grant.
+/// USES:     CARGO_MANIFEST_DIR-relative capabilities path; serde_json
+///           parse of the real declaration file.
+/// ASSERTS:  The windows array is non-empty, contains "halo" and
+///           "main", and does not contain the retired "tray" label.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Rename `"halo"` back to `"tray"` in the `windows` array of
+///           `capabilities/default.json` — the halo-label assertion
+///           below then fails.
+#[test]
+fn halo_window_label_is_in_default_capability_windows() {
+    let root = crate_root();
+    let capability_path = root.join("capabilities/default.json");
+    let source = fs::read_to_string(&capability_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", capability_path.display()));
+    let parsed: serde_json::Value =
+        serde_json::from_str(&source).expect("capabilities/default.json must parse as JSON");
+
+    let windows: Vec<&str> = parsed
+        .get("windows")
+        .and_then(|v| v.as_array())
+        .expect("capabilities must declare a windows array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+
+    assert!(!windows.is_empty(), "capability windows must not be empty: {windows:?}");
+    assert!(
+        windows.contains(&"halo"),
+        "capability windows must include the halo label: {windows:?}"
+    );
+    assert!(
+        windows.contains(&"main"),
+        "capability windows must keep the main label (parse sanity): {windows:?}"
+    );
+    assert!(
+        !windows.contains(&"tray"),
+        "the retired tray window label must not reappear: {windows:?}"
+    );
+}
