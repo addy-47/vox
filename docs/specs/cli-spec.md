@@ -115,7 +115,7 @@ Users must be able to run Vox dictation, agent harness loops, and full backgroun
 ### 6.1 Headless Mode Rules
 - **RULE-CLI-07 (Headless `Tray` Output Fallback & Ephemeral Flag Rule)**:
   - `--mode` and `--output` CLI flags are strictly ephemeral overrides for the active `vox serve` process and MUST NEVER mutate `settings.jsonc`.
-  - If `vox serve` runs while `settings.dictation.output_mode == Tray` and no `--output` flag overrides it, the runtime MUST emit a warning (`stderr` + `AlertSink`) and route transcripts deterministically to `Clipboard`.
+  - Legacy persisted `output_mode: tray` migrates to `Paste` on settings load (`dictation-spec.md` RULE-DICT-05); `--output` accepts only `paste|clipboard|stdout`.
 - **RULE-CLI-08 (Missing Model Fail-Closed Gate & Disabled Dictation Handling)**:
   - Before entering the wait loop, `vox serve` checks `settings.dictation.enabled`: if `false` and neither `--mode` nor `--output` was passed, `vox serve` logs a clear warning on `stderr` rather than silently mutating `settings.jsonc` (leaving dictation `Idle` until enabled or started with explicit CLI overrides, which ephemerally arm dictation `Ready` for that run).
   - Whenever dictation is armed (`Ready`), `vox serve` MUST verify required STT and VAD model files exist on disk before listening; if absent, it MUST exit with code `4` and print `vox models pull` instructions to `stderr` (unless `--auto-setup` is supplied). LLM and TTS models are NOT required at `vox serve` boot and are validated lazily on `StartSession`.
