@@ -1,4 +1,4 @@
-export const TRAY_COPY = {
+export const HALO_COPY = {
   brand: "Vox",
   live: "Live",
   standby: "Standby",

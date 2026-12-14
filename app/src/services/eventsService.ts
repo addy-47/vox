@@ -400,7 +400,7 @@ export function onModelProgress(handler: (payload: ModelProgressPayload) => void
   return on("model_progress", handler);
 }
 
-export function onToggleTray(handler: () => void): () => void {
+export function onToggleHalo(handler: () => void): () => void {
   return on("toggle_tray", handler);
 }
 

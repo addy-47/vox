@@ -69,7 +69,7 @@ export function searchHistory(
   });
 }
 
-/** Ephemeral in-memory transcript history (tray buffer). */
+/** Ephemeral in-memory transcript history (halo buffer). */
 export function getTranscriptHistory(): Promise<string[]> {
   return invoke("get_transcript_history");
 }

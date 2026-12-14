@@ -87,7 +87,7 @@ export const useVisibility = () => {
   // Handle Hover Overrides
   useEffect(() => {
     if (isHovered) {
-      // If we enter the tray, freeze the state at ACTIVE
+      // If we enter the halo, freeze the state at ACTIVE
       clearTimers();
       if (state !== "HIDDEN") {
         void Promise.resolve().then(() => setState("ACTIVE"));

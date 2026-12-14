@@ -28,7 +28,7 @@ import { setTransport, TauriTransport, type Transport, type UnlistenFn } from "@
  * Production Entry Seam:
  *   The real exported functions, driven over the swappable Transport seam
  *   (invoke / invokeWithTimeout with their real timers), exactly as the
- *   tray, Home page, and session store call them. getRuntimeSnapshot answers
+ *   halo, Home page, and session store call them. getRuntimeSnapshot answers
  *   from the same transport — no service is mocked, only the wire.
  *
  * Direction Check:

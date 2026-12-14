@@ -23,7 +23,7 @@ const OUTPUT_OPTIONS: [
 ] = [
   { id: "paste", label: DICTATION_COPY.modePaste },
   { id: "clipboard", label: DICTATION_COPY.modeClipboard },
-  { id: "tray", label: DICTATION_COPY.modeTray },
+  { id: "tray", label: DICTATION_COPY.modeHalo },
 ];
 
 type DictationSubTab = "hotkey" | "destination" | "autostop";
@@ -224,7 +224,7 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
       case "clipboard":
         return DICTATION_COPY.destinationClipboardDesc;
       case "tray":
-        return DICTATION_COPY.destinationTrayDesc;
+        return DICTATION_COPY.destinationHaloDesc;
       default:
         return "";
     }
@@ -601,7 +601,7 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[rgb(var(--foreground))]">
                   {DICTATION_COPY.destinationTitle}
                 </span>
-                <Tooltip label="Paste: simulates direct keystrokes into active focus. Clipboard: silent buffer copy without focus grab. Tray: real-time floating transcript HUD." side="top">
+                <Tooltip label="Paste: simulates direct keystrokes into active focus. Clipboard: silent buffer copy without focus grab. Halo: real-time floating transcript HUD." side="top">
                   <span className="text-[rgb(var(--foreground-muted))]/50 hover:text-[rgb(var(--accent))] transition-colors cursor-help inline-flex items-center">
                     <Info size={11} />
                   </span>
@@ -615,7 +615,7 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
                   {outputMode === "paste" && <Send size={11} className="shrink-0 opacity-85" />}
                   {outputMode === "clipboard" && <Clipboard size={11} className="shrink-0 opacity-85" />}
                   {outputMode === "tray" && <Layers size={11} className="shrink-0 opacity-85" />}
-                  <span className="capitalize">{outputMode} delivery active</span>
+                  <span className="capitalize">{outputMode === "tray" ? "halo" : outputMode} delivery active</span>
                 </span>
               </div>
             </div>

@@ -13,14 +13,14 @@ import {
   WELCOME_NAV_COPY,
   WIZARD_CTA_LABELS,
 } from '@/data/welcomeCopy';
-import { TRAY_COPY } from '@/data/trayCopy';
+import { HALO_COPY } from '@/data/haloCopy';
 
 interface Props {
   onNext: () => void;
 }
 
 /**
- * Isolated annotated tray mockup: owns its hover state so hovering a callout
+ * Isolated annotated halo mockup: owns its hover state so hovering a callout
  * trigger re-renders only this panel — never the step header, dots, or CTA.
  * Renders a single active `CalloutLine` instead of five always-mounted ones.
  */
@@ -47,7 +47,7 @@ const SubStep3Panel = React.memo(({ containerRef }: { containerRef: React.RefObj
                 <div className="w-2.5 h-2.5 rounded-full bg-[rgb(var(--accent))] shadow-[0_0_10px_rgba(var(--accent),0.8)] z-10" />
               </div>
               <span className="text-[11px] sm:text-[12px] font-bold tracking-wider text-[rgb(var(--foreground))]/70 uppercase">
-                {TRAY_COPY.brand} <span className="text-[rgb(var(--accent))]">{TRAY_COPY.live}</span>
+                {HALO_COPY.brand} <span className="text-[rgb(var(--accent))]">{HALO_COPY.live}</span>
               </span>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2">

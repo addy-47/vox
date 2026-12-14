@@ -1,5 +1,5 @@
 import React from 'react';
-import { TRAY_COPY } from '@/data/trayCopy';
+import { HALO_COPY } from '@/data/haloCopy';
 import { X, Copy, Check, Mic } from 'lucide-react';
 
 interface HeaderProps {
@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           />
         </div>
         <span className="text-[12px] font-black tracking-[0.3em] text-[rgb(var(--foreground))]/90 uppercase">
-          {TRAY_COPY.brand} <span className="text-[rgb(var(--accent))]">{TRAY_COPY.live}</span>
+          {HALO_COPY.brand} <span className="text-[rgb(var(--accent))]">{HALO_COPY.live}</span>
         </span>
         {silenceAutoStopMs !== undefined && (
           silenceAutoStopMs > 0 ? (
@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           <button
             onClick={(e) => { e.stopPropagation(); onTogglePtt(); }}
             disabled={pttBusy}
-            aria-label={isListening ? TRAY_COPY.stopRecording : TRAY_COPY.startRecording}
+            aria-label={isListening ? HALO_COPY.stopRecording : HALO_COPY.startRecording}
             title={micError ?? undefined}
             className={`p-2 rounded-lg transition-all active:scale-90 ${pttBusy ? 'opacity-50 animate-pulse pointer-events-none' : ''} ${micError ? 'text-[rgb(var(--error))]' : isListening ? 'text-[rgb(var(--accent))]' : 'text-[rgb(var(--foreground))]/60 hover:text-[rgb(var(--foreground))]/90'}`}
           >
@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           <button 
             onClick={(e) => { e.stopPropagation(); onCopy(); }}
             className="p-2 rounded-lg transition-all text-[rgb(var(--foreground))]/60 hover:text-[rgb(var(--accent))] active:scale-90"
-            aria-label={TRAY_COPY.copyClipboard}
+            aria-label={HALO_COPY.copyClipboard}
           >
             {copied ? <Check size={16} /> : <Copy size={16} />}
           </button>
@@ -73,7 +73,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         <button 
           onClick={(e) => { e.stopPropagation(); onClose(); }}
           className="p-2 rounded-lg transition-all text-[rgb(var(--foreground))]/50 hover:text-[rgb(var(--foreground))]/90 active:scale-90"
-          aria-label={TRAY_COPY.closeCommit}
+          aria-label={HALO_COPY.closeCommit}
         >
           <X size={16} />
         </button>

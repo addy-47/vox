@@ -25,9 +25,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const totalRss = latestSnapshot?.total_vox_ram_mb ?? 0;
   const primaryRam = latestSnapshot ? primaryMemoryMb(latestSnapshot) : 0;
   const mainWebview = latestSnapshot?.main_webview_ram_mb ?? 0;
-  const trayWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
+  const haloWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
   const rustCore = latestSnapshot?.main_process_ram_mb ?? 0;
-  const otherRss = Math.max(0, totalRss - (mainWebview + trayWebview + rustCore));
+  const otherRss = Math.max(0, totalRss - (mainWebview + haloWebview + rustCore));
 
   // Dynamic Chart coordinate calculations
   const chartWidth = 700;
@@ -69,7 +69,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const segments = [
     { label: PROFILER_COPY.overview.mainWebView, val: mainWebview, color: "rgb(var(--accent))", pct: (mainWebview / totalAllocated) * 100 },
     { label: PROFILER_COPY.overview.rustCore, val: rustCore, color: "rgba(var(--accent), 0.7)", pct: (rustCore / totalAllocated) * 100 },
-    { label: PROFILER_COPY.overview.trayHud, val: trayWebview, color: "rgba(var(--accent), 0.45)", pct: (trayWebview / totalAllocated) * 100 },
+    { label: PROFILER_COPY.overview.haloHud, val: haloWebview, color: "rgba(var(--accent), 0.45)", pct: (haloWebview / totalAllocated) * 100 },
     { label: PROFILER_COPY.overview.otherNetwork, val: otherRss, color: "rgba(var(--foreground-muted), 0.35)", pct: (otherRss / totalAllocated) * 100 },
   ];
 
@@ -166,18 +166,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <div className="p-4 rounded-2xl border border-[rgba(var(--border),0.15)] bg-[rgba(var(--card),0.92)] shadow-sm col-span-2 md:col-span-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono uppercase tracking-wider text-[rgb(var(--foreground-muted))]">
-              {PROFILER_COPY.overview.trayWebView}
+              {PROFILER_COPY.overview.haloWebView}
             </span>
-            <AccuracyBadge type={trayWebview > 0 ? "Measured" : "Unattributed"} />
+            <AccuracyBadge type={haloWebview > 0 ? "Measured" : "Unattributed"} />
           </div>
           <div className="mt-2.5 flex items-baseline gap-1.5">
             <span className="font-mono text-2xl lg:text-3xl font-bold text-[rgb(var(--foreground))]">
-              {trayWebview > 0 ? trayWebview.toFixed(1) : "0.0"}
+              {haloWebview > 0 ? haloWebview.toFixed(1) : "0.0"}
             </span>
             <span className="font-mono text-xs text-[rgb(var(--foreground-muted))]">MB</span>
           </div>
           <p className="text-[11px] font-sans text-[rgb(var(--foreground-muted))] mt-1 truncate">
-            {PROFILER_COPY.overview.hudTrayOverlay}
+            {PROFILER_COPY.overview.hudHaloOverlay}
           </p>
         </div>
       </div>

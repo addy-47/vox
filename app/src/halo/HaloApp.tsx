@@ -3,12 +3,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Header } from "./components/Header";
 import { TranscriptRenderer } from "./components/TranscriptRenderer";
 import { Footer } from "./components/Footer";
-import { useVisibility, useInteraction } from "./useTrayHud";
+import { useVisibility, useInteraction } from "./useHaloState";
 import { useTelemetry } from "@/shared/hooks/useTelemetry";
-import { hideTrayWindow, setWindowClickThrough } from "@/services/trayService";
+import { hideHaloWindow, setWindowClickThrough } from "@/services/haloService";
 import { pttStart, pttStop } from "@/services/pipelineService";
 import { getTranscriptHistory } from "@/services/persistenceService";
-import { TRAY_COPY } from "@/data/trayCopy";
+import { HALO_COPY } from "@/data/haloCopy";
 import { useSettingsStore } from "@/store/settingsStore";
 import { ErrorBoundary } from "@/shared/components/common";
 import {
@@ -16,7 +16,7 @@ import {
   onTranscriptPartial,
   onTranscriptFinal,
   onSystemStats,
-  onToggleTray,
+  onToggleHalo,
   type InteractionState,
 } from "@/services/eventsService";
 
@@ -28,7 +28,7 @@ interface SystemStats {
   threads: number;
 }
 
-export const TrayApp: React.FC = () => {
+export const HaloApp: React.FC = () => {
   const settings = useSettingsStore((s) => s.settings);
   const isLoading = useSettingsStore((s) => s.isLoading);
   
@@ -87,7 +87,7 @@ export const TrayApp: React.FC = () => {
     const syncVisibility = async () => {
       try {
         if (visibilityState === 'HIDDEN') {
-          await hideTrayWindow();
+          await hideHaloWindow();
           await setWindowClickThrough("tray", true);
           reset();
           setInteractionState("Idle");
@@ -100,7 +100,7 @@ export const TrayApp: React.FC = () => {
           await setWindowClickThrough("tray", true);
         }
       } catch (e) {
-        console.warn("[TrayApp] Failed to sync visibility:", e);
+        console.warn("[HaloApp] Failed to sync visibility:", e);
       }
     };
     void syncVisibility();
@@ -156,7 +156,7 @@ export const TrayApp: React.FC = () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch (err) {
-      console.error("[TrayApp] Failed to copy text: ", err);
+      console.error("[HaloApp] Failed to copy text: ", err);
     }
   };
 
@@ -168,7 +168,7 @@ export const TrayApp: React.FC = () => {
           setHistory(h);
         })
         .catch((e) => {
-          console.warn("[TrayApp] Failed to load history on close:", e);
+          console.warn("[HaloApp] Failed to load history on close:", e);
         });
     }
     stateRef.current.callbacks.reset();
@@ -193,7 +193,7 @@ export const TrayApp: React.FC = () => {
     });
   }, [history]);
 
-  // Mic button acts as Push-To-Talk Toggle for Dictation from the Tray HUD.
+  // Mic button acts as Push-To-Talk Toggle for Dictation from the Halo HUD.
   const handleMicPress = useCallback(async () => {
     if (pttBusyRef.current) return;
     pttBusyRef.current = true;
@@ -205,11 +205,11 @@ export const TrayApp: React.FC = () => {
         await pttStart();
       }
     } catch (e) {
-      console.error("[TrayApp] Mic press failed:", e);
+      console.error("[HaloApp] Mic press failed:", e);
       flashMicError(
         interactionState === "Listening"
-          ? TRAY_COPY.micStopFailed
-          : TRAY_COPY.micEngageFailed
+          ? HALO_COPY.micStopFailed
+          : HALO_COPY.micEngageFailed
       );
     } finally {
       pttBusyRef.current = false;
@@ -241,7 +241,7 @@ export const TrayApp: React.FC = () => {
             canonicalState === "Idle" ||
             canonicalState === "Sleeping"
           ) {
-            // Auto-sleep: the tray earned its ambient dismissal. Hover-pause
+            // Auto-sleep: the halo earned its ambient dismissal. Hover-pause
             // inside startFade keeps the card while the user is reading it.
             stateRef.current.callbacks.startFade();
           }
@@ -287,14 +287,14 @@ export const TrayApp: React.FC = () => {
       );
 
       localUnlisteners.push(
-        onToggleTray(() => {
+        onToggleHalo(() => {
           if (!active) return;
           if (stateRef.current.visibilityState === 'HIDDEN') stateRef.current.callbacks.show();
           else stateRef.current.callbacks.hideImmediately();
         })
       );
     } catch (err) {
-      console.error("[TrayApp] Failed to setup listeners:", err);
+      console.error("[HaloApp] Failed to setup listeners:", err);
     }
 
     // Initial History Sync
@@ -303,7 +303,7 @@ export const TrayApp: React.FC = () => {
         if (active) setHistory(h);
       })
       .catch((e) => {
-        console.warn("[TrayApp] Failed to load initial transcript history:", e);
+        console.warn("[HaloApp] Failed to load initial transcript history:", e);
       });
 
     return () => {
@@ -323,12 +323,12 @@ export const TrayApp: React.FC = () => {
 
   return (
     <div 
-      className="tray-container w-full h-full select-none overflow-hidden relative flex flex-col"
+      className="halo-container w-full h-full select-none overflow-hidden relative flex flex-col"
     >
       <AnimatePresence>
         {visibilityState !== 'HIDDEN' && (
           <motion.div 
-            key="tray-card"
+            key="halo-card"
             variants={containerVariants}
             initial="HIDDEN"
             animate={visibilityState}
@@ -343,7 +343,7 @@ export const TrayApp: React.FC = () => {
                backgroundColor: `rgba(var(--card), 0.88)`,
             }}
           >
-            <ErrorBoundary name="TrayAppContent">
+            <ErrorBoundary name="HaloAppContent">
               <Header 
                 isListening={interactionState === "Listening"} 
                 hasContent={!!currentTargetText} 

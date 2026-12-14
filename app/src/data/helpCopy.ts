@@ -488,8 +488,8 @@ export const SETTINGS_PAGE_HELP: {
           icon: FileText,
           name: "Where dictation goes",
           badge: "Destination",
-          action: "Pick Paste, Clipboard or Tray.",
-          outcome: "Paste types directly into the active window, Clipboard copies silently, and Tray shows a small floating window with a live waveform.",
+          action: "Pick Paste, Clipboard or Halo.",
+          outcome: "Paste types directly into the active window, Clipboard copies silently, and Halo shows a small floating window with a live waveform.",
         },
         {
           icon: Timer,

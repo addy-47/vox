@@ -182,7 +182,7 @@ export async function continueSession(
 
 /**
  * Shared pipeline readiness poll. Single loop for every readiness check:
- * the main app's engage/disengage waits and the tray's engage-then-start path.
+ * the main app's engage/disengage waits and the halo's engage-then-start path.
  * Polls `getRuntimeSnapshot` until `pipeline_state` matches `target` or the
  * deadline expires. Failures are best-effort — polling continues until timeout.
  */

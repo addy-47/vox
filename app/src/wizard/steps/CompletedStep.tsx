@@ -31,8 +31,8 @@ export const CompletedStep: React.FC<Props> = ({ onBack }) => {
     await completeSetupWizard();
   };
 
-  // ENGINE and MODELS reflect the live runtime report; TRAY and PRIVACY are
-  // static product capabilities (no tray-liveness probe exists), never claims.
+  // ENGINE and MODELS reflect the live runtime report; HALO and PRIVACY are
+  // static product capabilities (no halo-liveness probe exists), never claims.
   const okFor = (Icon: LucideIcon): boolean => {
     if (!report) return false;
     if (Icon === Layers) return report.models_verified;

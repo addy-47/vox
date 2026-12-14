@@ -94,7 +94,7 @@ export const TriangularLoopSelector = memo(
     // Node layout positions in tightened viewBox "0 0 184 92" (~15% less wide, ~7% taller)
     // Node 0: Top-Left (Paste)
     // Node 1: Top-Right (Clipboard)
-    // Node 2: Bottom-Center (Tray)
+    // Node 2: Bottom-Center (Halo)
     // labelY spaced with generous 14px padding from node center
     const nodes = [
       { cx: 34, cy: 17, labelY: 46 },

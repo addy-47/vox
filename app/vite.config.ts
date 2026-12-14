@@ -53,7 +53,7 @@ export default defineConfig(async ({ mode }) => ({
       "src/pages/Memory.tsx",
       "src/pages/Settings.tsx",
       "src/pages/Monitoring.tsx",
-      "src/tray/TrayApp.tsx",
+      "src/halo/HaloApp.tsx",
     ],
     include: [
       "react",

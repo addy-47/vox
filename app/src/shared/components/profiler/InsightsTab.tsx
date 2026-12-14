@@ -27,7 +27,7 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({
 }) => {
   const traces = Object.values(componentTraces);
   const totalRss = latestSnapshot?.total_vox_ram_mb ?? 0;
-  const trayWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
+  const haloWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
 
   const insights: {
     id: string;
@@ -56,14 +56,14 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({
     });
   }
 
-  // 2. Tray WebView footprint
-  if (trayWebview > 80) {
+  // 2. Halo WebView footprint
+  if (haloWebview > 80) {
     insights.push({
-      id: "tray-retention",
-      title: "Persistent Tray HUD WebKit Allocation",
-      description: `Tray WebKit process is holding ${trayWebview.toFixed(1)} MB of physical RSS.`,
+      id: "halo-retention",
+      title: "Persistent Halo HUD WebKit Allocation",
+      description: `Halo WebKit process is holding ${haloWebview.toFixed(1)} MB of physical RSS.`,
       severity: "medium",
-      recommendation: "Disable Tray HUD in Settings if background overlay is not in active use.",
+      recommendation: "Disable Halo HUD in Settings if background overlay is not in active use.",
     });
   }
 

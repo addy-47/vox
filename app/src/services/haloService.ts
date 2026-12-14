@@ -1,6 +1,6 @@
 import { invoke } from "./transport";
 
-export function hideTrayWindow(): Promise<void> {
+export function hideHaloWindow(): Promise<void> {
   return invoke("hide_tray_window");
 }
 

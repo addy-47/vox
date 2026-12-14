@@ -30,17 +30,17 @@ if (import.meta.env.DEV) {
 void useSettingsStore.getState().loadSettings();
 void useSettingsStore.getState().loadModelCatalog();
 
-const TrayApp = lazy(() => import("./tray/TrayApp").then(m => ({ default: m.TrayApp })));
+const HaloApp = lazy(() => import("./halo/HaloApp").then(m => ({ default: m.HaloApp })));
 
 // Basic window detection for Tauri
-const isTray = window.location.pathname.includes("tray") || 
+const isHalo = window.location.pathname.includes("tray") || 
                window.location.search.includes("window=tray") ||
                window.__TAURI_METADATA__?.windowLabel === "tray";
 
-if (isTray) {
-  document.documentElement.classList.add("is-tray");
-  document.body.classList.add("is-tray");
-  import("./tray/TrayApp").catch(() => {});
+if (isHalo) {
+  document.documentElement.classList.add("is-halo");
+  document.body.classList.add("is-halo");
+  import("./halo/HaloApp").catch(() => {});
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -50,9 +50,9 @@ document.addEventListener("visibilitychange", () => {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary name="Root">
-      {isTray ? (
+      {isHalo ? (
         <Suspense fallback={<div className="h-screen w-full bg-[rgb(var(--background))]" />}>
-          <TrayApp />
+          <HaloApp />
         </Suspense>
       ) : (
         <App />
