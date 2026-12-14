@@ -40,6 +40,7 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
+        let generation = lifecycle::current_card_generation();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_settings,
@@ -52,6 +53,7 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
                     severity: Severity::Info,
                     duration_ms: 2000,
                 },
+                generation,
             )
             .await;
         });
@@ -88,6 +90,7 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
             let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
             let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let notify_db = state.db.clone();
+            let generation = lifecycle::current_card_generation();
             state.runtime_handle.clone().spawn(async move {
                 lifecycle::dictation_terminal(
                     &notify_settings,
@@ -100,6 +103,7 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
                         severity: Severity::Info,
                         duration_ms: 1500,
                     },
+                    generation,
                 )
                 .await;
             });
@@ -415,6 +419,7 @@ pub fn on_ptt_stop_with_sender(
             let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
             let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
             let notify_db = state.db.clone();
+            let generation = lifecycle::current_card_generation();
             state.runtime_handle.clone().spawn(async move {
                 lifecycle::dictation_terminal(
                     &notify_settings,
@@ -427,6 +432,7 @@ pub fn on_ptt_stop_with_sender(
                         severity: Severity::Warning,
                         duration_ms: 3000,
                     },
+                    generation,
                 )
                 .await;
             });
@@ -561,6 +567,7 @@ pub fn on_ptt_cancel(state: &Arc<AppState>) {
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
+    let generation = lifecycle::current_card_generation();
     state.runtime_handle.clone().spawn(async move {
         lifecycle::dictation_terminal(
             &notify_settings,
@@ -573,6 +580,7 @@ pub fn on_ptt_cancel(state: &Arc<AppState>) {
                 severity: Severity::Info,
                 duration_ms: 1500,
             },
+            generation,
         )
         .await;
     });

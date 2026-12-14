@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicU32, AtomicU64, Ordering},
     Arc, RwLock,
 };
 
@@ -15,6 +15,23 @@ use crate::{
 
 /// Resident server-side notification ID backing the active dictation lifecycle card (0 = none).
 static LIFECYCLE_NOTIFY_ID: AtomicU32 = AtomicU32::new(0);
+/// Generation of the resident card, incremented on every successful
+/// `dictation_listening` store. Terminal cards capture it at spawn
+/// creation; a moved-on generation means a newer card owns the slot
+/// and the stale terminal must skip both update and clear.
+static LIFECYCLE_CARD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Current lifecycle card generation (capture before spawning a
+/// terminal card so stale terminals can be recognized).
+pub fn current_card_generation() -> u64 {
+    LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)
+}
+
+/// Pure stale check: a terminal captured at `captured` is stale once
+/// the generation has moved on.
+fn terminal_is_stale(captured: u64, current: u64) -> bool {
+    captured != current
+}
 /// Expiry keeping the lifecycle card resident until replaced.
 const LIFECYCLE_RESIDENT_MS: u64 = 30_000;
 /// Correlation key shared by every card in one dictation lifecycle.
@@ -73,6 +90,7 @@ pub async fn dictation_listening(
         .await;
         return;
     }
+    LIFECYCLE_CARD_GENERATION.fetch_add(1, Ordering::SeqCst);
     LIFECYCLE_NOTIFY_ID.store(server_id, Ordering::Relaxed);
     if let Ok(mut last) = LIFECYCLE_LAST_PARTIAL.lock() {
         *last = None;
@@ -134,15 +152,30 @@ pub async fn dictation_transcribing(
 }
 
 /// Replaces the lifecycle card with a terminal state and releases it.
+/// `generation` must be captured at terminal-spawn creation (see
+/// `current_card_generation`): if a newer listening card has stored
+/// since, this terminal is stale and skips both update and clear so it
+/// cannot overwrite or id-clear the live card.
 pub async fn dictation_terminal(
     settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     card: LifecycleCard<'_>,
+    generation: u64,
 ) {
+    if terminal_is_stale(generation, LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)) {
+        log::debug!(
+            "[Dictation::Lifecycle] Skipping stale terminal card (captured generation {}, current {})",
+            generation,
+            LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)
+        );
+        return;
+    }
     replace_or_notify(settings, event_sink, alert_sink, db, card).await;
-    LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
+    if !terminal_is_stale(generation, LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)) {
+        LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Replaces the resident lifecycle card, falling back to the front door when no card exists.
@@ -193,6 +226,23 @@ async fn notify_transient(
             "[Notification::Lifecycle] Front-door dispatch failed: {}",
             e
         );
+    }
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::terminal_is_stale;
+
+    #[test]
+    fn stale_terminal_skips_when_generation_moved_on() {
+        assert!(terminal_is_stale(3, 4));
+        assert!(terminal_is_stale(0, 1));
+    }
+
+    #[test]
+    fn current_terminal_proceeds_when_generation_unchanged() {
+        assert!(!terminal_is_stale(4, 4));
+        assert!(!terminal_is_stale(0, 0));
     }
 }
 

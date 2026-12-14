@@ -67,6 +67,7 @@ async fn dispatch_to_clipboard(
     );
     let snippet = format_paste_snippet(text);
     let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
+    let generation = lifecycle::current_card_generation();
     lifecycle::dictation_terminal(
         settings,
         event_sink,
@@ -78,6 +79,7 @@ async fn dispatch_to_clipboard(
             severity: Severity::Info,
             duration_ms: 3000,
         },
+        generation,
     )
     .await;
     Ok(())
@@ -149,6 +151,7 @@ async fn notify_pasted(
 ) {
     let snippet = format_paste_snippet(text);
     let msg = format!("\"{}\"", snippet);
+    let generation = lifecycle::current_card_generation();
     lifecycle::dictation_terminal(
         settings,
         event_sink,
@@ -160,6 +163,7 @@ async fn notify_pasted(
             severity: Severity::Info,
             duration_ms: 3000,
         },
+        generation,
     )
     .await;
 }
@@ -181,6 +185,7 @@ async fn notify_saved_to_clipboard(
     } else {
         format!("\"{}\" (press Ctrl+V to paste)", snippet)
     };
+    let generation = lifecycle::current_card_generation();
     lifecycle::dictation_terminal(
         settings,
         event_sink,
@@ -192,6 +197,7 @@ async fn notify_saved_to_clipboard(
             severity: Severity::Warning,
             duration_ms: 15_000,
         },
+        generation,
     )
     .await;
 }

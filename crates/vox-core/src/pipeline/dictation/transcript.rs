@@ -36,6 +36,7 @@ pub fn on_transcript_final(
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
         let notify_db = state.db.clone();
+        let generation = lifecycle::current_card_generation();
         state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_settings,
@@ -48,6 +49,7 @@ pub fn on_transcript_final(
                     severity: Severity::Info,
                     duration_ms: 2000,
                 },
+                generation,
             )
             .await;
         });
@@ -55,16 +57,25 @@ pub fn on_transcript_final(
     }
 
     if text.trim().is_empty() {
+        // Idle-expiry empty finals stay silent, mirroring the
+        // on_ptt_stop empty-window branch (F7 nit applied here too).
+        let ended_by_idle = state
+            .pipeline
+            .dictation_ended_by_idle
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
         log::info!(
-            "[Dictation] Empty speech transcript received (turn: {}) -> notifying user",
-            turn_id
+            "[Dictation] Empty speech transcript received (turn: {}) -> notifying user={}",
+            turn_id,
+            !ended_by_idle
         );
-        let notify_settings = std::sync::Arc::clone(&state.settings);
+        if !ended_by_idle {
+            let notify_settings = std::sync::Arc::clone(&state.settings);
 
-        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-        let notify_db = state.db.clone();
-        state.runtime_handle.clone().spawn(async move {
+            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
+            let notify_db = state.db.clone();
+            let generation = lifecycle::current_card_generation();
+            state.runtime_handle.clone().spawn(async move {
             lifecycle::dictation_terminal(
                 &notify_settings,
                 &notify_event_sink,
@@ -76,9 +87,11 @@ pub fn on_transcript_final(
                     severity: Severity::Warning,
                     duration_ms: 3000,
                 },
+                generation,
             )
             .await;
-        });
+            });
+        }
         crate::pipeline::dictation::ptt::after_utterance_finalized(state);
         return;
     }
@@ -120,6 +133,12 @@ pub fn on_transcript_final(
     let db_handle = state.db.clone();
     let text_clone = processed_text.clone();
 
+    // Sequenced completion (F9): route -> terminal card -> re-arm run
+    // in ONE async flow, so the re-arm Listening card can never be
+    // overwritten/cleared by this utterance's own terminal card. The
+    // end-pending decision is read inside after_utterance_finalized at
+    // continuation time, so a toggle during routing still ends it.
+    let completion_state = std::sync::Arc::clone(state);
     state.runtime_handle.clone().spawn(async move {
         log::info!(
             "[Dictation::Trace] Spawning output router task for mode: {:?}",
@@ -128,9 +147,8 @@ pub fn on_transcript_final(
         if let Err(e) = route_transcript(&settings_handle, &event_sink, &alert_sink, &text_clone, output_mode, &db_handle).await {
             log::warn!("[Dictation::Trace] Output routing failed: {}", e);
         }
+        crate::pipeline::dictation::ptt::after_utterance_finalized(&completion_state);
     });
-
-    crate::pipeline::dictation::ptt::after_utterance_finalized(state);
 
     log::info!(
         "[Dictation::Trace] Emitting transcript_final turn={} owner=Dictation target={} chars={}",
