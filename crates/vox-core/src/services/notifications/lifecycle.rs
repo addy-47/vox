@@ -1,7 +1,4 @@
-use std::sync::{
-    atomic::{AtomicU32, AtomicU64, Ordering},
-    Arc, RwLock,
-};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 
 use super::{notify, Action, NotificationCategory, NotificationParams};
@@ -13,18 +10,35 @@ use crate::{
     persistence::VoxDb,
 };
 
-/// Resident server-side notification ID backing the active dictation lifecycle card (0 = none).
-static LIFECYCLE_NOTIFY_ID: AtomicU32 = AtomicU32::new(0);
-/// Generation of the resident card, incremented on every successful
-/// `dictation_listening` store. Terminal cards capture it at spawn
-/// creation; a moved-on generation means a newer card owns the slot
-/// and the stale terminal must skip both update and clear.
-static LIFECYCLE_CARD_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Resident lifecycle card slot: server-assigned id (0 = none) plus a
+/// generation incremented on every successful `dictation_listening`
+/// store. One mutex serializes check/load/update/clear (terminal) and
+/// bump/store (listening) so no interleaving can let a stale terminal
+/// overwrite or clear a newer card. Lock discipline: this mutex is
+/// never held across an `.await` and never nested with
+/// `LIFECYCLE_LAST_PARTIAL` (listening resets that gate only after
+/// dropping this lock; live-update snapshots under this lock, drops
+/// it, then takes the partial gate).
+struct LifecycleCardState {
+    generation: u64,
+    id: u32,
+}
+
+static LIFECYCLE_CARD: Mutex<LifecycleCardState> = Mutex::new(LifecycleCardState {
+    generation: 0,
+    id: 0,
+});
+
+fn lock_card() -> MutexGuard<'static, LifecycleCardState> {
+    LIFECYCLE_CARD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Current lifecycle card generation (capture before spawning a
 /// terminal card so stale terminals can be recognized).
 pub fn current_card_generation() -> u64 {
-    LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)
+    lock_card().generation
 }
 
 /// Pure stale check: a terminal captured at `captured` is stale once
@@ -90,8 +104,11 @@ pub async fn dictation_listening(
         .await;
         return;
     }
-    LIFECYCLE_CARD_GENERATION.fetch_add(1, Ordering::SeqCst);
-    LIFECYCLE_NOTIFY_ID.store(server_id, Ordering::Relaxed);
+    {
+        let mut card = lock_card();
+        card.generation += 1;
+        card.id = server_id;
+    }
     if let Ok(mut last) = LIFECYCLE_LAST_PARTIAL.lock() {
         *last = None;
     }
@@ -105,7 +122,7 @@ static LIFECYCLE_LAST_PARTIAL: std::sync::Mutex<Option<String>> = std::sync::Mut
 /// stored. Synchronous and database-free, so OS worker threads may
 /// call it directly.
 pub fn dictation_live_update(partial_text: &str, alert_sink: &Arc<dyn AlertSink>) {
-    let server_id = LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed);
+    let server_id = lock_card().id;
     if server_id == 0 || partial_text.trim().is_empty() {
         return;
     }
@@ -164,17 +181,44 @@ pub async fn dictation_terminal(
     card: LifecycleCard<'_>,
     generation: u64,
 ) {
-    if terminal_is_stale(generation, LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)) {
-        log::debug!(
-            "[Dictation::Lifecycle] Skipping stale terminal card (captured generation {}, current {})",
-            generation,
-            LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)
-        );
-        return;
+    // Serialized phase: stale check, resident-id load, sync update, and
+    // clear all happen inside one lock hold — a listening bump+store
+    // cannot interleave. The id==0 fallback awaits outside the lock and
+    // re-checks generation before clearing.
+    enum TerminalAction {
+        Stale,
+        Fallback,
+        Updated,
     }
-    replace_or_notify(settings, event_sink, alert_sink, db, card).await;
-    if !terminal_is_stale(generation, LIFECYCLE_CARD_GENERATION.load(Ordering::SeqCst)) {
-        LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
+    let action = {
+        let mut state = lock_card();
+        if terminal_is_stale(generation, state.generation) {
+            log::debug!(
+                "[Dictation::Lifecycle] Skipping stale terminal card (captured generation {}, current {})",
+                generation,
+                state.generation
+            );
+            TerminalAction::Stale
+        } else if state.id == 0 {
+            TerminalAction::Fallback
+        } else {
+            alert_sink.update_replaceable(
+                state.id,
+                card.title,
+                card.message,
+                card.severity,
+                card.duration_ms,
+            );
+            state.id = 0;
+            TerminalAction::Updated
+        }
+    };
+    if matches!(action, TerminalAction::Fallback) {
+        notify_transient(settings, event_sink, alert_sink, db, card).await;
+        let mut state = lock_card();
+        if !terminal_is_stale(generation, state.generation) {
+            state.id = 0;
+        }
     }
 }
 
@@ -186,7 +230,7 @@ async fn replace_or_notify(
     db: &VoxDb,
     card: LifecycleCard<'_>,
 ) {
-    let active = LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed);
+    let active = lock_card().id;
     if active == 0 {
         notify_transient(settings, event_sink, alert_sink, db, card).await;
         return;

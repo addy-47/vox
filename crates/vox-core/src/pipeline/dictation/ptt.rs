@@ -514,6 +514,11 @@ pub fn on_ptt_stop_with_sender(
 
 /// Cancels in-flight PTT dictation recording and discards audio.
 pub fn on_ptt_cancel(state: &Arc<AppState>) {
+    // Capture before any state transition: a new session's listening
+    // store landing between capture and the terminal spawn would
+    // otherwise be captured as current and let this stale terminal
+    // overwrite/clear the new card.
+    let generation = lifecycle::current_card_generation();
     if state.pipeline.dictation_state() == InteractionState::Thinking {
         // STT is already in flight and cannot be discarded here: end
         // the session when the utterance completes (no re-arm).
@@ -567,7 +572,6 @@ pub fn on_ptt_cancel(state: &Arc<AppState>) {
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
-    let generation = lifecycle::current_card_generation();
     state.runtime_handle.clone().spawn(async move {
         lifecycle::dictation_terminal(
             &notify_settings,
