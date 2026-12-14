@@ -43,25 +43,23 @@ Dictation serves as an ambient, operating-system-level speech-to-text utility. I
 
 - **RULE-DICT-03 (Push-To-Talk Session & Utterance Lifecycle)**: Under Push-To-Talk mode, two timing settings govern cadence: `dictation.silence_auto_stop_ms` (default `1200` ms, `0` disables) for **utterance** boundaries, and `dictation.session_idle_timeout_secs` (default `300` s / 5 minutes, `0` disables) for **session** idle termination and STT resource unload. One activation opens a dictation **session** (identified by the session `turn_id`); speech inside it finalizes per **utterance** (identified by `utterance_id`):
   1. The initial activation (hotkey press/toggle or IPC `ptt_start`) MUST boot the audio/STT engine lazily if offline, transition dictation state to `Listening`, open a router-owned session with a fresh `turn_id` and `utterance_id`, arm the single cancellable session idle timer, and emit the session feedback start (`ShowHalo` + replaceable `Listening` card).
-  2. When speech has commenced and no further speech frames are detected for `silence_auto_stop_ms`, VAD MUST emit an utterance-silence event carrying `(turn_id, utterance_id)`. The router MUST finalize only that utterance (`Listening` $\to$ `Thinking` through STT inference and output routing) while keeping the session disposition `Open`.
-  3. Dictation MUST remain in `Thinking` until output routing completes (including clipboard safety windows or initial `uinput` device registration), ensuring overlapping hotkey presses are gated cleanly (`ownership-spec.md RULE-OWN-08`). Upon output completion with disposition `Open`, the router MUST allocate a fresh `utterance_id`, re-arm VAD for the same session `turn_id`, and transition `Thinking` $\to$ `Listening`.
-  4. The session MUST close (`Ready`) on the earliest of:
-     - Explicit user end (secondary toggle trigger, key release on hold bindings, or IPC/HUD stop);
+  2. When speech has commenced and no further speech frames are detected for `silence_auto_stop_ms`, VAD MUST emit `SpeechEnd { owner: Dictation }`. The router MUST finalize only that utterance via `StopWindowValidation` (`Listening` $\to$ `Thinking` through STT inference and output routing) while keeping the session open (`closing = false`).
+  3. Dictation MUST remain in `Thinking` until `DictationOutputComplete { turn_id }` arrives after output routing completes (including clipboard safety windows or initial `uinput` device registration), ensuring overlapping hotkey presses are gated cleanly (`ownership-spec.md RULE-OWN-08`). Upon `DictationOutputComplete` with `closing == false`, the router MUST allocate a fresh `utterance_id`, re-arm VAD for the same session `turn_id`, and transition `Thinking` $\to$ `Listening`.
+  4. The session MUST close (`Ready`, or `Idle` if `dictation.enabled` was turned off during the session) on the earliest of:
+     - Explicit user end (`PttStop` on hold release / IPC stop, or second `PttToggle`);
      - Explicit cancellation (`PttCancel` / Escape / hiding Halo);
-     - Assistant takeover (`SessionStart`);
-     - Dictation disabled in settings (`Idle`); or
-     - Rolling `dictation.session_idle_timeout_secs` elapsed since the last speech activity (session open, speech activity, or utterance finalize).
-       When a close trigger arrives during `Listening`, the router cancels (for cancel/takeover/disable) or finalizes any pending speech (for user stop/idle expiry) and transitions to `Ready`. When a close trigger arrives during `Thinking`, the router MUST flip the session disposition to `Closing(reason)` so that utterance completion transitions to `Ready` without re-arming VAD. Idle-timeout closure on an empty window MUST return to `Ready` silently without emitting a `"No Speech Detected"` warning.
-  5. `Passive` mode is unaffected: continuous VAD segmentation already finalizes per utterance continuously; session open/close semantics apply only to Push-To-Talk activations.
+     - Assistant takeover (`SessionStart`); or
+     - Rolling `dictation.session_idle_timeout_secs` elapsed since the last speech activity (`DictationIdleTimeout { turn_id }`).
+     When a close trigger arrives during `Listening`, the router cancels (`PttCancel` / `SessionStart`) or finalizes any pending speech (`PttStop` / `DictationIdleTimeout`) and closes to `Ready` (or `Idle` if disabled). When a close trigger arrives during `Thinking`, the router MUST mark the session closing so `DictationOutputComplete` lands at `Ready` (or `Idle` if disabled) without re-arming VAD. `DictationIdleTimeout` on an empty window MUST close silently without emitting a `"No Speech Detected"` warning, and stale timers whose `turn_id` does not match the active session MUST be ignored.
+  5. `Passive` mode is unaffected: continuous VAD segmentation already finalizes per utterance continuously; session open/close semantics apply only to Push-To-Talk activations. If `dictation.enabled` is toggled `false` in settings while no session is open, settings dispatch transitions `Ready` $\to$ `Idle` directly; if a session is open, it runs out and lands in `Idle` at close, preventing any future session.
 - **RULE-DICT-04 (Unified Lazy Resource Allocation & 5-Minute Idle Unload)**: Under Push-To-Talk mode, speech-to-text inference weights and audio capture resources MUST be loaded lazily on initial PTT activation and governed by the single `dictation.session_idle_timeout_secs` setting (default `300` s / 5 minutes; reload policy: `Hot`; `0` disables):
   1. When an active PTT session ends due to `session_idle_timeout_secs` while the Assistant track is inactive (`Idle` or `Sleeping`), idle STT weights and audio capture resources MUST be unloaded immediately upon returning to `Ready`.
   2. When a PTT session ends manually while the Assistant track is inactive (`Idle` or `Sleeping`), STT and capture remain warm for instant re-activation until `session_idle_timeout_secs` elapses with total inactivity in standby (`Ready`), at which point idle STT weights and audio capture resources MUST be unloaded.
   3. Unloading idle STT/capture MUST keep Dictation state in `Ready`, preserve Assistant `Sleeping` state (if `Sleeping`), and keep `HotkeyDriver` and `vox.sock` armed. Subsequent PTT activation or Assistant `ResumeSession` / `TextInput` auto-resume MUST re-boot the audio/STT engine transparently.
-- **RULE-DICT-04A (Single-Writer Router Authority & Non-Blocking Boundaries)**:
-  1. The central event router MUST be the sole writer of Dictation `InteractionState` and router-private session state (`turn_id`, `utterance_id`, `disposition`, single cancellable `idle_timer`). Shared pipeline atomics MUST NOT expose shadow or event-memory booleans (`session_open`, `end_pending`, `ended_by_idle`) or cross-thread activity clocks.
-  2. Hotkey listeners, IPC handlers, settings dispatch, VAD auto-stop, and async output tasks MUST communicate strictly via discrete router events (`DictationTrigger`, `DictationUtteranceSilence`, `DictationSessionEnd`, `DictationWindowReady`, `DictationOutputComplete`, `SetDictationEnabled`) and MUST NEVER resolve toggles or mutate dictation state outside the router thread.
-  3. The router thread MUST NEVER block synchronously on VAD window extraction or call `try_lock` on an async engine mutex: VAD receives explicit `(turn_id, utterance_id)` on `StartWindowValidation`, returns `DictationWindowReady` asynchronously on `FinalizeWindow`, and non-blocking channel handles (`vad_tx`, `stt_tx`) remain directly reachable from the router.
-  4. STT partial callbacks MUST carry the utterance's own `InteractionOwner` rather than reading global `owner` state.
+- **RULE-DICT-04A (Single-Writer Router Authority & Non-Blocking Channel Handles)**:
+  1. The central event router MUST be the sole writer of Dictation `InteractionState` during active sessions and router-private session state (`turn_id`, `utterance_id`, `closing`, single cancellable `idle_timer`). Shared pipeline atomics MUST NOT expose shadow or event-memory booleans (`session_open`, `end_pending`, `ended_by_idle`) or cross-thread activity clocks.
+  2. Dictation reuses existing `VoxEvent`s (`PttStart`, `PttStop`, `PttCancel`, `SpeechEnd`, `SessionStart`) plus exactly three new events: `PttToggle { owner }`, `DictationOutputComplete { turn_id }`, and `DictationIdleTimeout { turn_id }`. Hotkey listeners MUST NOT resolve toggles or mutate dictation state outside the router thread.
+  3. The router MUST access non-blocking channel handles (`vad_tx`, `stt_tx`) directly without calling `try_lock` on an async engine mutex. VAD `StartWindowValidation` receives explicit `(turn_id, utterance_id)`, and STT partial callbacks carry the utterance's own `InteractionOwner` rather than reading global `owner` state.
 
 ### 3.3 Output Routing & Clipboard Safety
 
@@ -85,16 +83,16 @@ Dictation serves as an ambient, operating-system-level speech-to-text utility. I
 
 ```mermaid
 flowchart TD
-    HK(["DictationTrigger / ptt_start"]) --> Gating{"Dictation Ready & Assistant Idle/Paused/Sleeping & Remote Off?"}
+    HK(["PttStart / PttToggle / ptt_start"]) --> Gating{"Dictation Ready & Assistant Idle/Paused/Sleeping & Remote Off?"}
     Gating -- "No" --> Reject(["Gating Rejection Toast"])
-    Gating -- Yes --> Open["Router opens Session (turn_id, utterance_id=1, Open)<br/>Emit ShowHalo + Listening Card"]
+    Gating -- Yes --> Open["Router opens Session (turn_id, utterance_id=1, closing=false)<br/>Emit ShowHalo + Listening Card"]
     Open --> Capture["Listening: Capture Audio Frames via Lock-Free Gate"]
   
-    Capture --> StopCond{"Utterance Silence (1200ms) or Session End?"}
+    Capture --> StopCond{"SpeechEnd (1.2s) / PttStop / PttToggle / DictationIdleTimeout?"}
     StopCond -- No --> Capture
-    StopCond -- "Silence / Stop / Idle" --> Win["Async VAD FinalizeWindow -> DictationWindowReady"]
-    Win -- "Empty & Idle Timeout" --> End(["Router closes Session -> Ready (Silent)"])
-    Win -- "Empty & User Stop" --> WarnEmpty["Emit No Speech Detected"] --> End
+    StopCond -- "Triggered" --> Win["Sync-Channel VAD StopWindowValidation"]
+    Win -- "Empty & DictationIdleTimeout" --> End(["Router closes Session -> Ready/Idle (Silent)"])
+    Win -- "Empty & PttStop/PttToggle" --> WarnEmpty["Emit No Speech Detected"] --> End
     Win -- "Speech Present" --> STT["Thinking: STT Inference Engine < 200ms Bypass"]
   
     STT --> Trans["Finalized Utterance Transcript"]
@@ -118,9 +116,9 @@ flowchart TD
     ClipOnly --> OutDone
     StdOut --> OutDone
     WarnToast --> OutDone
-    OutDone --> Cont{"Router disposition == Open?"}
+    OutDone --> Cont{"Session closing == false?"}
     Cont -- "Yes (same turn_id, next utterance_id)" --> Capture
-    Cont -- "No (Closing: toggle/release/idle/takeover)" --> End
+    Cont -- "No (PttStop / PttToggle / Idle / Takeover)" --> End
     End -. "5m idle while Ready & Assistant Idle/Sleeping" .-> Unload(["Unload STT + Capture Hardware (stays Ready)"])
 ```
 
@@ -205,7 +203,7 @@ Writes the finalized transcript line directly to `stdout` for headless CLI sessi
 | **Wayland Input Injection**                    | Auto-detected transport (RULE-DICT-08): AT-SPI clipboard keystroke where data-control exists; persistent `/dev/uinput` typing on GNOME/Mutter                   | AT-SPI fake keys proven not to reach Wayland-native clients on Mutter (HITL evidence); uinput is the only kernel-level route under Mutter. | AT-SPI-only injection (silent no-op on Wayland-native apps) or `wtype` (Mutter lacks `zwp_virtual_keyboard_v1`).                    |
 | **Clipboard Safety Window**                    | 350ms delay with fallback keeper thread                                                                                                                           | Gives target desktop apps sufficient time to ingest the paste event before clipboard text is restored.                                     | Instant clipboard restoration (causes race condition where original text is pasted instead of the transcript).                          |
 | **Silence Auto-Stop**                          | 1200ms per-utterance silence finalizes the utterance; the session continues                                                                                       | Thinking pauses insert chunk-by-chunk without ending the session.                                                                          | Ending the whole turn at the first pause (forces repeated keypresses mid-thought).                                                      |
-| **Single-Writer Router & Session Disposition** | All dictation state, session disposition (`Open`/`Closing`), and single idle timer live strictly inside `vox-router`; VAD/output report back asynchronously | Eliminates 6-writer TOCTOU races, 4 shadow atomics, and 500ms router blocking on VAD/engine locks.                                         | Shared `AtomicBool` flags (`session_open`, `end_pending`, `ended_by_idle`) mutated across hotkey, IPC, and spawned tokio tasks. |
+| **Single-Writer Router & Minimal 3-Event Surface** | All dictation state, `closing` latch, and single idle timer live strictly inside `vox-router`; reuses `PttStart`/`PttStop`/`PttCancel`/`SpeechEnd`/`SessionStart` + 3 new events (`PttToggle`, `DictationOutputComplete`, `DictationIdleTimeout`) | Eliminates 6-writer TOCTOU races, 4 shadow atomics, and `engine.try_lock()` drops without bloating `VoxEvent`. | Shared `AtomicBool` flags (`session_open`, `end_pending`, `ended_by_idle`) mutated across hotkey, IPC, and spawned tokio tasks. |
 | **Unified 5m Idle Constant**                   | One `dictation.session_idle_timeout_secs` (300s) governs both open-session expiry and idle STT/capture unload                                                   | Removes duplicate configuration knobs and guarantees STT RAM + mic LED reclaim after 5m inactivity.                                        | Separate `idle_unload_secs` setting alongside `session_idle_timeout_secs`.                                                          |
 | **FIFO Feedback Actor**                        | Runtime-owned sequential `DictationFeedbackActor` manages one replaceable OS card ID per runtime                                                                | Eliminates process-global `static Mutex`, `generation` hacks, and out-of-order `Listening`/`Pasted` overwrites.                    | Fire-and-forget `tokio::spawn` card updates racing on a global static mutex.                                                          |
 | **Discrete Halo Verbs**                        | `ShowHalo` / `HideHalo` discrete IPC events + `turn_id`-keyed HUD reset                                                                                     | Prevents hotkey presses from accidentally toggling Halo closed and preserves multi-utterance text in the pill.                             | Overloading `ToggleHalo` on session start and wiping HUD text on every `Listening` transition.                                      |
@@ -220,6 +218,6 @@ Writes the finalized transcript line directly to `stdout` for headless CLI sessi
 - **Silence Auto-Stop Test**: In PTT mode, trigger speech capture, speak for 2 seconds, and remain silent. Verify that after `silence_auto_stop_ms` (1200ms) of silence, the utterance finalizes and inserts while the session remains in `Listening` with the same `turn_id` and an incremented `utterance_id` streamed to STT.
 - **Thinking-Time Close & Takeover Test**: Trigger toggle-off, hold-release, or Assistant `SessionStart` while Dictation is in `Thinking` (either during STT or during output routing). Verify the in-flight utterance finishes cleanly and transitions to `Ready` without re-arming VAD or emitting a late partial under the wrong owner.
 - **Unified 5m Session End & Idle Unload Test**: (a) Open a session, speak, then remain silent with mocked/short `session_idle_timeout_secs`; verify the session closes silently at deadline (no `"No Speech Detected"` card) and unloads STT/capture when Assistant is `Idle` or `Sleeping`. (b) End a session manually and remain idle for `session_idle_timeout_secs`; verify STT/capture unloads while `dictation_state` remains `Ready` (preserving Assistant `Sleeping` if `Sleeping`) and the next hotkey press re-boots transparently.
-- **Non-Blocking Router & Contended Lock Test**: Hold the async engine bundle lock (`state.engine.lock().await`) while issuing `PttStop`; verify `vox-router` does not block or drop the utterance.
+- **Non-Blocking Engine Lock Test**: Hold the async engine bundle lock (`state.engine.lock().await`) while issuing `PttStop`; verify `vox-router` reads `SyncEngineChannels` directly and does not drop the utterance.
 - **Feedback Ordering & Halo Continuity Test**: Run multi-utterance dictation across two concurrent `VoxRuntime` instances or across toggle/hold/IPC triggers; verify strict FIFO card ordering (`Listening` $\to$ `Transcribing` $\to$ terminal $\to$ `Listening`) with zero static state leakage, `ShowHalo` never hiding an already-visible Halo, and Halo retaining utterance 1 when utterance 2 begins under the same `turn_id`.
 - **Transcript Cache Retrieval**: Dictate a sentence. Invoke the recovery command and verify that the exact transcript string is returned from memory.
