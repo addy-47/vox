@@ -36,12 +36,6 @@ pub async fn route_transcript(
     );
 
     match output_mode {
-        DictationOutputMode::Tray => {
-            log::info!(
-                "[Dictation::Trace] OutputRouter: Tray mode active; transcript rendered in HUD"
-            );
-            Ok(())
-        }
         DictationOutputMode::Clipboard => dispatch_to_clipboard(settings, event_sink, alert_sink, db, text).await,
         DictationOutputMode::Paste => dispatch_to_paste(settings, event_sink, alert_sink, db, text).await,
         DictationOutputMode::Stdout => {

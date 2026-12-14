@@ -13,7 +13,6 @@ mod desktop {
     };
 
     use vox_core::core::state::{AppState, AppWindow};
-use vox_core::pipeline::dictation::DictationOutputMode;
 
 
     const TRAY_HUD_WIDTH_LOGICAL: f64 = 380.0;
@@ -126,19 +125,15 @@ use vox_core::pipeline::dictation::DictationOutputMode;
             *menu_item_lock = Some(live_i.clone());
         }
 
-        let (hud_visible, dictation_enabled, is_tray_mode) = {
+        let (hud_visible, dictation_enabled) = {
             let s = state.settings.read().unwrap_or_else(|p| {
                 log::warn!("[Tray] Settings RwLock poisoned; recovering inner state.");
                 p.into_inner()
             });
             let v = state.hud_visible.load(Ordering::Relaxed);
-            (
-                v,
-                s.dictation.enabled,
-                s.dictation.output_mode == DictationOutputMode::Tray,
-            )
+            (v, s.dictation.enabled)
         };
-        let is_clickable = dictation_enabled && is_tray_mode;
+        let is_clickable = dictation_enabled;
         if let Err(e) = live_i.set_enabled(is_clickable) {
             log::debug!("[Tray] Failed to set menu item enabled: {}", e);
         }
@@ -271,17 +266,12 @@ use vox_core::pipeline::dictation::DictationOutputMode;
     /// dispatches those calls while its `WindowEvent::Destroyed` path takes
     /// the same lock via this function.
     pub fn update_tray_menu_state(shell_state: &crate::ShellState, state: &AppState) {
-        let (enabled, is_tray_mode) = state
+        let enabled = state
             .settings
             .read()
-            .map(|s| {
-                (
-                    s.dictation.enabled,
-                    s.dictation.output_mode == DictationOutputMode::Tray,
-                )
-            })
-            .unwrap_or((false, false));
-        let is_clickable = enabled && is_tray_mode;
+            .map(|s| s.dictation.enabled)
+            .unwrap_or(false);
+        let is_clickable = enabled;
         let hud_visible = state.hud_visible.load(Ordering::Relaxed);
         let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
 

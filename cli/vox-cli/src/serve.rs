@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use vox_core::{
     config::VoxSettings,
-    core::{
-        events::{AlertSink, Severity, TransientAlert},
-        runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
-    },
+    core::runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
     pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
     setup::{check_dictation_models, DictationModelsCheck},
 };
@@ -20,26 +17,13 @@ use crate::{
 
 pub fn run(args: &ServeArgs) -> i32 {
     let paths = resolve_paths();
+    // RULE-CLI-07: legacy persisted `tray` output migrates to `paste` on
+    // load (core settings), so no headless fallback is needed here.
     let settings = VoxSettings::load(&paths);
-    let alert_sink = CliAlertSink;
 
     let mode_flag = args.mode.map(DictationInteractionMode::from);
     let output_flag = args.output.map(DictationOutputMode::from);
-
-    // RULE-CLI-07: settings Tray output has no HUD headless — warn and
-    // route effectively to Clipboard unless --output overrides.
-    let mut effective_output = output_flag;
-    if output_flag.is_none() && settings.dictation.output_mode == DictationOutputMode::Tray {
-        let message = "dictation output is Tray, which has no headless surface; routing transcripts to Clipboard for this run";
-        anstream::eprintln!("vox serve: warning: {message}");
-        alert_sink.deliver_transient(&TransientAlert {
-            title: "Dictation output fallback",
-            message,
-            severity: Severity::Warning,
-            duration_ms: Some(5000),
-        });
-        effective_output = Some(DictationOutputMode::Clipboard);
-    }
+    let effective_output = output_flag;
 
     let flags_present = args.mode.is_some() || args.output.is_some();
     if !settings.dictation.enabled && !flags_present {

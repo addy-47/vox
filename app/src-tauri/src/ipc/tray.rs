@@ -18,7 +18,6 @@ mod desktop {
             events::{IpcEvent, VoxEvent},
             state::{AppState, InteractionOwner, InteractionState},
         };
-use vox_core::pipeline::dictation::DictationOutputMode;
 use crate::{tray::{ensure_tray_window, position_tray_window}};
 
     /// Toggles the tray window visibility and updates the menu checkmark state (internal native menu callback).
@@ -26,12 +25,8 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
         let state: State<'_, Arc<AppState>> = app.state();
         let shell_state = app.state::<crate::ShellState>();
 
-        let (setup_completed, dictation_enabled, is_tray_mode) = match state.settings.read() {
-            Ok(s) => (
-                s.system.setup_completed,
-                s.dictation.enabled,
-                s.dictation.output_mode == DictationOutputMode::Tray,
-            ),
+        let (setup_completed, dictation_enabled) = match state.settings.read() {
+            Ok(s) => (s.system.setup_completed, s.dictation.enabled),
             Err(e) => {
                 log::warn!("[Tray] Failed to acquire settings read lock: {}", e);
                 return;
@@ -41,8 +36,8 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
             log::warn!("[Tray] Blocked toggle_tray_visibility: Setup not completed.");
             return;
         }
-        if !dictation_enabled || !is_tray_mode {
-            log::warn!("[Tray] Blocked toggle_tray_visibility: Dictation is disabled or not set to Tray output mode.");
+        if !dictation_enabled {
+            log::warn!("[Tray] Blocked toggle_tray_visibility: Dictation is disabled.");
             return;
         }
 

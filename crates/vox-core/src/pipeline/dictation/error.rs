@@ -30,6 +30,14 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
             // Degraded dictation or None (e.g. transliteration dropped): No state change
         }
         PipelineImpact::TurnAborted => {
+            state
+                .pipeline
+                .dictation_session_open
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            state
+                .pipeline
+                .dictation_session_end_pending
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             // Transient STT recovery: if dictation remains enabled, transition back to Ready.
             if was_idle {
                 transition_dictation(InteractionState::Idle, state);
@@ -38,6 +46,14 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
             }
         }
         PipelineImpact::SessionHalted => {
+            state
+                .pipeline
+                .dictation_session_open
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            state
+                .pipeline
+                .dictation_session_end_pending
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             transition_dictation(InteractionState::Error, state);
         }
     }

@@ -374,6 +374,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let partial_owner = Arc::clone(&state.owner);
     let partial_sink = Arc::clone(&state.event_sink);
     let partial_alert_sink = Arc::clone(&state.alert_sink);
+    let partial_activity = Arc::clone(&state.pipeline.dictation_last_activity_ms);
     let partial_emitter = Some(Arc::new(move |turn_id: u32, text: String| {
         let owner: InteractionOwner = partial_owner.load(Ordering::Relaxed).into();
 
@@ -398,6 +399,13 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
             );
         }
         if owner == InteractionOwner::Dictation {
+            // Speech activity for the rolling session idle clock
+            // (RULE-DICT-03): partials stream throughout speech.
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            partial_activity.store(now_ms, Ordering::Relaxed);
             dictation_live_update(&text, &partial_alert_sink);
         }
     }) as Arc<dyn Fn(u32, String) + Send + Sync>);

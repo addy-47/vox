@@ -23,6 +23,14 @@ pub struct PipelineAtomics {
     pub state_tx: tokio::sync::watch::Sender<InteractionState>,
     pub state_rx: tokio::sync::watch::Receiver<InteractionState>,
     pub dictation_state_atomic: Arc<AtomicU32>,
+    /// True between PTT session open (hotkey start) and session end.
+    pub dictation_session_open: Arc<AtomicBool>,
+    /// Toggle-off/hold-release/idle-end requested while an utterance is
+    /// still finalizing; consumed at utterance completion (RULE-DICT-03).
+    pub dictation_session_end_pending: Arc<AtomicBool>,
+    /// Last speech activity (unix ms): session open, speech onsets via
+    /// partials, utterance finalize. Drives the rolling idle watcher.
+    pub dictation_last_activity_ms: Arc<AtomicU64>,
     pub ingestion_gate: Arc<AtomicBool>,
     pub is_playback_muted: Arc<AtomicBool>,
     pub is_mic_muted: Arc<AtomicBool>,
@@ -76,6 +84,9 @@ impl PipelineAtomics {
                     InteractionState::Idle as u32
                 },
             )),
+            dictation_session_open: Arc::new(AtomicBool::new(false)),
+            dictation_session_end_pending: Arc::new(AtomicBool::new(false)),
+            dictation_last_activity_ms: Arc::new(AtomicU64::new(0)),
             ingestion_gate: Arc::new(AtomicBool::new(false)),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             is_mic_muted: Arc::new(AtomicBool::new(false)),
@@ -238,6 +249,16 @@ impl PipelineAtomics {
     /// Returns the current utterance ID without incrementing.
     pub fn peek_utterance_id(&self) -> u32 {
         self.utterance_id.load(Ordering::Relaxed)
+    }
+
+    /// Stamps the dictation rolling-idle activity clock to now (unix ms).
+    pub fn touch_dictation_activity(&self) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.dictation_last_activity_ms
+            .store(now_ms, Ordering::Relaxed);
     }
 
     /// Allocates a new turn, clearing per-turn latches and installing fresh tokens.

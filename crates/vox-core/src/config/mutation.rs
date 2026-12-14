@@ -45,6 +45,7 @@ pub fn supported_keys_for_domain(domain: &str) -> &'static [&'static str] {
             "hotkey",
             "output_mode",
             "silence_auto_stop_ms",
+            "session_idle_timeout_secs",
         ],
         "memory" => &[
             "context_retrieval_enabled",
@@ -443,6 +444,11 @@ fn apply_dictation_mutation(
             settings.dictation.silence_auto_stop_ms = value
                 .as_u64()
                 .ok_or("silence_auto_stop_ms must be an unsigned integer")?;
+        }
+        "session_idle_timeout_secs" => {
+            settings.dictation.session_idle_timeout_secs = value
+                .as_u64()
+                .ok_or("session_idle_timeout_secs must be an unsigned integer")?;
         }
         _ => return Ok(false),
     }

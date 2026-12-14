@@ -61,7 +61,7 @@ use vox_core::core::{
         state::{AppState, InteractionState, RuntimeStatus},
     };
 use vox_core::persistence::PersistenceEvent;
-use vox_core::pipeline::dictation::{DictationInteractionMode, DictationOutputMode};
+use vox_core::pipeline::dictation::DictationInteractionMode;
 use vox_core::services::{
         memory::{
             compaction::reconcile_uncompacted_sessions_on_boot,
@@ -766,11 +766,7 @@ pub fn run() {
                             log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
                             p.into_inner()
                         });
-                    (
-                        s.dictation.enabled
-                            && s.dictation.output_mode == DictationOutputMode::Tray,
-                        s.system.setup_completed,
-                    )
+                    (s.dictation.enabled, s.system.setup_completed)
                 };
 
                 if setup_completed && should_show_tray {
@@ -781,7 +777,7 @@ pub fn run() {
                 } else if !setup_completed {
                     log::info!("[BOOTSTRAP] Onboarding setup not completed. 0 tray webviews spawned.");
                 } else {
-                    log::info!("[BOOTSTRAP] Tray HUD output mode not selected. 0 tray webviews spawned (saving ~250MB RAM).");
+                    log::info!("[BOOTSTRAP] Dictation disabled. 0 tray webviews spawned (saving ~250MB RAM).");
                 }
             }
 

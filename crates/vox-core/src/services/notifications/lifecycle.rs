@@ -14,7 +14,6 @@ use crate::{
         events::{AlertSink, EventSink, Severity},
     },
     persistence::VoxDb,
-    pipeline::dictation::DictationOutputMode,
     services::dictation::DICTATION_PARTIAL_UPDATE_THROTTLE_MS,
 };
 
@@ -39,13 +38,6 @@ pub struct LifecycleCard<'a> {
     pub duration_ms: u64,
 }
 
-fn is_tray_mode(settings: &RwLock<VoxSettings>) -> bool {
-    settings
-        .read()
-        .map(|s| s.dictation.output_mode == DictationOutputMode::Tray)
-        .unwrap_or(false)
-}
-
 /// Starts the persistent dictation lifecycle card in Listening state.
 pub async fn dictation_listening(
     settings: &Arc<RwLock<VoxSettings>>,
@@ -53,9 +45,6 @@ pub async fn dictation_listening(
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
 ) {
-    if is_tray_mode(settings) {
-        return;
-    }
 
     let auto_stop_ms = settings
         .read()
@@ -126,9 +115,6 @@ pub async fn dictation_transcribing(
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
 ) {
-    if is_tray_mode(settings) {
-        return;
-    }
     replace_or_notify(
         settings,
         event_sink,
@@ -152,10 +138,6 @@ pub async fn dictation_terminal(
     db: &VoxDb,
     card: LifecycleCard<'_>,
 ) {
-    if is_tray_mode(settings) {
-        LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
-        return;
-    }
     replace_or_notify(settings, event_sink, alert_sink, db, card).await;
     LIFECYCLE_NOTIFY_ID.store(0, Ordering::Relaxed);
 }

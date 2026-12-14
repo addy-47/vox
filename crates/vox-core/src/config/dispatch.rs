@@ -12,7 +12,7 @@ use crate::{
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::models::upsert_model_active,
-    pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
+    pipeline::dictation::{transition_dictation, DictationInteractionMode},
     services::{
         dictation::init_dictation_hotkey_listener,
         memory::{
@@ -145,12 +145,6 @@ async fn handle_dictation_side_effects(
         }
 
 
-        let is_tray_mode = state
-            .settings
-            .read()
-            .map(|s| s.dictation.output_mode == DictationOutputMode::Tray)
-            .unwrap_or(false);
-
         if !enabled {
             state.event_sink.tray_window_action(TrayWindowAction::Destroy);
 
@@ -163,9 +157,9 @@ async fn handle_dictation_side_effects(
                 });
             }
         } else {
-            if is_tray_mode {
-                state.event_sink.tray_window_action(TrayWindowAction::Ensure);
-            }
+            // Feedback surface is always-on (RULE-DICT-05): ensure the
+            // HUD whenever dictation is enabled, in every output mode.
+            state.event_sink.tray_window_action(TrayWindowAction::Ensure);
             let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = start_audio_engine(&state_clone).await {
@@ -174,17 +168,14 @@ async fn handle_dictation_side_effects(
             });
         }
     } else if key == "output_mode" {
-        let (enabled, output_mode) = state
+        // Delivery destination only; feedback stays ensured while enabled.
+        let enabled = state
             .settings
             .read()
-            .map(|s| (s.dictation.enabled, s.dictation.output_mode))
-            .unwrap_or((false, DictationOutputMode::Paste));
-        let is_tray_mode = output_mode == DictationOutputMode::Tray;
-
-        if enabled && is_tray_mode {
+            .map(|s| s.dictation.enabled)
+            .unwrap_or(false);
+        if enabled {
             state.event_sink.tray_window_action(TrayWindowAction::Ensure);
-        } else if !is_tray_mode {
-            state.event_sink.tray_window_action(TrayWindowAction::Destroy);
         }
     } else if key == "interaction_mode" {
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();

@@ -9,7 +9,7 @@ use crate::{
         events::{HotkeyDriver, TrayWindowAction, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::{DictationInteractionMode, DictationOutputMode},
+    pipeline::dictation::DictationInteractionMode,
     services::notifications::lifecycle,
 };
 
@@ -88,9 +88,21 @@ pub fn init_dictation_hotkey_listener(
                             "[Dictation] Toggle hotkey -> Stopping dictation (turn finalized)"
                         );
                         listening_start_instant = None;
+                        state
+                            .pipeline
+                            .dictation_session_end_pending
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
                         HotkeyAction::Release
                     } else if cur_state == InteractionState::Thinking {
-                        log::debug!("[Dictation] Ignored toggle while transcribing previous turn");
+                        // Utterance is transcribing: end the session when
+                        // it completes instead of opening a new one.
+                        log::info!(
+                            "[Dictation] Toggle hotkey while transcribing -> session ends at utterance completion"
+                        );
+                        state
+                            .pipeline
+                            .dictation_session_end_pending
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     } else {
                         log::info!("[Dictation] Toggle hotkey -> Starting dictation");
@@ -130,16 +142,11 @@ pub fn init_dictation_hotkey_listener(
             if let Some(event_tx) = event_tx_opt {
                 match effective_action {
                     HotkeyAction::Press => {
-                        let is_tray = state
-                            .settings
-                            .read()
-                            .map(|s| s.dictation.output_mode == DictationOutputMode::Tray)
-                            .unwrap_or(false);
-                        if is_tray {
-                            state
-                                .event_sink
-                                .tray_window_action(TrayWindowAction::ShowAndNotify);
-                        }
+                        // Session feedback is always-on in every output
+                        // mode (RULE-DICT-05 separation).
+                        state
+                            .event_sink
+                            .tray_window_action(TrayWindowAction::ShowAndNotify);
 
                         log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStart to central pipeline router");
                         if let Err(e) = event_tx.send(VoxEvent::PttStart {
@@ -152,6 +159,10 @@ pub fn init_dictation_hotkey_listener(
                         }
                     }
                     HotkeyAction::Release => {
+                        state
+                            .pipeline
+                            .dictation_session_end_pending
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
                         log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStop to central pipeline router");
                         if let Err(e) = event_tx.send(VoxEvent::PttStop {
                             owner: InteractionOwner::Dictation,

@@ -12,7 +12,7 @@ use crate::{
         events::{IpcEvent, Severity, TranscriptPayload},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::{transition_dictation, DictationOutputMode},
+    pipeline::dictation::DictationOutputMode,
     services::{
         dictation::output_router::route_transcript,
         notifications::lifecycle::{self, LifecycleCard},
@@ -79,9 +79,7 @@ pub fn on_transcript_final(
             )
             .await;
         });
-        if state.pipeline.dictation_state() != InteractionState::Listening {
-            transition_dictation(InteractionState::Ready, state);
-        }
+        crate::pipeline::dictation::ptt::after_utterance_finalized(state);
         return;
     }
 
@@ -132,9 +130,7 @@ pub fn on_transcript_final(
         }
     });
 
-    if state.pipeline.dictation_state() != InteractionState::Listening {
-        transition_dictation(InteractionState::Ready, state);
-    }
+    crate::pipeline::dictation::ptt::after_utterance_finalized(state);
 
     log::info!(
         "[Dictation::Trace] Emitting transcript_final turn={} owner=Dictation target={} chars={}",
