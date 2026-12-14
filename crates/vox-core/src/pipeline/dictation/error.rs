@@ -102,5 +102,17 @@ pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>) {
         "[Dictation::Error] Interaction cancelled on turn {}",
         turn_id
     );
+    state
+        .pipeline
+        .dictation_session_open
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    state
+        .pipeline
+        .dictation_session_end_pending
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    state
+        .pipeline
+        .dictation_ended_by_idle
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     transition_dictation(InteractionState::Ready, state);
 }

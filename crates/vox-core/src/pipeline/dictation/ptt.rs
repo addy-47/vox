@@ -127,6 +127,10 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
         .pipeline
         .dictation_session_end_pending
         .store(false, Ordering::SeqCst);
+    state
+        .pipeline
+        .dictation_ended_by_idle
+        .store(false, Ordering::SeqCst);
     state.pipeline.touch_dictation_activity();
     arm_ptt_window(state, turn_id);
 
@@ -200,11 +204,32 @@ pub(crate) fn after_utterance_finalized(state: &Arc<AppState>) {
             .pipeline
             .dictation_session_open
             .store(false, Ordering::SeqCst);
+        state
+            .pipeline
+            .dictation_ended_by_idle
+            .store(false, Ordering::SeqCst);
         transition_dictation(InteractionState::Ready, state);
         return;
     }
     state.pipeline.touch_dictation_activity();
     transition_dictation(InteractionState::Listening, state);
+    // The terminal card cleared the resident id at utterance end;
+    // re-show the Listening card so live partials keep morphing it
+    // across the session (M2). dictation_listening also resets the
+    // last-partial gate when it stores the new id.
+    let notify_settings = Arc::clone(&state.settings);
+    let notify_event_sink = Arc::clone(&state.event_sink);
+    let notify_alert_sink = Arc::clone(&state.alert_sink);
+    let notify_db = state.db.clone();
+    state.runtime_handle.clone().spawn(async move {
+        lifecycle::dictation_listening(
+            &notify_settings,
+            &notify_event_sink,
+            &notify_alert_sink,
+            &notify_db,
+        )
+        .await;
+    });
     arm_ptt_window(state, state.pipeline.peek_turn_id());
 }
 
@@ -247,6 +272,10 @@ fn spawn_session_idle_watcher(
 /// finalizes a Listening window through the router (same dispatch the
 /// hotkey release uses); a Thinking utterance ends via its completion.
 fn end_session_due_to_idle(state: &Arc<AppState>) {
+    state
+        .pipeline
+        .dictation_ended_by_idle
+        .store(true, Ordering::SeqCst);
     state
         .pipeline
         .dictation_session_end_pending
@@ -369,30 +398,39 @@ pub fn on_ptt_stop_with_sender(
     );
 
     if !is_speech || audio.len() < 1600 {
+        // Idle-expiry ends on an empty window are silent (the user did
+        // not press anything); user release keeps the warning card.
+        let ended_by_idle = state
+            .pipeline
+            .dictation_ended_by_idle
+            .swap(false, Ordering::SeqCst);
         log::info!(
-            "[Dictation] Non-speech/short audio (<100ms) discarded (turn: {}) -> notifying user and returning to Ready",
-            turn_id
+            "[Dictation] Non-speech/short audio (<100ms) discarded (turn: {}) -> returning to Ready (idle_ended={})",
+            turn_id,
+            ended_by_idle
         );
-        let notify_settings = std::sync::Arc::clone(&state.settings);
+        if !ended_by_idle {
+            let notify_settings = std::sync::Arc::clone(&state.settings);
 
-        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-        let notify_db = state.db.clone();
-        state.runtime_handle.clone().spawn(async move {
-            lifecycle::dictation_terminal(
-                &notify_settings,
-                &notify_event_sink,
-                &notify_alert_sink,
-                &notify_db,
-                LifecycleCard {
-                    title: "No Speech Detected",
-                    message: "Speak clearly into the microphone",
-                    severity: Severity::Warning,
-                    duration_ms: 3000,
-                },
-            )
-            .await;
-        });
+            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
+            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
+            let notify_db = state.db.clone();
+            state.runtime_handle.clone().spawn(async move {
+                lifecycle::dictation_terminal(
+                    &notify_settings,
+                    &notify_event_sink,
+                    &notify_alert_sink,
+                    &notify_db,
+                    LifecycleCard {
+                        title: "No Speech Detected",
+                        message: "Speak clearly into the microphone",
+                        severity: Severity::Warning,
+                        duration_ms: 3000,
+                    },
+                )
+                .await;
+            });
+        }
         // No-speech finalize only arrives via user release or idle end:
         // the session is over either way (silence auto-stop requires
         // detected speech, so it never lands here mid-session).
@@ -470,6 +508,22 @@ pub fn on_ptt_stop_with_sender(
 
 /// Cancels in-flight PTT dictation recording and discards audio.
 pub fn on_ptt_cancel(state: &Arc<AppState>) {
+    if state.pipeline.dictation_state() == InteractionState::Thinking {
+        // STT is already in flight and cannot be discarded here: end
+        // the session when the utterance completes (no re-arm).
+        log::info!(
+            "[Dictation::Trace] Cancel during Thinking -> session ends at utterance completion"
+        );
+        state
+            .pipeline
+            .dictation_session_end_pending
+            .store(true, Ordering::SeqCst);
+        state
+            .pipeline
+            .dictation_session_open
+            .store(false, Ordering::SeqCst);
+        return;
+    }
     if state.pipeline.dictation_state() != InteractionState::Listening {
         return;
     }
@@ -497,6 +551,10 @@ pub fn on_ptt_cancel(state: &Arc<AppState>) {
         .pipeline
         .dictation_session_end_pending
         .store(false, Ordering::SeqCst);
+    state
+        .pipeline
+        .dictation_ended_by_idle
+        .store(false, Ordering::SeqCst);
     transition_dictation(InteractionState::Ready, state);
     let notify_settings = std::sync::Arc::clone(&state.settings);
 
@@ -519,4 +577,46 @@ pub fn on_ptt_cancel(state: &Arc<AppState>) {
         .await;
     });
     log::info!("[Dictation::Trace] PTT cancelled -> dictation state: Ready");
+}
+
+/// Assistant takeover (M3): an assistant `start_session` must end any
+/// open PTT dictation session explicitly instead of overlapping it.
+/// Listening: cancel-discard the pending window (never finalized).
+/// Thinking: STT is in flight — mark end-pending and clear open intent
+/// so completion lands `Ready` with no re-arm. No session: no-op.
+pub(crate) fn end_session_for_assistant_takeover(state: &Arc<AppState>) {
+    if !state.pipeline.dictation_session_open.load(Ordering::SeqCst) {
+        return;
+    }
+    match state.pipeline.dictation_state() {
+        InteractionState::Listening => {
+            log::info!(
+                "[Dictation] Assistant session takeover: cancelling open dictation session (Listening)"
+            );
+            on_ptt_cancel(state);
+        }
+        InteractionState::Thinking => {
+            log::info!(
+                "[Dictation] Assistant session takeover during transcription: session ends at utterance completion"
+            );
+            state
+                .pipeline
+                .dictation_session_end_pending
+                .store(true, Ordering::SeqCst);
+            state
+                .pipeline
+                .dictation_session_open
+                .store(false, Ordering::SeqCst);
+        }
+        _ => {
+            state
+                .pipeline
+                .dictation_session_open
+                .store(false, Ordering::SeqCst);
+            state
+                .pipeline
+                .dictation_session_end_pending
+                .store(false, Ordering::SeqCst);
+        }
+    }
 }

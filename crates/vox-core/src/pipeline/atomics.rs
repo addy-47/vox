@@ -31,6 +31,10 @@ pub struct PipelineAtomics {
     /// Last speech activity (unix ms): session open, speech onsets via
     /// partials, utterance finalize. Drives the rolling idle watcher.
     pub dictation_last_activity_ms: Arc<AtomicU64>,
+    /// Set when the current session end was driven by idle expiry (vs
+    /// user toggle/release): suppresses the "No Speech Detected" card
+    /// for the empty-window finalize that expiry produces.
+    pub dictation_ended_by_idle: Arc<AtomicBool>,
     pub ingestion_gate: Arc<AtomicBool>,
     pub is_playback_muted: Arc<AtomicBool>,
     pub is_mic_muted: Arc<AtomicBool>,
@@ -87,6 +91,7 @@ impl PipelineAtomics {
             dictation_session_open: Arc::new(AtomicBool::new(false)),
             dictation_session_end_pending: Arc::new(AtomicBool::new(false)),
             dictation_last_activity_ms: Arc::new(AtomicU64::new(0)),
+            dictation_ended_by_idle: Arc::new(AtomicBool::new(false)),
             ingestion_gate: Arc::new(AtomicBool::new(false)),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             is_mic_muted: Arc::new(AtomicBool::new(false)),

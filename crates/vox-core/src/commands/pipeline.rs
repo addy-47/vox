@@ -59,6 +59,11 @@ pub async fn start_session(
         )));
     }
 
+    // Ending any open PTT dictation session first (M3): an assistant
+    // session must never overlap a live dictation session.
+    #[cfg(desktop)]
+    crate::pipeline::dictation::ptt::end_session_for_assistant_takeover(state);
+
     start_audio_engine(state)
         .await
         .map_err(VoxIpcError::Engine)?;
@@ -209,6 +214,17 @@ pub async fn ptt_stop(
         .lock()
         .clone()
         .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+
+    // Gateway/Halo mic-stop ends the session (M5): mark pending before
+    // dispatch so the utterance finalizes then lands Ready, no re-arm.
+    // The session-open flag is the authoritative check (owner atomic
+    // tracks focus, session_open tracks the PTT session itself).
+    if state.pipeline.dictation_session_open.load(std::sync::atomic::Ordering::SeqCst) {
+        state
+            .pipeline
+            .dictation_session_end_pending
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 
     let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
     event_tx
