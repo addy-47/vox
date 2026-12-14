@@ -464,8 +464,9 @@ pub fn on_ptt_stop_with_sender(
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let notify_db = state.db.clone();
+    let generation = lifecycle::current_card_generation();
     state.runtime_handle.clone().spawn(async move {
-        lifecycle::dictation_transcribing(&notify_settings, &notify_event_sink, &notify_alert_sink, &notify_db).await;
+        lifecycle::dictation_transcribing(&notify_settings, &notify_event_sink, &notify_alert_sink, &notify_db, generation).await;
     });
 
     transition_dictation(InteractionState::Thinking, state);

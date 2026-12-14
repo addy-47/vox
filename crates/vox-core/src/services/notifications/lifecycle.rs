@@ -147,11 +147,16 @@ pub fn dictation_live_update(partial_text: &str, alert_sink: &Arc<dyn AlertSink>
 }
 
 /// Replaces the lifecycle card with the Transcribing state.
+/// `generation` is captured at spawn creation: a stale transcribing
+/// card (a newer Listening card has stored since) skips entirely so it
+/// cannot overwrite the live card's content. The no-card fallback to
+/// transient notify is unchanged when generation is current.
 pub async fn dictation_transcribing(
     settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
+    generation: u64,
 ) {
     replace_or_notify(
         settings,
@@ -164,6 +169,7 @@ pub async fn dictation_transcribing(
             severity: Severity::Info,
             duration_ms: 5000,
         },
+        Some(generation),
     )
     .await;
 }
@@ -223,14 +229,31 @@ pub async fn dictation_terminal(
 }
 
 /// Replaces the resident lifecycle card, falling back to the front door when no card exists.
+/// When `generation` is `Some`, the (id, generation) snapshot is taken
+/// under the card lock and a stale generation skips everything — the
+/// single guarded path shared by transcribing cards.
 async fn replace_or_notify(
     settings: &Arc<RwLock<VoxSettings>>,
     event_sink: &Arc<dyn EventSink>,
     alert_sink: &Arc<dyn AlertSink>,
     db: &VoxDb,
     card: LifecycleCard<'_>,
+    generation: Option<u64>,
 ) {
-    let active = lock_card().id;
+    let (active, current_generation) = {
+        let state = lock_card();
+        (state.id, state.generation)
+    };
+    if let Some(captured) = generation {
+        if terminal_is_stale(captured, current_generation) {
+            log::debug!(
+                "[Dictation::Lifecycle] Skipping stale transcribing card (captured generation {}, current {})",
+                captured,
+                current_generation
+            );
+            return;
+        }
+    }
     if active == 0 {
         notify_transient(settings, event_sink, alert_sink, db, card).await;
         return;
