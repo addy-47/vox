@@ -4,7 +4,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc,
     },
@@ -307,9 +307,38 @@ impl EventSink for MockEventSink {
     }
 }
 
-/// Recording `AlertSink` double: keeps every transient alert it is handed.
+/// One recorded `AlertSink` call, in arrival order. `Show` carries the
+/// id returned to the caller (0 in legacy mode); `Update` carries the
+/// targeted card id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlertCall {
+    Show {
+        id: u32,
+        title: String,
+        message: String,
+    },
+    Update {
+        id: u32,
+        title: String,
+        message: String,
+    },
+    Deliver {
+        title: String,
+        message: String,
+    },
+}
+
+/// Recording `AlertSink` double: keeps every transient alert it is handed
+/// and records every show/update/deliver call in `calls` in order.
+/// Legacy mode (`new`) is byte-identical to the historical double:
+/// `show_replaceable` returns 0 so callers take their fallback paths.
+/// Id-allocating mode (`with_card_ids`) returns incrementing nonzero
+/// ids so lifecycle-card seams can assert id targeting/sequence.
 pub struct MockAlertSink {
     pub delivered: Arc<Mutex<Vec<(String, String)>>>,
+    pub calls: Arc<Mutex<Vec<AlertCall>>>,
+    assign_ids: bool,
+    next_id: AtomicU32,
 }
 
 impl Default for MockAlertSink {
@@ -322,6 +351,17 @@ impl MockAlertSink {
     pub fn new() -> Self {
         Self {
             delivered: Arc::new(Mutex::new(Vec::new())),
+            calls: Arc::new(Mutex::new(Vec::new())),
+            assign_ids: false,
+            next_id: AtomicU32::new(0),
+        }
+    }
+
+    /// Opt-in id-allocating mode for lifecycle-card ordering seams.
+    pub fn with_card_ids() -> Self {
+        Self {
+            assign_ids: true,
+            ..Self::new()
         }
     }
 }
@@ -329,25 +369,44 @@ impl MockAlertSink {
 impl AlertSink for MockAlertSink {
     fn show_replaceable(
         &self,
-        _title: &str,
-        _message: &str,
+        title: &str,
+        message: &str,
         _severity: vox_core::core::events::Severity,
         _duration_ms: u64,
     ) -> u32 {
-        0
+        let id = if self.assign_ids {
+            self.next_id.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            0
+        };
+        self.calls.lock().push(AlertCall::Show {
+            id,
+            title: title.to_string(),
+            message: message.to_string(),
+        });
+        id
     }
 
     fn update_replaceable(
         &self,
-        _server_id: u32,
-        _title: &str,
-        _message: &str,
+        server_id: u32,
+        title: &str,
+        message: &str,
         _severity: vox_core::core::events::Severity,
         _duration_ms: u64,
     ) {
+        self.calls.lock().push(AlertCall::Update {
+            id: server_id,
+            title: title.to_string(),
+            message: message.to_string(),
+        });
     }
 
     fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome {
+        self.calls.lock().push(AlertCall::Deliver {
+            title: alert.title.to_string(),
+            message: alert.message.to_string(),
+        });
         self.delivered
             .lock()
             .push((alert.title.to_string(), alert.message.to_string()));
@@ -873,6 +932,45 @@ pub async fn get_test_app_and_state() -> (
     // Boot on a blocking thread: `VoxRuntime::boot` block_on's its DB
     // open/migrations on the injected handle, which panics when called
     // from within an async test body.
+    let runtime = tokio::task::spawn_blocking(move || {
+        VoxRuntime::boot(
+            RuntimeProfile::HeadlessTextAgent,
+            HostMode::Client,
+            vox_ports,
+            BootOverride::default(),
+        )
+    })
+    .await
+    .expect("runtime boot task panicked")
+    .expect("VoxRuntime::boot failed in test harness");
+    let state = Arc::clone(runtime.state());
+    ports.runtime = Some(runtime);
+    (ports, state)
+}
+
+/// `get_test_app_and_state` variant booting with a caller-supplied
+/// alert sink double (e.g. id-allocating `MockAlertSink::with_card_ids`
+/// for lifecycle-card seams). Additive sibling; same boot order and
+/// ownership contract as `get_test_app_and_state`.
+pub async fn get_test_app_and_state_with_alert_sink(
+    alert_sink: Arc<MockAlertSink>,
+) -> (
+    TestPorts,
+    Arc<vox_core::core::state::AppState>,
+) {
+    let mut ports = make_test_ports();
+    ports.alert_sink = alert_sink;
+    let paths = super::paths::resolve_env_paths();
+    if let Some(home) = dirs::home_dir() {
+        let live_vox = home.join(".vox");
+        assert!(
+            !paths.db.starts_with(&live_vox),
+            "[FATAL] Test attempted to open production database at {:?}! All tests must run inside TempPathsGuard or an isolated VOX_HOME sandbox.",
+            paths.db
+        );
+    }
+    let vox_ports = ports.to_vox_ports(paths);
+    super::log_capture::install();
     let runtime = tokio::task::spawn_blocking(move || {
         VoxRuntime::boot(
             RuntimeProfile::HeadlessTextAgent,

@@ -55,6 +55,7 @@ use vox_core::{
 const DEADLINE: Duration = Duration::from_secs(10);
 
 struct Rig {
+    alert_sink: Arc<common::harness::MockAlertSink>,
     state: Arc<AppState>,
     stt_rx: mpsc::Receiver<SttCommand>,
     event_tx: mpsc::Sender<VoxEvent>,
@@ -85,8 +86,31 @@ impl Rig {
     async fn new_with_backend(
         make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
     ) -> Self {
+        Self::build(make_backend, None).await
+    }
+
+    /// Rig variant booting with a caller-supplied alert sink double
+    /// (retained on the rig so lifecycle-card seams can assert on the
+    /// recorded call sequence after boot).
+    async fn new_with_alert_sink(
+        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+        alert_sink: Arc<common::harness::MockAlertSink>,
+    ) -> Self {
+        Self::build(make_backend, Some(alert_sink)).await
+    }
+
+    async fn build(
+        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+        alert_sink: Option<Arc<common::harness::MockAlertSink>>,
+    ) -> Self {
         let paths = common::paths::TempPathsGuard::new();
-        let (_ports, state) = common::harness::get_test_app_and_state().await;
+        let (ports, state) = match alert_sink {
+            Some(sink) => {
+                common::harness::get_test_app_and_state_with_alert_sink(sink).await
+            }
+            None => common::harness::get_test_app_and_state().await,
+        };
+        let alert_sink = ports.alert_sink.clone();
         let vad_backend = make_backend(&state.paths);
 
         let vad_config = VadActorConfig {
@@ -129,6 +153,7 @@ impl Rig {
             vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx).expect("router");
 
         Self {
+            alert_sink,
             state,
             stt_rx,
             event_tx,
@@ -1237,6 +1262,198 @@ async fn cancel_during_thinking_ends_session_without_resurrection() {
     });
     rig.wait_dictation(InteractionState::Ready, "fresh session cancel")
         .await;
+
+    rig.close();
+}
+
+/// Forwards live partials through the production
+/// `dictation_live_update` entry until one targets `want_id` (bounded
+/// by DEADLINE). Unique text per attempt defeats the change gate.
+/// Stands in for the STT worker's partial callback.
+async fn drive_partial_until(
+    rig: &Rig,
+    sink: &common::harness::MockAlertSink,
+    prefix: &str,
+    want_id: u32,
+) {
+    let deadline = Instant::now() + DEADLINE;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        vox_core::services::notifications::lifecycle::dictation_live_update(
+            &format!("{prefix} {attempt}"),
+            &rig.state.alert_sink,
+        );
+        let hit = sink.calls.lock().iter().any(|call| {
+            matches!(call, common::harness::AlertCall::Update { id, message, .. } if *id == want_id && message.contains(prefix))
+        });
+        if hit {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "partial updates must target card id {want_id}, calls so far: {:?}",
+            sink.calls.lock()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// PURPOSE:  Across a two-utterance session the lifecycle card must be
+///           re-shown after each utterance finalize and live partials
+///           must target the newest card id — never the stale first id
+///           (card continuity, F10 relay scope).
+/// SCENARIO: Dictation rig (Stdout event-only output: no paste
+///           transport, no clipboard, no uinput anywhere on this path)
+///           with an id-allocating alert sink. Session opens, the
+///           listening card is shown (id1), a live partial targets id1;
+///           utterance 1 finalizes and the re-arm re-shows the card
+///           (id2); a live partial then targets id2; utterance 2
+///           finalizes; toggle-end closes the session.
+/// SEAM:     dictation_listening show/store -> dictation_live_update
+///           targeting -> on_transcript_final -> after_utterance_finalized
+///           re-show. Listener/ STT-worker-owned entry points that the
+///           rig has no actor for (initial listening show, partial
+///           forwards) are driven through their production functions
+///           (`lifecycle::dictation_listening`, `dictation_live_update`)
+///           directly — the same calls production makes.
+/// SCOPE:    This proves card continuity + re-show only. It does NOT
+///           prove the F9 route/terminal sequencing or generation-guard
+///           race fix: the Stdout arm emits no terminal card, so that
+///           race is covered by construction (single completion task)
+///           and the F9 lib unit tests, not by this seam.
+/// USES:     this binary's Rig with `MockAlertSink::with_card_ids`;
+///           G4 drive_utterance helper; bounded polls on sink records.
+///           (Listener/STT-worker-owned steps the rig has no actor for
+///           are driven through their production lifecycle functions.)
+/// ASSERTS:  Recorded shows are strictly increasing (id1 < id2); a
+///           partial update targets id1 before the re-show; after the
+///           re-show a partial update targets id2, and no id1 update
+///           occurs at or after the first id2 partial; both utterance
+///           transcripts are stored; toggle-end lands Ready.
+/// CLASS:    contract
+/// REQUIRES: none (Stdout mode; no transport/clipboard/uinput fires)
+/// MUTANT:   (a) Delete the dictation_listening re-show spawn in
+///           `after_utterance_finalized` (ptt.rs) — id2 never appears
+///           and the re-show poll times out. (b) In
+///           `dictation_live_update` (lifecycle.rs), replace the
+///           `LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed)` with a
+///           cached first-card id (capture the first nonzero server_id
+///           in a static and always target it) — utterance-2 partials
+///           then keep targeting id1 after the re-show.
+#[tokio::test]
+async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
+    use common::harness::{AlertCall, MockAlertSink};
+
+    let sink = Arc::new(MockAlertSink::with_card_ids());
+    let mut rig = Rig::new_with_alert_sink(
+        |_paths| {
+            common::harness::create_test_vad_backend(
+                vox_core::services::vad::VadBackendOption::Earshot,
+                vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+            )
+        },
+        Arc::clone(&sink),
+    )
+    .await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    let recorded_shows = |sink: &MockAlertSink| -> Vec<u32> {
+        sink.calls
+            .lock()
+            .iter()
+            .filter_map(|call| match call {
+                AlertCall::Show { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    };
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "continuity session open")
+        .await;
+
+    // Listener-owned initial card show, via the production entry point.
+    vox_core::services::notifications::lifecycle::dictation_listening(
+        &rig.state.settings,
+        &rig.state.event_sink,
+        &rig.state.alert_sink,
+        &rig.state.db,
+    )
+    .await;
+
+    let deadline = Instant::now() + DEADLINE;
+    while recorded_shows(&rig.alert_sink).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "initial listening show must be recorded, calls so far: {:?}",
+            rig.alert_sink.calls.lock()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let id1 = recorded_shows(&rig.alert_sink)[0];
+
+    drive_partial_until(&rig, &rig.alert_sink, "continuity probe one", id1).await;
+
+    let _ = drive_utterance(&mut rig, "continuity utterance one").await;
+
+    let deadline = Instant::now() + DEADLINE;
+    while recorded_shows(&rig.alert_sink).len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "re-arm must re-show the listening card, calls so far: {:?}",
+            rig.alert_sink.calls.lock()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let id2 = recorded_shows(&rig.alert_sink)[1];
+    assert!(id2 > id1, "re-show must allocate a newer card id ({id1} -> {id2})");
+
+    drive_partial_until(&rig, &rig.alert_sink, "continuity probe two", id2).await;
+
+    let _ = drive_utterance(&mut rig, "continuity utterance two").await;
+
+    rig.send(VoxEvent::PttStop {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Ready, "continuity session end")
+        .await;
+
+    let calls = rig.alert_sink.calls.lock().clone();
+    let reshow_pos = calls
+        .iter()
+        .position(|call| matches!(call, AlertCall::Show { id, .. } if *id == id2))
+        .expect("re-show call must be recorded");
+    assert!(
+        calls[..reshow_pos].iter().any(|call| {
+            matches!(call, AlertCall::Update { id, message, .. } if *id == id1 && message.contains("continuity probe one"))
+        }),
+        "utterance-1 partial must target id1 before the re-show: {calls:?}"
+    );
+    let first_newest = calls[reshow_pos..]
+        .iter()
+        .position(|call| {
+            matches!(call, AlertCall::Update { id, message, .. } if *id == id2 && message.contains("continuity probe two"))
+        })
+        .expect("utterance-2 partial must target id2 after the re-show");
+    assert!(
+        !calls[reshow_pos + first_newest..]
+            .iter()
+            .any(|call| matches!(call, AlertCall::Update { id, .. } if *id == id1)),
+        "no partial update may target stale id1 once id2 updates begin: {calls:?}"
+    );
+    assert_eq!(
+        rig.state.pipeline.transcript_history.lock().len(),
+        2,
+        "both utterance transcripts must be stored"
+    );
 
     rig.close();
 }
