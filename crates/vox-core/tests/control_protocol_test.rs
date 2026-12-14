@@ -721,8 +721,9 @@ fn vad_and_stt_files_present_reports_ready_dictation_models() {
 ///           (M-2, RULE-CLI-07) — while unrelated settings must still
 ///           persist (scrub is not a freeze).
 /// SCENARIO: Seed settings with a known dictation trio
-///           (enabled=false, interaction=passive, output=tray); boot
-///           with an override flipping all three in memory; send one
+///           (enabled=false, interaction=passive, output=legacy
+///           "tray" on disk, which loads as Paste per RULE-DICT-05);
+///           boot with an override flipping all three in memory; send one
 ///           unrelated `update_setting` (interaction.web_search_enabled
 ///           true->false) over the socket; poll the settings file until
 ///           the debounced save lands (1.5 s debounce, 5 s bound);
@@ -732,9 +733,11 @@ fn vad_and_stt_files_present_reports_ready_dictation_models() {
 /// USES:     permanent boot surface with override; existing seed-save
 ///           rig; file content as the observable exit.
 /// ASSERTS:  After the debounced save lands AND after shutdown, the
-///           on-disk dictation trio still equals the seeded values
-///           (false/passive/tray), while
-///           /interaction/web_search_enabled == false in both reads.
+///           on-disk dictation trio still equals the seeded values as
+///           loaded (false/passive/paste — the legacy tray seed
+///           migrates to paste and is never written back as tray),
+///           while /interaction/web_search_enabled == false in both
+///           reads.
 /// CLASS:    contract
 /// REQUIRES: none
 /// MUTANT:   In `schedule_debounced_save` (config/dispatch.rs), replace
@@ -746,7 +749,7 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
     fn assert_seeded_trio(file: &Value, phase: &str) {
         assert_eq!(file.pointer("/dictation/enabled"), Some(&json!(false)), "{phase}: dictation.enabled must stay seeded false: {file}");
         assert_eq!(file.pointer("/dictation/interaction_mode"), Some(&json!("passive")), "{phase}: dictation.interaction_mode must stay seeded passive: {file}");
-        assert_eq!(file.pointer("/dictation/output_mode"), Some(&json!("tray")), "{phase}: dictation.output_mode must stay seeded tray: {file}");
+        assert_eq!(file.pointer("/dictation/output_mode"), Some(&json!("paste")), "{phase}: dictation.output_mode must stay seeded paste (legacy tray seed migrated): {file}");
         assert_eq!(file.pointer("/interaction/web_search_enabled"), Some(&json!(false)), "{phase}: unrelated key must persist its new value: {file}");
     }
 
@@ -755,9 +758,19 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
     let mut seeded = VoxSettings::default();
     seeded.dictation.enabled = false;
     seeded.dictation.interaction_mode = DictationInteractionMode::Passive;
-    seeded.dictation.output_mode = DictationOutputMode::Tray;
+    seeded.dictation.output_mode = DictationOutputMode::Paste;
     seeded.dictation.hotkey = SEEDED_HOTKEY.to_string();
     seeded.save(&paths).expect("seed settings file");
+    // Legacy seed: rewrite the just-saved output value to the pre-G1
+    // persisted string; load must migrate it to Paste on boot.
+    let seed_text = std::fs::read_to_string(&paths.settings).expect("seeded settings file re-read");
+    let mut seed_file: Value = serde_json::from_str(&seed_text).expect("seeded settings must parse");
+    seed_file["dictation"]["output_mode"] = json!("tray");
+    std::fs::write(
+        &paths.settings,
+        serde_json::to_string_pretty(&seed_file).expect("serialize legacy seed"),
+    )
+    .expect("write legacy tray seed");
 
     let ports = TestPorts::new();
     let runtime = boot_runtime_test_with_override(
@@ -768,7 +781,7 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
         BootOverride {
             dictation_arm: Some(true),
             dictation_interaction_mode: Some(DictationInteractionMode::Ptt),
-            dictation_output_mode: Some(DictationOutputMode::Paste),
+            dictation_output_mode: Some(DictationOutputMode::Clipboard),
         },
     )
     .await

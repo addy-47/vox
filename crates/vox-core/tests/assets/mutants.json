@@ -3375,8 +3375,8 @@
       "id": "S044",
       "name": "drop_requested_transliteration",
       "file": "src/pipeline/dictation/transcript.rs",
-      "target": "    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled);",
-      "replacement": "    let processed_text = transliterate_if_hi(&text, true, false);",
+      "target": "    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled, &state.paths);",
+      "replacement": "    let processed_text = transliterate_if_hi(&text, true, false, &state.paths);",
       "test": {
         "binary": "dictation_output_test",
         "filter": "devanagari_transcript_is_transliterated_when_enabled"
@@ -3387,8 +3387,8 @@
       "id": "S045",
       "name": "force_transliteration_unconditionally",
       "file": "src/pipeline/dictation/transcript.rs",
-      "target": "    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled);",
-      "replacement": "    let processed_text = transliterate_if_hi(&text, true, true);",
+      "target": "    let processed_text = transliterate_if_hi(&text, true, transliterate_enabled, &state.paths);",
+      "replacement": "    let processed_text = transliterate_if_hi(&text, true, true, &state.paths);",
       "test": {
         "binary": "dictation_output_test",
         "filter": "devanagari_transcript_is_preserved_when_transliteration_is_off"
@@ -3409,15 +3409,15 @@
     },
     {
       "id": "S047",
-      "name": "tray_mode_returns_error",
+      "name": "stdout_mode_returns_error",
       "file": "src/services/dictation/output_router.rs",
-      "target": "        DictationOutputMode::Tray => {",
-      "replacement": "        DictationOutputMode::Tray => {\n            return Err(DictationError::ClipboardFailed { message: \"tray\".to_string() });",
+      "target": "        DictationOutputMode::Stdout => {",
+      "replacement": "        DictationOutputMode::Stdout => {\n            return Err(DictationError::ClipboardFailed { message: \"stdout\".to_string() });",
       "test": {
         "binary": "dictation_output_test",
-        "filter": "output_router_returns_ok_for_tray_mode"
+        "filter": "output_router_returns_ok_for_stdout_mode"
       },
-      "expected": "Tray routing returns ClipboardFailed instead of Ok."
+      "expected": "Stdout routing returns ClipboardFailed instead of Ok."
     },
     {
       "id": "S048",
@@ -3435,8 +3435,8 @@
       "id": "S049",
       "name": "skip_ready_transition_after_transcript",
       "file": "src/pipeline/dictation/transcript.rs",
-      "target": "    if state.pipeline.dictation_state() != InteractionState::Listening {\n        transition_dictation(InteractionState::Ready, app, state);\n    }\n\n    log::info!(",
-      "replacement": "    if false {\n        transition_dictation(InteractionState::Ready, app, state);\n    }\n\n    log::info!(",
+      "target": "    crate::pipeline::dictation::ptt::after_utterance_finalized(state);\n\n    log::info!(\n        \"[Dictation::Trace] Emitting transcript_final",
+      "replacement": "    log::info!(\n        \"[Dictation::Trace] Emitting transcript_final",
       "test": {
         "binary": "dictation_output_test",
         "filter": "dictation_returns_to_ready_after_the_transcript"

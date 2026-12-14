@@ -47,7 +47,8 @@ use vox_core::{
             actor::{spawn_vad_actor, VadActorChannels, VadActorConfig, VadActorHandles},
             earshot_vad::EarshotVadEngine,
             providers::{SileroVadEngine, TenVadEngine},
-            VadBackend, VadBackendOption, VadCommand,
+            VadBackend, VadBackendOption, VadCommand, MODEL_DIR_VAD, MODEL_FILE_VAD,
+            MODEL_FILE_VAD_SILERO,
         },
     },
 };
@@ -538,6 +539,36 @@ pub fn create_test_vad_backend(option: VadBackendOption, threshold: f32) -> VadB
         }
         VadBackendOption::TenVad => {
             let model_path = super::paths::get_ten_vad_model_path();
+            let engine = TenVadEngine::new(&model_path, threshold, 0.064, 0.032, 30.0)
+                .expect("Failed to initialize Ten VAD engine");
+            VadBackend::Ten(engine)
+        }
+    }
+}
+
+/// Explicit-models-root variant of `create_test_vad_backend`: resolves
+/// model files under the caller's models dir instead of the ambient
+/// env-resolved root, so rigs that boot a TempPathsGuard first are not
+/// exposed to env state left by a previous rig's guard drop.
+pub fn create_test_vad_backend_at(
+    option: VadBackendOption,
+    threshold: f32,
+    models_dir: &std::path::Path,
+) -> VadBackend {
+    match option {
+        VadBackendOption::Earshot => {
+            let engine =
+                EarshotVadEngine::new(threshold).expect("Failed to initialize Earshot VAD engine");
+            VadBackend::Earshot(engine)
+        }
+        VadBackendOption::SileroVad => {
+            let model_path = models_dir.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD_SILERO);
+            let engine = SileroVadEngine::new(&model_path, threshold, 0.064, 0.032, 30.0)
+                .expect("Failed to initialize Silero VAD engine");
+            VadBackend::Silero(engine)
+        }
+        VadBackendOption::TenVad => {
+            let model_path = models_dir.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD);
             let engine = TenVadEngine::new(&model_path, threshold, 0.064, 0.032, 30.0)
                 .expect("Failed to initialize Ten VAD engine");
             VadBackend::Ten(engine)

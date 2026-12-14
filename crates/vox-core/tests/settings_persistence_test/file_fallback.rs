@@ -382,7 +382,7 @@ fn settings_reload_preserves_every_mutated_field() {
     assert_eq!(reloaded.interaction.pipeline_mode, PipelineMode::Realtime);
     assert!(!reloaded.interaction.web_search_enabled);
     assert!(reloaded.dictation.enabled);
-    assert_eq!(reloaded.dictation.output_mode, DictationOutputMode::Tray);
+    assert_eq!(reloaded.dictation.output_mode, DictationOutputMode::Paste);
     assert!(reloaded.memory.private_mode);
     assert!((reloaded.memory.max_context_share - 0.4).abs() < 1e-5);
     assert!(!reloaded.memory.context_retrieval_enabled);

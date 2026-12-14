@@ -104,7 +104,7 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
     ));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
-    seed_settings(&paths, DictationOutputMode::Tray);
+    seed_settings(&paths, DictationOutputMode::Stdout);
 
     let ports = TestPorts::new();
     let runtime = boot_runtime_test(
@@ -132,7 +132,8 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
 /// PURPOSE:  A hotkey press through the driver's own channel must drive a
 ///           full dictation round-trip, or the headless host's primary voice
 ///           entry point is dead on arrival.
-/// SCENARIO: VoiceHost+Exclusive boot (Tray output, seeded hotkey); wire a
+/// SCENARIO: VoiceHost+Exclusive boot (Stdout event-only output, seeded
+///           hotkey); wire a
 ///           real VAD actor + real STT worker + router onto the booted state
 ///           without touching the listener's engine slot; Toggle-press via
 ///           the captured sender, stream the briefing clip at realtime pace,
@@ -152,7 +153,7 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     ));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
-    seed_settings(&paths, DictationOutputMode::Tray);
+    seed_settings(&paths, DictationOutputMode::Stdout);
 
     let nemotron_dir = paths.models.join(NEMOTRON_MODEL_DIR);
     assert!(
@@ -444,9 +445,10 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
             .any(|(_, e)| matches!(e, IpcEvent::TranscriptFinal(_))),
         "no transcript may be emitted when the STT model is missing"
     );
-    assert!(
-        ports.event_sink.halo_actions.lock().is_empty(),
-        "Paste output must record no halo action"
+    assert_eq!(
+        ports.event_sink.halo_actions.lock().clone(),
+        vec![HaloWindowAction::ShowAndNotify],
+        "Paste output must record exactly the press ShowAndNotify halo action (feedback is always-on)"
     );
 
     drop(runtime);

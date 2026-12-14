@@ -160,7 +160,7 @@ impl Rig {
 /// SCENARIO: One transcript is delivered through the production router in each output mode.
 /// ASSERTS:  `dictation_last_transcript` holds the text, the in-memory history grows, the
 ///           durable cache history gains one JSON line, and the dictation track returns to
-///           Ready. Tray mode raises no "Dictation Copied" notification.
+///           Ready. Stdout mode raises no "Dictation Copied" notification.
 /// CLASS:    happy-path
 /// REQUIRES: none
 /// MUTANT:   Drop the `*state.dictation_last_transcript.lock() = ...` assignment.
@@ -169,16 +169,16 @@ async fn transcript_is_stored_and_survives_every_output_mode() {
     let rig = Rig::new().await;
 
     // ---------------------------------------------------------------- S1
-    // Tray mode: stored, no sink touched.
+    // Stdout mode: stored, no sink touched (event-only arm).
     {
-        rig.set_output_mode(DictationOutputMode::Tray);
+        rig.set_output_mode(DictationOutputMode::Stdout);
         rig.thinking();
         let baseline = rig.history_lines().len();
-        rig.deliver("stored transcript for tray").await;
+        rig.deliver("stored transcript for stdout").await;
 
         assert_eq!(
             rig.last_transcript().as_deref(),
-            Some("stored transcript for tray"),
+            Some("stored transcript for stdout"),
             "the transcript must be stored"
         );
         assert_eq!(rig.history_len(), 1, "one in-memory history entry");
@@ -187,7 +187,7 @@ async fn transcript_is_stored_and_survives_every_output_mode() {
             baseline + 1,
             "one durable history line per turn"
         );
-        assert!(rig.history_lines()[baseline].contains("stored transcript for tray"));
+        assert!(rig.history_lines()[baseline].contains("stored transcript for stdout"));
     }
 
     // ---------------------------------------------------------------- S2
@@ -225,12 +225,12 @@ async fn transcript_is_stored_and_survives_every_output_mode() {
     }
 
     // ---------------------------------------------------------------- S4
-    // Tray mode raises no clipboard notification.
+    // Stdout mode raises no clipboard notification.
     {
         let titles = rig.notification_titles().await;
         assert!(
             !titles.iter().any(|t| t == "Dictation Copied"),
-            "the tray output mode must not raise a clipboard notification, got {:?}",
+            "the stdout output mode must not raise a clipboard notification, got {:?}",
             titles
         );
     }
@@ -246,7 +246,7 @@ async fn transcript_is_stored_and_survives_every_output_mode() {
 #[tokio::test]
 async fn blank_transcript_is_not_stored() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
 
     rig.thinking();
     rig.deliver("").await;
@@ -283,7 +283,7 @@ async fn blank_transcript_is_not_stored() {
 #[tokio::test]
 async fn transcript_is_dropped_while_dictation_is_disabled() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
     transition_dictation(InteractionState::Idle, &rig.state);
 
     vox_core::pipeline::dictation::transcript::on_transcript_final(
@@ -328,7 +328,7 @@ async fn transcript_is_dropped_while_dictation_is_disabled() {
 #[tokio::test]
 async fn devanagari_transcript_is_transliterated_when_enabled() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
     rig.set_transliteration(true);
     rig.thinking();
 
@@ -366,7 +366,7 @@ async fn devanagari_transcript_is_transliterated_when_enabled() {
 #[tokio::test]
 async fn devanagari_transcript_is_preserved_when_transliteration_is_off() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
     rig.set_transliteration(false);
     rig.thinking();
 
@@ -391,7 +391,7 @@ async fn devanagari_transcript_is_preserved_when_transliteration_is_off() {
 #[tokio::test]
 async fn every_transcript_gets_its_own_history_entry() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
 
     rig.thinking();
     rig.deliver("first turn").await;
@@ -406,26 +406,26 @@ async fn every_transcript_gets_its_own_history_entry() {
     rig.close();
 }
 
-/// PURPOSE:  The output router must accept the tray mode without touching a sink.
-/// ASSERTS:  `route_transcript` returns Ok for the tray mode.
+/// PURPOSE:  The output router must accept the stdout mode without touching a sink.
+/// ASSERTS:  `route_transcript` returns Ok for the stdout mode.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Make the tray arm return an error.
+/// MUTANT:   Make the stdout arm return an error.
 #[tokio::test]
-async fn output_router_returns_ok_for_tray_mode() {
+async fn output_router_returns_ok_for_stdout_mode() {
     let rig = Rig::new().await;
     let result = route_transcript(
         &rig.state.settings,
         &rig.state.event_sink,
         &rig.state.alert_sink,
-        "tray text",
-        DictationOutputMode::Tray,
+        "stdout text",
+        DictationOutputMode::Stdout,
         &rig.state.db,
     )
     .await;
     assert!(
         result.is_ok(),
-        "tray mode must not fail: {:?}",
+        "stdout mode must not fail: {:?}",
         result.err()
     );
     rig.close();
@@ -479,7 +479,7 @@ async fn output_router_reports_a_typed_error_without_a_display() {
 #[tokio::test]
 async fn dictation_returns_to_ready_after_the_transcript() {
     let rig = Rig::new().await;
-    rig.set_output_mode(DictationOutputMode::Tray);
+    rig.set_output_mode(DictationOutputMode::Stdout);
     rig.thinking();
     assert_eq!(
         rig.state.pipeline.dictation_state(),

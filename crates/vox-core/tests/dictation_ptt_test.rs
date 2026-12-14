@@ -69,16 +69,25 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        Self::new_with_backend(common::harness::create_test_vad_backend(
-            vox_core::services::vad::VadBackendOption::Earshot,
-            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-        ))
+        Self::new_with_backend(|_paths| {
+            common::harness::create_test_vad_backend(
+                vox_core::services::vad::VadBackendOption::Earshot,
+                vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+            )
+        })
         .await
     }
 
-    async fn new_with_backend(vad_backend: vox_core::services::vad::VadBackend) -> Self {
+    /// The backend factory runs after the TempPathsGuard and booted
+    /// state exist, so model-backed backends resolve files under the
+    /// rig's own paths/models root (explicit-root helper), never from
+    /// ambient env a previous rig's guard drop may have poisoned.
+    async fn new_with_backend(
+        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+    ) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (_ports, state) = common::harness::get_test_app_and_state().await;
+        let vad_backend = make_backend(&state.paths);
 
         let vad_config = VadActorConfig {
             paths: state.paths.clone(),
@@ -148,13 +157,13 @@ impl Rig {
         self.state.pipeline.update_ingestion_gate();
     }
 
-    /// Dictation PTT mode with tray output.
+    /// Dictation PTT mode with stdout (event-only) output.
     fn dictation_mode(&self) {
         {
             let mut settings = self.state.settings.write().unwrap();
             settings.dictation.enabled = true;
             settings.dictation.interaction_mode = DictationInteractionMode::Ptt;
-            settings.dictation.output_mode = DictationOutputMode::Tray;
+            settings.dictation.output_mode = DictationOutputMode::Stdout;
             settings.interaction.mode = InteractionMode::PTT;
         }
         self.state
@@ -623,11 +632,14 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
 /// MUTANT:   Drop SileroVadEngine dispatch in VadBackend::predict.
 #[tokio::test]
 async fn silero_vad_drives_dictation_ptt_speech_pipeline() {
-    let silero_backend = common::harness::create_test_vad_backend(
-        vox_core::services::vad::VadBackendOption::SileroVad,
-        vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-    );
-    let mut rig = Rig::new_with_backend(silero_backend).await;
+    let mut rig = Rig::new_with_backend(|paths| {
+        common::harness::create_test_vad_backend_at(
+            vox_core::services::vad::VadBackendOption::SileroVad,
+            vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+            &paths.models,
+        )
+    })
+    .await;
     rig.dictation_mode();
     rig.send(VoxEvent::PttStart {
         owner: InteractionOwner::Dictation,
@@ -726,6 +738,214 @@ async fn ptt_ipc_dictation_seam() {
             InteractionState::Ready
         );
     }
+
+    rig.close();
+}
+
+/// Drives one utterance through the rig: speech prefix + silence with a
+/// short auto-stop, receives the dispatched Final on the raw STT sink,
+/// then completes transcription by sending TranscriptFinal through the
+/// router and waits for the session re-arm at Listening. Returns the
+/// Final's (turn_id, utterance_id). Stands in for the STT worker +
+/// router completion leg, per the S10/S16 precedents in this binary.
+async fn drive_utterance(rig: &mut Rig, text: &str) -> (u32, u32) {
+    common::audio::stream_test_clip_prefix(
+        common::ASSET_SUPERTONIC_01_EN_FILENAME,
+        8000,
+        &mut rig.producer,
+    );
+    common::audio::stream_silence_frames(&mut rig.producer, 40);
+    common::audio::wait_for_buffer_drain(&rig.producer, 5);
+    rig.wait_dictation(InteractionState::Thinking, "utterance auto-stop")
+        .await;
+
+    let deadline = Instant::now() + DEADLINE;
+    let (turn_id, utterance_id) = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match rig.stt_rx.recv_timeout(remaining) {
+            Ok(SttCommand::Final {
+                turn_id,
+                utterance_id,
+                audio,
+                owner,
+                ..
+            }) => {
+                assert_eq!(owner, InteractionOwner::Dictation);
+                assert!(!audio.is_empty(), "utterance Final must carry audio");
+                break (turn_id, utterance_id);
+            }
+            Ok(_) => continue,
+            Err(_) => panic!("no SttCommand::Final before the deadline"),
+        }
+    };
+
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id,
+        text: text.to_string(),
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "utterance re-arm")
+        .await;
+    (turn_id, utterance_id)
+}
+
+/// PURPOSE:  One toggle press opens a dictation session that survives
+///           per-utterance finalization: silence ends the utterance,
+///           not the session (RULE-DICT-03).
+/// SCENARIO: Dictation rig with 150ms silence auto-stop and the idle
+///           watcher disabled; PttStart opens the session, two scripted
+///           utterances finalize in turn, then a PttStop release on the
+///           empty re-armed window ends the session.
+/// SEAM:     PttStart -> VAD auto-stop Final -> TranscriptFinal ->
+///           after_utterance_finalized re-arm (fresh utterance_id).
+/// USES:     this binary's Rig (Earshot VAD, raw STT sink, router);
+///           drive_utterance helper (S10/S16 precedents).
+/// ASSERTS:  Both Finals carry the same session turn_id with distinct,
+///           increasing utterance_ids; after each finalize dictation is
+///           back at Listening (not Ready) with the session still open
+///           and the transcript stored; the final PttStop returns
+///           dictation to Ready with the session flag cleared.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `after_utterance_finalized` (ptt.rs), replace the
+///           Listening re-arm branch with an unconditional
+///           `transition_dictation(InteractionState::Ready, state)` —
+///           the post-finalize Listening asserts then fail.
+#[tokio::test]
+async fn dictation_session_survives_utterance_finalize_until_release() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "session open")
+        .await;
+    let session_turn = rig.state.pipeline.peek_turn_id();
+    let first_utterance = rig.state.pipeline.peek_utterance_id();
+
+    let (turn1, utterance1) = drive_utterance(&mut rig, "first utterance probe").await;
+    assert_eq!(turn1, session_turn, "utterance 1 must belong to the open session");
+    assert_eq!(utterance1, first_utterance, "utterance 1 must carry the armed utterance id");
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Listening,
+        "finalize must re-arm Listening, not Ready"
+    );
+    assert!(
+        rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
+        "session must still be open after utterance 1"
+    );
+    assert_eq!(
+        rig.state.dictation_last_transcript.lock().as_deref(),
+        Some("first utterance probe"),
+        "utterance 1 transcript must be stored"
+    );
+
+    let (turn2, utterance2) = drive_utterance(&mut rig, "second utterance probe").await;
+    assert_eq!(turn2, session_turn, "utterance 2 must belong to the same session");
+    assert_ne!(utterance2, utterance1, "utterance 2 must carry a fresh utterance id");
+    assert!(
+        rig.state.pipeline.peek_utterance_id() != utterance2,
+        "re-arm after utterance 2 must allocate the next utterance id"
+    );
+    assert_eq!(
+        rig.state.pipeline.transcript_history.lock().len(),
+        2,
+        "both utterance transcripts must be stored in order"
+    );
+    assert_eq!(
+        rig.state.dictation_last_transcript.lock().as_deref(),
+        Some("second utterance probe"),
+        "utterance 2 transcript must be the latest stored"
+    );
+
+    rig.send(VoxEvent::PttStop {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Ready, "session release")
+        .await;
+    assert!(
+        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
+        "release on the empty window must close the session"
+    );
+
+    rig.close();
+}
+
+/// PURPOSE:  The rolling session idle deadline must reset on speech
+///           activity and end the session only after a full quiet
+///           timeout since the last activity (RULE-DICT-03.3).
+/// SCENARIO: Dictation rig with session_idle_timeout_secs=3 (traced:
+///           no load-time floor/clamp on this setting — mutation.rs
+///           parses u64 verbatim and settings load applies no clamp;
+///           the watcher reads the setting at session open). Open a
+///           session, finalize utterance 1, finalize utterance 2 well
+///           inside the window, then stay silent. The watcher derives
+///           its deadline from SystemTime wall-clock activity stamps,
+///           so this seam uses real time at 3s rather than paused
+///           tokio time.
+/// SEAM:     PttStart -> idle watcher (SystemTime deadline) ->
+///           touch on finalize -> end_session_due_to_idle.
+/// USES:     this binary's Rig; drive_utterance helper; bounded polls.
+/// ASSERTS:  Dictation is still Listening past the ORIGINAL (pre-
+///           utterance-2) deadline, proving the reset; with no further
+///           speech it reaches Ready within the deadline bound and the
+///           session flag is cleared.
+/// CLASS:    contract
+/// REQUIRES: none (real-time 3s seeded timeout; bounded waits)
+/// MUTANT:   Delete the `state.pipeline.touch_dictation_activity();`
+///           call in `after_utterance_finalized` (ptt.rs) — the
+///           deadline stays anchored at session open and the session
+///           ends at the original deadline despite utterance 2.
+#[tokio::test]
+async fn dictation_session_rolling_idle_resets_on_speech_then_ends() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 3;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "idle session open")
+        .await;
+
+    let _ = drive_utterance(&mut rig, "idle probe utterance one").await;
+    let first_finalize = Instant::now();
+    // Activity at ~40% of the 3s window: utterance 2 lands well before
+    // the original deadline and resets it, leaving ~1.4s margins on
+    // both sides of the persist assert below.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let _ = drive_utterance(&mut rig, "idle probe utterance two").await;
+
+    // Past the original (utterance-1) deadline the session must still
+    // be Listening: utterance 2's activity reset the rolling deadline.
+    while first_finalize.elapsed() < Duration::from_millis(3400) {
+        assert_eq!(
+            rig.state.pipeline.dictation_state(),
+            InteractionState::Listening,
+            "session must survive past the original deadline (rolling reset), elapsed {:?}",
+            first_finalize.elapsed()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Silence past the reset deadline ends the session at Ready.
+    rig.wait_dictation(InteractionState::Ready, "rolling idle end")
+        .await;
+    assert!(
+        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
+        "idle expiry must clear the session flag"
+    );
 
     rig.close();
 }
