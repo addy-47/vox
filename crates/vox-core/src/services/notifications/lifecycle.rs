@@ -1,9 +1,6 @@
-use std::{
-    sync::{
-        atomic::{AtomicU32, AtomicU64, Ordering},
-        Arc, RwLock,
-    },
-    time::{SystemTime, UNIX_EPOCH},
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc, RwLock,
 };
 
 
@@ -14,13 +11,10 @@ use crate::{
         events::{AlertSink, EventSink, Severity},
     },
     persistence::VoxDb,
-    services::dictation::DICTATION_PARTIAL_UPDATE_THROTTLE_MS,
 };
 
 /// Resident server-side notification ID backing the active dictation lifecycle card (0 = none).
 static LIFECYCLE_NOTIFY_ID: AtomicU32 = AtomicU32::new(0);
-/// Millisecond timestamp of the last live partial update (throttle gate).
-static LIFECYCLE_LAST_UPDATE_MS: AtomicU64 = AtomicU64::new(0);
 /// Expiry keeping the lifecycle card resident until replaced.
 const LIFECYCLE_RESIDENT_MS: u64 = 30_000;
 /// Correlation key shared by every card in one dictation lifecycle.
@@ -80,23 +74,32 @@ pub async fn dictation_listening(
         return;
     }
     LIFECYCLE_NOTIFY_ID.store(server_id, Ordering::Relaxed);
-    LIFECYCLE_LAST_UPDATE_MS.store(now_ms(), Ordering::Relaxed);
+    if let Ok(mut last) = LIFECYCLE_LAST_PARTIAL.lock() {
+        *last = None;
+    }
 }
 
-/// Refreshes the lifecycle card with throttled live partial text.
-/// Synchronous and database-free, so OS worker threads may call it directly.
+/// Last partial text forwarded to the lifecycle card (change gate).
+static LIFECYCLE_LAST_PARTIAL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Refreshes the lifecycle card with the latest live partial text,
+/// only when the text changed since the last forward and a card id is
+/// stored. Synchronous and database-free, so OS worker threads may
+/// call it directly.
 pub fn dictation_live_update(partial_text: &str, alert_sink: &Arc<dyn AlertSink>) {
     let server_id = LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed);
     if server_id == 0 || partial_text.trim().is_empty() {
         return;
     }
-    let now = now_ms();
-    if now.saturating_sub(LIFECYCLE_LAST_UPDATE_MS.load(Ordering::Relaxed))
-        < DICTATION_PARTIAL_UPDATE_THROTTLE_MS
     {
-        return;
+        let mut last = LIFECYCLE_LAST_PARTIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.as_deref() == Some(partial_text) {
+            return;
+        }
+        *last = Some(partial_text.to_string());
     }
-    LIFECYCLE_LAST_UPDATE_MS.store(now, Ordering::Relaxed);
     let snippet = truncate_partial(partial_text);
     let body = format!("\"{}\"", snippet);
     alert_sink.update_replaceable(
@@ -191,14 +194,6 @@ async fn notify_transient(
             e
         );
     }
-}
-
-/// Returns current wall-clock milliseconds for update throttling.
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 /// Truncates live partial text to a notification-friendly snippet.

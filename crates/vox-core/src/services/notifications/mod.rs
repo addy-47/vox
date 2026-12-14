@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod desktop_toast;
 pub mod lifecycle;
 pub mod service;
 pub mod transient;

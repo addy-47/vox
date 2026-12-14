@@ -151,7 +151,7 @@ where
     let handle = runtime.handle().clone();
     let ports = VoxPorts {
         event_sink: Arc::new(CliEventSink::new(false)),
-        alert_sink: Arc::new(CliAlertSink),
+        alert_sink: Arc::new(CliAlertSink::new(Arc::clone(&paths))),
         hotkey_driver: Arc::new(CliHotkeyDriver::new()),
         runtime_handle: handle.clone(),
         paths: Arc::clone(&paths),

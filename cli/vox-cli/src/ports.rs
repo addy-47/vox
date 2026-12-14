@@ -9,13 +9,17 @@ use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
 };
 use tokio::sync::mpsc::UnboundedSender;
-use vox_core::core::{
-    error::DictationError,
-    events::{
-        AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, IpcEvent, Severity,
-        TransientAlert, TrayWindowAction,
+use vox_core::{
+    core::{
+        error::DictationError,
+        events::{
+            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, IpcEvent,
+            Severity, TransientAlert, TrayWindowAction,
+        },
+        state::AppWindow,
     },
-    state::AppWindow,
+    services::notifications::desktop_toast,
+    utils::paths::VoxPaths,
 };
 
 /// Events as JSON lines on stderr; final transcripts additionally as
@@ -50,36 +54,69 @@ impl EventSink for CliEventSink {
     fn tray_window_action(&self, _action: TrayWindowAction) {}
 }
 
-/// Alerts as plain stderr lines; replaceable alerts are not retained.
-pub struct CliAlertSink;
+/// Alerts as stderr lines plus OS-native toasts via core's shared
+/// desktop dispatch. Replaceable cards carry a real server id on Linux
+/// (notify-send `--print-id`), so core's live-partial updates replace
+/// in place; the stderr line prints once — on show success here, or via
+/// core's `deliver_transient` fallback when show returns 0.
+pub struct CliAlertSink {
+    paths: Arc<VoxPaths>,
+}
+
+impl CliAlertSink {
+    pub fn new(paths: Arc<VoxPaths>) -> Self {
+        Self { paths }
+    }
+}
 
 impl AlertSink for CliAlertSink {
     fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome {
         anstream::eprintln!("[alert:{:?}] {}: {}", alert.severity, alert.title, alert.message);
-        DeliveryOutcome::Shown
+        desktop_toast::dispatch_desktop_toast(
+            alert.title,
+            alert.message,
+            alert.severity,
+            alert.duration_ms,
+            &self.paths,
+        )
     }
 
     fn show_replaceable(
         &self,
-        _title: &str,
-        _message: &str,
-        _severity: Severity,
-        _duration_ms: u64,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
     ) -> u32 {
-        // Silent 0: core treats 0 as "no replaceable surface" and falls
-        // back to deliver_transient (the single stderr print). Printing
-        // here too would duplicate every lifecycle alert.
-        0
+        let server_id = desktop_toast::show_desktop_replaceable(
+            title,
+            message,
+            severity,
+            duration_ms,
+            &self.paths,
+        );
+        if server_id != 0 {
+            anstream::eprintln!("[alert:{severity:?}] {title}: {message}");
+        }
+        server_id
     }
 
     fn update_replaceable(
         &self,
-        _server_id: u32,
-        _title: &str,
-        _message: &str,
-        _severity: Severity,
-        _duration_ms: u64,
+        server_id: u32,
+        title: &str,
+        message: &str,
+        severity: Severity,
+        duration_ms: u64,
     ) {
+        desktop_toast::update_desktop_replaceable(
+            server_id,
+            title,
+            message,
+            severity,
+            duration_ms,
+            &self.paths,
+        );
     }
 }
 
