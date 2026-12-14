@@ -6,10 +6,11 @@ use crate::core::{
         engine::{start_audio_engine, stop_audio_engine},
         error::VoxIpcError,
         events::{
-            ActivityCallSummary, ActivityStepGroup, SessionArtifactSummary, SessionTimelineResult,
-            TaskDto, UserQuestionAnswer, VoxEvent,
+            ActivityCallSummary, ActivityStepGroup, IpcEvent,
+            SessionArtifactSummary, SessionTimelineResult, StateChangedPayload, TaskDto,
+            UserQuestionAnswer, VoxEvent,
         },
-        state::{AppState, InteractionOwner, InteractionState},
+        state::{AppState, AppWindow, InteractionOwner, InteractionState},
     };
 use crate::harness::stages::persistence::flush_pending;
 use crate::persistence::{
@@ -59,11 +60,8 @@ pub async fn start_session(
         )));
     }
 
-    // Ending any open PTT dictation session first (M3): an assistant
-    // session must never overlap a live dictation session.
-    #[cfg(desktop)]
-    crate::pipeline::dictation::ptt::end_session_for_assistant_takeover(state);
-
+    // Router SessionStart performs assistant takeover of any open dictation
+    // session before mounting (RULE-DICT-03.4); no off-router mutation here.
     start_audio_engine(state)
         .await
         .map_err(VoxIpcError::Engine)?;
@@ -106,11 +104,26 @@ pub async fn end_session(
         ));
     }
 
-    let event_tx = state
-        .event_tx
-        .lock()
-        .clone()
-        .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+    let event_tx = state.event_tx.lock().clone();
+    let Some(event_tx) = event_tx else {
+        if state.pipeline.state() == InteractionState::Sleeping {
+            // Engine unloaded while Sleeping (RULE-DICT-04): close cleanly
+            // offline instead of failing on the absent router.
+            state.harness.lock().take();
+            state.pipeline.set_state(InteractionState::Idle);
+            let _ = state.event_sink.emit_to(
+                AppWindow::Main,
+                IpcEvent::StateChanged(StateChangedPayload {
+                    owner: InteractionOwner::Assistant,
+                    state: "Idle".to_string(),
+                    turn_id: state.pipeline.peek_turn_id(),
+                    activity: None,
+                }),
+            );
+            return Ok(());
+        }
+        return Err(VoxIpcError::Engine("Event router is not active".into()));
+    };
 
     event_tx
         .send(VoxEvent::EndSession { force })
@@ -174,6 +187,13 @@ pub async fn pause_session(
 pub async fn resume_session(
     state: &Arc<AppState>,
 ) -> Result<(), VoxIpcError> {
+    if state.event_tx.lock().is_none()
+        && state.pipeline.state() == InteractionState::Sleeping
+    {
+        start_audio_engine(state)
+            .await
+            .map_err(VoxIpcError::Engine)?;
+    }
     let event_tx = state
         .event_tx
         .lock()
@@ -187,17 +207,45 @@ pub async fn resume_session(
     Ok(())
 }
 
+fn dictation_session_active(state: &AppState) -> bool {
+    matches!(
+        state.pipeline.dictation_state(),
+        InteractionState::Listening | InteractionState::Thinking
+    )
+}
+
 /// Initiates Push-To-Talk speech recording.
 pub async fn ptt_start(
     state: &Arc<AppState>,
 ) -> Result<(), VoxIpcError> {
+    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
+
+    if owner == InteractionOwner::Dictation {
+        if state.event_tx.lock().is_none()
+            && state.pipeline.dictation_state() == InteractionState::Ready
+        {
+            start_audio_engine(state)
+                .await
+                .map_err(VoxIpcError::Engine)?;
+        }
+        let event_tx = state
+            .event_tx
+            .lock()
+            .clone()
+            .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+        event_tx
+            .send(VoxEvent::PttStart {
+                owner: InteractionOwner::Dictation,
+            })
+            .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttStart: {}", e)))?;
+        return Ok(());
+    }
+
     let event_tx = state
         .event_tx
         .lock()
         .clone()
         .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
-
-    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
     event_tx
         .send(VoxEvent::PttStart { owner })
         .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttStart: {}", e)))?;
@@ -209,24 +257,28 @@ pub async fn ptt_start(
 pub async fn ptt_stop(
     state: &Arc<AppState>,
 ) -> Result<(), VoxIpcError> {
+    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
+
+    if owner == InteractionOwner::Dictation || dictation_session_active(state) {
+        let Some(event_tx) = state.event_tx.lock().clone() else {
+            if state.pipeline.dictation_state() == InteractionState::Ready {
+                return Ok(());
+            }
+            return Err(VoxIpcError::Engine("Event router is not active".into()));
+        };
+        event_tx
+            .send(VoxEvent::PttStop {
+                owner: InteractionOwner::Dictation,
+            })
+            .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttStop: {}", e)))?;
+        return Ok(());
+    }
+
     let event_tx = state
         .event_tx
         .lock()
         .clone()
         .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
-
-    // Gateway/Halo mic-stop ends the session (M5): mark pending before
-    // dispatch so the utterance finalizes then lands Ready, no re-arm.
-    // The session-open flag is the authoritative check (owner atomic
-    // tracks focus, session_open tracks the PTT session itself).
-    if state.pipeline.dictation_session_open.load(std::sync::atomic::Ordering::SeqCst) {
-        state
-            .pipeline
-            .dictation_session_end_pending
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
     event_tx
         .send(VoxEvent::PttStop { owner })
         .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttStop: {}", e)))?;
@@ -238,13 +290,27 @@ pub async fn ptt_stop(
 pub async fn ptt_cancel(
     state: &Arc<AppState>,
 ) -> Result<(), VoxIpcError> {
+    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
+
+    if owner == InteractionOwner::Dictation || dictation_session_active(state) {
+        let event_tx = state
+            .event_tx
+            .lock()
+            .clone()
+            .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
+        event_tx
+            .send(VoxEvent::PttCancel {
+                owner: InteractionOwner::Dictation,
+            })
+            .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttCancel: {}", e)))?;
+        return Ok(());
+    }
+
     let event_tx = state
         .event_tx
         .lock()
         .clone()
         .ok_or_else(|| VoxIpcError::Engine("Event router is not active".into()))?;
-
-    let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
     event_tx
         .send(VoxEvent::PttCancel { owner })
         .map_err(|e| VoxIpcError::Engine(format!("Failed to send PttCancel: {}", e)))?;
@@ -267,6 +333,11 @@ pub async fn submit_text_input(
         return Err(VoxIpcError::InvalidState(
             "Cannot submit text input while awaiting a question answer".into(),
         ));
+    }
+    if current_state == InteractionState::Sleeping && state.event_tx.lock().is_none() {
+        start_audio_engine(state)
+            .await
+            .map_err(VoxIpcError::Engine)?;
     }
 
     let event_tx = state

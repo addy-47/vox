@@ -21,11 +21,13 @@ pub enum SttCommand {
         turn_id: u32,
         utterance_id: u32,
         audio: Vec<f32>,
+        owner: InteractionOwner,
     },
     Partial {
         turn_id: u32,
         utterance_id: u32,
         audio: Vec<f32>,
+        owner: InteractionOwner,
         recycle_tx: mpsc::SyncSender<Vec<f32>>,
     },
     Final {
@@ -39,10 +41,13 @@ pub enum SttCommand {
     Shutdown,
 }
 
+/// Callback receiving owner-explicit partial transcripts from the STT worker.
+pub type PartialEmitter = Arc<dyn Fn(u32, InteractionOwner, String) + Send + Sync>;
+
 pub struct SttActorChannels {
     pub rx: mpsc::Receiver<SttCommand>,
     pub pipeline_event_tx: Option<mpsc::Sender<VoxEvent>>,
-    pub partial_emitter: Option<Arc<dyn Fn(u32, String) + Send + Sync>>,
+    pub partial_emitter: Option<PartialEmitter>,
 }
 
 pub struct SttActorHandles {
@@ -62,7 +67,7 @@ struct WorkerState {
 struct WorkerContext<'a> {
     pub provider: &'a dyn SttProvider,
     pub pipeline_event_tx: &'a Option<mpsc::Sender<VoxEvent>>,
-    pub partial_emitter: &'a Option<Arc<dyn Fn(u32, String) + Send + Sync>>,
+    pub partial_emitter: &'a Option<PartialEmitter>,
     pub cancel_flag: &'a Arc<AtomicBool>,
 }
 
@@ -74,10 +79,10 @@ fn coalesce_partials(
 ) -> SttCommand {
     if let SttCommand::Partial {
         mut turn_id,
-        utterance_id,
+        mut utterance_id,
         mut audio,
+        mut owner,
         recycle_tx,
-        ..
     } = cmd
     {
         let mut skipped = 0;
@@ -86,9 +91,10 @@ fn coalesce_partials(
             match next_cmd {
                 SttCommand::Partial {
                     turn_id: next_tid,
+                    utterance_id: next_utterance_id,
                     audio: next_audio,
+                    owner: next_owner,
                     recycle_tx: next_recycle_tx,
-                    ..
                 } => {
                     if let Err(e) = current_recycle_tx.try_send(audio) {
                         log::warn!(
@@ -97,7 +103,9 @@ fn coalesce_partials(
                         );
                     }
                     turn_id = next_tid;
+                    utterance_id = next_utterance_id;
                     audio = next_audio;
+                    owner = next_owner;
                     current_recycle_tx = next_recycle_tx;
                     skipped += 1;
                 }
@@ -114,6 +122,7 @@ fn coalesce_partials(
             turn_id,
             utterance_id,
             audio,
+            owner,
             recycle_tx: current_recycle_tx,
         }
     } else {
@@ -122,10 +131,16 @@ fn coalesce_partials(
 }
 
 /// Dispatches a partial transcript event directly to UI via partial_emitter if changed.
-fn emit_partial_event(ctx: &WorkerContext<'_>, tid: u32, text: String, state: &mut WorkerState) {
+fn emit_partial_event(
+    ctx: &WorkerContext<'_>,
+    tid: u32,
+    owner: InteractionOwner,
+    text: String,
+    state: &mut WorkerState,
+) {
     if !text.is_empty() && text != state.last_transcript {
         if let Some(ref emitter) = ctx.partial_emitter {
-            emitter(tid, text.clone());
+            emitter(tid, owner, text.clone());
         }
         state.last_transcript = text;
     }
@@ -136,6 +151,7 @@ fn handle_partial_command(
     ctx: &WorkerContext<'_>,
     tid: u32,
     utterance_id: u32,
+    owner: InteractionOwner,
     utterance: &[f32],
     state: &mut WorkerState,
 ) {
@@ -193,7 +209,7 @@ fn handle_partial_command(
                 return;
             }
 
-            emit_partial_event(ctx, tid, text, state);
+            emit_partial_event(ctx, tid, owner, text, state);
         }
         Err(e) => {
             log::error!("[STT] Partial transcription failed: {}", e);
@@ -209,6 +225,7 @@ fn handle_stream_chunk_command(
     ctx: &WorkerContext<'_>,
     tid: u32,
     utterance_id: u32,
+    owner: InteractionOwner,
     chunk: &[f32],
     state: &mut WorkerState,
 ) {
@@ -249,7 +266,7 @@ fn handle_stream_chunk_command(
             state.stream_open = true;
             let dynamic_throttle = Duration::from_millis(STT_MIN_PARTIAL_THROTTLE_MS);
             if state.last_emit_time.elapsed() >= dynamic_throttle {
-                emit_partial_event(ctx, tid, text, state);
+                emit_partial_event(ctx, tid, owner, text, state);
                 state.last_emit_time = Instant::now();
             }
         }
@@ -440,16 +457,18 @@ fn run_worker_loop(
                 turn_id,
                 utterance_id,
                 audio,
+                owner,
             } => {
-                handle_stream_chunk_command(&ctx, turn_id, utterance_id, &audio, &mut state);
+                handle_stream_chunk_command(&ctx, turn_id, utterance_id, owner, &audio, &mut state);
             }
             SttCommand::Partial {
                 turn_id,
                 utterance_id,
                 audio,
+                owner,
                 recycle_tx,
             } => {
-                handle_partial_command(&ctx, turn_id, utterance_id, &audio, &mut state);
+                handle_partial_command(&ctx, turn_id, utterance_id, owner, &audio, &mut state);
                 if let Err(e) = recycle_tx.try_send(audio) {
                     log::warn!(
                         "[STT] Error recycling partial audio buffer on command completion: {}",
@@ -569,6 +588,7 @@ mod tests {
                 turn_id,
                 utterance_id: 0,
                 audio,
+                owner: InteractionOwner::Assistant,
                 recycle_tx,
             },
             recycle_rx,
@@ -611,6 +631,7 @@ mod tests {
             turn_id: 2,
             utterance_id: 0,
             audio: vec![],
+            owner: InteractionOwner::Assistant,
         })
         .expect("queue stream chunk");
 
@@ -665,6 +686,7 @@ mod tests {
             turn_id: 1,
             utterance_id: 0,
             audio: vec![0.0; 8],
+            owner: InteractionOwner::Assistant,
         })
         .expect("queue chunk");
         let (queued_partial, recycled) = partial(1, vec![0.5; 4]);

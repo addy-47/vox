@@ -38,9 +38,12 @@ pub fn on_ptt_start(state: &Arc<AppState>, ctx: &RoutingContext) {
 
     if current_state == InteractionState::AwaitingInput {
         log::info!("[Pipeline::Ptt] PttStart in AwaitingInput: capturing draft without interrupt");
+        let utterance_id = state.pipeline.next_utterance_id();
         if let Ok(guard) = state.engine.try_lock() {
             if let Some(ref engine) = *guard {
                 if let Err(e) = engine.vad_tx.send(VadCommand::StartWindowValidation {
+                    turn_id: state.pipeline.peek_turn_id(),
+                    utterance_id,
                     auto_stop_silence_ms: None,
                     stream_partials: false,
                     owner: InteractionOwner::Assistant,
@@ -86,9 +89,12 @@ pub fn on_ptt_start(state: &Arc<AppState>, ctx: &RoutingContext) {
 
     state.turn_metrics.start_turn(turn_id);
 
+    let utterance_id = state.pipeline.next_utterance_id();
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
             if let Err(e) = engine.vad_tx.send(VadCommand::StartWindowValidation {
+                turn_id,
+                utterance_id,
                 auto_stop_silence_ms: None,
                 stream_partials: false,
                 owner: InteractionOwner::Assistant,

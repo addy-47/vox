@@ -13,7 +13,7 @@ use crate::{
         },
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::DictationInteractionMode,
+    pipeline::dictation::{DictationInteractionMode, DictationSession},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,7 +169,7 @@ pub fn transition_harness_phase(
 }
 
 /// Routes an incoming pipeline event to canonical handlers based on snapshot context.
-fn route_event(state: &Arc<AppState>, event: VoxEvent) {
+fn route_event(state: &Arc<AppState>, session: &mut Option<DictationSession>, event: VoxEvent) {
     let ctx = RoutingContext::from_app_state(state);
     log::debug!("[Router] Routing {:?}", event);
     log::info!(
@@ -182,17 +182,23 @@ fn route_event(state: &Arc<AppState>, event: VoxEvent) {
     );
 
     match event {
-        // Dictation Track Dispatch
-        VoxEvent::PttStart { owner }
-        | VoxEvent::PttStop { owner }
-        | VoxEvent::PttCancel { owner }
-            if owner == InteractionOwner::Dictation
-                || ctx.owner == InteractionOwner::Dictation
-                || state.pipeline.dictation_state() == InteractionState::Listening =>
-        {
-            super::dictation::handle_event(state, event);
+        // Dictation Track Dispatch: strictly by event owner/identity, never
+        // by sniffing dictation_state to hijack Assistant events.
+        VoxEvent::PttToggle {
+            owner: InteractionOwner::Dictation,
         }
-        VoxEvent::SpeechStart {
+        | VoxEvent::DictationOutputComplete { .. }
+        | VoxEvent::DictationIdleTimeout { .. }
+        | VoxEvent::PttStart {
+            owner: InteractionOwner::Dictation,
+        }
+        | VoxEvent::PttStop {
+            owner: InteractionOwner::Dictation,
+        }
+        | VoxEvent::PttCancel {
+            owner: InteractionOwner::Dictation,
+        }
+        | VoxEvent::SpeechStart {
             owner: InteractionOwner::Dictation,
         }
         | VoxEvent::SpeechEnd {
@@ -206,13 +212,25 @@ fn route_event(state: &Arc<AppState>, event: VoxEvent) {
             owner: InteractionOwner::Dictation,
             ..
         } => {
-            super::dictation::handle_event(state, event);
+            super::dictation::handle_event(state, session, event);
+        }
+
+        // Assistant takeover: close any open dictation session inside the
+        // router before the Assistant session mounts (RULE-DICT-03.4).
+        VoxEvent::SessionStart { owner, session_id } => {
+            #[cfg(desktop)]
+            super::dictation::ptt::end_session_for_assistant_takeover(state, session);
+            super::assistant::handle_event(
+                state,
+                &ctx,
+                VoxEvent::SessionStart { owner, session_id },
+            );
         }
 
         // System
         VoxEvent::Error(err) => {
             if err.source.starts_with("Dictation") {
-                super::dictation::handle_event(state, VoxEvent::Error(err));
+                super::dictation::handle_event(state, session, VoxEvent::Error(err));
             } else {
                 super::assistant::error::on_error(err, state, &ctx);
             }
@@ -242,12 +260,13 @@ pub fn spawn_router(
 
             log::info!("[Router] Central VoxEvent router pump started");
 
+            let mut dictation_session: Option<DictationSession> = None;
             while let Ok(event) = event_rx.recv() {
                 if let VoxEvent::Shutdown = event {
                     log::info!("[Router] Shutdown event received. Exiting router pump.");
                     break;
                 }
-                route_event(&state, event);
+                route_event(&state, &mut dictation_session, event);
             }
 
             log::info!("[Router] Central VoxEvent router pump terminated");

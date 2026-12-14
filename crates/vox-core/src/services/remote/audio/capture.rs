@@ -163,6 +163,7 @@ impl NetworkAudioCapture {
                         turn_id,
                         utterance_id: 0,
                         audio: float_chunk.clone(),
+                        owner: InteractionOwner::Assistant,
                     });
                 }
                 self.utterance_buffer.lock().extend_from_slice(&float_chunk);

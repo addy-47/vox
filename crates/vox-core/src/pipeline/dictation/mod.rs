@@ -17,6 +17,44 @@ use crate::core::{
     state::{AppState, AppWindow, InteractionOwner, InteractionState},
 };
 
+/// Single-writer dictation session owned exclusively by the `vox-router`
+/// pump (RULE-DICT-04A). Never shared across threads.
+pub struct DictationSession {
+    pub turn_id: u32,
+    pub utterance_id: u32,
+    pub closing: bool,
+    pub idle_timer: Option<tokio::task::AbortHandle>,
+}
+
+impl DictationSession {
+    pub fn new(turn_id: u32, utterance_id: u32) -> Self {
+        Self {
+            turn_id,
+            utterance_id,
+            closing: false,
+            idle_timer: None,
+        }
+    }
+
+    pub fn matches_turn(&self, turn_id: u32) -> bool {
+        self.turn_id == turn_id
+    }
+
+    /// True when the idle timer has fired (finished) without being re-armed.
+    /// This is the sole idle-origin marker: PTT stop/toggle never finish it.
+    pub fn idle_expired(&self) -> bool {
+        self.idle_timer
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
+    }
+
+    pub fn cancel_idle_timer(&mut self) {
+        if let Some(handle) = self.idle_timer.take() {
+            handle.abort();
+        }
+    }
+}
+
 /// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Halo.
 pub fn transition_dictation(
     new_state: InteractionState,
@@ -52,21 +90,43 @@ pub fn transition_dictation(
 
 /// Main event dispatcher for the unified dictation domain.
 #[cfg(desktop)]
-pub fn handle_event(state: &Arc<AppState>, event: VoxEvent) {
+pub fn handle_event(
+    state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
+    event: VoxEvent,
+) {
     match event {
         VoxEvent::SpeechStart { .. } => speech::on_speech_start(state),
-        VoxEvent::SpeechEnd { .. } => speech::on_speech_end(state),
-        VoxEvent::PttStart { .. } => ptt::on_ptt_start(state),
-        VoxEvent::PttStop { .. } => ptt::on_ptt_stop(state),
-        VoxEvent::PttCancel { .. } => ptt::on_ptt_cancel(state),
-        VoxEvent::TranscriptFinal { turn_id, text, .. } => {
-            transcript::on_transcript_final(turn_id, text, state)
+        VoxEvent::SpeechEnd { .. } => {
+            if session.is_some() {
+                ptt::on_speech_end(state, session);
+            } else {
+                speech::on_speech_end(state);
+            }
         }
-        VoxEvent::Cancelled { turn_id, .. } => error::on_cancelled(turn_id, state),
-        VoxEvent::Error(err) => error::on_error(err, state),
+        VoxEvent::PttStart { .. } => ptt::on_ptt_start(state, session),
+        VoxEvent::PttStop { .. } => ptt::on_ptt_stop(state, session),
+        VoxEvent::PttCancel { .. } => ptt::on_ptt_cancel(state, session),
+        VoxEvent::PttToggle { .. } => ptt::on_ptt_toggle(state, session),
+        VoxEvent::DictationOutputComplete { turn_id } => {
+            ptt::on_output_complete(state, session, turn_id)
+        }
+        VoxEvent::DictationIdleTimeout { turn_id } => {
+            ptt::on_idle_timeout(state, session, turn_id)
+        }
+        VoxEvent::TranscriptFinal { turn_id, text, .. } => {
+            transcript::on_transcript_final(turn_id, text, state, session)
+        }
+        VoxEvent::Cancelled { turn_id, .. } => error::on_cancelled(turn_id, state, session),
+        VoxEvent::Error(err) => error::on_error(err, state, session),
         _ => {}
     }
 }
 
 #[cfg(not(desktop))]
-pub fn handle_event(_state: &Arc<AppState>, _event: VoxEvent) {}
+pub fn handle_event(
+    _state: &Arc<AppState>,
+    _session: &mut Option<DictationSession>,
+    _event: VoxEvent,
+) {
+}

@@ -15,7 +15,7 @@ use crate::{
         defaults::DEFAULT_TTS_SPEED,
         error::{PipelineImpact, VoxIpcError},
         events::{InteractionMode, IpcEvent, Severity, TranscriptPayload, VoxEvent},
-        state::{AppState, InteractionOwner, InteractionState},
+        state::{AppState, InteractionOwner, InteractionState, SyncEngineChannels},
     },
     monitoring::TelemetryEvent,
     persistence::{worker::spawn_persistence_worker, PersistenceEvent},
@@ -36,10 +36,7 @@ use crate::{
             LlmCommand, QWEN_MODEL_DIR, QWEN_MODEL_FILE,
         },
         memory::{ensure_embedder_loaded, is_embedder_loaded, trim_heap, unload_all_onnx_models},
-        notifications::{
-            lifecycle::dictation_live_update, notify, Action, NotificationCategory,
-            NotificationParams,
-        },
+        notifications::{notify, Action, NotificationCategory, NotificationParams},
         remote::{
             audio::{NetworkAudioCapture, NetworkAudioIngestor, NetworkAudioSink},
             session::RemoteLinkState,
@@ -371,13 +368,9 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
         )
     };
 
-    let partial_owner = Arc::clone(&state.owner);
     let partial_sink = Arc::clone(&state.event_sink);
-    let partial_alert_sink = Arc::clone(&state.alert_sink);
-    let partial_activity = Arc::clone(&state.pipeline.dictation_last_activity_ms);
-    let partial_emitter = Some(Arc::new(move |turn_id: u32, text: String| {
-        let owner: InteractionOwner = partial_owner.load(Ordering::Relaxed).into();
-
+    let partial_feedback = Arc::clone(&state.dictation_feedback);
+    let partial_emitter = Some(Arc::new(move |turn_id: u32, owner: InteractionOwner, text: String| {
         let target = target_window(owner);
         log::debug!(
             "[STT::Partial::Trace] turn={} owner={:?} target={} chars={}",
@@ -399,16 +392,11 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
             );
         }
         if owner == InteractionOwner::Dictation {
-            // Speech activity for the rolling session idle clock
-            // (RULE-DICT-03): partials stream throughout speech.
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            partial_activity.store(now_ms, Ordering::Relaxed);
-            dictation_live_update(&text, &partial_alert_sink);
+            // FIFO feedback actor enqueue only (RULE-NOTIF-08): the STT
+            // worker thread never spawns notification subprocesses.
+            partial_feedback.update_partial(turn_id, text);
         }
-    }) as Arc<dyn Fn(u32, String) + Send + Sync>);
+    }) as Arc<dyn Fn(u32, InteractionOwner, String) + Send + Sync>);
 
     let stt_channels = SttActorChannels {
         rx: stt_rx,
@@ -430,6 +418,11 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let orchestrator_handle = spawn_router(Arc::clone(state), vox_event_rx)?;
     let route_watcher_handle =
         spawn_audio_route_watcher(vad_tx.clone(), Arc::clone(&state.pipeline.engine_shutdown));
+
+    *state.sync_engine_channels.lock() = Some(SyncEngineChannels {
+        vad_tx: vad_tx.clone(),
+        stt_tx: stt_tx.clone(),
+    });
 
     *lock = Some(VoxEngine {
         audio_stream,
@@ -473,7 +466,13 @@ pub async fn stop_audio_engine(state: &AppState) -> Result<(), String> {
         .pipeline
         .engine_shutdown
         .store(true, Ordering::Relaxed);
-    state.pipeline.set_state(InteractionState::Idle);
+    *state.sync_engine_channels.lock() = None;
+    if state.pipeline.state() == InteractionState::Sleeping {
+        // RULE-DICT-04: idle STT/capture unload preserves Assistant Sleeping.
+        log::info!("[Core::Engine] Preserving Sleeping state during engine unload");
+    } else {
+        state.pipeline.set_state(InteractionState::Idle);
+    }
     state.tasks.clear_event_tx();
     *state.event_tx.lock() = None;
 
@@ -535,6 +534,11 @@ pub async fn restart_engine_inner(
         .map_err(VoxIpcError::Engine)?;
 
     if reengage_session {
+        if active_session_id.is_some()
+            && state.pipeline.state() == InteractionState::Sleeping
+        {
+            state.pipeline.set_state(InteractionState::Idle);
+        }
         if let Some(sid) = active_session_id {
             log::info!(
                 "[Core::Engine] Re-engaging active session {} post-restart",

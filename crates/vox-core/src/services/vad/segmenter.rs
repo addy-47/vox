@@ -283,6 +283,7 @@ pub fn accumulate_speech_frames(
     chunk: &[f32],
     state: &mut VadActorState,
     stt_tx: &mpsc::Sender<SttCommand>,
+    owner: InteractionOwner,
 ) {
     state.utterance_buffer.extend_from_slice(chunk);
     state.samples_since_partial += chunk.len();
@@ -294,6 +295,7 @@ pub fn accumulate_speech_frames(
         turn_id: state.current_turn_id,
         utterance_id: state.bound_utterance_id.unwrap_or(0),
         audio: chunk.to_vec(),
+        owner,
     }) {
         log::warn!("[VAD Actor] Failed to send streaming chunk to STT: {}", e);
     }
@@ -310,6 +312,7 @@ pub fn process_continuous_segmentation(
     vox_event_tx: Option<&mpsc::Sender<VoxEvent>>,
 ) {
     let vad_detected = vad.predict(chunk);
+    let owner: InteractionOwner = handles.owner_atomic.load(Ordering::Relaxed).into();
     let interaction_state = InteractionState::from(handles.state_atomic.load(Ordering::Relaxed));
 
     if !state.in_speech {
@@ -347,7 +350,7 @@ pub fn process_continuous_segmentation(
             if state.onset_score >= required_onset_score {
                 handle_speech_start(state, handles, stt_tx, vox_event_tx);
                 state.voiced_samples += chunk.len();
-                accumulate_speech_frames(chunk, state, stt_tx);
+                accumulate_speech_frames(chunk, state, stt_tx, owner);
             } else {
                 state.pre_roll_buffer.push(chunk);
             }
@@ -378,7 +381,7 @@ pub fn process_continuous_segmentation(
             state.active_frames += 1;
             state.inactive_frames = 0;
             state.voiced_samples += chunk.len();
-            accumulate_speech_frames(chunk, state, stt_tx);
+            accumulate_speech_frames(chunk, state, stt_tx, owner);
         } else {
             state.inactive_frames += 1;
             state.active_frames = 0;
@@ -408,7 +411,7 @@ pub fn process_continuous_segmentation(
                 handle_speech_end(vad, state, handles, stt_tx, vox_event_tx);
                 state.pre_roll_buffer.push(chunk);
             } else {
-                accumulate_speech_frames(chunk, state, stt_tx);
+                accumulate_speech_frames(chunk, state, stt_tx, owner);
                 if state.inactive_frames > base_end_frames.saturating_sub(20) {
                     state.pre_roll_buffer.push(chunk);
                 }
@@ -450,6 +453,7 @@ pub fn process_windowed_validation(
             turn_id: state.current_turn_id,
             utterance_id: state.bound_utterance_id.unwrap_or(0),
             audio: chunk.to_vec(),
+            owner: state.window_owner,
         }) {
             log::warn!("[VAD Actor] Failed to send windowed chunk to STT: {}", e);
         }
@@ -478,10 +482,17 @@ fn check_window_autostop(state: &mut VadActorState, vox_event_tx: Option<&mpsc::
         silence_samples as f32 / VAD_INPUT_SAMPLE_RATE as f32
     );
     if let Some(tx) = vox_event_tx {
-        if let Err(e) = tx.send(VoxEvent::PttStop {
-            owner: state.window_owner,
-        }) {
-            log::warn!("[VAD Actor] Failed to send auto-stop PttStop event: {}", e);
+        let event = if state.window_owner == InteractionOwner::Dictation {
+            VoxEvent::SpeechEnd {
+                owner: state.window_owner,
+            }
+        } else {
+            VoxEvent::PttStop {
+                owner: state.window_owner,
+            }
+        };
+        if let Err(e) = tx.send(event) {
+            log::warn!("[VAD Actor] Failed to send auto-stop event: {}", e);
         }
     }
 }
@@ -609,6 +620,7 @@ mod tests {
                     turn_id,
                     utterance_id: 1,
                     audio: self.state.utterance_buffer.clone(),
+                    owner: InteractionOwner::Assistant,
                 });
             }
         }
@@ -909,6 +921,7 @@ mod tests {
         state.window_sample_offset = 50_000;
         state.window_last_speech_sample = 20_000;
         state.window_autostop_silence_ms = Some(1200);
+        state.window_owner = InteractionOwner::Assistant;
 
         let (tx, rx) = mpsc::channel();
         check_window_autostop(&mut state, Some(&tx));

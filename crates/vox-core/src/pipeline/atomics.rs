@@ -23,18 +23,8 @@ pub struct PipelineAtomics {
     pub state_tx: tokio::sync::watch::Sender<InteractionState>,
     pub state_rx: tokio::sync::watch::Receiver<InteractionState>,
     pub dictation_state_atomic: Arc<AtomicU32>,
-    /// True between PTT session open (hotkey start) and session end.
-    pub dictation_session_open: Arc<AtomicBool>,
-    /// Toggle-off/hold-release/idle-end requested while an utterance is
-    /// still finalizing; consumed at utterance completion (RULE-DICT-03).
-    pub dictation_session_end_pending: Arc<AtomicBool>,
-    /// Last speech activity (unix ms): session open, speech onsets via
-    /// partials, utterance finalize. Drives the rolling idle watcher.
-    pub dictation_last_activity_ms: Arc<AtomicU64>,
-    /// Set when the current session end was driven by idle expiry (vs
-    /// user toggle/release): suppresses the "No Speech Detected" card
-    /// for the empty-window finalize that expiry produces.
-    pub dictation_ended_by_idle: Arc<AtomicBool>,
+    pub dictation_state_tx: tokio::sync::watch::Sender<InteractionState>,
+    pub dictation_state_rx: tokio::sync::watch::Receiver<InteractionState>,
     pub ingestion_gate: Arc<AtomicBool>,
     pub is_playback_muted: Arc<AtomicBool>,
     pub is_mic_muted: Arc<AtomicBool>,
@@ -66,6 +56,13 @@ impl PipelineAtomics {
     /// — construction is the only correct place, before any reader exists.
     pub fn new(dictation_enabled: bool) -> Self {
         let (state_tx, state_rx) = tokio::sync::watch::channel(InteractionState::Idle);
+        let initial_dictation_state = if dictation_enabled {
+            InteractionState::Ready
+        } else {
+            InteractionState::Idle
+        };
+        let (dictation_state_tx, dictation_state_rx) =
+            tokio::sync::watch::channel(initial_dictation_state);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -82,16 +79,10 @@ impl PipelineAtomics {
             state_tx,
             state_rx,
             dictation_state_atomic: Arc::new(AtomicU32::new(
-                if dictation_enabled {
-                    InteractionState::Ready as u32
-                } else {
-                    InteractionState::Idle as u32
-                },
+                initial_dictation_state as u32
             )),
-            dictation_session_open: Arc::new(AtomicBool::new(false)),
-            dictation_session_end_pending: Arc::new(AtomicBool::new(false)),
-            dictation_last_activity_ms: Arc::new(AtomicU64::new(0)),
-            dictation_ended_by_idle: Arc::new(AtomicBool::new(false)),
+            dictation_state_tx,
+            dictation_state_rx,
             ingestion_gate: Arc::new(AtomicBool::new(false)),
             is_playback_muted: Arc::new(AtomicBool::new(false)),
             is_mic_muted: Arc::new(AtomicBool::new(false)),
@@ -170,6 +161,17 @@ impl PipelineAtomics {
         self.dictation_state_atomic
             .store(new_state as u32, Ordering::SeqCst);
         self.update_ingestion_gate();
+        if let Err(e) = self.dictation_state_tx.send(new_state) {
+            log::warn!(
+                "[Pipeline::DictationState] Failed to broadcast state to observers: {}",
+                e
+            );
+        }
+    }
+
+    /// Subscribes to the broadcast dictation state channel for multi-consumer fanout.
+    pub fn subscribe_dictation_state(&self) -> tokio::sync::watch::Receiver<InteractionState> {
+        self.dictation_state_tx.subscribe()
     }
 
     /// Returns a clone of the current turn's cancellation token.
@@ -254,16 +256,6 @@ impl PipelineAtomics {
     /// Returns the current utterance ID without incrementing.
     pub fn peek_utterance_id(&self) -> u32 {
         self.utterance_id.load(Ordering::Relaxed)
-    }
-
-    /// Stamps the dictation rolling-idle activity clock to now (unix ms).
-    pub fn touch_dictation_activity(&self) {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        self.dictation_last_activity_ms
-            .store(now_ms, Ordering::Relaxed);
     }
 
     /// Allocates a new turn, clearing per-turn latches and installing fresh tokens.

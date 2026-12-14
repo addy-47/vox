@@ -1,81 +1,152 @@
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, RwLock};
 
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use super::{notify, Action, NotificationCategory, NotificationParams};
 use crate::{
     config::VoxSettings,
-    core::{
-        events::{AlertSink, EventSink, Severity},
-    },
+    core::events::{AlertSink, EventSink, Severity},
     persistence::VoxDb,
 };
 
-/// Resident lifecycle card slot: server-assigned id (0 = none) plus a
-/// generation incremented on every successful `dictation_listening`
-/// store. One mutex serializes check/load/update/clear (terminal) and
-/// bump/store (listening) so no interleaving can let a stale terminal
-/// overwrite or clear a newer card. Lock discipline: this mutex is
-/// never held across an `.await` and never nested with
-/// `LIFECYCLE_LAST_PARTIAL` (listening resets that gate only after
-/// dropping this lock; live-update snapshots under this lock, drops
-/// it, then takes the partial gate).
-struct LifecycleCardState {
-    generation: u64,
-    id: u32,
-}
-
-static LIFECYCLE_CARD: Mutex<LifecycleCardState> = Mutex::new(LifecycleCardState {
-    generation: 0,
-    id: 0,
-});
-
-fn lock_card() -> MutexGuard<'static, LifecycleCardState> {
-    LIFECYCLE_CARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Current lifecycle card generation (capture before spawning a
-/// terminal card so stale terminals can be recognized).
-pub fn current_card_generation() -> u64 {
-    lock_card().generation
-}
-
-/// Pure stale check: a terminal captured at `captured` is stale once
-/// the generation has moved on.
-fn terminal_is_stale(captured: u64, current: u64) -> bool {
-    captured != current
-}
 /// Expiry keeping the lifecycle card resident until replaced.
 const LIFECYCLE_RESIDENT_MS: u64 = 30_000;
 /// Correlation key shared by every card in one dictation lifecycle.
 const LIFECYCLE_GROUP_KEY: &str = "dictation:lifecycle";
+/// Maximum characters of a live partial shown on the lifecycle card.
+const MAX_SNIPPET_CHARS: usize = 240;
 
-/// Content of one Transient lifecycle card delivered through the front door.
-pub struct LifecycleCard<'a> {
-    /// Card title (may carry a leading status glyph).
-    pub title: &'a str,
-    /// Card body (supports Pango `<b>` markup on Linux).
-    pub message: &'a str,
-    /// Visual urgency of the card.
+/// Owned content of one Transient lifecycle card delivered through the front door.
+#[derive(Debug, Clone)]
+pub struct FeedbackCard {
+    pub title: String,
+    pub message: String,
     pub severity: Severity,
-    /// Resident expiry in milliseconds.
     pub duration_ms: u64,
 }
 
-/// Starts the persistent dictation lifecycle card in Listening state.
-pub async fn dictation_listening(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-) {
+/// FIFO command processed sequentially by the single feedback worker.
+#[derive(Debug, Clone)]
+pub enum FeedbackCmd {
+    ShowListening { turn_id: u32 },
+    ShowTranscribing { turn_id: u32 },
+    UpdatePartial { turn_id: u32, text: String },
+    ShowTerminal { turn_id: u32, card: FeedbackCard },
+    SessionEnded { turn_id: u32 },
+}
 
-    let auto_stop_ms = settings
+/// Instance-owned FIFO dictation feedback actor (RULE-DICT-05, RULE-NOTIF-08).
+///
+/// One tokio worker owns the active session turn, the resident replaceable
+/// card id, and the last-forwarded partial. Callers on audio, STT, and router
+/// threads only enqueue commands; subprocess dispatch runs in `spawn_blocking`
+/// inside the worker so card updates stay strictly ordered off the hot paths.
+pub struct DictationFeedbackActor {
+    tx: UnboundedSender<FeedbackCmd>,
+}
+
+struct WorkerDeps {
+    settings: Arc<RwLock<VoxSettings>>,
+    event_sink: Arc<dyn EventSink>,
+    alert_sink: Arc<dyn AlertSink>,
+    db: Arc<VoxDb>,
+}
+
+#[derive(Default)]
+struct WorkerState {
+    active_turn: Option<u32>,
+    resident_id: u32,
+    last_partial: Option<String>,
+}
+
+impl DictationFeedbackActor {
+    /// Spawns the sequential feedback worker on the given runtime handle.
+    pub fn spawn(
+        settings: Arc<RwLock<VoxSettings>>,
+        event_sink: Arc<dyn EventSink>,
+        alert_sink: Arc<dyn AlertSink>,
+        db: Arc<VoxDb>,
+        runtime_handle: tokio::runtime::Handle,
+    ) -> Arc<Self> {
+        let (tx, mut rx) = unbounded_channel::<FeedbackCmd>();
+        let deps = WorkerDeps {
+            settings,
+            event_sink,
+            alert_sink,
+            db,
+        };
+        runtime_handle.spawn(async move {
+            let mut state = WorkerState::default();
+            while let Some(cmd) = rx.recv().await {
+                handle_cmd(cmd, &mut state, &deps).await;
+            }
+            log::info!("[Dictation::Feedback] Feedback worker exited");
+        });
+        Arc::new(Self { tx })
+    }
+
+    fn send(&self, cmd: FeedbackCmd) {
+        if let Err(e) = self.tx.send(cmd) {
+            log::warn!("[Dictation::Feedback] Failed to enqueue feedback command: {}", e);
+        }
+    }
+
+    pub fn show_listening(&self, turn_id: u32) {
+        self.send(FeedbackCmd::ShowListening { turn_id });
+    }
+
+    pub fn show_transcribing(&self, turn_id: u32) {
+        self.send(FeedbackCmd::ShowTranscribing { turn_id });
+    }
+
+    pub fn update_partial(&self, turn_id: u32, text: impl Into<String>) {
+        self.send(FeedbackCmd::UpdatePartial {
+            turn_id,
+            text: text.into(),
+        });
+    }
+
+    pub fn show_terminal(&self, turn_id: u32, card: FeedbackCard) {
+        self.send(FeedbackCmd::ShowTerminal { turn_id, card });
+    }
+
+    pub fn session_ended(&self, turn_id: u32) {
+        self.send(FeedbackCmd::SessionEnded { turn_id });
+    }
+}
+
+async fn handle_cmd(cmd: FeedbackCmd, state: &mut WorkerState, deps: &WorkerDeps) {
+    match cmd {
+        FeedbackCmd::ShowListening { turn_id } => show_listening(turn_id, state, deps).await,
+        FeedbackCmd::ShowTranscribing { turn_id } => {
+            show_transcribing(turn_id, state, deps).await
+        }
+        FeedbackCmd::UpdatePartial { turn_id, text } => {
+            update_partial(turn_id, &text, state, deps).await
+        }
+        FeedbackCmd::ShowTerminal { turn_id, card } => {
+            show_terminal(turn_id, &card, state, deps).await
+        }
+        FeedbackCmd::SessionEnded { turn_id } => {
+            if state.active_turn == Some(turn_id) {
+                state.active_turn = None;
+                state.resident_id = 0;
+                state.last_partial = None;
+            }
+        }
+    }
+}
+
+async fn show_listening(turn_id: u32, state: &mut WorkerState, deps: &WorkerDeps) {
+    state.active_turn = Some(turn_id);
+    state.last_partial = None;
+    state.resident_id = 0;
+
+    let auto_stop_ms = deps
+        .settings
         .read()
         .map(|s| s.dictation.silence_auto_stop_ms)
         .unwrap_or(1200);
-
     let auto_stop_text = if auto_stop_ms > 0 {
         format!(
             " · a {:.1}s pause auto-finishes",
@@ -84,19 +155,22 @@ pub async fn dictation_listening(
     } else {
         String::new()
     };
-
-    let title = "Dictation";
     let message = format!("Listening... Speak clearly{}", auto_stop_text);
-    let server_id = alert_sink.show_replaceable(title, &message, Severity::Info, LIFECYCLE_RESIDENT_MS);
+
+    let server_id = show_replaceable_blocking(
+        Arc::clone(&deps.alert_sink),
+        "Dictation",
+        &message,
+        Severity::Info,
+        LIFECYCLE_RESIDENT_MS,
+    )
+    .await;
     if server_id == 0 {
         notify_transient(
-            settings,
-            event_sink,
-            alert_sink,
-            db,
-            LifecycleCard {
-                title,
-                message: &message,
+            deps,
+            &FeedbackCard {
+                title: "Dictation".to_string(),
+                message: message.clone(),
                 severity: Severity::Info,
                 duration_ms: LIFECYCLE_RESIDENT_MS,
             },
@@ -104,191 +178,139 @@ pub async fn dictation_listening(
         .await;
         return;
     }
-    {
-        let mut card = lock_card();
-        card.generation += 1;
-        card.id = server_id;
+    state.resident_id = server_id;
+}
+
+async fn show_transcribing(turn_id: u32, state: &mut WorkerState, deps: &WorkerDeps) {
+    if state.active_turn.is_some_and(|active| active != turn_id) {
+        log::debug!(
+            "[Dictation::Feedback] Skipping stale transcribing card for turn {} (active {:?})",
+            turn_id,
+            state.active_turn
+        );
+        return;
     }
-    if let Ok(mut last) = LIFECYCLE_LAST_PARTIAL.lock() {
-        *last = None;
+    let card = FeedbackCard {
+        title: "Dictation".to_string(),
+        message: "Transcribing......".to_string(),
+        severity: Severity::Info,
+        duration_ms: 5000,
+    };
+    if state.resident_id != 0 {
+        update_replaceable_blocking(
+            Arc::clone(&deps.alert_sink),
+            state.resident_id,
+            &card.title,
+            &card.message,
+            card.severity,
+            card.duration_ms,
+        )
+        .await;
+    } else {
+        notify_transient(deps, &card).await;
     }
 }
 
-/// Last partial text forwarded to the lifecycle card (change gate).
-static LIFECYCLE_LAST_PARTIAL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// Refreshes the lifecycle card with the latest live partial text,
-/// only when the text changed since the last forward and a card id is
-/// stored. Synchronous and database-free, so OS worker threads may
-/// call it directly.
-pub fn dictation_live_update(partial_text: &str, alert_sink: &Arc<dyn AlertSink>) {
-    let server_id = lock_card().id;
-    if server_id == 0 || partial_text.trim().is_empty() {
+async fn update_partial(turn_id: u32, text: &str, state: &mut WorkerState, deps: &WorkerDeps) {
+    if state.active_turn != Some(turn_id) || state.resident_id == 0 || text.trim().is_empty() {
         return;
     }
-    {
-        let mut last = LIFECYCLE_LAST_PARTIAL
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last.as_deref() == Some(partial_text) {
-            return;
-        }
-        *last = Some(partial_text.to_string());
+    if state.last_partial.as_deref() == Some(text) {
+        return;
     }
-    let snippet = truncate_partial(partial_text);
-    let body = format!("\"{}\"", snippet);
-    alert_sink.update_replaceable(
-        server_id,
+    state.last_partial = Some(text.to_string());
+    let body = format!("\"{}\"", truncate_partial(text));
+    update_replaceable_blocking(
+        Arc::clone(&deps.alert_sink),
+        state.resident_id,
         "Listening...",
         &body,
         Severity::Info,
         LIFECYCLE_RESIDENT_MS,
-    );
-}
-
-/// Replaces the lifecycle card with the Transcribing state.
-/// `generation` is captured at spawn creation: a stale transcribing
-/// card (a newer Listening card has stored since) skips entirely so it
-/// cannot overwrite the live card's content. The no-card fallback to
-/// transient notify is unchanged when generation is current.
-pub async fn dictation_transcribing(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-    generation: u64,
-) {
-    replace_or_notify(
-        settings,
-        event_sink,
-        alert_sink,
-        db,
-        LifecycleCard {
-            title: "Dictation",
-            message: "Transcribing......",
-            severity: Severity::Info,
-            duration_ms: 5000,
-        },
-        Some(generation),
     )
     .await;
 }
 
-/// Replaces the lifecycle card with a terminal state and releases it.
-/// `generation` must be captured at terminal-spawn creation (see
-/// `current_card_generation`): if a newer listening card has stored
-/// since, this terminal is stale and skips both update and clear so it
-/// cannot overwrite or id-clear the live card.
-pub async fn dictation_terminal(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-    card: LifecycleCard<'_>,
-    generation: u64,
+async fn show_terminal(
+    turn_id: u32,
+    card: &FeedbackCard,
+    state: &mut WorkerState,
+    deps: &WorkerDeps,
 ) {
-    // Serialized phase: stale check, resident-id load, sync update, and
-    // clear all happen inside one lock hold — a listening bump+store
-    // cannot interleave. The id==0 fallback awaits outside the lock and
-    // re-checks generation before clearing.
-    enum TerminalAction {
-        Stale,
-        Fallback,
-        Updated,
+    if state.active_turn.is_some_and(|active| active != turn_id) {
+        log::debug!(
+            "[Dictation::Feedback] Skipping stale terminal card for turn {} (active {:?})",
+            turn_id,
+            state.active_turn
+        );
+        return;
     }
-    let action = {
-        let mut state = lock_card();
-        if terminal_is_stale(generation, state.generation) {
-            log::debug!(
-                "[Dictation::Lifecycle] Skipping stale terminal card (captured generation {}, current {})",
-                generation,
-                state.generation
-            );
-            TerminalAction::Stale
-        } else if state.id == 0 {
-            TerminalAction::Fallback
-        } else {
-            alert_sink.update_replaceable(
-                state.id,
-                card.title,
-                card.message,
-                card.severity,
-                card.duration_ms,
-            );
-            state.id = 0;
-            TerminalAction::Updated
-        }
-    };
-    if matches!(action, TerminalAction::Fallback) {
-        notify_transient(settings, event_sink, alert_sink, db, card).await;
-        let mut state = lock_card();
-        if !terminal_is_stale(generation, state.generation) {
-            state.id = 0;
-        }
+    if state.resident_id != 0 {
+        let resident_id = state.resident_id;
+        state.resident_id = 0;
+        update_replaceable_blocking(
+            Arc::clone(&deps.alert_sink),
+            resident_id,
+            &card.title,
+            &card.message,
+            card.severity,
+            card.duration_ms,
+        )
+        .await;
+    } else {
+        notify_transient(deps, card).await;
     }
 }
 
-/// Replaces the resident lifecycle card, falling back to the front door when no card exists.
-/// When `generation` is `Some`, the (id, generation) snapshot is taken
-/// under the card lock and a stale generation skips everything — the
-/// single guarded path shared by transcribing cards.
-async fn replace_or_notify(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-    card: LifecycleCard<'_>,
-    generation: Option<u64>,
+/// Runs the synchronous replaceable-card show on a blocking thread.
+async fn show_replaceable_blocking(
+    alert_sink: Arc<dyn AlertSink>,
+    title: &str,
+    message: &str,
+    severity: Severity,
+    duration_ms: u64,
+) -> u32 {
+    let title = title.to_string();
+    let message = message.to_string();
+    tokio::task::spawn_blocking(move || {
+        alert_sink.show_replaceable(&title, &message, severity, duration_ms)
+    })
+    .await
+    .unwrap_or(0)
+}
+
+/// Runs the synchronous replaceable-card update on a blocking thread.
+async fn update_replaceable_blocking(
+    alert_sink: Arc<dyn AlertSink>,
+    server_id: u32,
+    title: &str,
+    message: &str,
+    severity: Severity,
+    duration_ms: u64,
 ) {
-    let (active, current_generation) = {
-        let state = lock_card();
-        (state.id, state.generation)
-    };
-    if let Some(captured) = generation {
-        if terminal_is_stale(captured, current_generation) {
-            log::debug!(
-                "[Dictation::Lifecycle] Skipping stale transcribing card (captured generation {}, current {})",
-                captured,
-                current_generation
-            );
-            return;
-        }
-    }
-    if active == 0 {
-        notify_transient(settings, event_sink, alert_sink, db, card).await;
-        return;
-    }
-    alert_sink.update_replaceable(
-        active,
-        card.title,
-        card.message,
-        card.severity,
-        card.duration_ms,
-    );
+    let title = title.to_string();
+    let message = message.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        alert_sink.update_replaceable(server_id, &title, &message, severity, duration_ms);
+    })
+    .await;
 }
 
 /// Routes a dictation Transient card through the universal front door.
-/// Transient impact always resolves to ToastOnly with drawer elevation on dispatch failure.
-async fn notify_transient(
-    _settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-    card: LifecycleCard<'_>,
-) {
+async fn notify_transient(deps: &WorkerDeps, card: &FeedbackCard) {
     let params = NotificationParams {
         group_key: Some(LIFECYCLE_GROUP_KEY),
         category: NotificationCategory::Dictation,
         severity: card.severity,
         impact: None,
         action: Action::Transient,
-        title: card.title,
-        message: card.message,
+        title: &card.title,
+        message: &card.message,
         session_id: None,
         metadata: None,
         duration_ms: Some(card.duration_ms),
     };
-    if let Err(e) = notify(event_sink, alert_sink, db, params).await {
+    if let Err(e) = notify(&deps.event_sink, &deps.alert_sink, &deps.db, params).await {
         log::warn!(
             "[Notification::Lifecycle] Front-door dispatch failed: {}",
             e
@@ -296,26 +318,8 @@ async fn notify_transient(
     }
 }
 
-#[cfg(test)]
-mod generation_tests {
-    use super::terminal_is_stale;
-
-    #[test]
-    fn stale_terminal_skips_when_generation_moved_on() {
-        assert!(terminal_is_stale(3, 4));
-        assert!(terminal_is_stale(0, 1));
-    }
-
-    #[test]
-    fn current_terminal_proceeds_when_generation_unchanged() {
-        assert!(!terminal_is_stale(4, 4));
-        assert!(!terminal_is_stale(0, 0));
-    }
-}
-
 /// Truncates live partial text to a notification-friendly snippet.
 fn truncate_partial(text: &str) -> String {
-    const MAX_SNIPPET_CHARS: usize = 240;
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= MAX_SNIPPET_CHARS {
         text.to_string()

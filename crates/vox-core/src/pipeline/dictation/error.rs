@@ -7,15 +7,21 @@ use crate::{
         events::Severity,
         state::{AppState, InteractionState},
     },
-    pipeline::dictation::transition_dictation,
+    pipeline::dictation::{transition_dictation, DictationSession},
     services::{
         self,
         notifications::{Action, NotificationCategory, NotificationParams},
     },
 };
 
+fn clear_session(session: &mut Option<DictationSession>) {
+    if let Some(mut active) = session.take() {
+        active.cancel_idle_timer();
+    }
+}
+
 /// Logs dictation errors, updates halo state, and handles recovery per 2D Error Classification.
-pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
+pub fn on_error(err: PipelineError, state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     log::error!(
         "[Dictation::Error] Error on turn {} (impact: {:?}): {}",
         err.turn_id,
@@ -30,14 +36,7 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
             // Degraded dictation or None (e.g. transliteration dropped): No state change
         }
         PipelineImpact::TurnAborted => {
-            state
-                .pipeline
-                .dictation_session_open
-                .store(false, std::sync::atomic::Ordering::SeqCst);
-            state
-                .pipeline
-                .dictation_session_end_pending
-                .store(false, std::sync::atomic::Ordering::SeqCst);
+            clear_session(session);
             // Transient STT recovery: if dictation remains enabled, transition back to Ready.
             if was_idle {
                 transition_dictation(InteractionState::Idle, state);
@@ -46,14 +45,7 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
             }
         }
         PipelineImpact::SessionHalted => {
-            state
-                .pipeline
-                .dictation_session_open
-                .store(false, std::sync::atomic::Ordering::SeqCst);
-            state
-                .pipeline
-                .dictation_session_end_pending
-                .store(false, std::sync::atomic::Ordering::SeqCst);
+            clear_session(session);
             transition_dictation(InteractionState::Error, state);
         }
     }
@@ -97,22 +89,15 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
 }
 
 /// Handles cancellation event and resets state machine to Ready.
-pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>) {
+pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     log::info!(
         "[Dictation::Error] Interaction cancelled on turn {}",
         turn_id
     );
-    state
-        .pipeline
-        .dictation_session_open
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_session_end_pending
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_ended_by_idle
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let ended_turn = session.as_ref().map(|active| active.turn_id);
+    clear_session(session);
+    if let Some(ended_turn) = ended_turn {
+        state.dictation_feedback.session_ended(ended_turn);
+    }
     transition_dictation(InteractionState::Ready, state);
 }

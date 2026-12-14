@@ -16,19 +16,34 @@ use crate::{
             input::{create_input_adapter, is_permission_denied, SystemInputAdapter},
             session::{paste_transport, PasteTransport},
         },
-        notifications::lifecycle::{self, LifecycleCard},
+        notifications::lifecycle::{DictationFeedbackActor, FeedbackCard},
     },
 };
 
+/// Bundled inputs for one transcript routing operation.
+pub struct RouteTranscriptRequest<'a> {
+    pub settings: &'a Arc<RwLock<VoxSettings>>,
+    pub event_sink: &'a Arc<dyn EventSink>,
+    pub alert_sink: &'a Arc<dyn AlertSink>,
+    pub db: &'a VoxDb,
+    pub feedback: &'a DictationFeedbackActor,
+    pub turn_id: u32,
+    pub text: &'a str,
+    pub output_mode: DictationOutputMode,
+}
+
 /// Routes a completed transcript to the configured OS output destination (Clipboard or OS Paste).
-pub async fn route_transcript(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    text: &str,
-    output_mode: DictationOutputMode,
-    db: &VoxDb,
-) -> Result<(), DictationError> {
+pub async fn route_transcript(request: RouteTranscriptRequest<'_>) -> Result<(), DictationError> {
+    let RouteTranscriptRequest {
+        settings: _,
+        event_sink: _,
+        alert_sink: _,
+        db: _,
+        feedback,
+        turn_id,
+        text,
+        output_mode,
+    } = request;
     log::info!(
         "[Dictation::Trace] OutputRouter routing transcript ({} chars) to mode: {:?}",
         text.len(),
@@ -36,8 +51,10 @@ pub async fn route_transcript(
     );
 
     match output_mode {
-        DictationOutputMode::Clipboard => dispatch_to_clipboard(settings, event_sink, alert_sink, db, text).await,
-        DictationOutputMode::Paste => dispatch_to_paste(settings, event_sink, alert_sink, db, text).await,
+        DictationOutputMode::Clipboard => dispatch_to_clipboard(feedback, turn_id, text),
+        DictationOutputMode::Paste => {
+            dispatch_to_paste(feedback, turn_id, text).await
+        }
         DictationOutputMode::Stdout => {
             // Event-only mode: the transcript already reaches the host via
             // IpcEvent::TranscriptFinal; no injection, no clipboard writes.
@@ -50,11 +67,9 @@ pub async fn route_transcript(
 }
 
 /// Sets transcript directly on system clipboard and notifies user.
-async fn dispatch_to_clipboard(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
+fn dispatch_to_clipboard(
+    feedback: &DictationFeedbackActor,
+    turn_id: u32,
     text: &str,
 ) -> Result<(), DictationError> {
     log::info!(
@@ -66,22 +81,15 @@ async fn dispatch_to_clipboard(
         "[Dictation::Trace] OutputRouter: Successfully wrote transcript to system clipboard."
     );
     let snippet = format_paste_snippet(text);
-    let msg = format!("\"{}\" (press Ctrl+V to paste)", snippet);
-    let generation = lifecycle::current_card_generation();
-    lifecycle::dictation_terminal(
-        settings,
-        event_sink,
-        alert_sink,
-        db,
-        LifecycleCard {
-            title: "Saved to Clipboard",
-            message: &msg,
+    feedback.show_terminal(
+        turn_id,
+        FeedbackCard {
+            title: "Saved to Clipboard".to_string(),
+            message: format!("\"{}\" (press Ctrl+V to paste)", snippet),
             severity: Severity::Info,
             duration_ms: 3000,
         },
-        generation,
-    )
-    .await;
+    );
     Ok(())
 }
 
@@ -90,10 +98,8 @@ async fn dispatch_to_clipboard(
 /// keyboard and the clipboard is never read or written; everywhere else
 /// the established clipboard + synthetic Ctrl+V contract applies unchanged.
 async fn dispatch_to_paste(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
+    feedback: &DictationFeedbackActor,
+    turn_id: u32,
     text: &str,
 ) -> Result<(), DictationError> {
     let input_adapter = create_input_adapter();
@@ -105,7 +111,7 @@ async fn dispatch_to_paste(
             );
             match input_adapter.type_text(text) {
                 Ok(()) => {
-                    notify_pasted(settings, event_sink, alert_sink, db, text).await;
+                    notify_pasted(feedback, turn_id, text);
                     Ok(())
                 }
                 Err(e) => {
@@ -120,14 +126,11 @@ async fn dispatch_to_paste(
                         );
                     }
                     notify_saved_to_clipboard(
-                        settings,
-                        event_sink,
-                        alert_sink,
-                        db,
+                        feedback,
+                        turn_id,
                         text,
                         is_permission_denied(&e),
-                    )
-                    .await;
+                    );
                     Err(e)
                 }
             }
@@ -137,42 +140,27 @@ async fn dispatch_to_paste(
                 "[Dictation::Trace] OutputRouter: transport=clipboard_keystroke {} chars",
                 text.chars().count()
             );
-            dispatch_to_paste_with_adapter(settings, event_sink, alert_sink, db, text, input_adapter.as_ref()).await
+            dispatch_to_paste_with_adapter(feedback, turn_id, text, input_adapter.as_ref()).await
         }
     }
 }
 
-async fn notify_pasted(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
-    text: &str,
-) {
+fn notify_pasted(feedback: &DictationFeedbackActor, turn_id: u32, text: &str) {
     let snippet = format_paste_snippet(text);
-    let msg = format!("\"{}\"", snippet);
-    let generation = lifecycle::current_card_generation();
-    lifecycle::dictation_terminal(
-        settings,
-        event_sink,
-        alert_sink,
-        db,
-        LifecycleCard {
-            title: "Pasted",
-            message: &msg,
+    feedback.show_terminal(
+        turn_id,
+        FeedbackCard {
+            title: "Pasted".to_string(),
+            message: format!("\"{}\"", snippet),
             severity: Severity::Info,
             duration_ms: 3000,
         },
-        generation,
-    )
-    .await;
+    );
 }
 
-async fn notify_saved_to_clipboard(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
+fn notify_saved_to_clipboard(
+    feedback: &DictationFeedbackActor,
+    turn_id: u32,
     text: &str,
     permission_denied: bool,
 ) {
@@ -185,29 +173,21 @@ async fn notify_saved_to_clipboard(
     } else {
         format!("\"{}\" (press Ctrl+V to paste)", snippet)
     };
-    let generation = lifecycle::current_card_generation();
-    lifecycle::dictation_terminal(
-        settings,
-        event_sink,
-        alert_sink,
-        db,
-        LifecycleCard {
-            title: "Saved to Clipboard",
-            message: &msg,
+    feedback.show_terminal(
+        turn_id,
+        FeedbackCard {
+            title: "Saved to Clipboard".to_string(),
+            message: msg,
             severity: Severity::Warning,
             duration_ms: 15_000,
         },
-        generation,
-    )
-    .await;
+    );
 }
 
 /// Simulates OS paste using the provided adapter.
 pub async fn dispatch_to_paste_with_adapter(
-    settings: &Arc<RwLock<VoxSettings>>,
-    event_sink: &Arc<dyn EventSink>,
-    alert_sink: &Arc<dyn AlertSink>,
-    db: &VoxDb,
+    feedback: &DictationFeedbackActor,
+    turn_id: u32,
     text: &str,
     input_adapter: &dyn SystemInputAdapter,
 ) -> Result<(), DictationError> {
@@ -225,7 +205,7 @@ pub async fn dispatch_to_paste_with_adapter(
                 "[Dictation::Trace] OutputRouter: Transcript successfully pasted into focused application ('{}').",
                 snippet
             );
-            notify_pasted(settings, event_sink, alert_sink, db, text).await;
+            notify_pasted(feedback, turn_id, text);
             Ok(())
         }
         Err(e) => {
@@ -233,7 +213,7 @@ pub async fn dispatch_to_paste_with_adapter(
                 "[Dictation::Trace] OutputRouter: Paste simulation failed ({:?}). Transcript is preserved on clipboard.",
                 e
             );
-            notify_saved_to_clipboard(settings, event_sink, alert_sink, db, text, false).await;
+            notify_saved_to_clipboard(feedback, turn_id, text, false);
             Err(e)
         }
     }

@@ -83,6 +83,15 @@ pub enum VoxEvent {
     PttCancel {
         owner: InteractionOwner,
     },
+    PttToggle {
+        owner: InteractionOwner,
+    },
+    DictationOutputComplete {
+        turn_id: u32,
+    },
+    DictationIdleTimeout {
+        turn_id: u32,
+    },
     SpeechStart {
         owner: InteractionOwner,
     },
@@ -523,7 +532,8 @@ pub enum IpcEvent {
     TurnMetrics(TurnMetricsPayload),
     SettingsUpdated,
     EngineRestartState(EngineRestartStatePayload),
-    ToggleHalo,
+    ShowHalo,
+    HideHalo,
     NotificationCreated(NotificationRecord),
     NotificationUpdated(NotificationRecord),
     PersonalMemoryUpdated(PersonalMemoryRecord),
@@ -548,7 +558,8 @@ impl IpcEvent {
             Self::TurnMetrics(_) => "turn_metrics",
             Self::SettingsUpdated => "settings-updated",
             Self::EngineRestartState(_) => "engine-restart-state",
-            Self::ToggleHalo => "toggle_halo",
+            Self::ShowHalo => "show_halo",
+            Self::HideHalo => "hide_halo",
             Self::NotificationCreated(_) => "notification_created",
             Self::NotificationUpdated(_) => "notification_updated",
             Self::PersonalMemoryUpdated(_) => "personal_memory_updated",
@@ -605,8 +616,8 @@ pub enum DeliveryOutcome {
 pub enum HaloWindowAction {
     /// Create the halo HUD window if missing (it stays hidden).
     Ensure,
-    /// Ensure the window, position it, show it, then emit `ToggleHalo` to it.
-    ShowAndNotify,
+    /// Ensure the window, position it, show it, then emit discrete `ShowHalo` to it.
+    Show,
     /// Close and destroy the halo HUD window.
     Destroy,
     /// Recompute tray menu item states from current settings (E6: the

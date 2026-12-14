@@ -9,13 +9,15 @@ use std::{
 
 use crate::{
     core::{
-        events::{IpcEvent, Severity, TranscriptPayload},
+        events::{IpcEvent, Severity, TranscriptPayload, VoxEvent},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::DictationOutputMode,
+    pipeline::dictation::{
+        ptt::after_utterance_finalized, DictationOutputMode, DictationSession,
+    },
     services::{
-        dictation::output_router::route_transcript,
-        notifications::lifecycle::{self, LifecycleCard},
+        dictation::output_router::{route_transcript, RouteTranscriptRequest},
+        notifications::lifecycle::FeedbackCard,
         translit::transliterate_if_hi,
     },
     };
@@ -25,74 +27,47 @@ pub fn on_transcript_final(
     turn_id: u32,
     text: String,
     state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
 ) {
     if state.pipeline.dictation_state() == InteractionState::Idle {
         log::debug!(
             "[Dictation::Transcript] Dropping transcript — dictation disabled (turn: {})",
             turn_id
         );
-        let notify_settings = std::sync::Arc::clone(&state.settings);
-
-        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-        let notify_db = state.db.clone();
-        let generation = lifecycle::current_card_generation();
-        state.runtime_handle.clone().spawn(async move {
-            lifecycle::dictation_terminal(
-                &notify_settings,
-                &notify_event_sink,
-                &notify_alert_sink,
-                &notify_db,
-                LifecycleCard {
-                    title: "Dictation",
-                    message: "Dictation is not ready.",
-                    severity: Severity::Info,
-                    duration_ms: 2000,
-                },
-                generation,
-            )
-            .await;
-        });
+        state.dictation_feedback.show_terminal(
+            turn_id,
+            FeedbackCard {
+                title: "Dictation".to_string(),
+                message: "Dictation is not ready.".to_string(),
+                severity: Severity::Info,
+                duration_ms: 2000,
+            },
+        );
         return;
     }
 
     if text.trim().is_empty() {
-        // Idle-expiry empty finals stay silent, mirroring the
-        // on_ptt_stop empty-window branch (F7 nit applied here too).
-        let ended_by_idle = state
-            .pipeline
-            .dictation_ended_by_idle
-            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        // Idle-expiry empty finals stay silent (RULE-DICT-03.4).
+        let idle_expired = session
+            .as_ref()
+            .is_some_and(|active| active.closing && active.idle_expired());
         log::info!(
             "[Dictation] Empty speech transcript received (turn: {}) -> notifying user={}",
             turn_id,
-            !ended_by_idle
+            !idle_expired
         );
-        if !ended_by_idle {
-            let notify_settings = std::sync::Arc::clone(&state.settings);
-
-            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-            let notify_db = state.db.clone();
-            let generation = lifecycle::current_card_generation();
-            state.runtime_handle.clone().spawn(async move {
-            lifecycle::dictation_terminal(
-                &notify_settings,
-                &notify_event_sink,
-                &notify_alert_sink,
-                &notify_db,
-                LifecycleCard {
-                    title: "No Speech Detected",
-                    message: "Speak clearly into the microphone",
+        if !idle_expired {
+            state.dictation_feedback.show_terminal(
+                turn_id,
+                FeedbackCard {
+                    title: "No Speech Detected".to_string(),
+                    message: "Speak clearly into the microphone".to_string(),
                     severity: Severity::Warning,
                     duration_ms: 3000,
                 },
-                generation,
-            )
-            .await;
-            });
+            );
         }
-        crate::pipeline::dictation::ptt::after_utterance_finalized(state);
+        after_utterance_finalized(state, session);
         return;
     }
 
@@ -130,24 +105,48 @@ pub fn on_transcript_final(
     let settings_handle = std::sync::Arc::clone(&state.settings);
     let event_sink = std::sync::Arc::clone(&state.event_sink);
     let alert_sink = std::sync::Arc::clone(&state.alert_sink);
+    let feedback = Arc::clone(&state.dictation_feedback);
     let db_handle = state.db.clone();
     let text_clone = processed_text.clone();
 
-    // Sequenced completion (F9): route -> terminal card -> re-arm run
-    // in ONE async flow, so the re-arm Listening card can never be
-    // overwritten/cleared by this utterance's own terminal card. The
-    // end-pending decision is read inside after_utterance_finalized at
-    // continuation time, so a toggle during routing still ends it.
+    // Async completion (RULE-DICT-03.3): routing runs off-router and reports
+    // back via DictationOutputComplete; dictation stays Thinking until then.
     let completion_state = std::sync::Arc::clone(state);
     state.runtime_handle.clone().spawn(async move {
         log::info!(
             "[Dictation::Trace] Spawning output router task for mode: {:?}",
             output_mode
         );
-        if let Err(e) = route_transcript(&settings_handle, &event_sink, &alert_sink, &text_clone, output_mode, &db_handle).await {
+        if let Err(e) = route_transcript(RouteTranscriptRequest {
+            settings: &settings_handle,
+            event_sink: &event_sink,
+            alert_sink: &alert_sink,
+            db: &db_handle,
+            feedback: &feedback,
+            turn_id,
+            text: &text_clone,
+            output_mode,
+        })
+        .await
+        {
             log::warn!("[Dictation::Trace] Output routing failed: {}", e);
         }
-        crate::pipeline::dictation::ptt::after_utterance_finalized(&completion_state);
+        match completion_state.event_tx.lock().clone() {
+            Some(event_tx) => {
+                if let Err(e) = event_tx.send(VoxEvent::DictationOutputComplete { turn_id }) {
+                    log::warn!(
+                        "[Dictation::Trace] Failed to send DictationOutputComplete: {}",
+                        e
+                    );
+                }
+            }
+            None => {
+                log::warn!(
+                    "[Dictation::Trace] No event router for DictationOutputComplete (turn {})",
+                    turn_id
+                );
+            }
+        }
     });
 
     log::info!(

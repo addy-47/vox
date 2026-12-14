@@ -75,6 +75,7 @@ fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
         IpcEvent::RemoteStateChanged(_) => None,
         IpcEvent::RemotePairingStateChanged(_) => None,
         IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ToggleHalo => None,
+        IpcEvent::ShowHalo => None,
+        IpcEvent::HideHalo => None,
     }
 }

@@ -34,6 +34,7 @@ use crate::{
     },
     services::{
         llm::LlmProvider,
+        notifications::lifecycle::DictationFeedbackActor,
         realtime::RealtimeActor,
         remote::{
             audio::{NetworkAudioIngestor, NetworkAudioSink},
@@ -167,6 +168,14 @@ impl From<InteractionState> for u32 {
     }
 }
 
+/// Non-blocking synchronous engine channel handles reachable from the router
+/// thread without acquiring the async engine mutex (RULE-DICT-04A).
+#[derive(Clone)]
+pub struct SyncEngineChannels {
+    pub vad_tx: Sender<crate::services::vad::VadCommand>,
+    pub stt_tx: Sender<crate::services::stt::SttCommand>,
+}
+
 /// Host ports and boot plumbing injected into `AppState` by the shell.
 pub struct AppStatePorts {
     pub event_sink: Arc<dyn EventSink>,
@@ -178,6 +187,8 @@ pub struct AppStatePorts {
 
 pub struct AppState {
     pub engine: Arc<TokioMutex<Option<VoxEngine>>>,
+    pub sync_engine_channels: ParkingMutex<Option<SyncEngineChannels>>,
+    pub dictation_feedback: Arc<DictationFeedbackActor>,
     pub realtime_engine: TokioMutex<Option<RealtimeActor>>,
     pub owner: Arc<AtomicU32>,
     pub hud_visible: Arc<AtomicBool>,
@@ -259,15 +270,25 @@ impl AppState {
 
         let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink), runtime_handle.clone()));
         let manifest = Arc::new(TokioRwLock::new(None));
+        let settings_arc = Arc::new(RwLock::new(settings.clone()));
+        let dictation_feedback = DictationFeedbackActor::spawn(
+            Arc::clone(&settings_arc),
+            Arc::clone(&event_sink),
+            Arc::clone(&alert_sink),
+            Arc::clone(&db),
+            runtime_handle.clone(),
+        );
 
 
         Self {
             engine,
+            sync_engine_channels: ParkingMutex::new(None),
+            dictation_feedback,
             realtime_engine: TokioMutex::new(None),
             owner: Arc::new(AtomicU32::new(InteractionOwner::Dictation as u32)),
             hud_visible: Arc::new(AtomicBool::new(false)),
             memory: MemoryAppState::new(),
-            settings: Arc::new(RwLock::new(settings.clone())),
+            settings: settings_arc,
             pipeline: PipelineAtomics::new(settings.dictation.enabled),
             save_debounce: TokioMutex::new(None),
             _log_guard: log_guard,
@@ -339,6 +360,11 @@ impl AppState {
             hotkey_driver,
             paths,
         }
+    }
+
+    /// Returns cloned synchronous engine channels when the engine is running.
+    pub fn sync_engine_channels(&self) -> Option<SyncEngineChannels> {
+        self.sync_engine_channels.lock().clone()
     }
 
     /// Live settings snapshot safe to persist: when a boot override was

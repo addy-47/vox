@@ -16,7 +16,7 @@ mod desktop {
     use vox_core::core::{
             error::VoxIpcError,
             events::{IpcEvent, VoxEvent},
-            state::{AppState, InteractionOwner, InteractionState},
+            state::{AppState, AppWindow, InteractionOwner, InteractionState},
         };
 use crate::{halo::{ensure_halo_window, position_halo_window}};
 
@@ -50,16 +50,16 @@ use crate::{halo::{ensure_halo_window, position_halo_window}};
                     log::warn!("[Halo] Failed to show halo window: {}", e);
                 }
                 position_halo_window(&window).await;
-                if let Err(e) = state.event_sink.emit(IpcEvent::ToggleHalo) {
-                    log::warn!("[Halo] Failed to emit toggle_halo: {}", e);
+                if let Err(e) = state.event_sink.emit(IpcEvent::ShowHalo) {
+                    log::warn!("[Halo] Failed to emit show_halo: {}", e);
                 }
             }
         } else if let Some(window) = app.get_webview_window("halo") {
             if let Err(e) = window.hide() {
                 log::warn!("[Halo] Failed to hide halo window: {}", e);
             }
-            if let Err(e) = state.event_sink.emit(IpcEvent::ToggleHalo) {
-                log::warn!("[Halo] Failed to emit toggle_halo: {}", e);
+            if let Err(e) = state.event_sink.emit(IpcEvent::HideHalo) {
+                log::warn!("[Halo] Failed to emit hide_halo: {}", e);
             }
         }
 
@@ -111,6 +111,12 @@ use crate::{halo::{ensure_halo_window, position_halo_window}};
             if let Err(e) = window.hide() {
                 log::warn!("[Halo] Failed to hide halo window: {}", e);
             }
+        }
+        if let Err(e) = state
+            .event_sink
+            .emit_to(AppWindow::Halo, IpcEvent::HideHalo)
+        {
+            log::warn!("[Halo] Failed to emit hide_halo: {}", e);
         }
 
         // Clone the handle out and drop the lock before `set_checked` (see

@@ -54,6 +54,8 @@ pub enum VadCommand {
         utterance_id: u32,
     },
     StartWindowValidation {
+        turn_id: u32,
+        utterance_id: u32,
         auto_stop_silence_ms: Option<u64>,
         stream_partials: bool,
         owner: InteractionOwner,
@@ -282,29 +284,35 @@ fn process_vad_commands(
                 state.awaiting_utterance_binding = false;
                 if state.realtime_tx.is_none() && !state.utterance_buffer.is_empty() {
                     let audio = std::mem::take(&mut state.utterance_buffer);
+                    let owner: InteractionOwner =
+                        handles.owner_atomic.load(Ordering::Relaxed).into();
                     if let Err(e) = stt_tx.send(crate::services::stt::SttCommand::StreamChunk {
                         turn_id,
                         utterance_id,
                         audio,
+                        owner,
                     }) {
                         log::warn!("[VAD Actor] Failed to flush bound pre-roll to STT: {}", e);
                     }
                 }
             }
             VadCommand::StartWindowValidation {
+                turn_id,
+                utterance_id,
                 auto_stop_silence_ms,
                 stream_partials,
                 owner,
             } => {
                 vad.flush();
-                let turn_id = handles.turn_id_atomic.load(Ordering::Relaxed);
                 log::info!(
-                    "[VAD Actor] Windowed validation started (turn {}, owner {:?})",
+                    "[VAD Actor] Windowed validation started (turn {}, utterance {}, owner {:?})",
                     turn_id,
+                    utterance_id,
                     owner
                 );
                 state.operational_mode = VadOperationalMode::WindowedValidation;
                 state.current_turn_id = turn_id;
+                state.bound_utterance_id = Some(utterance_id);
                 state.window_owner = owner;
                 state.window_active = true;
                 state.window_buffer.clear();

@@ -1,28 +1,267 @@
-use std::sync::Arc;
-
-use std::{
-    sync::{atomic::Ordering, mpsc},
-    time::Duration,
-};
-
+use std::{sync::Arc, time::Duration};
 
 use crate::{
     core::{
-        error::{PipelineError, PipelineImpact},
-        events::{InteractionOwner, Severity, VoxEvent},
-        state::{AppState, InteractionState},
+        engine::stop_audio_engine,
+        events::{HaloWindowAction, Severity, VoxEvent},
+        state::{AppState, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::{error, transition_dictation},
+    pipeline::dictation::{transition_dictation, DictationSession},
     services::{
         dictation::DICTATION_SILENCE_AUTOSTOP_MS,
-        notifications::lifecycle::{self, LifecycleCard},
+        notifications::lifecycle::FeedbackCard,
+        remote::session::RemoteLinkState,
         stt::SttCommand,
         vad::{VadCommand, VAD_VALIDATION_TIMEOUT_MS},
     },
 };
 
-/// Starts Push-To-Talk dictation recording on hotkey press.
-pub fn on_ptt_start(state: &Arc<AppState>) {
+const MIN_WINDOW_SPEECH_SAMPLES: usize = 1600;
+
+fn remote_connected(state: &AppState) -> bool {
+    state.remote_manager.state() == RemoteLinkState::Connected
+}
+
+/// Hold-key press / IPC `ptt_start` (dictation owner).
+pub fn on_ptt_start(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if remote_connected(state) {
+        log::info!("[Dictation] PttStart dropped while remote controller is Connected (RULE-OWN-13)");
+        return;
+    }
+    if session.is_some() {
+        if state.pipeline.dictation_state() == InteractionState::Thinking {
+            feedback_terminal(
+                state,
+                state.pipeline.peek_turn_id(),
+                "Dictation",
+                "Previous turn transcribing",
+                Severity::Info,
+                1500,
+            );
+        } else {
+            log::debug!("[Dictation::Trace] Already Listening; ignoring duplicate PttStart");
+        }
+        return;
+    }
+    open_session(state, session);
+}
+
+/// Hold-key release / IPC `ptt_stop` (dictation owner): sets `closing` and
+/// finalizes any Listening utterance; in Thinking it closes at completion.
+pub fn on_ptt_stop(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    let Some(active) = session.as_mut() else {
+        return;
+    };
+    match state.pipeline.dictation_state() {
+        InteractionState::Listening => {
+            active.closing = true;
+            finalize_listening_window(state, session, FinalizeOrigin::UserStop);
+        }
+        InteractionState::Thinking => {
+            active.closing = true;
+        }
+        _ => {}
+    }
+}
+
+/// Toggle resolved atomically on the router: Ready starts, Listening stops,
+/// Thinking marks closing (RULE-DICT-03, RULE-OWN-08).
+pub fn on_ptt_toggle(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if remote_connected(state) {
+        log::info!("[Dictation] PttToggle dropped while remote controller is Connected (RULE-OWN-13)");
+        return;
+    }
+    if session.is_none() {
+        open_session(state, session);
+        return;
+    }
+    match state.pipeline.dictation_state() {
+        InteractionState::Listening => {
+            if let Some(active) = session.as_mut() {
+                active.closing = true;
+            }
+            finalize_listening_window(state, session, FinalizeOrigin::UserStop);
+        }
+        InteractionState::Thinking => {
+            if let Some(active) = session.as_mut() {
+                active.closing = true;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Escape / Halo hide / IPC `ptt_cancel` (dictation owner).
+pub fn on_ptt_cancel(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    cancel_active_session(state, session);
+}
+
+/// VAD 1200ms silence in PTT mode: finalize this utterance, keep session open.
+pub fn on_speech_end(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if session.is_none() {
+        return;
+    }
+    if state.pipeline.dictation_state() == InteractionState::Listening {
+        finalize_listening_window(state, session, FinalizeOrigin::SpeechEnd);
+    }
+}
+
+/// Rolling idle expiry (revised RULE-DICT-03.4): epoch-guarded silent close.
+pub fn on_idle_timeout(
+    state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
+    turn_id: u32,
+) {
+    let matches = session
+        .as_ref()
+        .is_some_and(|active| active.matches_turn(turn_id));
+    if !matches {
+        log::debug!(
+            "[Dictation] Dropping stale idle timeout (turn {})",
+            turn_id
+        );
+        return;
+    }
+    match state.pipeline.dictation_state() {
+        InteractionState::Listening => {
+            if let Some(active) = session.as_mut() {
+                active.closing = true;
+            }
+            finalize_listening_window(state, session, FinalizeOrigin::IdleTimeout);
+        }
+        InteractionState::Thinking => {
+            if let Some(active) = session.as_mut() {
+                active.closing = true;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Async output-router completion for one utterance (RULE-DICT-03.3).
+pub fn on_output_complete(
+    state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
+    turn_id: u32,
+) {
+    if let Some(active) = session.as_ref() {
+        if !active.matches_turn(turn_id) {
+            log::debug!(
+                "[Dictation] Dropping stale output completion (turn {})",
+                turn_id
+            );
+            return;
+        }
+    }
+    after_utterance_finalized(state, session);
+}
+
+/// Decides session continuation after one utterance finalized: re-arm at
+/// `Listening` while not closing, close to Ready/Idle while closing.
+pub(crate) fn after_utterance_finalized(
+    state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
+) {
+    let Some(active) = session.as_mut() else {
+        transition_dictation(close_target(state), state);
+        return;
+    };
+    if !active.closing {
+        let turn_id = active.turn_id;
+        let utterance_id = state.pipeline.next_utterance_id();
+        active.utterance_id = utterance_id;
+        transition_dictation(InteractionState::Listening, state);
+        state.event_sink.halo_window_action(HaloWindowAction::Show);
+        state.dictation_feedback.show_listening(turn_id);
+        arm_ptt_window(state, turn_id, utterance_id);
+        reset_idle_timer(state, active);
+        return;
+    }
+
+    let idle_expired = active.idle_expired();
+    let ended = take_session(session);
+    if let Some(ended_session) = ended {
+        state.dictation_feedback.session_ended(ended_session.turn_id);
+    }
+    transition_dictation(close_target(state), state);
+    if idle_expired {
+        unload_idle_engine(state);
+    }
+}
+
+/// Assistant takeover (SessionStart row): closes any open dictation session
+/// inside the router before the Assistant session mounts.
+pub(crate) fn end_session_for_assistant_takeover(
+    state: &Arc<AppState>,
+    session: &mut Option<DictationSession>,
+) {
+    cancel_active_session(state, session);
+}
+
+/// Discard/cancel the active session: Listening windows are discarded via
+/// `StopWindowValidation`; Thinking utterances close at completion.
+fn cancel_active_session(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    let Some(active) = session.as_mut() else {
+        return;
+    };
+    match state.pipeline.dictation_state() {
+        InteractionState::Listening => {
+            let turn_id = active.turn_id;
+            discard_window(state);
+            feedback_terminal(
+                state,
+                turn_id,
+                "Dictation",
+                "Dictation cancelled",
+                Severity::Info,
+                1500,
+            );
+            let ended = take_session(session);
+            if let Some(ended_session) = ended {
+                state.dictation_feedback.session_ended(ended_session.turn_id);
+            }
+            transition_dictation(close_target(state), state);
+        }
+        InteractionState::Thinking => {
+            active.closing = true;
+        }
+        _ => {}
+    }
+}
+
+fn open_session(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    let turn_id_peek = state.pipeline.peek_turn_id();
+    if state.pipeline.dictation_state() == InteractionState::Idle {
+        log::warn!("[Dictation] Trigger dropped: dictation disabled (Idle)");
+        feedback_terminal(
+            state,
+            turn_id_peek,
+            "Dictation",
+            "Dictation is disabled in Settings",
+            Severity::Info,
+            2000,
+        );
+        return;
+    }
+    if state.pipeline.dictation_state() == InteractionState::Thinking {
+        feedback_terminal(
+            state,
+            turn_id_peek,
+            "Dictation",
+            "Previous turn transcribing",
+            Severity::Info,
+            1500,
+        );
+        return;
+    }
+    if state.pipeline.dictation_state() != InteractionState::Ready {
+        log::debug!(
+            "[Dictation::Trace] State {:?} does not accept a new session",
+            state.pipeline.dictation_state()
+        );
+        return;
+    }
+
     let assistant_state = state.pipeline.state();
     if matches!(
         assistant_state,
@@ -30,606 +269,300 @@ pub fn on_ptt_start(state: &Arc<AppState>) {
             | InteractionState::Thinking
             | InteractionState::Speaking
             | InteractionState::Working
+            | InteractionState::AwaitingInput
     ) {
         log::info!(
-            "[Dictation] Hotkey pressed while Assistant engaged ({:?}); dropping",
+            "[Dictation] Trigger dropped while Assistant engaged ({:?})",
             assistant_state
         );
-        let notify_settings = std::sync::Arc::clone(&state.settings);
-
-        let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-        let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-        let notify_db = state.db.clone();
-        let generation = lifecycle::current_card_generation();
-        state.runtime_handle.clone().spawn(async move {
-            lifecycle::dictation_terminal(
-                &notify_settings,
-                &notify_event_sink,
-                &notify_alert_sink,
-                &notify_db,
-                LifecycleCard {
-                    title: "Dictation",
-                    message: "Assistant is currently active",
-                    severity: Severity::Info,
-                    duration_ms: 2000,
-                },
-                generation,
-            )
-            .await;
-        });
+        feedback_terminal(
+            state,
+            turn_id_peek,
+            "Dictation",
+            "Cannot use dictation hotkey while Assistant is engaged",
+            Severity::Info,
+            2000,
+        );
         return;
     }
 
-    let current = state.pipeline.dictation_state();
-    log::debug!(
-        "[Dictation::Trace] on_ptt_start invoked (current state: {:?})",
-        current
-    );
-    match current {
-        InteractionState::Idle => {
-            log::warn!("[Dictation::Trace] Dictation not ready (state Idle); aborting PTT");
-            error::on_error(
-                PipelineError {
-                    turn_id: 0,
-                    message: "Dictation is not ready.".to_string(),
-                    source: "DictationPtt".to_string(),
-                    impact: PipelineImpact::TurnAborted,
-                },
-                state,
-            );
-            return;
-        }
-        InteractionState::Listening => {
-            log::debug!("[Dictation::Trace] Already Listening; ignoring duplicate PttStart");
-            return;
-        }
-        InteractionState::Thinking => {
-            log::debug!("[Dictation] Already Thinking (transcribing previous speech); ignoring overlapping PttStart");
-            let notify_settings = std::sync::Arc::clone(&state.settings);
-
-            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-            let notify_db = state.db.clone();
-            let generation = lifecycle::current_card_generation();
-            state.runtime_handle.clone().spawn(async move {
-                lifecycle::dictation_terminal(
-                    &notify_settings,
-                    &notify_event_sink,
-                    &notify_alert_sink,
-                    &notify_db,
-                    LifecycleCard {
-                        title: "Dictation",
-                        message: "Previous turn transcribing",
-                        severity: Severity::Info,
-                        duration_ms: 1500,
-                    },
-                    generation,
-                )
-                .await;
-            });
-            return;
-        }
-        InteractionState::Ready => {}
-        _ => {
-            log::warn!(
-                "[Dictation::Trace] State {:?} does not accept PttStart; aborting",
-                current
-            );
-            return;
-        }
-    }
-
     let (turn_id, _token) = state.pipeline.next_turn();
-
-    // Session open (RULE-DICT-03): the turn stays the session id across
-    // utterances; each utterance gets a fresh utterance_id via arm.
-    state
-        .pipeline
-        .dictation_session_open
-        .store(true, Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_session_end_pending
-        .store(false, Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_ended_by_idle
-        .store(false, Ordering::SeqCst);
-    state.pipeline.touch_dictation_activity();
-    arm_ptt_window(state, turn_id);
-
-    let session_idle_timeout_secs = state
-        .settings
-        .read()
-        .map(|s| s.dictation.session_idle_timeout_secs)
-        .unwrap_or(0);
-    if session_idle_timeout_secs > 0 {
-        spawn_session_idle_watcher(
-            Arc::clone(state),
-            turn_id,
-            session_idle_timeout_secs,
-        );
+    let utterance_id = state.pipeline.next_utterance_id();
+    *session = Some(DictationSession::new(turn_id, utterance_id));
+    arm_ptt_window(state, turn_id, utterance_id);
+    if let Some(active) = session.as_mut() {
+        reset_idle_timer(state, active);
     }
-
     transition_dictation(InteractionState::Listening, state);
+    state.event_sink.halo_window_action(HaloWindowAction::Show);
+    state.dictation_feedback.show_listening(turn_id);
     log::info!(
-        "[Dictation::Trace] PTT recording started (turn: {}) -> dictation state: Listening",
-        turn_id
+        "[Dictation::Trace] Session opened (turn: {}, utterance: {}) -> Listening",
+        turn_id,
+        utterance_id
     );
 }
 
-/// Arms one utterance window: allocates the next utterance id and asks
-/// the VAD actor to start a fresh WindowedValidation window. Shared by
-/// session open and per-utterance re-arm (RULE-DICT-03).
-fn arm_ptt_window(state: &Arc<AppState>, turn_id: u32) {
+/// Arms one utterance window with explicit identity on the VAD actor.
+fn arm_ptt_window(state: &Arc<AppState>, turn_id: u32, utterance_id: u32) {
     let auto_stop_ms = state
         .settings
         .read()
         .map(|s| s.dictation.silence_auto_stop_ms)
         .unwrap_or(DICTATION_SILENCE_AUTOSTOP_MS);
-    state.pipeline.next_utterance_id();
     let auto_stop_silence_ms = if auto_stop_ms > 0 {
         Some(auto_stop_ms)
     } else {
         None
     };
-
-    if let Ok(guard) = state.engine.try_lock() {
-        if let Some(ref engine) = *guard {
-            if let Err(e) = engine.vad_tx.send(VadCommand::StartWindowValidation {
+    match state.sync_engine_channels() {
+        Some(channels) => {
+            if let Err(e) = channels.vad_tx.send(VadCommand::StartWindowValidation {
+                turn_id,
+                utterance_id,
                 auto_stop_silence_ms,
                 stream_partials: true,
                 owner: InteractionOwner::Dictation,
             }) {
-                log::warn!(
-                    "[Dictation::Trace] Failed to start window validation: {}",
-                    e
-                );
+                log::warn!("[Dictation::Trace] Failed to start window validation: {}", e);
             } else {
                 log::info!(
-                    "[Dictation::Trace] VAD window validation started for turn: {}",
-                    turn_id
+                    "[Dictation::Trace] VAD window validation started (turn: {}, utterance: {})",
+                    turn_id,
+                    utterance_id
                 );
             }
         }
+        None => log::warn!("[Dictation::Trace] No engine channels to arm VAD window"),
     }
 }
 
-/// Decides session continuation after one utterance finalized (STT
-/// completion or empty result): toggle-off/hold-release/idle-end ends
-/// the session at `Ready`; otherwise re-arm the window at `Listening`.
-pub(crate) fn after_utterance_finalized(state: &Arc<AppState>) {
-    let end_pending = state
-        .pipeline
-        .dictation_session_end_pending
-        .swap(false, Ordering::SeqCst);
-    if end_pending || !state.pipeline.dictation_session_open.load(Ordering::SeqCst) {
-        state
-            .pipeline
-            .dictation_session_open
-            .store(false, Ordering::SeqCst);
-        state
-            .pipeline
-            .dictation_ended_by_idle
-            .store(false, Ordering::SeqCst);
-        transition_dictation(InteractionState::Ready, state);
+/// (Re)arms the single cancellable rolling idle timer for this session.
+fn reset_idle_timer(state: &Arc<AppState>, session: &mut DictationSession) {
+    session.cancel_idle_timer();
+    let timeout_secs = state
+        .settings
+        .read()
+        .map(|s| s.dictation.session_idle_timeout_secs)
+        .unwrap_or(0);
+    if timeout_secs == 0 {
         return;
     }
-    state.pipeline.touch_dictation_activity();
-    transition_dictation(InteractionState::Listening, state);
-    // The terminal card cleared the resident id at utterance end;
-    // re-show the Listening card so live partials keep morphing it
-    // across the session (M2). dictation_listening also resets the
-    // last-partial gate when it stores the new id.
-    let notify_settings = Arc::clone(&state.settings);
-    let notify_event_sink = Arc::clone(&state.event_sink);
-    let notify_alert_sink = Arc::clone(&state.alert_sink);
-    let notify_db = state.db.clone();
-    state.runtime_handle.clone().spawn(async move {
-        lifecycle::dictation_listening(
-            &notify_settings,
-            &notify_event_sink,
-            &notify_alert_sink,
-            &notify_db,
-        )
-        .await;
-    });
-    arm_ptt_window(state, state.pipeline.peek_turn_id());
-}
-
-/// Rolling idle watcher (RULE-DICT-03.3): sleeps until the activity
-/// deadline, re-checks, and ends the session only if still expired and
-/// still the same session. No busy poll.
-fn spawn_session_idle_watcher(
-    state: Arc<AppState>,
-    session_turn_id: u32,
-    timeout_secs: u64,
-) {
-    state.runtime_handle.clone().spawn(async move {
-        loop {
-            let last_activity_ms = state
-                .pipeline
-                .dictation_last_activity_ms
-                .load(Ordering::Relaxed);
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let deadline_ms = last_activity_ms.saturating_add(timeout_secs * 1000);
-            if now_ms >= deadline_ms {
-                let still_open = state.pipeline.dictation_session_open.load(Ordering::SeqCst);
-                if !still_open || state.pipeline.peek_turn_id() != session_turn_id {
-                    return;
-                }
-                log::info!(
-                    "[Dictation] Session idle timeout ({timeout_secs}s) elapsed; ending session"
-                );
-                end_session_due_to_idle(&state);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(deadline_ms - now_ms)).await;
+    let turn_id = session.turn_id;
+    let event_tx = state.event_tx.lock().clone();
+    let Some(event_tx) = event_tx else {
+        log::warn!("[Dictation] No event router to arm session idle timer");
+        return;
+    };
+    let handle = state.runtime_handle.clone().spawn(async move {
+        tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
+        if let Err(e) = event_tx.send(VoxEvent::DictationIdleTimeout { turn_id }) {
+            log::warn!("[Dictation] Idle-timeout dispatch failed: {}", e);
         }
     });
+    session.idle_timer = Some(handle.abort_handle());
 }
 
-/// Ends a session whose idle deadline expired: marks end-pending, then
-/// finalizes a Listening window through the router (same dispatch the
-/// hotkey release uses); a Thinking utterance ends via its completion.
-fn end_session_due_to_idle(state: &Arc<AppState>) {
-    state
-        .pipeline
-        .dictation_ended_by_idle
-        .store(true, Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_session_end_pending
-        .store(true, Ordering::SeqCst);
-    match state.pipeline.dictation_state() {
-        InteractionState::Listening => {
-            match state.event_tx.lock().clone() {
-                Some(event_tx) => {
-                    if let Err(e) = event_tx.send(VoxEvent::PttStop {
-                        owner: InteractionOwner::Dictation,
-                    }) {
-                        log::warn!(
-                            "[Dictation] Idle-end PttStop dispatch failed: {}; forcing session Ready",
-                            e
-                        );
-                        state
-                            .pipeline
-                            .dictation_session_open
-                            .store(false, Ordering::SeqCst);
-                        state
-                            .pipeline
-                            .dictation_session_end_pending
-                            .store(false, Ordering::SeqCst);
-                        transition_dictation(InteractionState::Ready, state);
-                    }
-                }
-                None => {
-                    log::warn!(
-                        "[Dictation] No event router for idle-end finalize; forcing session Ready"
-                    );
-                    state
-                        .pipeline
-                        .dictation_session_open
-                        .store(false, Ordering::SeqCst);
-                    state
-                        .pipeline
-                        .dictation_session_end_pending
-                        .store(false, Ordering::SeqCst);
-                    transition_dictation(InteractionState::Ready, state);
-                }
-            }
-        }
-        InteractionState::Thinking => {
-            // Utterance completion consumes the pending end.
-        }
-        _ => {
-            state
-                .pipeline
-                .dictation_session_open
-                .store(false, Ordering::SeqCst);
-            state
-                .pipeline
-                .dictation_session_end_pending
-                .store(false, Ordering::SeqCst);
-        }
-    }
+/// Why a Listening window is being finalized synchronously on the router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinalizeOrigin {
+    SpeechEnd,
+    UserStop,
+    IdleTimeout,
 }
 
-/// Finalizes Push-To-Talk dictation recording on hotkey release and dispatches to STT.
-pub fn on_ptt_stop(state: &Arc<AppState>) {
-    on_ptt_stop_with_sender(state, None);
-}
-
-/// Finalizes Push-To-Talk dictation recording with optional direct STT command sender override for testing.
-pub fn on_ptt_stop_with_sender(
+/// Runs `StopWindowValidation` synchronously via the sync vad channel
+/// (revised plan §5: bounded wait for the validation result on this turn).
+fn finalize_listening_window(
     state: &Arc<AppState>,
-    stt_tx: Option<&mpsc::Sender<SttCommand>>,
+    session: &mut Option<DictationSession>,
+    origin: FinalizeOrigin,
 ) {
-    if state.pipeline.dictation_state() != InteractionState::Listening {
-        log::debug!(
-            "[Dictation::Trace] PttStop dropped: state is not Listening ({:?})",
-            state.pipeline.dictation_state()
-        );
+    let Some(active) = session.as_ref() else {
         return;
-    }
-    // Utterance end is speech activity for the rolling idle clock.
-    state.pipeline.touch_dictation_activity();
-
-    let turn_id = state.pipeline.peek_turn_id();
-    log::info!("[Dictation::Trace] on_ptt_stop invoked (turn: {})", turn_id);
-
-    let (vad_tx_opt, engine_stt_tx_opt) = match state.engine.try_lock() {
-        Ok(guard) => (
-            guard.as_ref().map(|e| e.vad_tx.clone()),
-            guard.as_ref().map(|e| e.stt_tx.clone()),
-        ),
-        Err(_) => {
-            log::warn!(
-                "[Dictation::Trace] Engine lock contended; could not access vad_tx / stt_tx"
-            );
-            (None, None)
-        }
     };
+    let turn_id = active.turn_id;
+    let utterance_id = active.utterance_id;
+    let closing = active.closing;
+    let idle_expired = active.idle_expired();
 
-    let validation_result = if let Some(vad_tx) = vad_tx_opt {
-        let (tx, rx) = mpsc::channel();
-        if vad_tx
-            .send(VadCommand::StopWindowValidation { response_tx: tx })
-            .is_ok()
+    let channels = state.sync_engine_channels();
+    let validation = channels.as_ref().and_then(|channels| {
+        let (response_tx, response_rx) = std::sync::mpsc::channel();
+        if channels
+            .vad_tx
+            .send(VadCommand::StopWindowValidation { response_tx })
+            .is_err()
         {
-            rx.recv_timeout(Duration::from_millis(VAD_VALIDATION_TIMEOUT_MS))
-                .ok()
-        } else {
-            None
+            return None;
         }
-    } else {
-        None
-    };
-
-    let (is_speech, audio) = match validation_result {
-        Some(val) => (val.is_speech_detected, val.audio),
+        response_rx
+            .recv_timeout(Duration::from_millis(VAD_VALIDATION_TIMEOUT_MS))
+            .ok()
+    });
+    let (is_speech, audio) = match validation {
+        Some(result) => (result.is_speech_detected, result.audio),
         None => (false, Vec::new()),
     };
 
-    log::debug!(
-        "[Dictation] VAD validation complete (turn: {}, is_speech: {}, audio_samples: {})",
-        turn_id,
-        is_speech,
-        audio.len()
-    );
-
-    if !is_speech || audio.len() < 1600 {
-        // Idle-expiry ends on an empty window are silent (the user did
-        // not press anything); user release keeps the warning card.
-        let ended_by_idle = state
-            .pipeline
-            .dictation_ended_by_idle
-            .swap(false, Ordering::SeqCst);
+    if is_speech && audio.len() >= MIN_WINDOW_SPEECH_SAMPLES {
         log::info!(
-            "[Dictation] Non-speech/short audio (<100ms) discarded (turn: {}) -> returning to Ready (idle_ended={})",
+            "[Dictation] Speech window finalized (turn: {}, {:.2}s) -> transcribing",
             turn_id,
-            ended_by_idle
+            audio.len() as f32 / 16000.0
         );
-        if !ended_by_idle {
-            let notify_settings = std::sync::Arc::clone(&state.settings);
-
-            let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-            let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-            let notify_db = state.db.clone();
-            let generation = lifecycle::current_card_generation();
-            state.runtime_handle.clone().spawn(async move {
-                lifecycle::dictation_terminal(
-                    &notify_settings,
-                    &notify_event_sink,
-                    &notify_alert_sink,
-                    &notify_db,
-                    LifecycleCard {
-                        title: "No Speech Detected",
-                        message: "Speak clearly into the microphone",
-                        severity: Severity::Warning,
-                        duration_ms: 3000,
-                    },
-                    generation,
-                )
-                .await;
-            });
-        }
-        // No-speech finalize only arrives via user release or idle end:
-        // the session is over either way (silence auto-stop requires
-        // detected speech, so it never lands here mid-session).
-        state
-            .pipeline
-            .dictation_session_open
-            .store(false, Ordering::SeqCst);
-        state
-            .pipeline
-            .dictation_session_end_pending
-            .store(false, Ordering::SeqCst);
-        transition_dictation(InteractionState::Ready, state);
-        return;
-    }
-
-    log::info!(
-        "[Dictation] Valid speech captured (turn: {}, {:.2}s) -> transcribing...",
-        turn_id,
-        audio.len() as f32 / 16000.0
-    );
-
-    let notify_settings = std::sync::Arc::clone(&state.settings);
-
-
-    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-    let notify_db = state.db.clone();
-    let generation = lifecycle::current_card_generation();
-    state.runtime_handle.clone().spawn(async move {
-        lifecycle::dictation_transcribing(&notify_settings, &notify_event_sink, &notify_alert_sink, &notify_db, generation).await;
-    });
-
-    transition_dictation(InteractionState::Thinking, state);
-
-    if let Some(tx) = stt_tx {
-        if let Err(e) = tx.send(SttCommand::Final {
-            turn_id,
-            utterance_id: state.pipeline.peek_utterance_id(),
-            audio,
-            owner: InteractionOwner::Dictation,
-        }) {
-            log::warn!(
-                "[Dictation::Trace] Failed to dispatch Final audio to direct STT sender: {}",
-                e
-            );
-        } else {
-            log::info!(
-                "[Dictation::Trace] Dispatched final audio to direct STT sender (turn: {})",
-                turn_id
-            );
-        }
-    } else if let Some(stt_tx) = engine_stt_tx_opt {
-        if let Err(e) = stt_tx.send(SttCommand::Final {
-            turn_id,
-            utterance_id: state.pipeline.peek_utterance_id(),
-            audio,
-            owner: InteractionOwner::Dictation,
-        }) {
-            log::warn!(
-                "[Dictation::Trace] Failed to dispatch Final audio to STT: {}",
-                e
-            );
-        } else {
-            log::info!(
-                "[Dictation::Trace] Dispatched final audio to STT engine (turn: {})",
-                turn_id
-            );
-        }
-    }
-
-    log::info!(
-        "[Dictation::Trace] Hotkey recording finalized (turn: {}) -> dictation state: Thinking",
-        turn_id
-    );
-}
-
-/// Cancels in-flight PTT dictation recording and discards audio.
-pub fn on_ptt_cancel(state: &Arc<AppState>) {
-    // Capture before any state transition: a new session's listening
-    // store landing between capture and the terminal spawn would
-    // otherwise be captured as current and let this stale terminal
-    // overwrite/clear the new card.
-    let generation = lifecycle::current_card_generation();
-    if state.pipeline.dictation_state() == InteractionState::Thinking {
-        // STT is already in flight and cannot be discarded here: end
-        // the session when the utterance completes (no re-arm).
-        log::info!(
-            "[Dictation::Trace] Cancel during Thinking -> session ends at utterance completion"
-        );
-        state
-            .pipeline
-            .dictation_session_end_pending
-            .store(true, Ordering::SeqCst);
-        state
-            .pipeline
-            .dictation_session_open
-            .store(false, Ordering::SeqCst);
-        return;
-    }
-    if state.pipeline.dictation_state() != InteractionState::Listening {
-        return;
-    }
-
-    log::info!("[Dictation::Trace] on_ptt_cancel invoked");
-    if let Ok(guard) = state.engine.try_lock() {
-        if let Some(ref engine) = *guard {
-            let (resp_tx, _) = mpsc::channel();
-            if let Err(e) = engine.vad_tx.send(VadCommand::StopWindowValidation {
-                response_tx: resp_tx,
-            }) {
-                log::warn!(
-                    "[Dictation::Trace] Failed to send StopWindowValidation: {}",
-                    e
-                );
+        state.dictation_feedback.show_transcribing(turn_id);
+        transition_dictation(InteractionState::Thinking, state);
+        if origin != FinalizeOrigin::IdleTimeout {
+            if let Some(active) = session.as_mut() {
+                reset_idle_timer(state, active);
             }
         }
-    }
-
-    state
-        .pipeline
-        .dictation_session_open
-        .store(false, Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_session_end_pending
-        .store(false, Ordering::SeqCst);
-    state
-        .pipeline
-        .dictation_ended_by_idle
-        .store(false, Ordering::SeqCst);
-    transition_dictation(InteractionState::Ready, state);
-    let notify_settings = std::sync::Arc::clone(&state.settings);
-
-    let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
-    let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
-    let notify_db = state.db.clone();
-    state.runtime_handle.clone().spawn(async move {
-        lifecycle::dictation_terminal(
-            &notify_settings,
-            &notify_event_sink,
-            &notify_alert_sink,
-            &notify_db,
-            LifecycleCard {
-                title: "Dictation",
-                message: "Dictation cancelled",
-                severity: Severity::Info,
-                duration_ms: 1500,
-            },
-            generation,
-        )
-        .await;
-    });
-    log::info!("[Dictation::Trace] PTT cancelled -> dictation state: Ready");
-}
-
-/// Assistant takeover (M3): an assistant `start_session` must end any
-/// open PTT dictation session explicitly instead of overlapping it.
-/// Listening: cancel-discard the pending window (never finalized).
-/// Thinking: STT is in flight — mark end-pending and clear open intent
-/// so completion lands `Ready` with no re-arm. No session: no-op.
-pub(crate) fn end_session_for_assistant_takeover(state: &Arc<AppState>) {
-    if !state.pipeline.dictation_session_open.load(Ordering::SeqCst) {
+        match channels {
+            Some(channels) => {
+                if let Err(e) = channels.stt_tx.send(SttCommand::Final {
+                    turn_id,
+                    utterance_id,
+                    audio,
+                    owner: InteractionOwner::Dictation,
+                }) {
+                    log::warn!("[Dictation] Failed to dispatch Final audio to STT: {}", e);
+                    close_after_failed_dispatch(state, session);
+                }
+            }
+            None => {
+                log::warn!("[Dictation] No STT channel to dispatch Final audio");
+                close_after_failed_dispatch(state, session);
+            }
+        }
         return;
     }
-    match state.pipeline.dictation_state() {
-        InteractionState::Listening => {
-            log::info!(
-                "[Dictation] Assistant session takeover: cancelling open dictation session (Listening)"
-            );
-            on_ptt_cancel(state);
+
+    // Empty/short/undelivered window.
+    if closing {
+        let ended = take_session(session);
+        if let Some(ended_session) = ended {
+            state.dictation_feedback.session_ended(ended_session.turn_id);
         }
-        InteractionState::Thinking => {
-            log::info!(
-                "[Dictation] Assistant session takeover during transcription: session ends at utterance completion"
+        if origin != FinalizeOrigin::IdleTimeout {
+            feedback_terminal(
+                state,
+                turn_id,
+                "No Speech Detected",
+                "Speak clearly into the microphone",
+                Severity::Warning,
+                3000,
             );
-            state
-                .pipeline
-                .dictation_session_end_pending
-                .store(true, Ordering::SeqCst);
-            state
-                .pipeline
-                .dictation_session_open
-                .store(false, Ordering::SeqCst);
         }
-        _ => {
-            state
-                .pipeline
-                .dictation_session_open
-                .store(false, Ordering::SeqCst);
-            state
-                .pipeline
-                .dictation_session_end_pending
-                .store(false, Ordering::SeqCst);
+        transition_dictation(close_target(state), state);
+        if idle_expired || origin == FinalizeOrigin::IdleTimeout {
+            unload_idle_engine(state);
+        }
+        return;
+    }
+
+    // SpeechEnd on a spurious short window: session stays open; re-arm a
+    // fresh utterance window and keep Listening (closing remains false).
+    log::info!(
+        "[Dictation] Short window discarded on SpeechEnd (turn {}); re-arming utterance",
+        turn_id
+    );
+    let fresh_utterance_id = state.pipeline.next_utterance_id();
+    if let Some(active) = session.as_mut() {
+        active.utterance_id = fresh_utterance_id;
+        reset_idle_timer(state, active);
+    }
+    arm_ptt_window(state, turn_id, fresh_utterance_id);
+}
+
+fn close_after_failed_dispatch(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    let ended = take_session(session);
+    if let Some(ended_session) = ended {
+        state.dictation_feedback.session_ended(ended_session.turn_id);
+    }
+    transition_dictation(close_target(state), state);
+}
+
+fn take_session(session: &mut Option<DictationSession>) -> Option<DictationSession> {
+    let mut ended = session.take();
+    if let Some(active) = ended.as_mut() {
+        active.cancel_idle_timer();
+    }
+    ended
+}
+
+/// Discards the pending VAD window without transcribing it.
+fn discard_window(state: &Arc<AppState>) {
+    if let Some(channels) = state.sync_engine_channels() {
+        let (response_tx, _) = std::sync::mpsc::channel();
+        if let Err(e) = channels
+            .vad_tx
+            .send(VadCommand::StopWindowValidation { response_tx })
+        {
+            log::warn!("[Dictation] Failed to discard window on cancel: {}", e);
         }
     }
+}
+
+/// Landing state at session close: `Idle` when dictation was disabled
+/// mid-session, otherwise `Ready` (RULE-DICT-03.4/03.5).
+fn close_target(state: &AppState) -> InteractionState {
+    let enabled = state
+        .settings
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .dictation
+        .enabled;
+    if enabled {
+        InteractionState::Ready
+    } else {
+        InteractionState::Idle
+    }
+}
+
+/// Immediate STT/capture unload for an idle-expired close while the
+/// Assistant track is inactive (RULE-DICT-04.1, PTT mode).
+fn unload_idle_engine(state: &Arc<AppState>) {
+    let is_ptt = state
+        .settings
+        .read()
+        .map(|s| {
+            s.dictation.interaction_mode
+                == crate::pipeline::dictation::DictationInteractionMode::Ptt
+        })
+        .unwrap_or(false);
+    if !is_ptt {
+        return;
+    }
+    if !matches!(
+        state.pipeline.state(),
+        InteractionState::Idle | InteractionState::Sleeping
+    ) {
+        return;
+    }
+    let unload_state = Arc::clone(state);
+    state.runtime_handle.clone().spawn(async move {
+        if let Err(e) = stop_audio_engine(&unload_state).await {
+            log::warn!("[Dictation] Idle-close engine unload failed: {}", e);
+        }
+    });
+}
+
+fn feedback_terminal(
+    state: &Arc<AppState>,
+    turn_id: u32,
+    title: &str,
+    message: &str,
+    severity: Severity,
+    duration_ms: u64,
+) {
+    state.dictation_feedback.show_terminal(
+        turn_id,
+        FeedbackCard {
+            title: title.to_string(),
+            message: message.to_string(),
+            severity,
+            duration_ms,
+        },
+    );
 }

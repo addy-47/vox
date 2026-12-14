@@ -163,8 +163,15 @@ fn dispatch_linux_notification(
         message,
     ]);
 
-    match cmd.spawn() {
-        Ok(_) => DeliveryOutcome::Shown,
+    match cmd.output() {
+        Ok(output) if output.status.success() => DeliveryOutcome::Shown,
+        Ok(output) => {
+            log::warn!(
+                "[Toast] notify-send exited with status {}",
+                output.status
+            );
+            DeliveryOutcome::Failed
+        }
         Err(e) => {
             log::warn!("[Toast] Failed to dispatch notify-send: {}", e);
             DeliveryOutcome::Failed
@@ -190,8 +197,12 @@ fn dispatch_macos_notification(title: &str, message: &str) -> DeliveryOutcome {
     let mut cmd = Command::new("osascript");
     cmd.args(["-e", &script]);
 
-    match cmd.spawn() {
-        Ok(_) => DeliveryOutcome::Shown,
+    match cmd.output() {
+        Ok(output) if output.status.success() => DeliveryOutcome::Shown,
+        Ok(output) => {
+            log::warn!("[Toast] osascript exited with status {}", output.status);
+            DeliveryOutcome::Failed
+        }
         Err(e) => {
             log::warn!("[Toast] Failed to dispatch osascript notification: {}", e);
             DeliveryOutcome::Failed
@@ -222,8 +233,15 @@ fn dispatch_windows_notification(title: &str, message: &str) -> DeliveryOutcome 
         &script,
     ]);
 
-    match cmd.spawn() {
-        Ok(_) => DeliveryOutcome::Shown,
+    match cmd.output() {
+        Ok(output) if output.status.success() => DeliveryOutcome::Shown,
+        Ok(output) => {
+            log::warn!(
+                "[Toast] PowerShell exited with status {}",
+                output.status
+            );
+            DeliveryOutcome::Failed
+        }
         Err(e) => {
             log::warn!(
                 "[Toast] Failed to dispatch Windows PowerShell notification: {}",
@@ -294,7 +312,7 @@ fn replace_linux(server_id: u32, title: &str, message: &str, duration_ms: u64, p
         title,
         message,
     ]);
-    if let Err(e) = cmd.spawn() {
+    if let Err(e) = cmd.output() {
         log::warn!("[Toast] Failed to replace notification {}: {}", server_id, e);
     }
 }

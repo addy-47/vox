@@ -2,22 +2,25 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{
-    core::{
-        engine::start_audio_engine,
-        error::DictationError,
-        events::{HotkeyDriver, HaloWindowAction, VoxEvent},
-        state::{AppState, InteractionOwner, InteractionState},
-    },
-    pipeline::dictation::DictationInteractionMode,
-    services::notifications::lifecycle,
+use crate::core::{
+    engine::start_audio_engine,
+    error::DictationError,
+    events::{HotkeyDriver, VoxEvent},
+    state::{AppState, InteractionOwner, InteractionState},
 };
 
 pub use crate::core::events::HotkeyAction;
 
+/// Minimum spacing between toggle triggers (compositor double-fire guard).
+const TOGGLE_THROTTLE_MS: u64 = 300;
+
 /// Spawns the async dictation hotkey listener loop and registers global
 /// shortcut with OS. Returns the action sender handed to the driver so
 /// the control server can feed the same channel (RULE-CLI-05).
+///
+/// The listener only forwards discrete `PttStart`/`PttStop`/`PttToggle`
+/// events; all state resolution (toggle, gating, feedback) lives in
+/// `vox-router`.
 pub fn init_dictation_hotkey_listener(
     state: Arc<AppState>,
     shortcut_str: &str,
@@ -32,105 +35,28 @@ pub fn init_dictation_hotkey_listener(
     }
 
     runtime_handle.clone().spawn(async move {
-        let mut last_trigger_instant: Option<std::time::Instant> = None;
-        let mut listening_start_instant: Option<std::time::Instant> = None;
+        let mut last_toggle_instant: Option<std::time::Instant> = None;
         while let Some(action) = rx.recv().await {
-            let (dictation_enabled, is_ptt) = state
-                .settings
-                .read()
-                .map(|s| {
-                    (
-                        s.dictation.enabled,
-                        s.dictation.interaction_mode == DictationInteractionMode::Ptt,
-                    )
-                })
-                .unwrap_or((false, true));
-
-            if !dictation_enabled || !is_ptt {
-                log::debug!(
-                    "[Dictation] Hotkey action ignored: dictation enabled={}, is_ptt={}",
-                    dictation_enabled,
-                    is_ptt
-                );
-                continue;
-            }
-
-            if state.remote_manager.state()
-                == crate::services::remote::session::RemoteLinkState::Connected
-            {
-                log::info!("[Dictation] Ignored global hotkey while remote controller is Connected (Spec §11)");
-                continue;
-            }
-
-            let effective_action = match action {
-                HotkeyAction::Toggle => {
-                    let now = std::time::Instant::now();
-                    if let Some(prev) = last_trigger_instant {
-                        if now.duration_since(prev) < std::time::Duration::from_millis(300) {
-                            log::debug!(
-                                "[Dictation] Throttling rapid hotkey trigger (elapsed: {:?})",
-                                prev.elapsed()
-                            );
-                            continue;
-                        }
-                    }
-                    last_trigger_instant = Some(now);
-
-                    let cur_state = state.pipeline.dictation_state();
-                    if cur_state == InteractionState::Listening {
-                        if let Some(start) = listening_start_instant {
-                            if now.duration_since(start) < std::time::Duration::from_millis(600) {
-                                log::debug!("[Dictation] Ignoring toggle within 600ms of start (compositor auto-repeat guard)");
-                                continue;
-                            }
-                        }
-                        log::info!(
-                            "[Dictation] Toggle hotkey -> Stopping dictation (turn finalized)"
-                        );
-                        listening_start_instant = None;
-                        state
-                            .pipeline
-                            .dictation_session_end_pending
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                        HotkeyAction::Release
-                    } else if cur_state == InteractionState::Thinking {
-                        // Utterance is transcribing: end the session when
-                        // it completes instead of opening a new one.
-                        log::info!(
-                            "[Dictation] Toggle hotkey while transcribing -> session ends at utterance completion"
-                        );
-                        state
-                            .pipeline
-                            .dictation_session_end_pending
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
+            if action == HotkeyAction::Toggle {
+                let now = std::time::Instant::now();
+                if let Some(prev) = last_toggle_instant {
+                    if now.duration_since(prev) < std::time::Duration::from_millis(TOGGLE_THROTTLE_MS) {
+                        log::debug!("[Dictation] Throttling rapid toggle trigger");
                         continue;
-                    } else {
-                        log::info!("[Dictation] Toggle hotkey -> Starting dictation");
-                        listening_start_instant = Some(now);
-                        let notify_settings = Arc::clone(&state.settings);
-                        let notify_event_sink = Arc::clone(&state.event_sink);
-                        let notify_alert_sink = Arc::clone(&state.alert_sink);
-                        let notify_db = state.db.clone();
-                        runtime_handle.spawn(async move {
-                            lifecycle::dictation_listening(
-                                &notify_settings,
-                                &notify_event_sink,
-                                &notify_alert_sink,
-                                &notify_db,
-                            )
-                            .await;
-                        });
-                        HotkeyAction::Press
                     }
                 }
-                other => other,
-            };
+                last_toggle_instant = Some(now);
+            }
 
-            // On-demand engine launch if inactive (zero-idle-RAM recovery)
+            // On-demand engine launch if inactive (zero-idle-RAM recovery):
+            // only a press/toggle can open a session, and only from Ready.
             let mut event_tx_opt = state.event_tx.lock().clone();
-            if event_tx_opt.is_none() && effective_action == HotkeyAction::Press {
+            if event_tx_opt.is_none()
+                && matches!(action, HotkeyAction::Press | HotkeyAction::Toggle)
+                && state.pipeline.dictation_state() == InteractionState::Ready
+            {
                 log::info!(
-                    "[Dictation] Audio engine inactive on hotkey press. Booting on-demand..."
+                    "[Dictation] Audio engine inactive on hotkey trigger. Booting on-demand..."
                 );
                 if let Err(e) = start_audio_engine(&state).await {
                     log::error!("[Dictation] On-demand engine launch failed: {}", e);
@@ -139,47 +65,32 @@ pub fn init_dictation_hotkey_listener(
                 event_tx_opt = state.event_tx.lock().clone();
             }
 
-            if let Some(event_tx) = event_tx_opt {
-                match effective_action {
-                    HotkeyAction::Press => {
-                        // Session feedback is always-on in every output
-                        // mode (RULE-DICT-05 separation).
-                        state
-                            .event_sink
-                            .halo_window_action(HaloWindowAction::ShowAndNotify);
-
-                        log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStart to central pipeline router");
-                        if let Err(e) = event_tx.send(VoxEvent::PttStart {
-                            owner: InteractionOwner::Dictation,
-                        }) {
-                            log::error!(
-                                "[Dictation::Trace] Failed to send VoxEvent::PttStart: {}",
-                                e
-                            );
-                        }
+            let event = match action {
+                HotkeyAction::Press => VoxEvent::PttStart {
+                    owner: InteractionOwner::Dictation,
+                },
+                HotkeyAction::Release => VoxEvent::PttStop {
+                    owner: InteractionOwner::Dictation,
+                },
+                HotkeyAction::Toggle => VoxEvent::PttToggle {
+                    owner: InteractionOwner::Dictation,
+                },
+            };
+            match event_tx_opt {
+                Some(event_tx) => {
+                    if let Err(e) = event_tx.send(event) {
+                        log::error!(
+                            "[Dictation::Trace] Failed to send hotkey event: {}",
+                            e
+                        );
                     }
-                    HotkeyAction::Release => {
-                        state
-                            .pipeline
-                            .dictation_session_end_pending
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                        log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStop to central pipeline router");
-                        if let Err(e) = event_tx.send(VoxEvent::PttStop {
-                            owner: InteractionOwner::Dictation,
-                        }) {
-                            log::error!(
-                                "[Dictation::Trace] Failed to send VoxEvent::PttStop: {}",
-                                e
-                            );
-                        }
-                    }
-                    HotkeyAction::Toggle => unreachable!(),
                 }
-            } else {
-                log::warn!(
-                    "[Dictation] Event router is not active; dropped hotkey event {:?}",
-                    action
-                );
+                None => {
+                    log::warn!(
+                        "[Dictation] Event router is not active; dropped hotkey event {:?}",
+                        action
+                    );
+                }
             }
         }
     });
@@ -274,12 +185,7 @@ fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
         .output();
 
     let _ = std::process::Command::new("gsettings")
-        .args([
-            "set",
-            &format!("{}:{}", schema, path),
-            "binding",
-            &gnome_binding,
-        ])
+        .args(["set", &format!("{}:{}", schema, path), "binding", &gnome_binding])
         .output();
 
     if let Ok(output) = std::process::Command::new("gsettings")

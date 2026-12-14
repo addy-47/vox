@@ -116,7 +116,21 @@ async fn handle_dictation_side_effects(
         } else {
             InteractionState::Idle
         };
-        transition_dictation(new_dict_state, state);
+        // No session event exists for settings (revised RULE-DICT-03.5):
+        // with no active session, transition directly; an active session
+        // runs out and lands in Idle at close (router checks enabled).
+        let session_active = matches!(
+            state.pipeline.dictation_state(),
+            InteractionState::Listening | InteractionState::Thinking
+        );
+        if session_active {
+            log::info!(
+                "[Settings] Dictation enabled={} while a session is active; it will run out",
+                enabled
+            );
+        } else {
+            transition_dictation(new_dict_state, state);
+        }
 
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();
         if enabled && owner == InteractionOwner::Dictation {
@@ -145,7 +159,7 @@ async fn handle_dictation_side_effects(
         }
 
 
-        if !enabled {
+        if !enabled && !session_active {
             state.event_sink.halo_window_action(HaloWindowAction::Destroy);
 
             if state.pipeline.state() == InteractionState::Idle {
@@ -156,7 +170,7 @@ async fn handle_dictation_side_effects(
                     }
                 });
             }
-        } else {
+        } else if enabled {
             // Feedback surface is always-on (RULE-DICT-05): ensure the
             // HUD whenever dictation is enabled, in every output mode.
             state.event_sink.halo_window_action(HaloWindowAction::Ensure);

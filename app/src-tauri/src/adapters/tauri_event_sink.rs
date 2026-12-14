@@ -17,7 +17,7 @@ use vox_core::core::{
 /// RULE-ARCH-07 audit: no arm constructs, resizes, or queries windows on
 /// the caller thread; broadcast/targeted arms are fire-and-forget
 /// `emit`/`emit_to`. `halo_window_action` runs on the tokio runtime
-/// handle; its `ToggleHalo` notification emits synchronously inside that
+/// handle; its `ShowHalo` notification emits synchronously inside that
 /// task via `dispatch_targeted` (no per-event spawn).
 pub struct TauriEventSink<R: Runtime> {
     app: AppHandle<R>,
@@ -51,7 +51,7 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                         log::warn!("[EventSink::Halo] Failed to ensure halo window: {}", e);
                     }
                 }
-                HaloWindowAction::ShowAndNotify => {
+                HaloWindowAction::Show => {
                     match crate::halo::ensure_halo_window(&app) {
                         Ok(window) => {
                             crate::halo::setup_linux_virtual_layer(&app, AppWindow::Halo.as_str());
@@ -65,10 +65,10 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                             if let Err(e) = dispatch_targeted(
                                 &app,
                                 AppWindow::Halo,
-                                IpcEvent::ToggleHalo,
+                                IpcEvent::ShowHalo,
                             ) {
                                 log::warn!(
-                                    "[EventSink::Halo] Failed to emit toggle_halo: {}",
+                                    "[EventSink::Halo] Failed to emit show_halo: {}",
                                     e
                                 );
                             }
@@ -117,7 +117,8 @@ fn dispatch_broadcast<R: Runtime>(
         IpcEvent::TurnMetrics(payload) => app.emit(name, payload),
         IpcEvent::SettingsUpdated => app.emit(name, ()),
         IpcEvent::EngineRestartState(payload) => app.emit(name, payload),
-        IpcEvent::ToggleHalo => app.emit(name, ()),
+        IpcEvent::ShowHalo => app.emit(name, ()),
+        IpcEvent::HideHalo => app.emit(name, ()),
         IpcEvent::NotificationCreated(payload) => app.emit(name, payload),
         IpcEvent::NotificationUpdated(payload) => app.emit(name, payload),
         IpcEvent::PersonalMemoryUpdated(payload) => app.emit(name, payload),
@@ -148,7 +149,8 @@ fn dispatch_targeted<R: Runtime>(
         IpcEvent::TurnMetrics(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::SettingsUpdated => app.emit_to(target_str, name, ()),
         IpcEvent::EngineRestartState(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::ToggleHalo => app.emit_to(target_str, name, ()),
+        IpcEvent::ShowHalo => app.emit_to(target_str, name, ()),
+        IpcEvent::HideHalo => app.emit_to(target_str, name, ()),
         IpcEvent::NotificationCreated(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::NotificationUpdated(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::PersonalMemoryUpdated(payload) => app.emit_to(target_str, name, payload),
