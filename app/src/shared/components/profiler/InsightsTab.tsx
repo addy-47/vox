@@ -27,7 +27,7 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({
 }) => {
   const traces = Object.values(componentTraces);
   const totalRss = latestSnapshot?.total_vox_ram_mb ?? 0;
-  const haloWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
+  const haloWebview = latestSnapshot?.halo_webview_ram_mb ?? 0;
 
   const insights: {
     id: string;

@@ -80,7 +80,7 @@ export interface ProfilerSnapshot {
   cgroup_shmem_mb: number | null;
   main_process_ram_mb: number;
   main_webview_ram_mb: number | null;
-  tray_webview_ram_mb: number | null;
+  halo_webview_ram_mb: number | null;
   wizard_webview_ram_mb: number | null;
   network_process_ram_mb: number | null;
   other_children_ram_mb: number;
@@ -138,7 +138,7 @@ export interface MemoryProfileLogEvent {
   retained_ram_mb: number | null;
   retained_delta_mb: number | null;
   main_webview_ram_mb: number | null;
-  tray_webview_ram_mb: number | null;
+  halo_webview_ram_mb: number | null;
   active_components: string[];
   dom_node_count: number;
   font_face_count: number;

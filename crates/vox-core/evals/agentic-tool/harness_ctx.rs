@@ -24,7 +24,7 @@ use vox_core::{
         error::DictationError,
         events::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
-            IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+            IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
         },
         state::{AppState, AppWindow},
     },
@@ -51,7 +51,7 @@ impl EventSink for EvalEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) {}
+    fn halo_window_action(&self, _action: HaloWindowAction) {}
 }
 
 struct EvalAlertSink;

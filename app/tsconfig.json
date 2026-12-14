@@ -33,6 +33,6 @@
       "@pages/*": ["./src/pages/*"]
     }
   },
-  "include": ["src", "src-tray"],
+  "include": ["src"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

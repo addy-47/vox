@@ -212,7 +212,7 @@ pub fn spawn_system_monitor(state_arc: Arc<AppState>) {
 
             // Demand gate: the full process-tree refresh and descendant
             // `smaps_rollup` scan only run while a stats consumer can exist —
-            // the tray HUD is shown, or a main/wizard window is visible.
+            // the halo HUD is shown, or a main/wizard window is visible.
             // With no visible consumer the loop sleeps at 1 Hz doing no OS
             // scans and emitting no IPC.
             if !monitoring_demand_active(&state_arc) {
@@ -407,7 +407,7 @@ fn get_current_audio_levels(state: &AppState) -> (f32, f32, f32, f32) {
 }
 
 /// Reports whether any `system_stats` consumer can currently be visible:
-/// the tray HUD shown, or a main/wizard window visible.
+/// the halo HUD shown, or a main/wizard window visible.
 fn monitoring_demand_active(state: &AppState) -> bool {
     state.hud_visible.load(Ordering::Relaxed)
         || state.main_visible.load(Ordering::Relaxed)
@@ -419,6 +419,6 @@ fn get_target_window(state: &AppState) -> AppWindow {
     let owner_enum: InteractionOwner = state.owner.load(Ordering::Relaxed).into();
     match owner_enum {
         InteractionOwner::Assistant => AppWindow::Main,
-        InteractionOwner::Dictation => AppWindow::Tray,
+        InteractionOwner::Dictation => AppWindow::Halo,
     }
 }

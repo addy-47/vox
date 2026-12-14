@@ -24,8 +24,8 @@ pub async fn get_profiler_snapshot<R: tauri::Runtime>(
     use tauri::Manager;
 
     let has_main = app.get_webview_window(AppWindow::Main.as_str()).is_some();
-    let has_tray = app.get_webview_window(AppWindow::Tray.as_str()).is_some();
+    let has_halo = app.get_webview_window(AppWindow::Halo.as_str()).is_some();
     let has_wizard = app.get_webview_window(AppWindow::Wizard.as_str()).is_some();
 
-    vox_core::commands::monitoring::get_profiler_snapshot(has_main, has_tray, has_wizard).await
+    vox_core::commands::monitoring::get_profiler_snapshot(has_main, has_halo, has_wizard).await
 }

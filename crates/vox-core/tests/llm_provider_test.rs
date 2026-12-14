@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use vox_core::{
     core::{
         defaults::DEFAULT_SYSTEM_PROMPT_MODULAR,
-        events::{EventSink, IpcEvent, PipelineMode, TrayWindowAction},
+        events::{EventSink, IpcEvent, PipelineMode, HaloWindowAction},
         metrics::TurnMetricsCollector,
         state::{AppWindow, InteractionOwner},
     },
@@ -549,7 +549,7 @@ impl EventSink for CapturingEmitter {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) {}
+    fn halo_window_action(&self, _action: HaloWindowAction) {}
 }
 
 /// PURPOSE:  Per-token IPC emissions flood the UI at model token rate; the

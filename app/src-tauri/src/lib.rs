@@ -3,7 +3,7 @@
 pub mod adapters;
 pub mod ipc;
 pub mod toast;
-pub mod tray;
+pub mod halo;
 pub mod window_customizer;
 pub mod window_main;
 pub mod wizard;
@@ -52,9 +52,9 @@ use std::{
 use tauri::{ipc::InvokeBody, Emitter, Manager, State};
 
 #[cfg(desktop)]
-use crate::ipc::tray::toggle_tray_visibility_internal;
+use crate::ipc::halo::toggle_halo_visibility_internal;
 #[cfg(target_os = "linux")]
-use crate::tray::setup_linux_virtual_layer;
+use crate::halo::setup_linux_virtual_layer;
 use vox_core::core::{
         error::VoxIpcError,
         events::VoxEvent,
@@ -120,14 +120,14 @@ use crate::{ipc::{
             check_updates, complete_setup_wizard, fetch_manifest, get_onboarding_status,
             get_runtime_report, manage_models, reveal_wizard,
         },
-        tray::{hide_tray_window, set_window_click_through, show_main_window},
+        halo::{hide_halo_window, set_window_click_through, show_main_window},
         voices::{
             add_voice_from_file, add_voice_from_recording, delete_voice, get_voice_scope,
             list_voices, record_voice_used, rename_voice, set_active_voice,
             start_backend_recording, stop_backend_recording, sync_remote_voices,
             synthesize_voice_preview, toggle_voice_favorite,
         },
-    }, tray::{ensure_tray_window, refresh_tray_menu}, wizard::ensure_wizard_window};
+    }, halo::{ensure_halo_window, refresh_tray_menu}, wizard::ensure_wizard_window};
 
 #[cfg(desktop)]
 fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
@@ -163,7 +163,7 @@ use tauri_plugin_barcode_scanner as _;
 fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::tray::TrayIconBuilder;
 
-    use crate::tray::{build_main_tray_menu, sync_live_menu_item, sync_restart_menu_item};
+    use crate::halo::{build_main_tray_menu, sync_live_menu_item, sync_restart_menu_item};
 
     let (tray_menu, live_i, restart_i) = build_main_tray_menu(app.handle())?;
     sync_live_menu_item(app.handle(), &live_i);
@@ -173,7 +173,7 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
     if let Some(icon) = app.default_window_icon() {
         tray_builder = tray_builder.icon(icon.clone());
     } else {
-        log::warn!("[Tray] Default window icon not found. Building tray without explicit icon.");
+        log::warn!("[Halo] Default window icon not found. Building tray without explicit icon.");
     }
 
     let _tray = tray_builder
@@ -182,14 +182,14 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = show_main_window(handle).await {
-                        log::warn!("[Tray] Failed to show main window: {}", e);
+                        log::warn!("[Halo] Failed to show main window: {}", e);
                     }
                 });
             }
             "live" => {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    toggle_tray_visibility_internal(handle).await;
+                    toggle_halo_visibility_internal(handle).await;
                 });
             }
             "quit" => app.exit(0),
@@ -207,7 +207,7 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
                 let dictation_enabled = {
                     let state: State<'_, Arc<AppState>> = app.state();
                     let s = state.settings.read().unwrap_or_else(|p| {
-                        log::warn!("[Tray] Settings RwLock poisoned; recovering inner state.");
+                        log::warn!("[Halo] Settings RwLock poisoned; recovering inner state.");
                         p.into_inner()
                     });
                     s.dictation.enabled
@@ -215,7 +215,7 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
                 if dictation_enabled {
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = vox_core::commands::pipeline::launch_engine(&launch_state_arc).await {
-                            log::warn!("[Tray] Failed to launch engine on tray click: {}", e);
+                            log::warn!("[Halo] Failed to launch engine on tray click: {}", e);
                         }
                     });
                 }
@@ -369,7 +369,7 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         set_playback_muted,
         set_mic_muted,
         set_session_private_mode,
-        hide_tray_window,
+        hide_halo_window,
         set_window_click_through,
         show_main_window,
         get_settings,
@@ -521,7 +521,7 @@ pub fn run() {
             // built it during bootstrap even on a first run — which put a second
             // window (the "setup not complete" placeholder) on screen beside the
             // wizard. `main` is now created by `window_main::ensure_main_window`
-            // only once setup is complete (see bootstrap step 3 and the tray
+            // only once setup is complete (see bootstrap step 3 and the halo
             // "Launch" action).
             log::info!("[Vox] Bootstrap: deferring 'main' webview construction until setup completes.");
 
@@ -755,9 +755,9 @@ pub fn run() {
                 }
             }
 
-            // ── 2. Conditionally construct tray HUD on demand ─────────────────────────
+            // ── 2. Conditionally construct halo HUD on demand ─────────────────────────
             {
-                let (should_show_tray, setup_completed) = {
+                let (should_show_halo, setup_completed) = {
                     let state: State<'_, Arc<AppState>> = app.state();
                     let s = state
                         .settings
@@ -769,15 +769,15 @@ pub fn run() {
                     (s.dictation.enabled, s.system.setup_completed)
                 };
 
-                if setup_completed && should_show_tray {
-                    log::info!("[BOOTSTRAP] Tray HUD mode active. Lazily constructing tray window...");
-                    if let Err(e) = ensure_tray_window(app.handle()) {
-                        log::error!("[BOOTSTRAP] Failed to construct tray window on startup: {}", e);
+                if setup_completed && should_show_halo {
+                    log::info!("[BOOTSTRAP] Halo HUD mode active. Lazily constructing halo window...");
+                    if let Err(e) = ensure_halo_window(app.handle()) {
+                        log::error!("[BOOTSTRAP] Failed to construct halo window on startup: {}", e);
                     }
                 } else if !setup_completed {
-                    log::info!("[BOOTSTRAP] Onboarding setup not completed. 0 tray webviews spawned.");
+                    log::info!("[BOOTSTRAP] Onboarding setup not completed. 0 halo webviews spawned.");
                 } else {
-                    log::info!("[BOOTSTRAP] Dictation disabled. 0 tray webviews spawned (saving ~250MB RAM).");
+                    log::info!("[BOOTSTRAP] Dictation disabled. 0 halo webviews spawned (saving ~250MB RAM).");
                 }
             }
 
@@ -884,13 +884,13 @@ pub fn run() {
                     match window.label() {
                         "main" => state.main_visible.store(false, Ordering::Relaxed),
                         "wizard" => state.wizard_visible.store(false, Ordering::Relaxed),
-                        "tray" => state.hud_visible.store(false, Ordering::Relaxed),
+                        "halo" => state.hud_visible.store(false, Ordering::Relaxed),
                         _ => {}
                     }
                 }
             }
 
-            if window.label() == "tray" {
+            if window.label() == "halo" {
                 if let tauri::WindowEvent::Resized(size) = event {
                     if size.width > 0 && size.height > 0 {
                         #[cfg(target_os = "linux")]

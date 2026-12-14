@@ -9,5 +9,5 @@ pub mod projects;
 pub mod remote;
 pub mod settings;
 pub mod setup;
-pub mod tray;
+pub mod halo;
 pub mod voices;

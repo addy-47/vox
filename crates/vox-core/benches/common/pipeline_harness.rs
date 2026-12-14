@@ -17,7 +17,7 @@ use vox_core::{
         error::DictationError,
         events::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
-            InteractionMode, IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+            InteractionMode, IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
         },
         runtime::{BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
         state::{AppState, AppWindow, VoxEngine},
@@ -140,7 +140,7 @@ impl EventSink for BenchEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) {}
+    fn halo_window_action(&self, _action: HaloWindowAction) {}
 }
 
 struct BenchAlertSink;

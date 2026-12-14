@@ -8,7 +8,7 @@ use crate::{
     config::types::ActiveSelection,
     core::{
         engine::{ensure_memory_embedder, restart_engine_inner, start_audio_engine, stop_audio_engine},
-        events::{EngineRestartStatePayload, InteractionMode, IpcEvent, TrayWindowAction},
+        events::{EngineRestartStatePayload, InteractionMode, IpcEvent, HaloWindowAction},
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::models::upsert_model_active,
@@ -146,7 +146,7 @@ async fn handle_dictation_side_effects(
 
 
         if !enabled {
-            state.event_sink.tray_window_action(TrayWindowAction::Destroy);
+            state.event_sink.halo_window_action(HaloWindowAction::Destroy);
 
             if state.pipeline.state() == InteractionState::Idle {
                 let state_clone = Arc::clone(state);
@@ -159,7 +159,7 @@ async fn handle_dictation_side_effects(
         } else {
             // Feedback surface is always-on (RULE-DICT-05): ensure the
             // HUD whenever dictation is enabled, in every output mode.
-            state.event_sink.tray_window_action(TrayWindowAction::Ensure);
+            state.event_sink.halo_window_action(HaloWindowAction::Ensure);
             let state_clone = Arc::clone(state);
             state.runtime_handle.clone().spawn(async move {
                 if let Err(e) = start_audio_engine(&state_clone).await {
@@ -175,7 +175,7 @@ async fn handle_dictation_side_effects(
             .map(|s| s.dictation.enabled)
             .unwrap_or(false);
         if enabled {
-            state.event_sink.tray_window_action(TrayWindowAction::Ensure);
+            state.event_sink.halo_window_action(HaloWindowAction::Ensure);
         }
     } else if key == "interaction_mode" {
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();

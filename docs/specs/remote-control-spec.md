@@ -729,7 +729,7 @@ When a controller is attached, the host MUST refuse **every** local write comman
 | Voices | `list_voices`, `get_voice_scope` |
 
 **Window chrome — the desktop's own window furniture, not application state:**
-`show_main_window`, `hide_tray_window`, `set_window_click_through`.
+`show_main_window`, `hide_halo_window`, `set_window_click_through`.
 
 **The appearance domain only:**
 `update_setting` and `apply_settings_patch` with domain `appearance` (`theme`, `accent_seed`). Appearance is a per-device preference. Changing the laptop's theme does not change what the phone is showing, and the phone's theme is its own.

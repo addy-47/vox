@@ -23,10 +23,10 @@ pub fn get_runtime_snapshot(state: &Arc<AppState>) -> Option<RuntimeSnapshot> {
 /// visibility atomics (diagnostic approximation on the remote path only).
 pub async fn get_profiler_snapshot(
     has_main: bool,
-    has_tray: bool,
+    has_halo: bool,
     has_wizard: bool,
 ) -> Result<ProfilerSnapshot, VoxIpcError> {
-    tokio::task::spawn_blocking(move || collect_profiler_snapshot(has_main, has_tray, has_wizard))
+    tokio::task::spawn_blocking(move || collect_profiler_snapshot(has_main, has_halo, has_wizard))
         .await
         .map_err(|e| {
             VoxIpcError::Internal(format!("Failed to collect memory profiler snapshot: {e}"))

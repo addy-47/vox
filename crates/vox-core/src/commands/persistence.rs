@@ -17,7 +17,7 @@ use crate::persistence::{
 pub use crate::persistence::sessions::{HistorySearchHit, SessionRow, TurnRow};
 pub use crate::commands::pipeline::ContinueSessionResult;
 
-/// Retrieves the cached dictation transcript history (tray ephemeral buffer).
+/// Retrieves the cached dictation transcript history (halo ephemeral buffer).
 pub async fn get_transcript_history(
     state: &Arc<AppState>,
 ) -> Result<Vec<String>, VoxIpcError> {

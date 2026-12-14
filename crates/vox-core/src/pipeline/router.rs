@@ -53,7 +53,7 @@ impl RoutingContext {
 /// Resolves the designated Tauri webview window target for a given interaction owner.
 pub fn target_window(owner: InteractionOwner) -> AppWindow {
     match owner {
-        InteractionOwner::Dictation => AppWindow::Tray,
+        InteractionOwner::Dictation => AppWindow::Halo,
         InteractionOwner::Assistant => AppWindow::Main,
     }
 }

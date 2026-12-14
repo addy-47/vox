@@ -20,7 +20,7 @@ pub struct RuntimeSnapshot {
     pub pipeline_state: String,
     /// Ephemeral turn ID for the current interaction.
     pub current_turn_id: u32,
-    /// Persistent conversation session ID. 0 if inactive (Tray mode).
+    /// Persistent conversation session ID. 0 if inactive (Halo mode).
     pub conversation_id: u64,
 
     /// System activity flags.

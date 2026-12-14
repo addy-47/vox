@@ -22,7 +22,7 @@ use vox_core::{
         error::DictationError,
         events::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
-            IpcEvent, TransientAlert, TrayWindowAction, VoxEvent,
+            IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
         },
         runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxRuntime},
         state::AppWindow,
@@ -225,11 +225,11 @@ type ValueCaptures =
     Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<Vec<serde_json::Value>>>>>>;
 
 /// Capturing `EventSink` double: records broadcast and targeted events,
-/// tray-window actions, and serialized payloads for named events.
+/// halo-window actions, and serialized payloads for named events.
 pub struct MockEventSink {
     pub broadcast: Arc<Mutex<Vec<IpcEvent>>>,
     pub targeted: Arc<Mutex<Vec<(AppWindow, IpcEvent)>>>,
-    pub tray_actions: Arc<Mutex<Vec<TrayWindowAction>>>,
+    pub halo_actions: Arc<Mutex<Vec<HaloWindowAction>>>,
     captures: ValueCaptures,
     notify: Arc<tokio::sync::Notify>,
 }
@@ -245,7 +245,7 @@ impl MockEventSink {
         Self {
             broadcast: Arc::new(Mutex::new(Vec::new())),
             targeted: Arc::new(Mutex::new(Vec::new())),
-            tray_actions: Arc::new(Mutex::new(Vec::new())),
+            halo_actions: Arc::new(Mutex::new(Vec::new())),
             captures: Arc::new(Mutex::new(std::collections::HashMap::new())),
             notify: Arc::new(tokio::sync::Notify::new()),
         }
@@ -301,8 +301,8 @@ impl EventSink for MockEventSink {
         Ok(())
     }
 
-    fn tray_window_action(&self, action: TrayWindowAction) {
-        self.tray_actions.lock().push(action);
+    fn halo_window_action(&self, action: HaloWindowAction) {
+        self.halo_actions.lock().push(action);
     }
 }
 

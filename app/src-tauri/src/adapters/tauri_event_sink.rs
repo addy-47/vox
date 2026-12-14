@@ -3,7 +3,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 use std::sync::{atomic::Ordering, Arc};
 
 use vox_core::core::{
-    events::{EventSink, IpcEvent, TrayWindowAction},
+    events::{EventSink, IpcEvent, HaloWindowAction},
     state::{AppState, AppWindow},
 };
 
@@ -16,8 +16,8 @@ use vox_core::core::{
 ///
 /// RULE-ARCH-07 audit: no arm constructs, resizes, or queries windows on
 /// the caller thread; broadcast/targeted arms are fire-and-forget
-/// `emit`/`emit_to`. `tray_window_action` runs on the tokio runtime
-/// handle; its `ToggleTray` notification emits synchronously inside that
+/// `emit`/`emit_to`. `halo_window_action` runs on the tokio runtime
+/// handle; its `ToggleHalo` notification emits synchronously inside that
 /// task via `dispatch_targeted` (no per-event spawn).
 pub struct TauriEventSink<R: Runtime> {
     app: AppHandle<R>,
@@ -42,19 +42,19 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
         dispatch_targeted(&self.app, target, event).map_err(|e| e.to_string())
     }
 
-    fn tray_window_action(&self, action: TrayWindowAction) {
+    fn halo_window_action(&self, action: HaloWindowAction) {
         let app = self.app.clone();
         self.runtime_handle.spawn(async move {
             match action {
-                TrayWindowAction::Ensure => {
-                    if let Err(e) = crate::tray::ensure_tray_window(&app) {
-                        log::warn!("[EventSink::Tray] Failed to ensure tray window: {}", e);
+                HaloWindowAction::Ensure => {
+                    if let Err(e) = crate::halo::ensure_halo_window(&app) {
+                        log::warn!("[EventSink::Halo] Failed to ensure halo window: {}", e);
                     }
                 }
-                TrayWindowAction::ShowAndNotify => {
-                    match crate::tray::ensure_tray_window(&app) {
+                HaloWindowAction::ShowAndNotify => {
+                    match crate::halo::ensure_halo_window(&app) {
                         Ok(window) => {
-                            crate::tray::setup_linux_virtual_layer(&app, AppWindow::Tray.as_str());
+                            crate::halo::setup_linux_virtual_layer(&app, AppWindow::Halo.as_str());
                             if window.show().is_ok() {
                                 use tauri::Manager;
 
@@ -64,35 +64,35 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                             }
                             if let Err(e) = dispatch_targeted(
                                 &app,
-                                AppWindow::Tray,
-                                IpcEvent::ToggleTray,
+                                AppWindow::Halo,
+                                IpcEvent::ToggleHalo,
                             ) {
                                 log::warn!(
-                                    "[EventSink::Tray] Failed to emit toggle_tray: {}",
+                                    "[EventSink::Halo] Failed to emit toggle_halo: {}",
                                     e
                                 );
                             }
                         }
                         Err(e) => {
-                            log::warn!("[EventSink::Tray] Failed to ensure tray window: {}", e);
+                            log::warn!("[EventSink::Halo] Failed to ensure halo window: {}", e);
                         }
                     }
                 }
-                TrayWindowAction::Destroy => {
-                    crate::tray::destroy_tray_window(&app);
+                HaloWindowAction::Destroy => {
+                    crate::halo::destroy_halo_window(&app);
                     use tauri::Manager;
 
                     if let Some(state) = app.try_state::<Arc<AppState>>() {
                         state.hud_visible.store(false, Ordering::Relaxed);
                     }
                 }
-                TrayWindowAction::UpdateMenu => {
+                HaloWindowAction::UpdateMenu => {
                     use tauri::Manager;
 
                     let shell_state = app.try_state::<crate::ShellState>();
                     let app_state = app.try_state::<Arc<AppState>>();
                     if let (Some(shell_state), Some(app_state)) = (shell_state, app_state) {
-                        crate::tray::update_tray_menu_state(&shell_state, &app_state);
+                        crate::halo::update_tray_menu_state(&shell_state, &app_state);
                     }
                 }
             }
@@ -117,7 +117,7 @@ fn dispatch_broadcast<R: Runtime>(
         IpcEvent::TurnMetrics(payload) => app.emit(name, payload),
         IpcEvent::SettingsUpdated => app.emit(name, ()),
         IpcEvent::EngineRestartState(payload) => app.emit(name, payload),
-        IpcEvent::ToggleTray => app.emit(name, ()),
+        IpcEvent::ToggleHalo => app.emit(name, ()),
         IpcEvent::NotificationCreated(payload) => app.emit(name, payload),
         IpcEvent::NotificationUpdated(payload) => app.emit(name, payload),
         IpcEvent::PersonalMemoryUpdated(payload) => app.emit(name, payload),
@@ -148,7 +148,7 @@ fn dispatch_targeted<R: Runtime>(
         IpcEvent::TurnMetrics(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::SettingsUpdated => app.emit_to(target_str, name, ()),
         IpcEvent::EngineRestartState(payload) => app.emit_to(target_str, name, payload),
-        IpcEvent::ToggleTray => app.emit_to(target_str, name, ()),
+        IpcEvent::ToggleHalo => app.emit_to(target_str, name, ()),
         IpcEvent::NotificationCreated(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::NotificationUpdated(payload) => app.emit_to(target_str, name, payload),
         IpcEvent::PersonalMemoryUpdated(payload) => app.emit_to(target_str, name, payload),

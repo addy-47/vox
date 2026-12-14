@@ -59,7 +59,7 @@ pub struct PendingPairingState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AppWindow {
     Main,
-    Tray,
+    Halo,
     Wizard,
 }
 
@@ -67,7 +67,7 @@ impl AppWindow {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Main => "main",
-            Self::Tray => "tray",
+            Self::Halo => "halo",
             Self::Wizard => "wizard",
         }
     }

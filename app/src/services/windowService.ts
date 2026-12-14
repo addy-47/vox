@@ -1,5 +1,5 @@
 /**
- * Label of the webview this code is running in ("main" | "tray" | "wizard").
+ * Label of the webview this code is running in ("main" | "halo" | "wizard").
  *
  * Used to keep the heavyweight app providers (pipeline listeners, spatial
  * navigation, profiler) out of the setup wizard webview. Without this the whole

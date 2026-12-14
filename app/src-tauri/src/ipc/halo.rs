@@ -12,32 +12,32 @@ mod desktop {
     use tauri::{AppHandle, Manager, State};
 
     #[cfg(target_os = "linux")]
-    use crate::tray::setup_linux_virtual_layer;
+    use crate::halo::setup_linux_virtual_layer;
     use vox_core::core::{
             error::VoxIpcError,
             events::{IpcEvent, VoxEvent},
             state::{AppState, InteractionOwner, InteractionState},
         };
-use crate::{tray::{ensure_tray_window, position_tray_window}};
+use crate::{halo::{ensure_halo_window, position_halo_window}};
 
-    /// Toggles the tray window visibility and updates the menu checkmark state (internal native menu callback).
-    pub async fn toggle_tray_visibility_internal<R: tauri::Runtime>(app: AppHandle<R>) {
+    /// Toggles the halo window visibility and updates the menu checkmark state (internal native menu callback).
+    pub async fn toggle_halo_visibility_internal<R: tauri::Runtime>(app: AppHandle<R>) {
         let state: State<'_, Arc<AppState>> = app.state();
         let shell_state = app.state::<crate::ShellState>();
 
         let (setup_completed, dictation_enabled) = match state.settings.read() {
             Ok(s) => (s.system.setup_completed, s.dictation.enabled),
             Err(e) => {
-                log::warn!("[Tray] Failed to acquire settings read lock: {}", e);
+                log::warn!("[Halo] Failed to acquire settings read lock: {}", e);
                 return;
             }
         };
         if !setup_completed {
-            log::warn!("[Tray] Blocked toggle_tray_visibility: Setup not completed.");
+            log::warn!("[Halo] Blocked toggle_halo_visibility: Setup not completed.");
             return;
         }
         if !dictation_enabled {
-            log::warn!("[Tray] Blocked toggle_tray_visibility: Dictation is disabled.");
+            log::warn!("[Halo] Blocked toggle_halo_visibility: Dictation is disabled.");
             return;
         }
 
@@ -45,21 +45,21 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
         state.hud_visible.store(new_state, Ordering::Relaxed);
 
         if new_state {
-            if let Ok(window) = ensure_tray_window(&app) {
+            if let Ok(window) = ensure_halo_window(&app) {
                 if let Err(e) = window.show() {
-                    log::warn!("[Tray] Failed to show tray window: {}", e);
+                    log::warn!("[Halo] Failed to show halo window: {}", e);
                 }
-                position_tray_window(&window).await;
-                if let Err(e) = state.event_sink.emit(IpcEvent::ToggleTray) {
-                    log::warn!("[Tray] Failed to emit toggle_tray: {}", e);
+                position_halo_window(&window).await;
+                if let Err(e) = state.event_sink.emit(IpcEvent::ToggleHalo) {
+                    log::warn!("[Halo] Failed to emit toggle_halo: {}", e);
                 }
             }
-        } else if let Some(window) = app.get_webview_window("tray") {
+        } else if let Some(window) = app.get_webview_window("halo") {
             if let Err(e) = window.hide() {
-                log::warn!("[Tray] Failed to hide tray window: {}", e);
+                log::warn!("[Halo] Failed to hide halo window: {}", e);
             }
-            if let Err(e) = state.event_sink.emit(IpcEvent::ToggleTray) {
-                log::warn!("[Tray] Failed to emit toggle_tray: {}", e);
+            if let Err(e) = state.event_sink.emit(IpcEvent::ToggleHalo) {
+                log::warn!("[Halo] Failed to emit toggle_halo: {}", e);
             }
         }
 
@@ -73,7 +73,7 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
         };
         if let Some(item) = item {
             if let Err(e) = item.set_checked(new_state) {
-                log::warn!("[Tray] Failed to set menu item checked state: {}", e);
+                log::warn!("[Halo] Failed to set menu item checked state: {}", e);
             }
         }
     }
@@ -89,44 +89,44 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
                 if let Err(e) = tx.send(VoxEvent::PttCancel {
                     owner: InteractionOwner::Dictation,
                 }) {
-                    log::warn!("[Tray] Failed to send VoxEvent::PttCancel: {}", e);
+                    log::warn!("[Halo] Failed to send VoxEvent::PttCancel: {}", e);
                 }
             }
         }
     }
 
-    /// Hide the tray overlay window and cancel active dictation turns.
+    /// Hide the halo overlay window and cancel active dictation turns.
     #[tauri::command]
-    pub async fn hide_tray_window<R: tauri::Runtime>(app: AppHandle<R>) {
+    pub async fn hide_halo_window<R: tauri::Runtime>(app: AppHandle<R>) {
         let state: State<'_, Arc<AppState>> = app.state();
         let shell_state = app.state::<crate::ShellState>();
         let was_visible = state.hud_visible.swap(false, Ordering::Relaxed);
         if was_visible {
-            log::info!("[Tray] Ending Tray user session (Tray window hidden).");
+            log::info!("[Halo] Ending Halo user session (Halo window hidden).");
         }
 
         cancel_active_dictation_turn(&state).await;
 
-        if let Some(window) = app.get_webview_window("tray") {
+        if let Some(window) = app.get_webview_window("halo") {
             if let Err(e) = window.hide() {
-                log::warn!("[Tray] Failed to hide tray window: {}", e);
+                log::warn!("[Halo] Failed to hide halo window: {}", e);
             }
         }
 
         // Clone the handle out and drop the lock before `set_checked` (see
-        // `toggle_tray_visibility_internal` for the AB-BA deadlock rationale).
+        // `toggle_halo_visibility_internal` for the AB-BA deadlock rationale).
         let item = {
             let item_lock = shell_state.hud_menu_item.lock();
             item_lock.clone()
         };
         if let Some(item) = item {
             if let Err(e) = item.set_checked(false) {
-                log::warn!("[Tray] Failed to uncheck menu item: {}", e);
+                log::warn!("[Halo] Failed to uncheck menu item: {}", e);
             }
         }
     }
 
-    /// Set whether a transparent overlay window (tray or toast) should ignore mouse cursor input events.
+    /// Set whether a transparent overlay window (halo or toast) should ignore mouse cursor input events.
     #[tauri::command]
     pub fn set_window_click_through<R: tauri::Runtime>(
         app: AppHandle<R>,
@@ -147,15 +147,15 @@ use crate::{tray::{ensure_tray_window, position_tray_window}};
                     let empty_region = cairo::Region::create();
                     gtk_window.input_shape_combine_region(Some(&empty_region));
                 }
-            } else if window == "tray" {
-                setup_linux_virtual_layer(&app, "tray");
+            } else if window == "halo" {
+                setup_linux_virtual_layer(&app, "halo");
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
             if let Err(e) = target_window.set_ignore_cursor_events(enabled) {
                 log::warn!(
-                    "[Tray] Failed to set ignore cursor events on '{}': {}",
+                    "[Halo] Failed to set ignore cursor events on '{}': {}",
                     window,
                     e
                 );
@@ -174,10 +174,10 @@ mod stub {
 
     use vox_core::core::error::VoxIpcError;
 
-    pub async fn toggle_tray_visibility_internal<R: tauri::Runtime>(_app: AppHandle<R>) {}
+    pub async fn toggle_halo_visibility_internal<R: tauri::Runtime>(_app: AppHandle<R>) {}
 
     #[tauri::command]
-    pub async fn hide_tray_window<R: tauri::Runtime>(_app: AppHandle<R>) {}
+    pub async fn hide_halo_window<R: tauri::Runtime>(_app: AppHandle<R>) {}
 
     #[tauri::command]
     pub fn set_window_click_through<R: tauri::Runtime>(

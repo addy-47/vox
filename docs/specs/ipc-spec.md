@@ -34,7 +34,7 @@ Vox separates the pure-Rust core runtime (`vox-core`) from its hosting shells (T
 
 ### 3.1 Service Boundary
 - **RULE-IPC-01 (Strict Boundary)**: Presentation components and thin shell wrappers MUST NEVER invoke raw transport primitives directly. Frontend calls route through typed service modules; backend transport adapters (Tauri `#[tauri::command]`, CLI `vox.sock`, Remote `RealCommandGateway`, and future Cloud/MCP adapters) MUST delegate directly to `vox-core`'s `CommandGateway`.
-- **RULE-IPC-02 (Adapter Only)**: Shell IPC handlers (`app/src-tauri/src/ipc/`) MUST act strictly as thin parameter-deserialization wrappers over `CommandGateway` (with an explicit carve-out for strictly GUI/webview-only UI commands such as window/tray chrome and wizard reveal per `architecture-spec.md RULE-ARCH-08`). All domain logic, validation, and reload policy resolution live inside `vox-core` with zero raw queries outside `persistence/`.
+- **RULE-IPC-02 (Adapter Only)**: Shell IPC handlers (`app/src-tauri/src/ipc/`) MUST act strictly as thin parameter-deserialization wrappers over `CommandGateway` (with an explicit carve-out for strictly GUI/webview-only UI commands such as window/halo chrome and wizard reveal per `architecture-spec.md RULE-ARCH-08`). All domain logic, validation, and reload policy resolution live inside `vox-core` with zero raw queries outside `persistence/`.
 - **RULE-IPC-03 (Case Serialization)**: Parameter contracts MUST accept parameters in `camelCase` from the frontend and serialize output payloads to `camelCase` JSON.
 
 ### 3.2 Error & Response Contracts
@@ -104,7 +104,7 @@ sequenceDiagram
 | `list_session_artifacts` | `sessionId: number` | `Array<SessionArtifactSummary>` | Lists Markdown artifact summaries for a session ordered newest first. |
 | `update_session` | `sessionId: number`, `title?: string`, `isPinned?: boolean`, `projectId?: string` | `void` | Updates specified session fields. If any field changed, emits `sessions_changed` event. |
 | `delete_session` | `sessionId: number`, `hard?: boolean` | `void` | If `hard=true`, permanently deletes session and cascades to turns/compactions. If `hard=false`/omitted, soft-deletes via `deletedAt`. Emits `sessions_changed`. |
-| `get_transcript_history`| None | `Array<TranscriptTurn>`| Returns transient in-memory transcript deque for tray display without disk I/O. |
+| `get_transcript_history`| None | `Array<TranscriptTurn>`| Returns transient in-memory transcript deque for halo display without disk I/O. |
 
 ### 4.3 Personal Memory Domain
 *The canonical personal memory representation is structured JSON. All IPC wire formats transmit rendered Markdown; canonical JSON never leaves the backend.*

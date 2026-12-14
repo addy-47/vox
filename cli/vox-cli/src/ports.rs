@@ -14,7 +14,7 @@ use vox_core::{
         error::DictationError,
         events::{
             AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, IpcEvent,
-            Severity, TransientAlert, TrayWindowAction,
+            Severity, TransientAlert, HaloWindowAction,
         },
         state::AppWindow,
     },
@@ -51,7 +51,7 @@ impl EventSink for CliEventSink {
         self.emit(event)
     }
 
-    fn tray_window_action(&self, _action: TrayWindowAction) {}
+    fn halo_window_action(&self, _action: HaloWindowAction) {}
 }
 
 /// Alerts as stderr lines plus OS-native toasts via core's shared

@@ -17,7 +17,7 @@ use crate::core::{
     state::{AppState, AppWindow, InteractionOwner, InteractionState},
 };
 
-/// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Tray.
+/// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Halo.
 pub fn transition_dictation(
     new_state: InteractionState,
     state: &Arc<AppState>,
@@ -45,7 +45,7 @@ pub fn transition_dictation(
         turn_id,
         activity: None,
     };
-    if let Err(e) = state.event_sink.emit_to(AppWindow::Tray, IpcEvent::StateChanged(payload)) {
+    if let Err(e) = state.event_sink.emit_to(AppWindow::Halo, IpcEvent::StateChanged(payload)) {
         log::warn!("[Dictation] Failed to emit state_changed: {}", e);
     }
 }

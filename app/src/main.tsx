@@ -33,9 +33,9 @@ void useSettingsStore.getState().loadModelCatalog();
 const HaloApp = lazy(() => import("./halo/HaloApp").then(m => ({ default: m.HaloApp })));
 
 // Basic window detection for Tauri
-const isHalo = window.location.pathname.includes("tray") || 
-               window.location.search.includes("window=tray") ||
-               window.__TAURI_METADATA__?.windowLabel === "tray";
+const isHalo = window.location.pathname.includes("halo") || 
+               window.location.search.includes("window=halo") ||
+               window.__TAURI_METADATA__?.windowLabel === "halo";
 
 if (isHalo) {
   document.documentElement.classList.add("is-halo");

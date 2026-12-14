@@ -523,7 +523,7 @@ pub enum IpcEvent {
     TurnMetrics(TurnMetricsPayload),
     SettingsUpdated,
     EngineRestartState(EngineRestartStatePayload),
-    ToggleTray,
+    ToggleHalo,
     NotificationCreated(NotificationRecord),
     NotificationUpdated(NotificationRecord),
     PersonalMemoryUpdated(PersonalMemoryRecord),
@@ -548,7 +548,7 @@ impl IpcEvent {
             Self::TurnMetrics(_) => "turn_metrics",
             Self::SettingsUpdated => "settings-updated",
             Self::EngineRestartState(_) => "engine-restart-state",
-            Self::ToggleTray => "toggle_tray",
+            Self::ToggleHalo => "toggle_halo",
             Self::NotificationCreated(_) => "notification_created",
             Self::NotificationUpdated(_) => "notification_updated",
             Self::PersonalMemoryUpdated(_) => "personal_memory_updated",
@@ -600,14 +600,14 @@ pub enum DeliveryOutcome {
     Failed,
 }
 
-/// Tray HUD window action dispatched through [`EventSink`].
+/// Halo HUD window action dispatched through [`EventSink`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayWindowAction {
-    /// Create the tray HUD window if missing (it stays hidden).
+pub enum HaloWindowAction {
+    /// Create the halo HUD window if missing (it stays hidden).
     Ensure,
-    /// Ensure the window, position it, show it, then emit `ToggleTray` to it.
+    /// Ensure the window, position it, show it, then emit `ToggleHalo` to it.
     ShowAndNotify,
-    /// Close and destroy the tray HUD window.
+    /// Close and destroy the halo HUD window.
     Destroy,
     /// Recompute tray menu item states from current settings (E6: the
     /// settings handlers live in core; the menu itself is shell-owned).
@@ -624,11 +624,11 @@ pub enum TrayWindowAction {
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: IpcEvent) -> Result<(), String>;
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String>;
-    /// Performs a tray-window action on the host. Fire-and-forget:
+    /// Performs a halo-window action on the host. Fire-and-forget:
     /// implementations dispatch window work asynchronously
     /// (RULE-ARCH-07), never block the caller on window construction,
     /// and log failures internally.
-    fn tray_window_action(&self, action: TrayWindowAction);
+    fn halo_window_action(&self, action: HaloWindowAction);
 }
 
 /// Actions triggered by the global dictation shortcut.

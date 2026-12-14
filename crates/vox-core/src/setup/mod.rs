@@ -47,7 +47,7 @@ pub mod remote_server;
 ///
 /// Declared inline rather than behind an `#[cfg]` at the call site so
 /// `ipc/catalog.rs` stays free of platform conditionals — the same dual-arm
-/// shape used by `ipc/tray.rs`.
+/// shape used by `ipc/halo.rs`.
 #[cfg(not(desktop))]
 pub mod remote_server {
     /// Mirrors `super::remote_server::RemoteSetupConfig` (desktop module);

@@ -56,7 +56,7 @@ vox/
 │       └── src/
 │           ├── adapters/        # Tauri implementations of EventSink, AlertSink, HotkeyDriver
 │           ├── ipc/             # Thin #[tauri::command] wrappers delegating to vox-core::commands
-│           ├── tray.rs          # Tauri system tray & tray HUD webview lifecycle
+│           ├── halo.rs          # Tauri system tray & halo HUD webview lifecycle
 │           ├── window_*.rs      # Main & customizer Tauri webview setup
 │           ├── wizard.rs        # Wizard webview setup (health check lives in vox-core)
 │           └── lib.rs           # Tauri builder, plugin setup, and VoxRuntime bootstrap
@@ -103,7 +103,7 @@ flowchart TB
 - **RULE-ARCH-01 (Strict Crate Isolation)**:
   - `crates/vox-core` MUST NOT depend on any UI framework (`tauri`, `gtk`, `webkit2gtk`, `ratatui`) or CLI parser (`clap`).
   - `cli/vox-cli` and `cli/vox-trigger` MUST NOT depend on `tauri`, `gtk`, or `webkit2gtk`.
-  - `app/src-tauri` MUST depend on `vox-core` and MUST contain only Tauri plugin setup, window/tray lifecycle, host adapter implementations, and thin command deserialization wrappers.
+  - `app/src-tauri` MUST depend on `vox-core` and MUST contain only Tauri plugin setup, window/halo lifecycle, host adapter implementations, and thin command deserialization wrappers.
 - **RULE-ARCH-02 (Android Dual-Target Continuity)**:
   - `crates/vox-core` MUST compile cleanly for both desktop targets and `aarch64-linux-android`.
   - Desktop-only integrations (virtual keyboard/clipboard injection, global shortcut hooks, native tray icons, and sidecar process supervision per `sidecar-spec.md §4.3`) MUST be target-gated behind desktop configurations (`cfg(desktop)` / `cfg(not(any(target_os = "android", target_os = "ios")))`).
@@ -126,11 +126,11 @@ flowchart TB
   1. When `RemoteLinkState::Connected`, pipeline events (`state_changed`, `transcript_partial`, `transcript_final`, `llm_token`, `turn_metrics`, `telemetry`, `tool_activity`) MUST route exclusively to `RemoteEventForwarder` and MUST be suppressed from the host `EventSink`.
   2. System, network, and remote-state events route to both `EventSink` and `RemoteEventForwarder`.
   3. On controller disconnect (`Paired` or `Unpaired`), `CoreEventBus` MUST immediately resume delivering pipeline events to the host `EventSink`.
-- **RULE-ARCH-07 (Non-Blocking `EventSink` Contract)**: Calling `EventSink::emit` MUST NOT block the caller thread or perform synchronous UI window construction. In particular, `vox-router` (`RULE-EVT-01`) MUST never stall waiting on WebKitGTK window creation, resize, or monitor queries; the Tauri `EventSink` MUST dispatch window/tray actions asynchronously to the Tauri main thread.
+- **RULE-ARCH-07 (Non-Blocking `EventSink` Contract)**: Calling `EventSink::emit` MUST NOT block the caller thread or perform synchronous UI window construction. In particular, `vox-router` (`RULE-EVT-01`) MUST never stall waiting on WebKitGTK window creation, resize, or monitor queries; the Tauri `EventSink` MUST dispatch window/halo actions asynchronously to the Tauri main thread.
 
 ### 4.5 Unified `CommandGateway`
 - **RULE-ARCH-08 (Single Source of Command Logic)**: All domain command logic (session lifecycle, settings mutation, memory operations, project CRUD, voice catalog, model management, remote pairing) MUST live in `vox-core`'s `CommandGateway`, not in `app/src-tauri/src/ipc/`.
-  - `app/src-tauri/src/ipc/` handlers MUST act strictly as `#[tauri::command]` deserialization adapters forwarding to `CommandGateway`—with a single explicit carve-out for strictly GUI/webview-only UI commands (window chrome, `show_main_window`, `hide_tray_window`, `set_window_click_through`, `reveal_wizard`, `complete_setup_wizard`).
+  - `app/src-tauri/src/ipc/` handlers MUST act strictly as `#[tauri::command]` deserialization adapters forwarding to `CommandGateway`—with a single explicit carve-out for strictly GUI/webview-only UI commands (window chrome, `show_main_window`, `hide_halo_window`, `set_window_click_through`, `reveal_wizard`, `complete_setup_wizard`).
   - Under `ZBC`, `vox-core::commands::CommandGateway` absorbs the command dispatch logic previously inside `remote-control-spec.md`'s `RealCommandGateway`; the remote gateway remains a thin remote policy/redaction guard delegating directly to `CommandGateway`.
   - CLI `vox.sock` RPC and future Cloud HTTP/WS or MCP adapters MUST invoke the same `CommandGateway`.
 - **RULE-ARCH-09 (4-Boundary Continuity)**:

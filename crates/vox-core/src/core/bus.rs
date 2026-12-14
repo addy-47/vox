@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     core::{
-        events::{is_pipeline_event, EventSink, IpcEvent, TrayWindowAction},
+        events::{is_pipeline_event, EventSink, IpcEvent, HaloWindowAction},
         state::AppWindow,
     },
     services::remote::session::{RemoteLinkState, RemoteSessionManager},
@@ -32,8 +32,8 @@ impl EventSink for CoreEventBus {
         self.sink.emit_to(target, event)
     }
 
-    fn tray_window_action(&self, action: TrayWindowAction) {
-        self.sink.tray_window_action(action);
+    fn halo_window_action(&self, action: HaloWindowAction) {
+        self.sink.halo_window_action(action);
     }
 }
 
@@ -75,6 +75,6 @@ fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
         IpcEvent::RemoteStateChanged(_) => None,
         IpcEvent::RemotePairingStateChanged(_) => None,
         IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
-        IpcEvent::ToggleTray => None,
+        IpcEvent::ToggleHalo => None,
     }
 }

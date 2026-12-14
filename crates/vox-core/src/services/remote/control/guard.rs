@@ -53,7 +53,7 @@ const PERMITTED_DESKTOP_READS: &[&str] = &[
     "get_voice_scope",
     // Window chrome
     "show_main_window",
-    "hide_tray_window",
+    "hide_halo_window",
     "set_window_click_through",
     // Remote Admin
     "disconnect_device",

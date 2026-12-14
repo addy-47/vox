@@ -24,7 +24,7 @@
 ## G3 — HUD pill (Frontend)
 
 - Depends on: G1 session semantics (states unchanged for HUD: Listening/Thinking/Ready).
-- `app/src/tray/**` — top-center minimal pill; waveform-until-first-word; vendored StreamingText (accent token); copy/history/mic (verify existing Footer first)
+- `app/src/halo/**` — top-center minimal pill; waveform-until-first-word; vendored StreamingText (accent token); copy/history/mic (verify existing Footer first)
 - shell window positioning — top-center per monitor
 - Done: `pnpm build` + frontend unit tests green
 

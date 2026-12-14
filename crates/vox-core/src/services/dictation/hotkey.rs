@@ -6,7 +6,7 @@ use crate::{
     core::{
         engine::start_audio_engine,
         error::DictationError,
-        events::{HotkeyDriver, TrayWindowAction, VoxEvent},
+        events::{HotkeyDriver, HaloWindowAction, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
     pipeline::dictation::DictationInteractionMode,
@@ -146,7 +146,7 @@ pub fn init_dictation_hotkey_listener(
                         // mode (RULE-DICT-05 separation).
                         state
                             .event_sink
-                            .tray_window_action(TrayWindowAction::ShowAndNotify);
+                            .halo_window_action(HaloWindowAction::ShowAndNotify);
 
                         log::debug!("[Dictation::Trace] Dispatched VoxEvent::PttStart to central pipeline router");
                         if let Err(e) = event_tx.send(VoxEvent::PttStart {

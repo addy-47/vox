@@ -3294,7 +3294,7 @@
         "filter": "desktop_guarded_command_retains_non_desktop_stub"
       },
       "expected": "skipped",
-      "skip_reason": "Seed deletes a whole #[cfg(not(desktop))] function arm in src/ipc/tray.rs. Removing that multi-line block is not a single-line edit, and the test only checks guard text."
+      "skip_reason": "Seed deletes a whole #[cfg(not(desktop))] function arm in src/ipc/halo.rs. Removing that multi-line block is not a single-line edit, and the test only checks guard text."
     },
     {
       "id": "S103",

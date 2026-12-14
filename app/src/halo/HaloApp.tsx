@@ -88,16 +88,16 @@ export const HaloApp: React.FC = () => {
       try {
         if (visibilityState === 'HIDDEN') {
           await hideHaloWindow();
-          await setWindowClickThrough("tray", true);
+          await setWindowClickThrough("halo", true);
           reset();
           setInteractionState("Idle");
           setCopied(false);
           setHistoryIndex(-1);
           setViewingHistory(false);
         } else if (visibilityState === 'ACTIVE' || visibilityState === 'APPEARING') {
-          await setWindowClickThrough("tray", false);
+          await setWindowClickThrough("halo", false);
         } else if (visibilityState === 'FADING') {
-          await setWindowClickThrough("tray", true);
+          await setWindowClickThrough("halo", true);
         }
       } catch (e) {
         console.warn("[HaloApp] Failed to sync visibility:", e);

@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-/// Logs dictation errors, updates tray state, and handles recovery per 2D Error Classification.
+/// Logs dictation errors, updates halo state, and handles recovery per 2D Error Classification.
 pub fn on_error(err: PipelineError, state: &Arc<AppState>) {
     log::error!(
         "[Dictation::Error] Error on turn {} (impact: {:?}): {}",

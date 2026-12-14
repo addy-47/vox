@@ -10,7 +10,7 @@ use crate::config::{
     };
 use crate::core::{
         error::VoxIpcError,
-        events::{IpcEvent, TrayWindowAction},
+        events::{IpcEvent, HaloWindowAction},
         state::AppState,
     };
 use crate::services::tts::auth::redact_secret;
@@ -171,7 +171,7 @@ pub async fn update_setting(state: &Arc<AppState>,
 
     let policy = get_setting_reload_policy(&domain, &key);
     handle_setting_side_effects(state, &domain, &key, &value).await;
-    state.event_sink.tray_window_action(TrayWindowAction::UpdateMenu);
+    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
 
     if policy == SettingReloadPolicy::WorkerCommand {
         dispatch_worker_command(state, &domain, &key, &value).await;
@@ -320,7 +320,7 @@ pub async fn apply_settings_patch(state: &Arc<AppState>,
             .cloned()
             .unwrap_or(serde_json::Value::Null);
         handle_setting_side_effects(state, domain, key, &value).await;
-        state.event_sink.tray_window_action(TrayWindowAction::UpdateMenu);
+        state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
 
         let policy = get_setting_reload_policy(domain, key);
         if policy == SettingReloadPolicy::WorkerCommand {
@@ -380,21 +380,21 @@ pub async fn reset_settings(state: &Arc<AppState>,
         &serde_json::json!(defaults.memory.private_mode),
     )
     .await;
-    state.event_sink.tray_window_action(TrayWindowAction::UpdateMenu);
+    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
     handle_setting_side_effects(state,
         "memory",
         "context_retrieval_enabled",
         &serde_json::json!(defaults.memory.context_retrieval_enabled),
     )
     .await;
-    state.event_sink.tray_window_action(TrayWindowAction::UpdateMenu);
+    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
     handle_setting_side_effects(state,
         "interaction",
         "web_search_enabled",
         &serde_json::json!(defaults.interaction.web_search_enabled),
     )
     .await;
-    state.event_sink.tray_window_action(TrayWindowAction::UpdateMenu);
+    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
 
     if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!(

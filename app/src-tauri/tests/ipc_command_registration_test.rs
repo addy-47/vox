@@ -15,7 +15,7 @@
 //! is what keeps the command REGISTERED on Android, so the frontend contract
 //! does not silently break on device.
 //!
-//! The failure mode is dangerous. An agent refactoring `ipc/tray.rs` can delete
+//! The failure mode is dangerous. An agent refactoring `ipc/halo.rs` can delete
 //! what looks like a redundant mobile stub. The crate still compiles on both
 //! targets and `generate_handler![]` still lists the name, so no compiler
 //! catches it — but on Android the command resolves to the desktop-only symbol
@@ -119,7 +119,7 @@ fn extract_registered_commands(lib_rs: &str) -> BTreeSet<String> {
 /// `#[cfg(..)] mod { .. }` scopes (from brace-depth tracking) combined with any
 /// attribute directly on the item. An unconditional command maps to `[""]`.
 ///
-/// Tracking the enclosing module matters. In `ipc/tray.rs` the guard sits on the
+/// Tracking the enclosing module matters. In `ipc/halo.rs` the guard sits on the
 /// *module*, not the function:
 ///
 /// ```ignore
@@ -128,7 +128,7 @@ fn extract_registered_commands(lib_rs: &str) -> BTreeSet<String> {
 ///     #[cfg(target_os = "linux")]      // <-- a `use` guard, NOT the fn's guard
 ///     use gtk::prelude::*;
 ///     #[tauri::command]                // effective guard: `desktop`
-///     pub async fn hide_tray_window(..) {}
+///     pub async fn hide_halo_window(..) {}
 /// }
 /// ```
 ///
@@ -352,7 +352,7 @@ fn defined_command_is_registered_in_generate_handler() {
 /// CLASS:    regression
 /// REQUIRES: none
 /// MUTANT:   Delete the `#[cfg(not(desktop))]` arm of a command in
-///           `src/ipc/tray.rs` — Android would then resolve to a desktop-only
+///           `src/ipc/halo.rs` — Android would then resolve to a desktop-only
 ///           symbol and fail at runtime.
 #[test]
 fn desktop_guarded_command_retains_non_desktop_stub() {
@@ -373,7 +373,7 @@ fn desktop_guarded_command_retains_non_desktop_stub() {
         "\n{} command(s) exist under a desktop `#[cfg]` guard but have NO arm\n\
          guarded for mobile. On Android these commands would resolve to a\n\
          desktop-only symbol and fail at runtime, with no compile-time warning.\n\n\
-         Fix: add a no-op stub arm, mirroring ipc/tray.rs:\n\
+         Fix: add a no-op stub arm, mirroring ipc/halo.rs:\n\
              #[cfg(not(desktop))]\n\
              pub async fn NAME<R: tauri::Runtime>(_app: AppHandle<R>) {{}}\n\n\
          offenders (name -> guards):\n  {}\n\n\
@@ -488,7 +488,7 @@ const REGISTERED_IPC_COMMANDS: &[&str] = &[
     "ptt_stop",
     "ptt_cancel",
     "show_main_window",
-    "hide_tray_window",
+    "hide_halo_window",
     "set_window_click_through",
     "list_audio_devices",
     "get_settings",

@@ -135,10 +135,10 @@ pub fn on_transcript_final(
     log::info!(
         "[Dictation::Trace] Emitting transcript_final turn={} owner=Dictation target={} chars={}",
         turn_id,
-        AppWindow::Tray,
+        AppWindow::Halo,
         processed_text.chars().count()
     );
-    if let Err(e) = state.event_sink.emit_to(AppWindow::Tray,
+    if let Err(e) = state.event_sink.emit_to(AppWindow::Halo,
         IpcEvent::TranscriptFinal(TranscriptPayload {
             turn_id,
             text: processed_text,
@@ -146,7 +146,7 @@ pub fn on_transcript_final(
         }),
     ) {
         log::warn!(
-            "[Dictation::Trace] Failed to emit transcript_final to Tray HUD: {}",
+            "[Dictation::Trace] Failed to emit transcript_final to Halo HUD: {}",
             e
         );
     }

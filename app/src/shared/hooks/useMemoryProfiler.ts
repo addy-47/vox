@@ -151,7 +151,7 @@ export function useMemoryProfiler(enabled = true) {
             retained_ram_mb: null,
             retained_delta_mb: null,
             main_webview_ram_mb: snap.main_webview_ram_mb,
-            tray_webview_ram_mb: snap.tray_webview_ram_mb,
+            halo_webview_ram_mb: snap.halo_webview_ram_mb,
             active_components: activeComps,
             dom_node_count: domCount,
             font_face_count: fontCount,
@@ -254,7 +254,7 @@ export function useMemoryProfiler(enabled = true) {
           retained_ram_mb: null,
           retained_delta_mb: null,
           main_webview_ram_mb: snap.main_webview_ram_mb,
-          tray_webview_ram_mb: snap.tray_webview_ram_mb,
+          halo_webview_ram_mb: snap.halo_webview_ram_mb,
           active_components: Object.keys(componentTracesRef.current).filter(
             (k) => componentTracesRef.current[k].activeInstances > 0
           ),

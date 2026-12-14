@@ -54,7 +54,7 @@ pub struct ProfilerSnapshot {
     pub cgroup_shmem_mb: Option<f32>,
     pub main_process_ram_mb: f32,
     pub main_webview_ram_mb: Option<f32>,
-    pub tray_webview_ram_mb: Option<f32>,
+    pub halo_webview_ram_mb: Option<f32>,
     pub wizard_webview_ram_mb: Option<f32>,
     pub network_process_ram_mb: Option<f32>,
     pub other_children_ram_mb: f32,
@@ -104,7 +104,7 @@ pub struct MemoryProfileLogEvent {
     pub retained_ram_mb: Option<f32>,
     pub retained_delta_mb: Option<f32>,
     pub main_webview_ram_mb: Option<f32>,
-    pub tray_webview_ram_mb: Option<f32>,
+    pub halo_webview_ram_mb: Option<f32>,
     pub active_components: Vec<String>,
     pub dom_node_count: usize,
     pub font_face_count: usize,
@@ -255,7 +255,7 @@ fn optional_positive(value: f32) -> Option<f32> {
 fn assign_webview_roles(
     process_tree: &mut [ProcessMemoryEntry],
     has_main: bool,
-    has_tray: bool,
+    has_halo: bool,
     has_wizard: bool,
 ) -> (Option<f32>, Option<f32>, Option<f32>) {
     let mut web_pids: Vec<(u32, u64, f32)> = process_tree
@@ -272,13 +272,13 @@ fn assign_webview_roles(
     web_pids.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut main_ram = None;
-    let mut tray_ram = None;
+    let mut halo_ram = None;
     let mut wizard_ram = None;
     let mut idx = 0;
 
     let roles = [
         (has_main, "Main WebView (Primary UI)", &mut main_ram),
-        (has_tray, "Tray WebView (HUD Overlay)", &mut tray_ram),
+        (has_halo, "Halo WebView (HUD Overlay)", &mut halo_ram),
         (has_wizard, "Wizard WebView (Setup Window)", &mut wizard_ram),
     ];
 
@@ -300,13 +300,13 @@ fn assign_webview_roles(
         idx += 1;
     }
 
-    (main_ram, tray_ram, wizard_ram)
+    (main_ram, halo_ram, wizard_ram)
 }
 
 /// Public helper for gathering profiler snapshot metrics with known window states.
 pub fn collect_profiler_snapshot(
     has_main: bool,
-    has_tray: bool,
+    has_halo: bool,
     has_wizard: bool,
 ) -> ProfilerSnapshot {
     let mut sys = new_resource_system();
@@ -334,8 +334,8 @@ pub fn collect_profiler_snapshot(
 
     let (mut tree, main_ram, net_ram, other_ram) =
         build_process_memory_entries(&scope, target_pid.as_u32());
-    let (main_web, tray_web, wizard_web) =
-        assign_webview_roles(&mut tree, has_main, has_tray, has_wizard);
+    let (main_web, halo_web, wizard_web) =
+        assign_webview_roles(&mut tree, has_main, has_halo, has_wizard);
     tree.sort_by(|a, b| {
         b.is_main_process
             .cmp(&a.is_main_process)
@@ -390,7 +390,7 @@ pub fn collect_profiler_snapshot(
             .map(|cgroup| bytes_to_mb(cgroup.shmem_bytes)),
         main_process_ram_mb: (main_ram * 100.0).round() / 100.0,
         main_webview_ram_mb: main_web,
-        tray_webview_ram_mb: tray_web,
+        halo_webview_ram_mb: halo_web,
         wizard_webview_ram_mb: wizard_web,
         network_process_ram_mb: net_ram,
         other_children_ram_mb: (other_ram * 100.0).round() / 100.0,

@@ -15,20 +15,20 @@ mod desktop {
     use vox_core::core::state::{AppState, AppWindow};
 
 
-    const TRAY_HUD_WIDTH_LOGICAL: f64 = 380.0;
-    const TRAY_HUD_HEIGHT_LOGICAL: f64 = 250.0;
-    const TRAY_PADDING_X_LOGICAL: f64 = 16.0;
-    const TRAY_PADDING_Y_LOGICAL: f64 = 16.0;
+    const HALO_HUD_WIDTH_LOGICAL: f64 = 380.0;
+    const HALO_HUD_HEIGHT_LOGICAL: f64 = 250.0;
+    const HALO_PADDING_X_LOGICAL: f64 = 16.0;
+    const HALO_PADDING_Y_LOGICAL: f64 = 16.0;
 
-    /// Ensures the "tray" WebviewWindow exists, lazily constructing it if it was closed to save RAM.
-    pub fn ensure_tray_window<R: tauri::Runtime>(
+    /// Ensures the "halo" WebviewWindow exists, lazily constructing it if it was closed to save RAM.
+    pub fn ensure_halo_window<R: tauri::Runtime>(
         app: &AppHandle<R>,
     ) -> Result<WebviewWindow<R>, String> {
-        if let Some(existing) = app.get_webview_window(AppWindow::Tray.as_str()) {
+        if let Some(existing) = app.get_webview_window(AppWindow::Halo.as_str()) {
             return Ok(existing);
         }
 
-        log::info!("[Tray] Lazily constructing 'tray' HUD webview window...");
+        log::info!("[Halo] Lazily constructing 'halo' HUD webview window...");
 
         #[cfg(target_os = "linux")]
         let (init_w, init_h) = {
@@ -44,8 +44,8 @@ mod desktop {
 
         let window = WebviewWindowBuilder::new(
             app,
-            AppWindow::Tray.as_str(),
-            WebviewUrl::App("/tray".into()),
+            AppWindow::Halo.as_str(),
+            WebviewUrl::App("/halo".into()),
         )
         .title("vox-live")
         .inner_size(init_w, init_h)
@@ -56,22 +56,22 @@ mod desktop {
         .visible(false)
         .skip_taskbar(true)
         .build()
-        .map_err(|e| format!("Failed to build tray window: {}", e))?;
+        .map_err(|e| format!("Failed to build halo window: {}", e))?;
 
         let win_clone = window.clone();
         tauri::async_runtime::spawn(async move {
-            position_tray_window(&win_clone).await;
+            position_halo_window(&win_clone).await;
         });
 
         Ok(window)
     }
 
-    /// Safely closes and destroys the tray window to reclaim memory when Tray mode is inactive.
-    pub fn destroy_tray_window<R: tauri::Runtime>(app: &AppHandle<R>) {
-        if let Some(window) = app.get_webview_window(AppWindow::Tray.as_str()) {
-            log::info!("[Tray] Destroying 'tray' HUD webview window to save RAM.");
+    /// Safely closes and destroys the halo window to reclaim memory when Halo mode is inactive.
+    pub fn destroy_halo_window<R: tauri::Runtime>(app: &AppHandle<R>) {
+        if let Some(window) = app.get_webview_window(AppWindow::Halo.as_str()) {
+            log::info!("[Halo] Destroying 'halo' HUD webview window to save RAM.");
             if let Err(e) = window.close() {
-                log::warn!("[Tray] Failed to close tray window: {}", e);
+                log::warn!("[Halo] Failed to close halo window: {}", e);
             }
         }
     }
@@ -127,7 +127,7 @@ mod desktop {
 
         let (hud_visible, dictation_enabled) = {
             let s = state.settings.read().unwrap_or_else(|p| {
-                log::warn!("[Tray] Settings RwLock poisoned; recovering inner state.");
+                log::warn!("[Halo] Settings RwLock poisoned; recovering inner state.");
                 p.into_inner()
             });
             let v = state.hud_visible.load(Ordering::Relaxed);
@@ -135,10 +135,10 @@ mod desktop {
         };
         let is_clickable = dictation_enabled;
         if let Err(e) = live_i.set_enabled(is_clickable) {
-            log::debug!("[Tray] Failed to set menu item enabled: {}", e);
+            log::debug!("[Halo] Failed to set menu item enabled: {}", e);
         }
         if let Err(e) = live_i.set_checked(hud_visible && is_clickable) {
-            log::debug!("[Tray] Failed to set menu item checked: {}", e);
+            log::debug!("[Halo] Failed to set menu item checked: {}", e);
         }
     }
 
@@ -156,7 +156,7 @@ mod desktop {
 
         let crash_detected = state.main_window_destroyed.load(Ordering::Relaxed);
         if let Err(e) = restart_i.set_enabled(crash_detected) {
-            log::debug!("[Tray] Failed to set restart menu item enabled: {}", e);
+            log::debug!("[Halo] Failed to set restart menu item enabled: {}", e);
         }
     }
 
@@ -174,20 +174,20 @@ mod desktop {
         update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     }
 
-    /// Positions the tray window at the top-right of the screen.
+    /// Positions the halo window at the top-right of the screen.
     ///
     /// On Linux, this triggers the "virtual layer" setup for click-through support.
-    pub async fn position_tray_window<R: tauri::Runtime>(window: &WebviewWindow<R>) {
+    pub async fn position_halo_window<R: tauri::Runtime>(window: &WebviewWindow<R>) {
         #[cfg(target_os = "linux")]
         {
-            setup_linux_virtual_layer(window.app_handle(), AppWindow::Tray.as_str());
+            setup_linux_virtual_layer(window.app_handle(), AppWindow::Halo.as_str());
         }
 
         #[cfg(not(target_os = "linux"))]
         {
             use tauri_plugin_positioner::{Position, WindowExt};
             if let Err(e) = window.move_window(Position::TopRight) {
-                log::debug!("[Tray] Failed to position window: {}", e);
+                log::debug!("[Halo] Failed to position window: {}", e);
             }
         }
     }
@@ -217,24 +217,24 @@ mod desktop {
             // RCA: Making the window fullscreen is what prevents dragging on Linux/Wayland.
             if cur_size.width != size.width || cur_size.height != size.height {
                 if let Err(e) = window.set_size(tauri::Size::Physical(*size)) {
-                    log::debug!("[Tray] Failed to set window size: {}", e);
+                    log::debug!("[Halo] Failed to set window size: {}", e);
                 }
                 if let Err(e) = window.set_position(tauri::Position::Physical(*mon.position())) {
-                    log::debug!("[Tray] Failed to set window position: {}", e);
+                    log::debug!("[Halo] Failed to set window position: {}", e);
                 }
                 if let Err(e) = window.set_always_on_top(true) {
-                    log::debug!("[Tray] Failed to set window always on top: {}", e);
+                    log::debug!("[Halo] Failed to set window always on top: {}", e);
                 }
             }
 
             if let Ok(gtk_window) = window.gtk_window() {
                 let scale_factor = window.scale_factor().unwrap_or(1.0);
 
-                // Logical units from CSS/React (Sync with TrayApp.tsx and index.css)
-                let hud_w_logical = TRAY_HUD_WIDTH_LOGICAL;
-                let hud_h_logical = TRAY_HUD_HEIGHT_LOGICAL;
-                let padding_x_logical = TRAY_PADDING_X_LOGICAL;
-                let padding_y_logical = TRAY_PADDING_Y_LOGICAL;
+                // Logical units from CSS/React (Sync with HaloApp.tsx and index.css)
+                let hud_w_logical = HALO_HUD_WIDTH_LOGICAL;
+                let hud_h_logical = HALO_HUD_HEIGHT_LOGICAL;
+                let padding_x_logical = HALO_PADDING_X_LOGICAL;
+                let padding_y_logical = HALO_PADDING_Y_LOGICAL;
 
                 // Convert to physical pixels for region math
                 let hud_w = (hud_w_logical * scale_factor) as i32;
@@ -318,17 +318,17 @@ mod stub {
 
     use vox_core::core::state::AppState;
 
-    pub fn ensure_tray_window<R: tauri::Runtime>(
+    pub fn ensure_halo_window<R: tauri::Runtime>(
         _app: &AppHandle<R>,
     ) -> Result<WebviewWindow<R>, String> {
-        Err("Tray HUD is not supported on this platform".into())
+        Err("Halo HUD is not supported on this platform".into())
     }
 
-    pub fn destroy_tray_window<R: tauri::Runtime>(_app: &AppHandle<R>) {}
+    pub fn destroy_halo_window<R: tauri::Runtime>(_app: &AppHandle<R>) {}
 
     pub fn refresh_tray_menu<R: tauri::Runtime>(_app: &AppHandle<R>) {}
 
-    pub async fn position_tray_window<R: tauri::Runtime>(_window: &WebviewWindow<R>) {}
+    pub async fn position_halo_window<R: tauri::Runtime>(_window: &WebviewWindow<R>) {}
 
     pub fn update_tray_menu_state(_shell_state: &crate::ShellState, _state: &AppState) {}
 

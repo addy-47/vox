@@ -25,7 +25,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const totalRss = latestSnapshot?.total_vox_ram_mb ?? 0;
   const primaryRam = latestSnapshot ? primaryMemoryMb(latestSnapshot) : 0;
   const mainWebview = latestSnapshot?.main_webview_ram_mb ?? 0;
-  const haloWebview = latestSnapshot?.tray_webview_ram_mb ?? 0;
+  const haloWebview = latestSnapshot?.halo_webview_ram_mb ?? 0;
   const rustCore = latestSnapshot?.main_process_ram_mb ?? 0;
   const otherRss = Math.max(0, totalRss - (mainWebview + haloWebview + rustCore));
 
@@ -375,7 +375,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                           ? "bg-[rgba(var(--warn-soft),0.2)] text-[rgb(var(--warn-soft))]/80 border border-[rgba(var(--warn-soft),0.3)]"
                           : proc.role.includes("Main WebView")
                           ? "bg-[rgb(var(--accent))]/15 text-[rgb(var(--foreground))] border border-[rgba(var(--border),0.25)]"
-                          : proc.role.includes("Tray")
+                          : proc.role.includes("Halo")
                           ? "bg-[rgba(var(--foreground-muted),0.15)] text-[rgb(var(--foreground-muted))]"
                           : "bg-[rgba(var(--foreground-muted),0.1)] text-[rgb(var(--foreground-muted))]"
                       )}

@@ -25,7 +25,7 @@ use std::{
 use vox_core::{
     config::{AudioOutputMode, VoxSettings},
     core::{
-        events::{HotkeyAction, InteractionMode, IpcEvent, TrayWindowAction, VoxEvent},
+        events::{HotkeyAction, InteractionMode, IpcEvent, HaloWindowAction, VoxEvent},
         runtime::{BootOverride, HostMode, RuntimeProfile},
         state::{InteractionOwner, InteractionState},
     },
@@ -139,13 +139,13 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
 ///           Toggle-release; the transcript must land on the mock event sink.
 /// ASSERTS:  A targeted `TranscriptFinal` (owner Dictation) reaches
 ///           `MockEventSink` with text similar to the clip ground truth, and
-///           the recorded tray actions are exactly `[ShowAndNotify]`.
+///           the recorded halo actions are exactly `[ShowAndNotify]`.
 /// CLASS:    happy-path
 /// REQUIRES: Nemotron STT model under the models root
 /// MUTANT:   Drop the `VoxEvent::PttStart` send in the dictation listener
 ///           loop — no dictation session ever starts.
 #[tokio::test]
-async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
+async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
         dir.path().to_path_buf(),
@@ -268,13 +268,13 @@ async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
         .send(HotkeyAction::Toggle)
         .expect("release via captured mock driver sender");
 
-    // Positive exit: the final transcript on the mock sink (targeted Tray).
+    // Positive exit: the final transcript on the mock sink (targeted Halo).
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut transcript: Option<String> = None;
     while Instant::now() < deadline {
         for (target, event) in ports.event_sink.targeted_snapshot() {
             if let IpcEvent::TranscriptFinal(payload) = event {
-                assert_eq!(target, vox_core::core::state::AppWindow::Tray);
+                assert_eq!(target, vox_core::core::state::AppWindow::Halo);
                 assert_eq!(payload.owner, Some(InteractionOwner::Dictation));
                 transcript = Some(payload.text);
                 break;
@@ -291,9 +291,9 @@ async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
         "transcript {text:?} must match clip ground truth"
     );
     assert_eq!(
-        ports.event_sink.tray_actions.lock().clone(),
-        vec![TrayWindowAction::ShowAndNotify],
-        "Tray output must record exactly the press ShowAndNotify action"
+        ports.event_sink.halo_actions.lock().clone(),
+        vec![HaloWindowAction::ShowAndNotify],
+        "Halo output must record exactly the press ShowAndNotify action"
     );
 
     // Teardown: router, VAD, STT joins are all expected, never swallowed.
@@ -326,7 +326,7 @@ async fn hotkey_press_round_trips_dictation_to_tray_transcript() {
 ///           guard, so it is a Release — returns dictation to Ready
 ///           via the no-speech/error recovery paths; the engine slot
 ///           is `Some` (lazy on-demand boot), no `TranscriptFinal` was
-///           emitted, and no tray action was recorded. (The pre-F3
+///           emitted, and no halo action was recorded. (The pre-F3
 ///           second-Listening-sentinel proof encoded the old
 ///           Idle-at-boot defect and was replaced by this cycle proof.)
 /// CLASS:    error-path
@@ -445,8 +445,8 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
         "no transcript may be emitted when the STT model is missing"
     );
     assert!(
-        ports.event_sink.tray_actions.lock().is_empty(),
-        "Paste output must record no tray action"
+        ports.event_sink.halo_actions.lock().is_empty(),
+        "Paste output must record no halo action"
     );
 
     drop(runtime);
