@@ -308,7 +308,8 @@ export interface IpcEventMap {
   turn_metrics: TurnMetricsPayload;
   tool_activity: ToolActivityPayload;
   "settings-updated": void;
-  toggle_halo: void;
+  show_halo: void;
+  hide_halo: void;
   notification_created: NotificationRecord;
   notification_updated: NotificationRecord;
   session_title_updated?: never; // removed in v2 — title changes surface via sessions_changed
@@ -400,8 +401,12 @@ export function onModelProgress(handler: (payload: ModelProgressPayload) => void
   return on("model_progress", handler);
 }
 
-export function onToggleHalo(handler: () => void): () => void {
-  return on("toggle_halo", handler);
+export function onShowHalo(handler: () => void): () => void {
+  return on("show_halo", handler);
+}
+
+export function onHideHalo(handler: () => void): () => void {
+  return on("hide_halo", handler);
 }
 
 export function onTelemetry(handler: (payload: TelemetryData) => void): () => void {

@@ -16,7 +16,8 @@ import {
   onTranscriptPartial,
   onTranscriptFinal,
   onSystemStats,
-  onToggleHalo,
+  onShowHalo,
+  onHideHalo,
   type InteractionState,
 } from "@/services/eventsService";
 
@@ -66,6 +67,7 @@ export const HaloApp: React.FC = () => {
   const [pttBusy, setPttBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
 
+  const activeSessionTurnIdRef = useRef<number | null>(null);
   const pttBusyRef = useRef(false);
   const micErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,7 +233,10 @@ export const HaloApp: React.FC = () => {
           if (canonicalState === "Listening") {
             // Wake up if fading (user resumed mid-fade), then existing behaviour.
             stateRef.current.callbacks.cancelFade();
-            stateRef.current.callbacks.reset();
+            if (payload.turn_id !== activeSessionTurnIdRef.current) {
+              activeSessionTurnIdRef.current = payload.turn_id;
+              stateRef.current.callbacks.reset();
+            }
             setViewingHistory(false);
             if (stateRef.current.visibilityState === 'HIDDEN') {
               stateRef.current.callbacks.show();
@@ -287,10 +292,17 @@ export const HaloApp: React.FC = () => {
       );
 
       localUnlisteners.push(
-        onToggleHalo(() => {
+        onShowHalo(() => {
           if (!active) return;
-          if (stateRef.current.visibilityState === 'HIDDEN') stateRef.current.callbacks.show();
-          else stateRef.current.callbacks.hideImmediately();
+          stateRef.current.callbacks.cancelFade();
+          stateRef.current.callbacks.show();
+        })
+      );
+
+      localUnlisteners.push(
+        onHideHalo(() => {
+          if (!active) return;
+          stateRef.current.callbacks.hideImmediately();
         })
       );
     } catch (err) {
