@@ -1,6 +1,6 @@
 import { memo, useState, useEffect, useCallback, useRef } from "react";
 import { useSettingsStore } from "@/store/settingsStore";
-import { Clipboard, Layers, Send, Check, X, CheckCircle2, RotateCcw, Timer, VolumeX, Info, Keyboard, Pencil } from "lucide-react";
+import { Clipboard, Send, Check, X, CheckCircle2, RotateCcw, Timer, VolumeX, Info, Keyboard, Pencil } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { TriangularLoopSelector, TriangularLoopOption, KeyboardHotkeySkeleton } from "@/shared/ui";
@@ -16,14 +16,9 @@ const DEFAULT_HOTKEY = DICTATION_COPY.defaultHotkey; // "Alt+V"
 
 type DictationOutputMode = DictationSettings["output_mode"];
 
-const OUTPUT_OPTIONS: [
-  TriangularLoopOption<DictationOutputMode>,
-  TriangularLoopOption<DictationOutputMode>,
-  TriangularLoopOption<DictationOutputMode>
-] = [
+const OUTPUT_OPTIONS: TriangularLoopOption<DictationOutputMode>[] = [
   { id: "paste", label: DICTATION_COPY.modePaste },
   { id: "clipboard", label: DICTATION_COPY.modeClipboard },
-  { id: "tray", label: DICTATION_COPY.modeHalo },
 ];
 
 type DictationSubTab = "hotkey" | "destination" | "autostop";
@@ -66,7 +61,8 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
     toastTimerRef.current = setTimeout(() => setSavedToast(false), 2200);
   }, []);
 
-  const outputMode = dictation.output_mode || "paste";
+  // Legacy saved values for removed destinations may arrive before core migration; fall back to paste for display/selection.
+  const outputMode = dictation.output_mode === "clipboard" ? "clipboard" : "paste";
   const isSmall = layoutMode === "small";
 
   const autoStopDraft = dictation.silence_auto_stop_ms;
@@ -223,8 +219,6 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
         return DICTATION_COPY.destinationPasteDesc;
       case "clipboard":
         return DICTATION_COPY.destinationClipboardDesc;
-      case "tray":
-        return DICTATION_COPY.destinationHaloDesc;
       default:
         return "";
     }
@@ -601,7 +595,7 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[rgb(var(--foreground))]">
                   {DICTATION_COPY.destinationTitle}
                 </span>
-                <Tooltip label="Paste: simulates direct keystrokes into active focus. Clipboard: silent buffer copy without focus grab. Halo: real-time floating transcript HUD." side="top">
+                <Tooltip label="Paste: simulates direct keystrokes into active focus. Clipboard: silent buffer copy without focus grab." side="top">
                   <span className="text-[rgb(var(--foreground-muted))]/50 hover:text-[rgb(var(--accent))] transition-colors cursor-help inline-flex items-center">
                     <Info size={11} />
                   </span>
@@ -614,8 +608,7 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
                 <span className="flex items-center gap-1 text-[10px] sm:text-[10.5px] font-mono text-[rgb(var(--accent))] font-medium">
                   {outputMode === "paste" && <Send size={11} className="shrink-0 opacity-85" />}
                   {outputMode === "clipboard" && <Clipboard size={11} className="shrink-0 opacity-85" />}
-                  {outputMode === "tray" && <Layers size={11} className="shrink-0 opacity-85" />}
-                  <span className="capitalize">{outputMode === "tray" ? "halo" : outputMode} delivery active</span>
+                  <span className="capitalize">{outputMode} delivery active</span>
                 </span>
               </div>
             </div>

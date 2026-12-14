@@ -207,7 +207,7 @@ export interface DictationSettings {
   enabled: boolean;
   interaction_mode: "passive" | "ptt";
   hotkey: string;
-  output_mode: "paste" | "clipboard" | "tray";
+  output_mode: "paste" | "clipboard";
   silence_auto_stop_ms?: number;
 }
 

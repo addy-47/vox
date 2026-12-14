@@ -10,7 +10,7 @@ export interface TriangularLoopOption<T extends string = string> {
 }
 
 export interface TriangularLoopSelectorProps<T extends string = string> {
-  options: [TriangularLoopOption<T>, TriangularLoopOption<T>, TriangularLoopOption<T>];
+  options: TriangularLoopOption<T>[];
   value: T;
   onChange: (value: T) => void;
   className?: string;
@@ -40,16 +40,6 @@ function renderDefaultGlyph(id: string, color: string, cx: number, cy: number) {
         <path d={`M ${cx - 2} ${cy - 4} V ${cy - 5.5} H ${cx + 2} V ${cy - 4}`} />
         <line x1={cx - 2} y1={cy - 0.8} x2={cx + 2} y2={cy - 0.8} strokeWidth="0.9" />
         <line x1={cx - 2} y1={cy + 2} x2={cx + 1} y2={cy + 2} strokeWidth="0.9" />
-      </g>
-    );
-  }
-  if (id === "tray") {
-    // HUD / Stacked layers glyph
-    return (
-      <g stroke={color} strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <path d={`M ${cx - 5} ${cy - 2.5} L ${cx} ${cy} L ${cx + 5} ${cy - 2.5} L ${cx} ${cy - 4.5} Z`} />
-        <path d={`M ${cx - 5} ${cy + 1} L ${cx} ${cy + 3.5} L ${cx + 5} ${cy + 1}`} />
-        <path d={`M ${cx - 5} ${cy + 4.5} L ${cx} ${cy + 7} L ${cx + 5} ${cy + 4.5}`} />
       </g>
     );
   }
@@ -94,7 +84,6 @@ export const TriangularLoopSelector = memo(
     // Node layout positions in tightened viewBox "0 0 184 92" (~15% less wide, ~7% taller)
     // Node 0: Top-Left (Paste)
     // Node 1: Top-Right (Clipboard)
-    // Node 2: Bottom-Center (Halo)
     // labelY spaced with generous 14px padding from node center
     const nodes = [
       { cx: 34, cy: 17, labelY: 46 },
@@ -165,7 +154,7 @@ export const TriangularLoopSelector = memo(
           </defs>
 
           {/* Background orbital guide paths (subtle wireframe) */}
-          {arcs.map((arc, i) => {
+          {arcs.filter((arc) => arc.sourceIndex < options.length && arc.targetIndex < options.length).map((arc, i) => {
             const isArcActive = resolvedIndex === arc.sourceIndex;
             return (
               <g key={`arc-${i}`} className="transition-all duration-300">
