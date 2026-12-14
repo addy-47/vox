@@ -261,10 +261,10 @@ impl SystemInputAdapter for WaylandInputAdapter {
         Err(unverified_injection_error())
     }
 
-    /// Types the transcript through a per-call uinput virtual keyboard;
-    /// clipboard is never touched on this path. The full text is
-    /// preflight-mapped before the device opens, so an unmappable char
-    /// fails with zero partial output.
+    /// Types the transcript through the process-persistent uinput
+    /// virtual keyboard; clipboard is never touched on this path. The
+    /// full text is preflight-mapped before anything is emitted, so an
+    /// unmappable char fails with zero partial output.
     fn type_text(&self, text: &str) -> Result<(), DictationError> {
         let plan = plan_uinput_typing(text).map_err(|ch| {
             DictationError::InputSimulationFailed {
@@ -316,33 +316,90 @@ enum UinputError {
     Emit(std::io::Error),
 }
 
-/// Opens a throwaway `vox-dictation-keyboard` device, replays the
-/// preflighted plan (Shift held only around shifted chars), and drops
-/// the device. Each `emit` batch is auto-terminated by the kernel-side
-/// SYN_REPORT appended by the evdev crate.
+/// Settle delay after device creation before the first emit: the
+/// compositor/libinput must register the new keyboard (uevent path) or
+/// events are discarded. 500ms matches Handy's proven KDE workaround;
+/// it is paid once per process on the creation call only.
 #[cfg(target_os = "linux")]
-fn type_via_uinput(plan: &[(KeyCode, bool)]) -> Result<(), UinputError> {
-    use evdev::uinput::VirtualDevice;
+const UINPUT_SETTLE_MS: u64 = 500;
 
+/// Process-persistent uinput keyboard plus its ready-at instant.
+/// Creation failure is never cached (the cell is only set on success),
+/// so a later paste retries — e.g. after a mid-run permission grant.
+#[cfg(target_os = "linux")]
+static UINPUT_DEVICE: std::sync::OnceLock<(
+    std::time::Instant,
+    std::sync::Mutex<evdev::uinput::VirtualDevice>,
+)> = std::sync::OnceLock::new();
+
+/// The complete US-layout key set registered at device creation,
+/// derived from the same map the preflight uses (single source).
+#[cfg(target_os = "linux")]
+fn full_us_key_set() -> AttributeSet<KeyCode> {
+    const ALL_MAPPABLE: &str =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:'\",.<>/?`~ \t\n";
     let mut keys = AttributeSet::<KeyCode>::new();
-    let mut needs_shift = false;
-    for (key, shifted) in plan {
-        keys.insert(*key);
-        if *shifted {
-            needs_shift = true;
+    for ch in ALL_MAPPABLE.chars() {
+        if let Some((key, shifted)) = us_layout_key(ch) {
+            keys.insert(key);
+            if shifted {
+                keys.insert(KeyCode::KEY_LEFTSHIFT);
+            }
         }
     }
-    if needs_shift {
-        keys.insert(KeyCode::KEY_LEFTSHIFT);
-    }
+    keys
+}
 
-    let builder = VirtualDevice::builder().map_err(UinputError::Open)?;
-    let mut device = builder
+#[cfg(target_os = "linux")]
+fn create_uinput_keyboard() -> Result<evdev::uinput::VirtualDevice, UinputError> {
+    use evdev::uinput::VirtualDevice;
+
+    let keys = full_us_key_set();
+    VirtualDevice::builder()
+        .map_err(UinputError::Open)?
         .name("vox-dictation-keyboard")
         .with_keys(&keys)
         .map_err(UinputError::Open)?
         .build()
-        .map_err(UinputError::Open)?;
+        .map_err(UinputError::Open)
+}
+
+/// Returns the persistent device locked for one paste (lock held across
+/// the whole emit replay so concurrent pastes cannot interleave).
+/// Creation callers wait out the registration settle inside the lock;
+/// later callers find the ready instant already past and emit at once.
+#[cfg(target_os = "linux")]
+fn acquire_uinput_device(
+) -> Result<std::sync::MutexGuard<'static, evdev::uinput::VirtualDevice>, UinputError> {
+    if UINPUT_DEVICE.get().is_none() {
+        let device = create_uinput_keyboard()?;
+        let ready_at = std::time::Instant::now()
+            + std::time::Duration::from_millis(UINPUT_SETTLE_MS);
+        // Lost races drop the just-built duplicate device; the winner's
+        // cell (and its ready instant) is the one consulted below.
+        let _ = UINPUT_DEVICE.set((ready_at, std::sync::Mutex::new(device)));
+    }
+    let (ready_at, cell) = UINPUT_DEVICE
+        .get()
+        .expect("device cell set by this or a racing creator");
+    let guard = cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = std::time::Instant::now();
+    if *ready_at > now {
+        std::thread::sleep(*ready_at - now);
+    }
+    Ok(guard)
+}
+
+/// Replays the preflighted plan on the persistent device (Shift held
+/// only around shifted chars). Each `emit` batch is auto-terminated by
+/// the SYN_REPORT appended by the evdev crate.
+#[cfg(target_os = "linux")]
+fn type_via_uinput(plan: &[(KeyCode, bool)]) -> Result<(), UinputError> {
+    use evdev::uinput::VirtualDevice;
+
+    let mut device = acquire_uinput_device()?;
 
     let emit_key = |device: &mut VirtualDevice, key: KeyCode, value: i32| -> Result<(), UinputError> {
         device
@@ -595,5 +652,17 @@ mod tests {
     fn unmappable_char_fails_preflight() {
         assert_eq!(plan_uinput_typing("café"), Err('é'));
         assert_eq!(plan_uinput_typing("a€b"), Err('€'));
+    }
+
+    #[test]
+    fn full_key_set_covers_every_mappable_key() {
+        let keys = super::full_us_key_set();
+        assert!(keys.contains(KeyCode::KEY_LEFTSHIFT));
+        assert!(keys.contains(KeyCode::KEY_A));
+        assert!(keys.contains(KeyCode::KEY_ENTER));
+        assert!(keys.contains(KeyCode::KEY_SLASH));
+        // 26 letters + 10 digits + space/enter/tab + 11 punctuation base
+        // keys (shifted variants share them) + leftshift.
+        assert_eq!(keys.iter().count(), 51);
     }
 }
