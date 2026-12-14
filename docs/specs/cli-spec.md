@@ -170,7 +170,7 @@ sequenceDiagram
     User->>CORE: Speaks & pauses 1200ms (or presses hotkey again)
     CORE->>OUT: Paste (AT-SPI/Enigo) or Clipboard + dictation.jsonl
     OUT-->>User: AlertSink("Pasted")
-    Note over CORE: After dictation.idle_unload_secs idle -> unload STT (~2.5GB freed)
+    Note over CORE: After dictation.session_idle_timeout_secs idle -> unload STT (~2.5GB freed)
 ```
 
 ---

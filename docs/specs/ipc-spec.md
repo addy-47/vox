@@ -143,8 +143,8 @@ sequenceDiagram
 | `resume_session` | None | `void` | Resumes paused assistant session; re-arms VAD without device reinitialization. |
 | `end_session` | None | `void` | Finalizes assistant session, records completion metrics, and tears down hardware if dictation is idle. |
 | `stop_turn` | None | `void` | Aborts active conversational turn (`Thinking`, `Working`, `Speaking`, `Listening`), cancels in-flight LLM/tool/playback futures, and returns pipeline to `Ready`. Retains engaged session and warm models. |
-| `ptt_start` | None | `void` | Opens push-to-talk recording window. |
-| `ptt_stop` | None | `void` | Closes push-to-talk recording window and begins speech validation. |
+| `ptt_start` | None | `void` | Opens push-to-talk dictation session (booting audio/STT engine lazily if offline) or assistant recording window. |
+| `ptt_stop` | None | `void` | Ends active push-to-talk dictation session (closing after any pending utterance completes) or closes assistant recording window. |
 | `ptt_cancel` | None | `void` | Cancels push-to-talk recording window and drops audio frames. |
 | `submit_text_input` | `query: string` | `void` | Injects text directly into dialogue pipeline; auto-resumes if paused, interrupts active playback if engaged. |
 | `set_playback_muted`| `muted: boolean` | `void` | Toggles speaker muting at audio output sink. |
@@ -243,6 +243,8 @@ All backend events broadcast over the IPC bridge carry the following contracts:
 | `turn_metrics` | `{ turnId, ttftMs, ttfaMs, totalVoiceLatencyMs, contextTokensUsed, contextWindow }` | Milestone latencies and token usage for assistant turns. |
 | `sessions_changed` | `void` | Signals asynchronous session updates (e.g. title auto-generation). |
 | `settings_updated` | `void` | Signals settings hot-reload completion. |
+| `show_halo` | `void` | Discrete verb instructing the Halo HUD window to reveal itself (cancels any active fade; never hides). |
+| `hide_halo` | `void` | Discrete verb instructing the Halo HUD window to dismiss itself immediately. |
 | `remote_state_changed` | `{ link: string, failure?: string, failureKind?: string, deviceId?: string, displayName?: string }` | The canonical remote link state changed. Emitted on every transition, on both the host and the controller. The single source of truth for remote pairing and transport state. When `link` is `Paired` or `Connected`, carries peer identity; when `Unpaired`, peer fields are null. |
 | `remote_pairing_state_changed` | `PairingStateDto` | Ephemeral pairing workflow state changed (`Idle`, `AwaitingApproval`, `Approved`, `Denied`). Drives setup and authorization modals on Host and Controller. Carries `deviceId`, `displayName`, and `expiresAtMs` when `AwaitingApproval`. |
 

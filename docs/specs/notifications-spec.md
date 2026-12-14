@@ -115,7 +115,7 @@ Answers: *Where does the event live, and what does the user do?*
 - **RULE-NOTIF-05 (Interactive Task Idempotency)**: Interactive notifications MUST use an entity-scoped group key (e.g., specific session ID or device name). If an active card already exists for that entity, incoming alerts MUST update the existing card in place rather than creating duplicate buttons.
 - **RULE-NOTIF-06 (In-Place Task Resolution)**: When an actionable remediation finishes or fails, the system MUST update the existing notification card in place (`resolution: resolved` or `failed`). It MUST NOT create a secondary receipt card.
 - **RULE-NOTIF-07 (Dismissal Sovereignty)**: Once a user dismisses a notification, that dismissal MUST be permanent. System startup sweeps and background checkers MUST NEVER recreate or resurrect a dismissed card for that entity.
-- **RULE-NOTIF-08 (Hot-Path Isolation)**: Real-time audio threads and speech detection loops MUST NEVER dispatch notifications or write to the database directly. They MUST emit pipeline events; alerting MUST execute asynchronously.
+- **RULE-NOTIF-08 (Hot-Path Isolation)**: Real-time audio threads, speech detection loops, and STT inference workers MUST NEVER spawn notification subprocesses or write to the database directly. They MUST emit pipeline/feedback events to an asynchronous, instance-owned FIFO worker (`DictationFeedbackActor`); subprocess execution and database writes execute asynchronously off the hot path.
 
 ---
 

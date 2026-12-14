@@ -60,26 +60,29 @@ stateDiagram-v2
         [*] --> Di_Ready: App Boot (if enabled)
         Di_Idle --> Di_Ready: Settings Toggle: Enable
         Di_Ready --> Di_Idle: Settings Toggle: Disable
-        Di_Ready --> Di_Listening: Dictation Hotkey Press
-        Di_Listening --> Di_Thinking: Hotkey Release / 1.2s Silence
-        Di_Thinking --> Di_Ready: Transcribe & Paste Done / Empty Text
-        Di_Thinking --> Di_Listening: Pipeline Overlap (Turn N+1)
-        Di_Listening --> Di_Ready: PttCancel / Escape
+        Di_Ready --> Di_Listening: Dictation Trigger (Session Open)
+        Di_Listening --> Di_Thinking: 1.2s Silence / Session End
+        Di_Thinking --> Di_Listening: Output Complete (Session Open)
+        Di_Thinking --> Di_Ready: Output Complete (Session Closing) / Empty Text
+        Di_Thinking --> Di_Listening: Passive Overlap (Turn N+1)
+        Di_Listening --> Di_Ready: PttCancel / Escape / Assistant Takeover
     }
 ```
 
 ```mermaid
 flowchart TD
     subgraph HotkeyGating ["Hotkey Gating Decision Engine"]
-        Press["User Presses Dictation Hotkey"] --> CheckDiState{"Dictation State?"}
+        Press["User Presses Dictation Hotkey / Trigger"] --> CheckRemote{"RemoteLinkState?"}
+        CheckRemote -- "Connected" --> DropRemote["Drop Audio (RULE-OWN-13)"]
+        CheckRemote -- "Otherwise" --> CheckDiState{"Dictation State?"}
         
         CheckDiState -- "Idle (Disabled)" --> DropDisabled["Drop Audio<br/>Toast: 'Dictation is disabled in Settings'"]
         
-        CheckDiState -- "Thinking (Transcribing)" --> DropBusy["Drop Audio<br/>Toast: 'Previous turn transcribing'"]
+        CheckDiState -- "Thinking (Transcribing / Outputting)" --> DropBusy["Drop Audio (Press) or Close at End (Toggle-Off)<br/>Toast: 'Previous turn transcribing'"]
         
         CheckDiState -- Ready --> CheckAsState{"Assistant State?"}
         
-        CheckAsState -- "Listening / Thinking / Speaking / Working" --> DropEngaged["Drop Audio<br/>Toast: 'Cannot use dictation hotkey while Assistant is engaged'"]
+        CheckAsState -- "Listening / Thinking / Speaking / Working / AwaitingInput" --> DropEngaged["Drop Audio<br/>Toast: 'Cannot use dictation hotkey while Assistant is engaged'"]
         
         CheckAsState -- "Idle / Ready / Paused / Sleeping / Error" --> AcceptDictation["Accept Input<br/>Transition Dictation Track to Listening<br/>Session Focus Marker UNTOUCHED"]
     end
@@ -103,13 +106,13 @@ flowchart TD
 - **RULE-OWN-06 (Hardware Standby & Teardown)**: When both Assistant state and Dictation state are in `Idle` state, the audio capture hardware MUST be completely powered down to eliminate CPU consumption and battery drain.
 
 ### 4.3 Hotkey Gating & Preemption
-- **RULE-OWN-07 (Assistant Priority Gate)**: If a dictation hotkey event occurs while the Assistant is actively engaged (`Listening`, `Thinking`, `Speaking`, or `Working`):
+- **RULE-OWN-07 (Assistant Priority Gate)**: If a dictation trigger occurs while the Assistant is actively engaged (`Listening`, `Thinking`, `Speaking`, `Working`, or `AwaitingInput`):
   1. The incoming audio MUST be dropped immediately.
   2. The active Assistant interaction MUST NOT be interrupted.
   3. The system MUST display an ephemeral user notification: *"Cannot use dictation hotkey while Assistant is engaged"*.
-- **RULE-OWN-08 (Concurrency Protection)**: If a dictation hotkey press occurs while a previous dictation turn is still transcribing (`Thinking`):
-  1. The new event MUST be dropped to prevent synthetic paste races.
-  2. The system MUST notify the user: *"Previous turn transcribing"*.
+- **RULE-OWN-08 (Concurrency Protection)**: If a dictation activation press occurs while a previous dictation utterance is still finalizing or routing output (`Thinking`):
+  1. A new activation MUST be dropped to prevent synthetic paste and clipboard races.
+  2. The system MUST notify the user: *"Previous turn transcribing"*. (Explicit stop/toggle-off or Assistant takeover during `Thinking` flips the router session disposition to `Closing` so the utterance finishes cleanly into `Ready`.)
 - **RULE-OWN-09 (Disabled Dictation Gate)**: If a dictation hotkey press occurs while dictation is `Idle`:
   1. The incoming audio MUST be dropped.
   2. The system MUST display an ephemeral notification: *"Dictation is disabled in Settings"*.
@@ -120,7 +123,7 @@ Remote control introduces a second possible owner of the session and the microph
 
 - **RULE-OWN-11 (Session Origin Is Explicit)**: The audio capture source MUST be selected by an explicit **session origin** — `Local` (the host's own microphone) or `Remote` (a controller's audio stream). The selection MUST be a deterministic choice made once at session start, never a fallback chain that tries one source and silently degrades to the other.
 - **RULE-OWN-12 (Exclusive Remote Capture)**: While a controller is attached, the host engine MUST use the network capture as the **exclusive** audio source. It MUST NOT fall back to the local laptop microphone, and the local capture hardware MUST NOT be opened for the assistant track. A remote session that silently falls back to the host microphone would answer a remote user with the wrong room's audio.
-- **RULE-OWN-13 (Dictation Gated Under Remote Control)**: While a controller is attached, the dictation track MUST be gated, and the dictation hotkey MUST be non-functional — **regardless of the pipeline state**, including `Paused`. Dictation is restored only when the controller detaches.
+- **RULE-OWN-13 (Dictation Gated Under Remote Control)**: While a controller is attached, the dictation track MUST be gated, and dictation triggers (both global hotkey and IPC `ptt_start`) MUST be non-functional — **regardless of the pipeline state**, including `Paused`. Dictation is restored only when the controller detaches.
   - This rule **overrides RULE-OWN-03 and the `Pause Assistant Session` row of §5**, which otherwise restore dictation on pause. A pause does not release the microphone: the controller still owns it.
 - **RULE-OWN-14 (Remote Session Definition)**: A remote session is active when the canonical `RemoteLinkState` is `Connected` — **not** when the pipeline happens to be non-idle. A controller that is attached but has not started a turn still owns the microphone, and dictation is still gated.
 - **RULE-OWN-15 (No Shadow Flags)**: No component may derive "is a remote session active" from its own state, a settings read, or a boolean of its own. Every consumer MUST query the canonical `RemoteLinkState` defined in `remote-control-spec.md` §9.1. This mirrors RULE-OWN-05's prohibition on settings sniffing.
@@ -132,16 +135,16 @@ Remote control introduces a second possible owner of the session and the microph
 | User Action / Trigger | Input Event | Preconditions & Gating | Executed System Action | Resulting Focus | Fallback / Error Behavior |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Application Launch** | System Boot | Cold start | Initializes audio engine; sets dictation to `Ready` if enabled, else `Idle`. | **Dictation** | Deterministic boot default. |
-| **Start Assistant Session** | `StartSession` | Assistant is `Idle` | Warms pipeline models; transitions Assistant to `Ready`. | **Assistant** | If startup fails: Assistant moves to `Error`, focus reverts to `Dictation`. |
+| **Start Assistant Session** | `StartSession` | Assistant is `Idle` | Closes any open dictation session cleanly (`AssistantTakeover`); warms pipeline models; transitions Assistant to `Ready`. | **Assistant** | If startup fails: Assistant moves to `Error`, focus reverts to `Dictation`. |
 | **Pause Assistant Session** | `PauseSession` / 7m Idle | Assistant is active | Pauses turn loop, flushes audio buffers, keeps engine warm; Assistant moves to `Paused`. | **Dictation** | Resumes to `Assistant` on manual resume. |
 | **Resume Assistant Session** | `ResumeSession` | Assistant is `Paused` or `Sleeping` | Re-arms voice activity detection and pipeline streams; Assistant moves to `Ready`. | **Assistant** | If resume fails: Assistant moves to `Error`, focus reverts to `Dictation`. |
 | **End Assistant Session** | `EndSession` | Any active Assistant state | Teardown session harness, records end metrics, transitions Assistant to `Idle`. | **Dictation** | Shuts down audio capture if dictation is `Idle`. |
 | **Dictation Press (Nominal)** | `PttStart { Dictation }` | Dictation is `Ready`; Assistant is `Idle`, `Ready`, `Paused`, `Sleeping`, or `Error` | Starts voice activity validation; transitions Dictation to `Listening`. | **Unchanged** | Audio captured until key release. |
 | **Dictation Press (Disabled)** | `PttStart { Dictation }` | Dictation is `Idle` | Drops audio; notifies user: *"Dictation is disabled in Settings"*. | **Unchanged** | No state transition. |
-| **Dictation Press (Engaged)** | `PttStart { Dictation }` | Assistant is `Listening`, `Thinking`, `Speaking`, or `Working` | Drops audio; notifies user: *"Cannot use dictation hotkey while Assistant is engaged"*. | **Unchanged** | Assistant continues uninterrupted. |
-| **Dictation Press (Colliding)** | `PttStart { Dictation }` | Dictation is `Thinking` | Drops audio; notifies user: *"Previous turn transcribing"*. | **Unchanged** | Awaits prior turn completion. |
-| **Dictation Key Release** | `PttStop { Dictation }` | Dictation is `Listening` | Finalizes speech capture; if speech present moves to `Thinking`, else returns to `Ready`. | **Unchanged** | If empty audio, transitions directly to `Ready`. |
-| **Dictation STT Finalized** | Final Transcript | Dictation is `Thinking` | Dispatches text to desktop paste engine; transitions Dictation to `Ready`. | **Unchanged** | If paste fails, falls back to clipboard with honest toast. |
+| **Dictation Press (Engaged)** | `PttStart / DictationTrigger` | Assistant is `Listening`, `Thinking`, `Speaking`, `Working`, or `AwaitingInput` | Drops audio; notifies user: *"Cannot use dictation hotkey while Assistant is engaged"*. | **Unchanged** | Assistant continues uninterrupted. |
+| **Dictation Press (Colliding)** | `PttStart / DictationTrigger` | Dictation is `Thinking` | Drops audio; notifies user: *"Previous turn transcribing"*. | **Unchanged** | Awaits prior utterance + output completion. |
+| **Dictation Utterance Pause / Stop** | `DictationUtteranceSilence` / `EndDictationSession` | Dictation is `Listening` | Requests async VAD `FinalizeWindow`; if speech present moves to `Thinking`, else returns to `Ready` (silent on `IdleTimeout`). | **Unchanged** | If empty audio, transitions directly to `Ready`. |
+| **Dictation Output Completed** | `DictationOutputComplete` | Dictation is `Thinking` | If router disposition is `Open`: re-arms VAD with new `utterance_id` (same `turn_id`) and transitions to `Listening`. If `Closing`: transitions to `Ready`. | **Unchanged** | If paste fails, falls back to clipboard with honest toast. |
 | **Toggle Dictation Enable** | Setting Mutation | Dictation is `Idle` | Transitions Dictation to `Ready`; powers on audio capture if needed. | **Unchanged** | If capture init fails, moves to `Error`. |
 | **Toggle Dictation Disable** | Setting Mutation | Dictation is `Ready` | Transitions Dictation to `Idle`; powers down audio capture if Assistant is `Idle`. | **Unchanged** | Immediate teardown. |
 
