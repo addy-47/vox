@@ -338,7 +338,7 @@ fn arm_ptt_window(state: &Arc<AppState>, turn_id: u32, utterance_id: u32) {
 }
 
 /// (Re)arms the single cancellable rolling idle timer for this session.
-fn reset_idle_timer(state: &Arc<AppState>, session: &mut DictationSession) {
+pub(crate) fn reset_idle_timer(state: &Arc<AppState>, session: &mut DictationSession) {
     session.cancel_idle_timer();
     let timeout_secs = state
         .settings

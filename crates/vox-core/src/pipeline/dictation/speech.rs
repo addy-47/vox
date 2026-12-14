@@ -3,11 +3,17 @@ use std::sync::Arc;
 
 use crate::{
     core::state::{AppState, InteractionState},
-    pipeline::dictation::transition_dictation,
+    pipeline::dictation::{ptt, transition_dictation, DictationSession},
 };
 
-/// Handles user speech onset for background passive dictation.
-pub fn on_speech_start(state: &Arc<AppState>) {
+/// Handles user speech onset for dictation. With an active PTT session it
+/// only resets the rolling idle timer (RULE-DICT-03); passive mode allocates
+/// its own turn exactly as before.
+pub fn on_speech_start(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if let Some(active) = session.as_mut() {
+        ptt::reset_idle_timer(state, active);
+        return;
+    }
     let current = state.pipeline.dictation_state();
     match current {
         InteractionState::Idle => return,

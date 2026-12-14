@@ -96,7 +96,7 @@ pub fn handle_event(
     event: VoxEvent,
 ) {
     match event {
-        VoxEvent::SpeechStart { .. } => speech::on_speech_start(state),
+        VoxEvent::SpeechStart { .. } => speech::on_speech_start(state, session),
         VoxEvent::SpeechEnd { .. } => {
             if session.is_some() {
                 ptt::on_speech_end(state, session);
