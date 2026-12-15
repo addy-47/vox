@@ -1,14 +1,10 @@
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "link-arg=-lc++", "-C", "link-arg=-lc++abi", "-C", "link-arg=-Wl,--allow-multiple-definition"]
-
-[target.aarch64-unknown-linux-gnu]
-rustflags = ["-C", "link-arg=-lc++", "-C", "link-arg=-lc++abi", "-C", "link-arg=-Wl,--allow-multiple-definition"]
-
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "link-arg=/FORCE:MULTIPLE"]
-
-[target.i686-pc-windows-msvc]
-rustflags = ["-C", "link-arg=/FORCE:MULTIPLE"]
+# Desktop/Windows rustflags and build.target-dir live ONLY in the repo-root
+# .cargo/config.toml. Do not repeat them here: when cargo runs with cwd in
+# this directory (e.g. `tauri dev`) it loads BOTH files and concatenates
+# array values, so a repeated `rustflags` array appears twice. The doubled
+# flags change every crate's fingerprint, so cargo rebuilds all dependencies
+# whenever the working directory switches between repo root (verify-targets)
+# and app/src-tauri (tauri dev).
 
 # ─── Android ────────────────────────────────────────────────────────────────
 # Linker for arm64-v8a. Deliberately a BARE NAME, not an absolute path: cargo
@@ -31,8 +27,9 @@ linker = "aarch64-linux-android24-clang"
 # `llama-cpp-sys-4` and `chatterbox-rs` each vendor and statically build their OWN
 # copy of llama.cpp/ggml (chatterbox-rs has no Rust deps beyond cc/cmake/libc).
 # Both export the same `ggml_*` symbols, so the final link sees duplicate
-# definitions. The desktop targets above already resolve this the same way, via
-# `--allow-multiple-definition`; Android needs the identical treatment because
+# definitions. The desktop targets (repo-root .cargo/config.toml) resolve this
+# the same way, via `--allow-multiple-definition`; Android needs the identical
+# treatment because
 # lld treats duplicate symbols as a hard error rather than a warning.
 #
 # This makes the linker collapse both archives onto ONE ggml. That is the same

@@ -608,7 +608,11 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
                 <span className="flex items-center gap-1 text-[10px] sm:text-[10.5px] font-mono text-[rgb(var(--accent))] font-medium">
                   {outputMode === "paste" && <Send size={11} className="shrink-0 opacity-85" />}
                   {outputMode === "clipboard" && <Clipboard size={11} className="shrink-0 opacity-85" />}
-                  <span className="capitalize">{outputMode} delivery active</span>
+                  <span>
+                    {DICTATION_COPY.deliveryActive(
+                      outputMode === "paste" ? DICTATION_COPY.modePaste : DICTATION_COPY.modeClipboard
+                    )}
+                  </span>
                 </span>
               </div>
             </div>

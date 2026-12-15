@@ -81,40 +81,54 @@ export const TriangularLoopSelector = memo(
       [disabled, resolvedIndex, handleAdvanceLoop, onChange, options]
     );
 
-    // Node layout positions in tightened viewBox "0 0 184 92" (~15% less wide, ~7% taller)
-    // Node 0: Top-Left (Paste)
-    // Node 1: Top-Right (Clipboard)
-    // labelY spaced with generous 14px padding from node center
-    const nodes = [
-      { cx: 34, cy: 17, labelY: 46 },
-      { cx: 150, cy: 17, labelY: 46 },
-      { cx: 92, cy: 56, labelY: 84 },
-    ];
+    // Two-option selectors use a compact single-row layout (viewBox "0 0 176 56"):
+    // nodes sit on one centerline with a short arc between them, labels below.
+    // Three-option selectors keep the triangular orbital layout ("0 0 184 92").
+    const isTwoNode = options.length === 2;
+    const nodes = isTwoNode
+      ? [
+          { cx: 36, cy: 20, labelY: 48 },
+          { cx: 140, cy: 20, labelY: 48 },
+        ]
+      : [
+          { cx: 34, cy: 17, labelY: 46 },
+          { cx: 150, cy: 17, labelY: 46 },
+          { cx: 92, cy: 56, labelY: 84 },
+        ];
 
     // Connecting curved orbital loop paths:
     // Path 0 -> 1 (Top-Left to Top-Right)
     // Path 1 -> 2 (Top-Right to Bottom-Center)
     // Path 2 -> 0 (Bottom-Center to Top-Left)
-    const arcs = [
-      {
-        d: "M 48 14 Q 92 5 136 14",
-        arrowPoints: "138,14 130,10.5 132,14.5 130,18",
-        sourceIndex: 0,
-        targetIndex: 1,
-      },
-      {
-        d: "M 141 30 Q 138 54 108 53",
-        arrowPoints: "106,53 114,48 112,52.5 116,56",
-        sourceIndex: 1,
-        targetIndex: 2,
-      },
-      {
-        d: "M 76 53 Q 46 54 43 30",
-        arrowPoints: "41,28 43,36.5 46,32 51,34",
-        sourceIndex: 2,
-        targetIndex: 0,
-      },
-    ];
+    const arcs = isTwoNode
+      ? [
+          {
+            d: "M 50 16 Q 88 6 126 16",
+            arrowPoints: "131,17 122,12 124,22",
+            sourceIndex: 0,
+            targetIndex: 1,
+          },
+        ]
+      : [
+          {
+            d: "M 48 14 Q 92 5 136 14",
+            arrowPoints: "138,14 130,10.5 132,14.5 130,18",
+            sourceIndex: 0,
+            targetIndex: 1,
+          },
+          {
+            d: "M 141 30 Q 138 54 108 53",
+            arrowPoints: "106,53 114,48 112,52.5 116,56",
+            sourceIndex: 1,
+            targetIndex: 2,
+          },
+          {
+            d: "M 76 53 Q 46 54 43 30",
+            arrowPoints: "41,28 43,36.5 46,32 51,34",
+            sourceIndex: 2,
+            targetIndex: 0,
+          },
+        ];
 
     return (
       <div
@@ -127,8 +141,11 @@ export const TriangularLoopSelector = memo(
         aria-label={ariaLabel}
       >
         <svg
-          viewBox="0 0 184 92"
-          className="w-[184px] h-[92px] overflow-visible cursor-pointer"
+          viewBox={isTwoNode ? "0 0 176 56" : "0 0 184 92"}
+          className={cn(
+            "overflow-visible cursor-pointer",
+            isTwoNode ? "w-[176px] h-[56px]" : "w-[184px] h-[92px]"
+          )}
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           onClick={handleAdvanceLoop}

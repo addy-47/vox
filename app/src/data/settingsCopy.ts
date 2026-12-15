@@ -249,6 +249,7 @@ export const DICTATION_COPY = {
   toggleAutoStopTooltip: (enabled: boolean) => enabled ? "Click to disable auto-stop" : "Click to enable auto-stop",
   autoStopDurationAria: "Silence auto-stop duration in seconds",
   autoStopDurationPlaceholder: "1.2",
+  deliveryActive: (label: string) => `${label} Delivery Active`,
   pttActive: (hotkey: string) => `Push-to-Talk active (${hotkey})`,
   continuousActive: (hotkey: string) => `Continuous / Passive active (${hotkey})`,
 };
