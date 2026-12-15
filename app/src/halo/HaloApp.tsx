@@ -91,6 +91,7 @@ export const HaloApp: React.FC = () => {
         if (visibilityState === 'HIDDEN') {
           await hideHaloWindow();
           await setWindowClickThrough("halo", true);
+          activeSessionTurnIdRef.current = null;
           reset();
           setInteractionState("Idle");
           setCopied(false);

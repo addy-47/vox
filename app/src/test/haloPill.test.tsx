@@ -201,4 +201,31 @@ describe("HaloApp discrete show/hide and turn-keyed text continuity", () => {
     expect(screen.queryAllByText("first")).toHaveLength(0);
     expect(screen.queryAllByText(/second/)).toHaveLength(0);
   });
+
+  it("hide clears the tracked session turn so same-turn Listening after hide resets", async () => {
+    const container = await renderHalo();
+
+    emitListening(7);
+    emitFinal(7, "first utterance");
+    expect(screen.getAllByText("first").length).toBeGreaterThan(0);
+
+    // Hiding clears accumulated text and must also clear the tracked turn.
+    emit("hide_halo");
+    await waitFor(() => {
+      expect(container.querySelector(".glass-card")).toBeNull();
+    });
+
+    // A final landing while hidden re-shows the pill with new text.
+    emitFinal(7, "stale words");
+    expect(screen.getAllByText(/stale/).length).toBeGreaterThan(0);
+
+    // Same-turn Listening re-delivery must reset now that hide cleared the
+    // ref; a stale ref would skip the reset and preserve "stale".
+    emitListening(7);
+    expect(screen.queryAllByText(/stale/)).toHaveLength(0);
+    expect(screen.queryAllByText("first")).toHaveLength(0);
+
+    emitFinal(7, "fresh words");
+    expect(screen.getAllByText("fresh").length).toBeGreaterThan(0);
+  });
 });
