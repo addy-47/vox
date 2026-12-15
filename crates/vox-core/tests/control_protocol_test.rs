@@ -38,7 +38,7 @@ use vox_core::{
     core::{
         events::{Severity, VoxEvent},
         runtime::{BootOverride, HostMode, RuntimeProfile},
-        state::InteractionOwner,
+        state::InteractionState,
     },
     persistence::notifications::{
         create_notification, fetch_active_notifications, fetch_notification_by_id, NewNotification,
@@ -487,15 +487,17 @@ async fn get_session_timeline_camel_session_id_returns_empty_timeline() {
 ///           with an ephemeral override arming dictation (PTT + Paste);
 ///           pre-attach the mock engine and event channel (the
 ///           dictation_headless rig precedent, which skips production
-///           engine boot); send one socket `hotkey` toggle.
+///           engine boot) with the production router consuming that
+///           channel; send one socket `hotkey` toggle.
 /// SEAM:     vox.sock hotkey arm -> HotkeyAction channel ->
-///           dictation listener loop -> alert sink + VoxEvent channel.
+///           dictation listener loop -> PttToggle to the router ->
+///           DictationFeedbackActor Listening alert + dictation
+///           Listening state.
 /// USES:     permanent boot surface with override; mock ports; existing
 ///           harness engine-attach helper. No audio engine, no models.
 /// ASSERTS:  The reply is `ok:true`; the mock alert sink records a
-///           ("Dictation", "Listening...") delivery; and a
-///           `VoxEvent::PttStart { owner: Dictation }` arrives on the
-///           event channel the listener was wired to.
+///           ("Dictation", "Listening...") delivery; and dictation
+///           reaches Listening on the booted state.
 /// CLASS:    contract
 /// REQUIRES: none
 /// MUTANT:   In `hotkey_response`, delete the `tx.send(action)` call so
@@ -523,12 +525,17 @@ async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
 
     // Pre-attach mock engine + event channel so the listener dispatches
     // to this channel instead of booting the production audio engine
-    // (dictation_headless rig precedent).
+    // (dictation_headless rig precedent). The production router owns
+    // the channel: it resolves the toggle and drives the feedback
+    // actor's Listening alert.
     let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
     let (stt_tx, _stt_rx) = mpsc::channel();
     let (vad_tx, _vad_rx) = mpsc::channel();
     attach_mock_engine_with_llm_vad_to_state(&state, stt_tx, vad_tx, None);
-    *state.event_tx.lock() = Some(event_tx);
+    *state.event_tx.lock() = Some(event_tx.clone());
+    let router_join =
+        vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
+            .expect("spawn production router");
 
     let response = exchange_json(
         &paths.socket,
@@ -537,8 +544,8 @@ async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
     .await;
     assert_eq!(response.get("ok"), Some(&json!(true)), "hotkey toggle must reply ok:true: {response}");
 
-    // The listener spawns the listening notification before any engine
-    // work; poll the capture sink until it lands (5 s per-stage ceiling).
+    // The router enqueues the Listening feedback on session open; poll
+    // the capture sink until it lands (5 s per-stage ceiling).
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut listening_alert = false;
     while !listening_alert && Instant::now() < deadline {
@@ -558,14 +565,19 @@ async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
         ports.alert_sink.delivered.lock()
     );
 
-    let dispatched = event_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("listener must dispatch PttStart to the wired event channel");
-    assert!(
-        matches!(dispatched, VoxEvent::PttStart { owner: InteractionOwner::Dictation }),
-        "listener must dispatch PttStart for Dictation, got {dispatched:?}"
-    );
+    // The router resolved the toggle into an open dictation session.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.pipeline.dictation_state() != InteractionState::Listening {
+        assert!(
+            Instant::now() < deadline,
+            "socket toggle must drive dictation to Listening via the router, saw {:?}",
+            state.pipeline.dictation_state()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
+    let _ = event_tx.send(VoxEvent::Shutdown);
+    router_join.join().expect("router thread panicked");
     drop(runtime);
 }
 

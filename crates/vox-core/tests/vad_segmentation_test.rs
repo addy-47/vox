@@ -62,8 +62,8 @@ fn setup_stt_with_partial_recording() -> RecordingStt {
     let partials = Arc::new(std::sync::Mutex::new(Vec::<(u32, String)>::new()));
 
     let partials_for_emitter = Arc::clone(&partials);
-    let partial_emitter: Option<Arc<dyn Fn(u32, String) + Send + Sync>> =
-        Some(Arc::new(move |turn_id: u32, text: String| {
+    let partial_emitter: Option<vox_core::services::stt::actor::PartialEmitter> =
+        Some(Arc::new(move |turn_id: u32, _owner, text: String| {
             if let Ok(mut guard) = partials_for_emitter.lock() {
                 guard.push((turn_id, text));
             }

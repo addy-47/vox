@@ -140,7 +140,7 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
 ///           Toggle-release; the transcript must land on the mock event sink.
 /// ASSERTS:  A targeted `TranscriptFinal` (owner Dictation) reaches
 ///           `MockEventSink` with text similar to the clip ground truth, and
-///           the recorded halo actions are exactly `[ShowAndNotify]`.
+///           the recorded halo actions are exactly `[Show]`.
 /// CLASS:    happy-path
 /// REQUIRES: Nemotron STT model under the models root
 /// MUTANT:   Drop the `VoxEvent::PttStart` send in the dictation listener
@@ -293,8 +293,8 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     );
     assert_eq!(
         ports.event_sink.halo_actions.lock().clone(),
-        vec![HaloWindowAction::ShowAndNotify],
-        "Halo output must record exactly the press ShowAndNotify action"
+        vec![HaloWindowAction::Show],
+        "Halo output must record exactly the press Show action"
     );
 
     // Teardown: router, VAD, STT joins are all expected, never swallowed.
@@ -368,10 +368,10 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
         .captured_sender()
         .expect("boot must capture the hotkey action sender");
 
-    // Sentinel channel (traced): in Paste mode `dictation_listening` calls
+    // Sentinel channel (traced): the feedback actor's `show_listening` calls
     // `show_replaceable` (mock returns 0), falls back to `notify_transient`,
     // whose deterministic channel for (Dictation, Info, Transient) delivers
-    // a toast — recorded by the mock alert sink as ("Dictation", "Listening…").
+    // a toast — recorded by the mock alert sink under title "Dictation".
     let dictation_notifications = |ports: &TestPorts| {
         ports
             .alert_sink
@@ -447,8 +447,8 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
     );
     assert_eq!(
         ports.event_sink.halo_actions.lock().clone(),
-        vec![HaloWindowAction::ShowAndNotify],
-        "Paste output must record exactly the press ShowAndNotify halo action (feedback is always-on)"
+        vec![HaloWindowAction::Show],
+        "Paste output must record exactly the press Show halo action (feedback is always-on)"
     );
 
     drop(runtime);
@@ -660,4 +660,168 @@ async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
     );
 
     drop(runtime);
+}
+
+/// Runs one standby-unload phase: boot with a 2s seeded idle timeout,
+/// Toggle-press to boot the engine lazily and open a session, put the
+/// Assistant to Sleeping first when `sleeping_phase` is set, then
+/// Toggle-release back to Ready with the engine warm, and require the
+/// standby monitor to empty the engine slot while dictation stays
+/// Ready and the Assistant state is preserved. One boot/stop cycle per
+/// process (testing-style-guide §13: repeated Sherpa init/teardown in
+/// one process segfaults — observed SIGSEGV on the second cycle).
+/// Stands in for a manual session end followed by standby inactivity.
+async fn standby_unload_phase(sleeping_phase: bool) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
+        dir.path().to_path_buf(),
+    ));
+    paths.models = real_models_dir();
+    let paths = Arc::new(paths);
+    seed_settings(&paths, DictationOutputMode::Paste);
+    let mut seeded = VoxSettings::load(&paths);
+    seeded.dictation.session_idle_timeout_secs = 2;
+    seeded.save(&paths).expect("seed 2s idle timeout");
+
+    let ports = TestPorts::new();
+    let runtime = boot_runtime_test(
+        RuntimeProfile::VoiceHost,
+        HostMode::Exclusive,
+        &ports,
+        Arc::clone(&paths),
+    )
+    .await
+    .expect("VoiceHost+Exclusive boot must succeed");
+    let state = Arc::clone(runtime.state());
+    let press_tx = ports
+        .hotkey_driver
+        .captured_sender()
+        .expect("boot must capture the hotkey action sender");
+
+    let expected_assistant = if sleeping_phase {
+        InteractionState::Sleeping
+    } else {
+        InteractionState::Idle
+    };
+
+    // Press 1: lazy engine boot + session open.
+    let press1_at = Instant::now();
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("press 1 via captured mock driver sender");
+    assert!(
+        common::harness::wait_for_dictation_state(
+            &state,
+            InteractionState::Listening,
+            DEADLINE,
+        )
+        .await,
+        "press 1 must reach Listening, saw {:?}",
+        state.pipeline.dictation_state()
+    );
+    assert!(
+        state.engine.lock().await.is_some(),
+        "press 1 must boot the engine lazily"
+    );
+
+    if sleeping_phase {
+        state.pipeline.set_state(InteractionState::Sleeping);
+    }
+
+    // Press 2 (past the toggle throttle): session closes, engine warm.
+    while press1_at.elapsed() < Duration::from_millis(700) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    press_tx
+        .send(HotkeyAction::Toggle)
+        .expect("press 2 via captured mock driver sender");
+    assert!(
+        common::harness::wait_for_dictation_state(
+            &state,
+            InteractionState::Ready,
+            DEADLINE,
+        )
+        .await,
+        "press 2 must return dictation to Ready, saw {:?}",
+        state.pipeline.dictation_state()
+    );
+
+    // Standby unload: engine slot empties while both track states hold.
+    let deadline = Instant::now() + DEADLINE;
+    while state.engine.lock().await.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "standby timeout must unload the engine (sleeping_phase={sleeping_phase})"
+        );
+        assert_eq!(
+            state.pipeline.dictation_state(),
+            InteractionState::Ready,
+            "dictation must stay Ready across standby unload"
+        );
+        assert_eq!(
+            state.pipeline.state(),
+            expected_assistant,
+            "Assistant state must be preserved across standby unload"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "dictation must stay Ready after standby unload"
+    );
+    assert_eq!(
+        state.pipeline.state(),
+        expected_assistant,
+        "Assistant state must survive standby unload"
+    );
+
+    drop(runtime);
+}
+
+/// PURPOSE:  After a manual session end, standby in `Ready` beyond
+///           `session_idle_timeout_secs` under Assistant Idle must
+///           unload STT/capture while keeping dictation `Ready`, or
+///           idle RAM and a lit microphone persist forever after the
+///           first press (RULE-DICT-04.2).
+/// SCENARIO: VoiceHost+Exclusive boot with seeded
+///           session_idle_timeout_secs=2; Toggle-press boots the
+///           engine lazily, second Toggle returns to Ready with the
+///           engine warm; the standby monitor must then unload.
+/// SEAM:     hotkey Toggle -> router PttToggle -> Ready ->
+///           spawn_dictation_idle_monitor standby timeout ->
+///           stop_audio_engine (engine slot emptied, Idle preserved).
+/// ASSERTS:  Engine slot becomes None while dictation stays Ready and
+///           Assistant stays Idle.
+/// CLASS:    contract
+/// REQUIRES: none (real engine boot on press, as in the missing-model seam)
+/// MUTANT:   Replace the `stop_audio_engine(&state).await` call in the
+///           standby branch of `spawn_dictation_idle_monitor_with_timeout`
+///           (pipeline/lifecycle.rs) with a no-op — the engine slot
+///           never empties and the unload poll times out.
+#[tokio::test]
+async fn standby_timeout_unloads_engine_under_assistant_idle() {
+    standby_unload_phase(false).await;
+}
+
+/// PURPOSE:  The same standby unload under Assistant Sleeping must
+///           preserve `Sleeping` (RULE-DICT-04.2/04.3): unloading must
+///           not resurrect the Assistant track to Idle/Ready.
+/// SCENARIO: As the Idle phase, but the Assistant is put to Sleeping
+///           while the session is Listening, before release to Ready.
+/// SEAM:     hotkey Toggle -> router PttToggle -> Ready (Assistant
+///           Sleeping) -> standby timeout -> stop_audio_engine
+///           (engine slot emptied, Sleeping preserved).
+/// ASSERTS:  Engine slot becomes None while dictation stays Ready and
+///           Assistant stays Sleeping.
+/// CLASS:    contract
+/// REQUIRES: none (real engine boot on press, as in the missing-model seam)
+/// MUTANT:   In the standby predicate of
+///           `spawn_dictation_idle_monitor_with_timeout`
+///           (pipeline/lifecycle.rs), reduce the Assistant match to
+///           `InteractionState::Idle` only — the Sleeping phase never
+///           unloads and its poll times out.
+#[tokio::test]
+async fn standby_timeout_unloads_engine_under_assistant_sleeping() {
+    standby_unload_phase(true).await;
 }

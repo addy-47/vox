@@ -30,7 +30,7 @@ use vox_core::{
             AudioStream, PlaybackEngine, AEC_REFERENCE_BUFFER_SAMPLES, PLAYBACK_BUFFER_SAMPLES,
         },
         stt::{
-            actor::{spawn_stt_worker, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
             EmbeddedSttProvider, SttProvider,
         },
         vad::{
@@ -345,7 +345,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     ) as Box<dyn SttProvider>;
 
     let (stt_tx, stt_rx) = mpsc::channel::<SttCommand>();
-    let partial_emitter: Option<Arc<dyn Fn(u32, String) + Send + Sync>> = None;
+    let partial_emitter: Option<PartialEmitter> = None;
     let stt_channels = SttActorChannels {
         rx: stt_rx,
         pipeline_event_tx: Some(event_tx.clone()),

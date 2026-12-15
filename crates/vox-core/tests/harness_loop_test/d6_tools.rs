@@ -1031,6 +1031,10 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
 
         vad_shutdown.store(true, Ordering::Relaxed);
         *rig.state.engine.lock().await = None;
+        // Mirror production stop_audio_engine: drop the sync-channel
+        // clones too, or the tap sender stays alive and its thread
+        // blocks on recv forever.
+        *rig.state.sync_engine_channels.lock() = None;
         vad_tap_join.join().expect("vad tap thread panicked");
         vad_join.join().expect("vad actor thread panicked");
     })

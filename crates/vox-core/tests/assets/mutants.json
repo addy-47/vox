@@ -3434,9 +3434,9 @@
     {
       "id": "S049",
       "name": "skip_ready_transition_after_transcript",
-      "file": "src/pipeline/dictation/transcript.rs",
-      "target": "    crate::pipeline::dictation::ptt::after_utterance_finalized(state);\n\n    log::info!(\n        \"[Dictation::Trace] Emitting transcript_final",
-      "replacement": "    log::info!(\n        \"[Dictation::Trace] Emitting transcript_final",
+      "file": "src/pipeline/dictation/ptt.rs",
+      "target": "    after_utterance_finalized(state, session);\n}\n\n/// Decides session continuation after one utterance finalized: re-arm at",
+      "replacement": "}\n\n/// Decides session continuation after one utterance finalized: re-arm at",
       "test": {
         "binary": "dictation_output_test",
         "filter": "dictation_returns_to_ready_after_the_transcript"
@@ -3483,14 +3483,14 @@
     {
       "id": "S053",
       "name": "invert_ptt_stop_owner",
-      "file": "src/ipc/pipeline.rs",
-      "target": "    event_tx\n        .send(VoxEvent::PttStop { owner })",
-      "replacement": "    event_tx\n        .send(VoxEvent::PttCancel { owner })",
+      "file": "src/commands/pipeline.rs",
+      "target": "        event_tx\n            .send(VoxEvent::PttStop {\n                owner: InteractionOwner::Dictation,\n            })",
+      "replacement": "        event_tx\n            .send(VoxEvent::PttCancel {\n                owner: InteractionOwner::Dictation,\n            })",
       "test": {
         "binary": "dictation_ptt_test",
         "filter": "ptt_ipc_dictation_seam"
       },
-      "expected": "PttStop carries the inverted owner; the Final owner assertion fails."
+      "expected": "Dictation PttStop is sent as PttCancel; the session cancels to Ready and no Final reaches STT, failing the Thinking/Final assertions."
     },
     {
       "id": "S199",

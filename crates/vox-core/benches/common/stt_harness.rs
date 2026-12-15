@@ -15,7 +15,7 @@ use vox_core::{
     core::events::{InteractionMode, VoxEvent},
     services::{
         stt::{
-            actor::{spawn_stt_worker, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
             SttProvider,
         },
         vad::{
@@ -60,9 +60,10 @@ pub fn benchmark_streaming_provider(
 
     let partials_counter = Arc::new(AtomicUsize::new(0));
     let partials_clone = Arc::clone(&partials_counter);
-    let partial_emitter = Some(Arc::new(move |_turn_id: u32, _text: String| {
-        partials_clone.fetch_add(1, Ordering::Relaxed);
-    }) as Arc<dyn Fn(u32, String) + Send + Sync>);
+    let partial_emitter =
+        Some(Arc::new(move |_turn_id: u32, _owner, _text: String| {
+            partials_clone.fetch_add(1, Ordering::Relaxed);
+        }) as PartialEmitter);
 
     let channels = SttActorChannels {
         rx: stt_rx,

@@ -39,13 +39,11 @@ use vox_core::{
     },
     pipeline::{
         assistant::ptt::{ptt_cancel, ptt_start, ptt_stop},
-        dictation::{
-            ptt as dictation_ptt, transition_dictation, DictationInteractionMode,
-            DictationOutputMode,
-        },
+        dictation::{transition_dictation, DictationInteractionMode, DictationOutputMode},
     },
     services::{
         llm::LlmCommand,
+        remote::session::RemoteLinkState,
         stt::actor::SttCommand,
         vad::{actor::VadActorConfig, VadCommand},
     },
@@ -212,6 +210,31 @@ impl Rig {
             expected,
             self.state.pipeline.dictation_state()
         );
+    }
+
+    /// Waits until the mock alert sink has delivered at least `count`
+    /// toasts carrying exactly `message`. Stands in for the feedback
+    /// actor's terminal-toast exit (bounded poll on the recorded sink).
+    async fn wait_for_delivered(&self, message: &str, count: usize, label: &str) {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let seen = self
+                .alert_sink
+                .delivered
+                .lock()
+                .iter()
+                .filter(|(_, msg)| msg == message)
+                .count();
+            if seen >= count {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{label}: expected {count} delivered {message:?} toasts, saw {seen}; delivered so far: {:?}",
+                self.alert_sink.delivered.lock()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Returns the first Final, skipping any StreamChunks produced before it.
@@ -416,7 +439,15 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.assert_no_final("dictation speech: exactly one Final");
         rig.assert_llm_silent("dictation speech: no LLM dispatch");
 
-        transition_dictation(InteractionState::Ready, &rig.state);
+        // Complete through the production output leg so the router
+        // closes its session (closing=true from PttStop) at Ready.
+        rig.send(VoxEvent::TranscriptFinal {
+            turn_id,
+            text: "dictation speech probe".to_string(),
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Ready, "dictation speech completion")
+            .await;
     }
 
     // ---------------------------------------------------------------- S8
@@ -503,7 +534,15 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     {
         let before = rig.state.pipeline.peek_turn_id();
         transition_dictation(InteractionState::Idle, &rig.state);
-        dictation_ptt::on_ptt_start(&rig.state);
+        rig.send(VoxEvent::PttStart {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_for_delivered(
+            "Dictation is disabled in Settings",
+            1,
+            "dictation disabled toast",
+        )
+        .await;
 
         assert_eq!(
             rig.state.pipeline.dictation_state(),
@@ -519,29 +558,36 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     }
 
     // ---------------------------------------------------------------- S12
-    // Dictation: duplicate start while Listening is ignored.
+    // Dictation: duplicate start while Listening is ignored. The cancel
+    // behind it is the FIFO barrier proving the router processed the
+    // duplicate first; the turn peek then proves it consumed nothing.
     {
         transition_dictation(InteractionState::Ready, &rig.state);
         rig.state.pipeline.update_ingestion_gate();
-        dictation_ptt::on_ptt_start(&rig.state);
+        rig.send(VoxEvent::PttStart {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Listening, "duplicate start open")
+            .await;
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Listening
         );
         let turn = rig.state.pipeline.peek_turn_id();
 
-        dictation_ptt::on_ptt_start(&rig.state);
-        assert_eq!(
-            rig.state.pipeline.dictation_state(),
-            InteractionState::Listening,
-            "a duplicate start must be ignored"
-        );
+        rig.send(VoxEvent::PttStart {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.send(VoxEvent::PttCancel {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Ready, "duplicate start cancel")
+            .await;
         assert_eq!(
             rig.state.pipeline.peek_turn_id(),
             turn,
             "a duplicate start must not consume a second turn"
         );
-        dictation_ptt::on_ptt_cancel(&rig.state);
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready
@@ -555,7 +601,15 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.state.pipeline.set_state(InteractionState::Listening);
         let before = rig.state.pipeline.peek_turn_id();
 
-        dictation_ptt::on_ptt_start(&rig.state);
+        rig.send(VoxEvent::PttStart {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_for_delivered(
+            "Cannot use dictation hotkey while Assistant is engaged",
+            1,
+            "assistant engaged toast",
+        )
+        .await;
 
         assert_eq!(
             rig.state.pipeline.dictation_state(),
@@ -617,14 +671,31 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
 
         rig.wait_dictation(InteractionState::Thinking, "autostop stop")
             .await;
-        let (_, audio, owner) = rig.expect_final("autostop");
+        let (turn_id, audio, owner) = rig.expect_final("autostop");
         assert_eq!(owner, InteractionOwner::Dictation);
         assert!(!audio.is_empty());
 
-        let mut settings = rig.state.settings.write().unwrap();
-        settings.dictation.silence_auto_stop_ms =
-            vox_core::core::defaults::DEFAULT_DICTATION_SILENCE_AUTO_STOP_MS;
-        transition_dictation(InteractionState::Ready, &rig.state);
+        {
+            let mut settings = rig.state.settings.write().unwrap();
+            settings.dictation.silence_auto_stop_ms =
+                vox_core::core::defaults::DEFAULT_DICTATION_SILENCE_AUTO_STOP_MS;
+        }
+
+        // Complete through the production output leg: the open session
+        // re-arms at Listening, then a cancel closes it at Ready so the
+        // next scenario starts with no router session held open.
+        rig.send(VoxEvent::TranscriptFinal {
+            turn_id,
+            text: "autostop completion probe".to_string(),
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Listening, "autostop re-arm")
+            .await;
+        rig.send(VoxEvent::PttCancel {
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Ready, "autostop cleanup cancel")
+            .await;
     }
 
     // ---------------------------------------------------------------- S17
@@ -726,7 +797,15 @@ async fn ptt_ipc_dictation_seam() {
         assert!(!audio.is_empty(), "audio must not be empty");
         rig.assert_no_final("ipc dictation speech: exactly one Final");
 
-        transition_dictation(InteractionState::Ready, &rig.state);
+        // Complete through the production output leg so the router
+        // closes its (closing) session at Ready before turn 2.
+        rig.send(VoxEvent::TranscriptFinal {
+            turn_id,
+            text: "ipc dictation probe one".to_string(),
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Ready, "ipc dictation completion")
+            .await;
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready
@@ -757,7 +836,13 @@ async fn ptt_ipc_dictation_seam() {
         assert!(!audio.is_empty());
         rig.assert_no_final("ipc dictation second turn: exactly one Final");
 
-        transition_dictation(InteractionState::Ready, &rig.state);
+        rig.send(VoxEvent::TranscriptFinal {
+            turn_id,
+            text: "ipc dictation probe two".to_string(),
+            owner: InteractionOwner::Dictation,
+        });
+        rig.wait_dictation(InteractionState::Ready, "ipc dictation completion #2")
+            .await;
         assert_eq!(
             rig.state.pipeline.dictation_state(),
             InteractionState::Ready
@@ -770,9 +855,12 @@ async fn ptt_ipc_dictation_seam() {
 /// Drives one utterance through the rig: speech prefix + silence with a
 /// short auto-stop, receives the dispatched Final on the raw STT sink,
 /// then completes transcription by sending TranscriptFinal through the
-/// router and waits for the session re-arm at Listening. Returns the
-/// Final's (turn_id, utterance_id). Stands in for the STT worker +
-/// router completion leg, per the S10/S16 precedents in this binary.
+/// router; the async output leg reports DictationOutputComplete and the
+/// router re-arms at Listening. Returns the Final's (turn_id,
+/// utterance_id). Every StreamChunk observed before the Final must carry
+/// that same explicit (turn_id, utterance_id, Dictation) identity — the
+/// StartWindowValidation -> StreamChunk attribution contract. Stands in
+/// for the STT worker + router completion leg, per S10/S16 precedents.
 async fn drive_utterance(rig: &mut Rig, text: &str) -> (u32, u32) {
     common::audio::stream_test_clip_prefix(
         common::ASSET_SUPERTONIC_01_EN_FILENAME,
@@ -785,6 +873,7 @@ async fn drive_utterance(rig: &mut Rig, text: &str) -> (u32, u32) {
         .await;
 
     let deadline = Instant::now() + DEADLINE;
+    let mut chunk_ids: Vec<(u32, u32)> = Vec::new();
     let (turn_id, utterance_id) = loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match rig.stt_rx.recv_timeout(remaining) {
@@ -799,10 +888,30 @@ async fn drive_utterance(rig: &mut Rig, text: &str) -> (u32, u32) {
                 assert!(!audio.is_empty(), "utterance Final must carry audio");
                 break (turn_id, utterance_id);
             }
+            Ok(SttCommand::StreamChunk {
+                turn_id,
+                utterance_id,
+                owner,
+                ..
+            }) => {
+                assert_eq!(owner, InteractionOwner::Dictation);
+                chunk_ids.push((turn_id, utterance_id));
+            }
             Ok(_) => continue,
             Err(_) => panic!("no SttCommand::Final before the deadline"),
         }
     };
+    assert!(
+        !chunk_ids.is_empty(),
+        "windowed validation must stream chunks for this utterance"
+    );
+    assert!(
+        chunk_ids
+            .iter()
+            .all(|ids| *ids == (turn_id, utterance_id)),
+        "every StreamChunk must carry the armed (turn, utterance) identity, saw {:?} for Final ({turn_id}, {utterance_id})",
+        &chunk_ids[..chunk_ids.len().min(8)]
+    );
 
     rig.send(VoxEvent::TranscriptFinal {
         turn_id,
@@ -822,20 +931,23 @@ async fn drive_utterance(rig: &mut Rig, text: &str) -> (u32, u32) {
 ///           utterances finalize in turn, then a PttStop release on the
 ///           empty re-armed window ends the session.
 /// SEAM:     PttStart -> VAD auto-stop Final -> TranscriptFinal ->
-///           after_utterance_finalized re-arm (fresh utterance_id).
+///           DictationOutputComplete -> after_utterance_finalized
+///           re-arm (fresh utterance_id).
 /// USES:     this binary's Rig (Earshot VAD, raw STT sink, router);
 ///           drive_utterance helper (S10/S16 precedents).
 /// ASSERTS:  Both Finals carry the same session turn_id with distinct,
-///           increasing utterance_ids; after each finalize dictation is
-///           back at Listening (not Ready) with the session still open
-///           and the transcript stored; the final PttStop returns
-///           dictation to Ready with the session flag cleared.
+///           increasing utterance_ids, and every StreamChunk streamed
+///           for an utterance carries that utterance's explicit
+///           (turn_id, utterance_id); after each finalize dictation is
+///           back at Listening (not Ready) on the same session turn
+///           with the transcript stored; the final PttStop returns
+///           dictation to Ready.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   In `after_utterance_finalized` (ptt.rs), replace the
-///           Listening re-arm branch with an unconditional
-///           `transition_dictation(InteractionState::Ready, state)` —
-///           the post-finalize Listening asserts then fail.
+/// MUTANT:   In `after_utterance_finalized` (ptt.rs), change
+///           `if !active.closing {` to `if active.closing {` — the
+///           re-arm branch is never taken and the post-finalize
+///           Listening asserts fail.
 #[tokio::test]
 async fn dictation_session_survives_utterance_finalize_until_release() {
     let mut rig = Rig::new().await;
@@ -862,9 +974,10 @@ async fn dictation_session_survives_utterance_finalize_until_release() {
         InteractionState::Listening,
         "finalize must re-arm Listening, not Ready"
     );
-    assert!(
-        rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
-        "session must still be open after utterance 1"
+    assert_eq!(
+        rig.state.pipeline.peek_turn_id(),
+        session_turn,
+        "session must still be the open session after utterance 1"
     );
     assert_eq!(
         rig.state.dictation_last_transcript.lock().as_deref(),
@@ -895,8 +1008,9 @@ async fn dictation_session_survives_utterance_finalize_until_release() {
     });
     rig.wait_dictation(InteractionState::Ready, "session release")
         .await;
-    assert!(
-        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
         "release on the empty window must close the session"
     );
 
@@ -911,23 +1025,21 @@ async fn dictation_session_survives_utterance_finalize_until_release() {
 ///           parses u64 verbatim and settings load applies no clamp;
 ///           the watcher reads the setting at session open). Open a
 ///           session, finalize utterance 1, finalize utterance 2 well
-///           inside the window, then stay silent. The watcher derives
-///           its deadline from SystemTime wall-clock activity stamps,
-///           so this seam uses real time at 3s rather than paused
-///           tokio time.
-/// SEAM:     PttStart -> idle watcher (SystemTime deadline) ->
-///           touch on finalize -> end_session_due_to_idle.
+///           inside the window, then stay silent. The router idle
+///           timer sleeps on the live runtime clock, so this seam
+///           uses real time at 3s rather than paused tokio time.
+/// SEAM:     PttStart -> router idle timer (DictationIdleTimeout) ->
+///           reset_idle_timer on speech/finalize -> silent close.
 /// USES:     this binary's Rig; drive_utterance helper; bounded polls.
 /// ASSERTS:  Dictation is still Listening past the ORIGINAL (pre-
 ///           utterance-2) deadline, proving the reset; with no further
-///           speech it reaches Ready within the deadline bound and the
-///           session flag is cleared.
+///           speech it reaches Ready within the deadline bound.
 /// CLASS:    contract
 /// REQUIRES: none (real-time 3s seeded timeout; bounded waits)
-/// MUTANT:   Delete the `state.pipeline.touch_dictation_activity();`
-///           call in `after_utterance_finalized` (ptt.rs) — the
-///           deadline stays anchored at session open and the session
-///           ends at the original deadline despite utterance 2.
+/// MUTANT:   In `reset_idle_timer` (ptt.rs), replace
+///           `session.idle_timer = Some(handle.abort_handle());` with
+///           `session.cancel_idle_timer();` — no idle timer is ever
+///           armed and the session never ends at the deadline.
 #[tokio::test]
 async fn dictation_session_rolling_idle_resets_on_speech_then_ends() {
     let mut rig = Rig::new().await;
@@ -967,9 +1079,10 @@ async fn dictation_session_rolling_idle_resets_on_speech_then_ends() {
     // Silence past the reset deadline ends the session at Ready.
     rig.wait_dictation(InteractionState::Ready, "rolling idle end")
         .await;
-    assert!(
-        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
-        "idle expiry must clear the session flag"
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "idle expiry must close the session to Ready"
     );
 
     rig.close();
@@ -1020,21 +1133,23 @@ async fn drive_to_thinking(rig: &mut Rig, label: &str) -> (u32, u32) {
 ///           utterance completion, never re-arm (M5 pending-swap branch).
 /// SCENARIO: Dictation rig with silence auto-stop disabled; PttStart
 ///           opens a session and speech fills the window (no finalize
-///           yet); `commands::pipeline::ptt_stop` marks session-end
-///           pending and dispatches PttStop; the resulting Final is
-///           completed with a TranscriptFinal through the router.
-/// SEAM:     gateway ptt_stop (pending) -> on_ptt_stop (Thinking +
-///           Final) -> on_transcript_final -> after_utterance_finalized.
+///           yet); `commands::pipeline::ptt_stop` dispatches PttStop;
+///           the router sets closing and finalizes the window; the
+///           resulting Final is completed with a TranscriptFinal
+///           through the router.
+/// SEAM:     gateway ptt_stop -> on_ptt_stop (closing + finalize) ->
+///           on_transcript_final -> DictationOutputComplete ->
+///           after_utterance_finalized.
 /// USES:     this binary's Rig; gateway entry `commands::pipeline::ptt_stop`.
 /// ASSERTS:  The Final carries the session turn and armed utterance;
-///           completion lands Ready (not Listening), the session flag
-///           is cleared, no new utterance id was allocated (no re-arm),
-///           exactly one transcript is stored, and no second Final exists.
+///           completion lands Ready (not Listening), no new utterance
+///           id was allocated (no re-arm), exactly one transcript is
+///           stored, and no second Final exists.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Delete the session-open pending-end store in gateway
-///           `ptt_stop` (commands/pipeline.rs) — completion then
-///           re-arms Listening and allocates a fresh utterance.
+/// MUTANT:   In the Listening branch of `on_ptt_stop` (ptt.rs), delete
+///           `active.closing = true;` — completion then re-arms
+///           Listening and allocates a fresh utterance.
 #[tokio::test]
 async fn gateway_ptt_stop_during_listening_ends_session_without_rearm() {
     let mut rig = Rig::new().await;
@@ -1082,9 +1197,10 @@ async fn gateway_ptt_stop_during_listening_ends_session_without_rearm() {
     rig.wait_dictation(InteractionState::Ready, "gateway stop completion")
         .await;
 
-    assert!(
-        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
-        "pending-end completion must clear the session flag"
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "pending-end completion must close the session to Ready"
     );
     assert_eq!(
         rig.state.pipeline.peek_utterance_id(),
@@ -1106,22 +1222,22 @@ async fn gateway_ptt_stop_during_listening_ends_session_without_rearm() {
 ///           (toggle-in-Thinking pending branch, M4).
 /// SCENARIO: Dictation rig; drive an utterance into Thinking where the
 ///           raw STT sink holds completion indefinitely; call gateway
-///           `ptt_stop` (marks pending while Thinking; its PttStop
-///           event is dropped by the state guard); then release the
-///           held completion with a TranscriptFinal.
-/// SEAM:     gateway ptt_stop (pending in Thinking) ->
-///           on_transcript_final -> after_utterance_finalized.
+///           `ptt_stop` (router marks closing while Thinking); then
+///           release the held completion with a TranscriptFinal.
+/// SEAM:     gateway ptt_stop (closing in Thinking) ->
+///           on_transcript_final -> DictationOutputComplete ->
+///           after_utterance_finalized.
 /// USES:     this binary's Rig; drive_to_thinking helper (raw sink
 ///           holds Thinking deterministically — no STT worker races).
 /// ASSERTS:  State stays Thinking until the held completion is
-///           released; completion then lands Ready, session cleared,
-///           no new utterance allocated, exactly one stored transcript
-///           and exactly one Final.
+///           released; completion then lands Ready, no new utterance
+///           allocated, exactly one stored transcript and exactly
+///           one Final.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   In gateway `ptt_stop`, guard the pending-end store with
-///           `dictation_state() == Listening` — a Thinking-time stop
-///           then never marks pending and completion re-arms Listening.
+/// MUTANT:   In the Thinking branch of `on_ptt_stop` (ptt.rs), delete
+///           `active.closing = true;` — a Thinking-time stop then
+///           never marks closing and completion re-arms Listening.
 #[tokio::test]
 async fn gateway_ptt_stop_during_thinking_ends_session_at_completion() {
     let mut rig = Rig::new().await;
@@ -1157,9 +1273,10 @@ async fn gateway_ptt_stop_during_thinking_ends_session_at_completion() {
     rig.wait_dictation(InteractionState::Ready, "pending completion")
         .await;
 
-    assert!(
-        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
-        "pending-end completion must clear the session flag"
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "pending-end completion must close the session to Ready"
     );
     assert_eq!(
         rig.state.pipeline.peek_utterance_id(),
@@ -1189,17 +1306,18 @@ async fn gateway_ptt_stop_during_thinking_ends_session_at_completion() {
 ///           the raw sink); send VoxEvent::PttCancel through the router
 ///           (production cancel path, no listener in rig needed); then
 ///           release the held TranscriptFinal.
-/// SEAM:     router PttCancel -> on_ptt_cancel (Thinking branch) ->
-///           on_transcript_final -> after_utterance_finalized.
+/// SEAM:     router PttCancel -> cancel_active_session (Thinking
+///           branch) -> on_transcript_final ->
+///           DictationOutputComplete -> after_utterance_finalized.
 /// USES:     this binary's Rig; drive_to_thinking helper.
-/// ASSERTS:  After completion dictation is Ready with session flags
-///           cleared and exactly one stored transcript; a subsequent
+/// ASSERTS:  After completion dictation is Ready with exactly one
+///           stored transcript; a subsequent
 ///           PttStart allocates a NEW turn_id (fresh session, not a
 ///           re-arm of the cancelled one); cancelling that fresh
 ///           Listening window returns to Ready.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Remove the Thinking branch from `on_ptt_cancel`
+/// MUTANT:   Remove the Thinking branch from `cancel_active_session`
 ///           (ptt.rs) so cancel early-returns — completion then
 ///           re-arms Listening on the cancelled session.
 #[tokio::test]
@@ -1236,9 +1354,10 @@ async fn cancel_during_thinking_ends_session_without_resurrection() {
     });
     rig.wait_dictation(InteractionState::Ready, "cancel completion")
         .await;
-    assert!(
-        !rig.state.pipeline.dictation_session_open.load(Ordering::SeqCst),
-        "cancelled session must stay cleared after completion"
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "cancelled session must stay closed after completion"
     );
     assert_eq!(
         rig.state.pipeline.transcript_history.lock().len(),
@@ -1266,24 +1385,25 @@ async fn cancel_during_thinking_ends_session_without_resurrection() {
     rig.close();
 }
 
-/// Forwards live partials through the production
-/// `dictation_live_update` entry until one targets `want_id` (bounded
-/// by DEADLINE). Unique text per attempt defeats the change gate.
+/// Forwards live partials through the production feedback actor
+/// (`state.dictation_feedback.update_partial`, the exact call the STT
+/// partial emitter makes) until one targets `want_id` (bounded by
+/// DEADLINE). Unique text per attempt defeats the change gate.
 /// Stands in for the STT worker's partial callback.
 async fn drive_partial_until(
     rig: &Rig,
     sink: &common::harness::MockAlertSink,
     prefix: &str,
     want_id: u32,
+    turn_id: u32,
 ) {
     let deadline = Instant::now() + DEADLINE;
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        vox_core::services::notifications::lifecycle::dictation_live_update(
-            &format!("{prefix} {attempt}"),
-            &rig.state.alert_sink,
-        );
+        rig.state
+            .dictation_feedback
+            .update_partial(turn_id, format!("{prefix} {attempt}"));
         let hit = sink.calls.lock().iter().any(|call| {
             matches!(call, common::harness::AlertCall::Update { id, message, .. } if *id == want_id && message.contains(prefix))
         });
@@ -1310,22 +1430,19 @@ async fn drive_partial_until(
 ///           utterance 1 finalizes and the re-arm re-shows the card
 ///           (id2); a live partial then targets id2; utterance 2
 ///           finalizes; toggle-end closes the session.
-/// SEAM:     dictation_listening show/store -> dictation_live_update
-///           targeting -> on_transcript_final -> after_utterance_finalized
-///           re-show. Listener/ STT-worker-owned entry points that the
-///           rig has no actor for (initial listening show, partial
-///           forwards) are driven through their production functions
-///           (`lifecycle::dictation_listening`, `dictation_live_update`)
-///           directly — the same calls production makes.
-/// SCOPE:    This proves card continuity + re-show only. It does NOT
-///           prove the F9 route/terminal sequencing or generation-guard
-///           race fix: the Stdout arm emits no terminal card, so that
-///           race is covered by construction (single completion task)
-///           and the F9 lib unit tests, not by this seam.
+/// SEAM:     router open_session -> DictationFeedbackActor
+///           ShowListening (id1 allocated by the sink) ->
+///           update_partial targeting -> on_transcript_final ->
+///           DictationOutputComplete -> after_utterance_finalized
+///           re-show (ShowListening allocates id2). Partial forwards
+///           are driven through `dictation_feedback.update_partial`,
+///           the exact call the production STT partial emitter makes.
+/// SCOPE:    This proves FIFO card continuity + re-show only. It does
+///           NOT prove terminal-card sequencing: the Stdout arm emits
+///           no terminal card, so that ordering is covered by the
+///           single-worker FIFO construction, not by this seam.
 /// USES:     this binary's Rig with `MockAlertSink::with_card_ids`;
 ///           G4 drive_utterance helper; bounded polls on sink records.
-///           (Listener/STT-worker-owned steps the rig has no actor for
-///           are driven through their production lifecycle functions.)
 /// ASSERTS:  Recorded shows are strictly increasing (id1 < id2); a
 ///           partial update targets id1 before the re-show; after the
 ///           re-show a partial update targets id2, and no id1 update
@@ -1333,14 +1450,12 @@ async fn drive_partial_until(
 ///           transcripts are stored; toggle-end lands Ready.
 /// CLASS:    contract
 /// REQUIRES: none (Stdout mode; no transport/clipboard/uinput fires)
-/// MUTANT:   (a) Delete the dictation_listening re-show spawn in
-///           `after_utterance_finalized` (ptt.rs) — id2 never appears
-///           and the re-show poll times out. (b) In
-///           `dictation_live_update` (lifecycle.rs), replace the
-///           `LIFECYCLE_NOTIFY_ID.load(Ordering::Relaxed)` with a
-///           cached first-card id (capture the first nonzero server_id
-///           in a static and always target it) — utterance-2 partials
-///           then keep targeting id1 after the re-show.
+/// MUTANT:   (a) Delete the `show_listening` enqueue in the re-arm
+///           branch of `after_utterance_finalized` (ptt.rs) — id2
+///           never appears and the re-show poll times out. (b) In the
+///           actor's `show_listening` (lifecycle.rs), delete
+///           `state.resident_id = server_id;` — resident stays 0, so
+///           partial updates are dropped and never target id1.
 #[tokio::test]
 async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
     use common::harness::{AlertCall, MockAlertSink};
@@ -1379,16 +1494,10 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
     });
     rig.wait_dictation(InteractionState::Listening, "continuity session open")
         .await;
+    let session_turn = rig.state.pipeline.peek_turn_id();
 
-    // Listener-owned initial card show, via the production entry point.
-    vox_core::services::notifications::lifecycle::dictation_listening(
-        &rig.state.settings,
-        &rig.state.event_sink,
-        &rig.state.alert_sink,
-        &rig.state.db,
-    )
-    .await;
-
+    // The router enqueued ShowListening on session open; the feedback
+    // actor allocates id1 asynchronously, hence the bounded poll.
     let deadline = Instant::now() + DEADLINE;
     while recorded_shows(&rig.alert_sink).is_empty() {
         assert!(
@@ -1400,7 +1509,14 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
     }
     let id1 = recorded_shows(&rig.alert_sink)[0];
 
-    drive_partial_until(&rig, &rig.alert_sink, "continuity probe one", id1).await;
+    drive_partial_until(
+        &rig,
+        &rig.alert_sink,
+        "continuity probe one",
+        id1,
+        session_turn,
+    )
+    .await;
 
     let _ = drive_utterance(&mut rig, "continuity utterance one").await;
 
@@ -1416,7 +1532,14 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
     let id2 = recorded_shows(&rig.alert_sink)[1];
     assert!(id2 > id1, "re-show must allocate a newer card id ({id1} -> {id2})");
 
-    drive_partial_until(&rig, &rig.alert_sink, "continuity probe two", id2).await;
+    drive_partial_until(
+        &rig,
+        &rig.alert_sink,
+        "continuity probe two",
+        id2,
+        session_turn,
+    )
+    .await;
 
     let _ = drive_utterance(&mut rig, "continuity utterance two").await;
 
@@ -1454,6 +1577,397 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
         2,
         "both utterance transcripts must be stored"
     );
+
+    rig.close();
+}
+
+/// PURPOSE:  A contended async engine lock must not drop or stall a
+///           dictation stop: the router reads sync channels directly
+///           (RULE-DICT-04A), so PttStop finalizes even while another
+///           task holds `state.engine.lock().await`.
+/// SCENARIO: Dictation rig; open a session, stream speech, acquire and
+///           HOLD the engine lock in the test task, then send PttStop
+///           through the router. The lock is released only after the
+///           Thinking transition is observed.
+/// SEAM:     PttStop -> router on_ptt_stop -> SyncEngineChannels
+///           StopWindowValidation + SttCommand::Final (no engine lock).
+/// ASSERTS:  Dictation reaches Thinking and exactly one Final(Dictation)
+///           with the session turn arrives while the engine lock is
+///           still held by the test task.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `finalize_listening_window` (ptt.rs), replace the
+///           `state.sync_engine_channels()` read with a blocking
+///           `state.engine.blocking_lock()` acquisition — the stop
+///           wedges behind the held lock and Thinking never arrives.
+#[tokio::test]
+async fn contended_engine_lock_does_not_drop_ptt_stop() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "contended session open")
+        .await;
+    let session_turn = rig.state.pipeline.peek_turn_id();
+
+    common::audio::stream_test_clip(common::ASSET_SUPERTONIC_01_EN_FILENAME, &mut rig.producer);
+
+    // Hold the async engine lock for the whole stop handshake.
+    let _engine_guard = rig.state.engine.lock().await;
+    rig.send(VoxEvent::PttStop {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Thinking, "contended stop finalize")
+        .await;
+    let (turn_id, audio, owner) = rig.expect_final("contended dictation speech");
+    drop(_engine_guard);
+
+    assert_eq!(owner, InteractionOwner::Dictation);
+    assert_eq!(turn_id, session_turn);
+    assert!(!audio.is_empty(), "the finalized window must carry audio");
+    rig.assert_no_final("contended stop: exactly one Final");
+    rig.assert_llm_silent("contended stop: no LLM dispatch");
+
+    rig.close();
+}
+
+/// PURPOSE:  A toggle-off during Thinking must close the session at
+///           output completion without re-arming VAD (RULE-DICT-03.3,
+///           RULE-OWN-08): the in-flight utterance finishes, then the
+///           track lands Ready instead of Listening.
+/// SCENARIO: Dictation rig; drive one utterance into Thinking (held by
+///           the raw STT sink), send PttToggle through the router, then
+///           release completion with a TranscriptFinal.
+/// SEAM:     PttToggle (Thinking -> closing) -> TranscriptFinal ->
+///           DictationOutputComplete -> close to Ready.
+/// ASSERTS:  Dictation lands Ready (not Listening), no fresh utterance
+///           id is allocated, exactly one transcript is stored, and
+///           exactly one Final exists.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In the Thinking branch of `on_ptt_toggle` (ptt.rs), delete
+///           `active.closing = true;` — completion then re-arms
+///           Listening on the toggled-off session.
+#[tokio::test]
+async fn thinking_toggle_closes_session_without_rearm() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "toggle session open")
+        .await;
+    let (session_turn, utterance_id) =
+        drive_to_thinking(&mut rig, "toggle utterance dispatch").await;
+
+    rig.send(VoxEvent::PttToggle {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: session_turn,
+        text: "toggle thinking probe".to_string(),
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Ready, "toggle completion")
+        .await;
+
+    assert_eq!(
+        rig.state.pipeline.peek_utterance_id(),
+        utterance_id,
+        "toggle-off during Thinking must not re-arm a fresh utterance"
+    );
+    assert_eq!(
+        rig.state.pipeline.transcript_history.lock().len(),
+        1,
+        "exactly one utterance transcript must be stored"
+    );
+    assert_eq!(
+        rig.state.dictation_last_transcript.lock().as_deref(),
+        Some("toggle thinking probe"),
+        "the completed utterance must be inserted exactly once"
+    );
+    rig.assert_no_final("toggle during Thinking: exactly one Final");
+
+    rig.close();
+}
+
+/// PURPOSE:  Assistant takeover (SessionStart) during Thinking must
+///           close the dictation session at completion without
+///           re-arming VAD or misattributing the late transcript
+///           (RULE-DICT-03.4): the router flips closing before the
+///           Assistant handler runs.
+/// SCENARIO: Dictation rig with the Assistant track Ready (mounted);
+///           drive one utterance into Thinking, send SessionStart
+///           through the router, then release completion with a
+///           dictation TranscriptFinal.
+/// SEAM:     SessionStart -> end_session_for_assistant_takeover
+///           (Thinking -> closing) -> TranscriptFinal ->
+///           DictationOutputComplete -> close to Ready.
+/// ASSERTS:  Dictation lands Ready, no fresh utterance id is allocated,
+///           exactly one dictation transcript is stored, the Assistant
+///           track is untouched (still Ready), and exactly one Final
+///           exists.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In the router's SessionStart arm (router.rs), delete the
+///           `end_session_for_assistant_takeover(state, session);`
+///           call — completion then re-arms Listening on a session the
+///           Assistant has taken over.
+#[tokio::test]
+async fn thinking_session_start_takeover_closes_without_rearm() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "takeover session open")
+        .await;
+    let (session_turn, utterance_id) =
+        drive_to_thinking(&mut rig, "takeover utterance dispatch").await;
+
+    rig.send(VoxEvent::SessionStart {
+        owner: InteractionOwner::Assistant,
+        session_id: None,
+    });
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: session_turn,
+        text: "takeover thinking probe".to_string(),
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Ready, "takeover completion")
+        .await;
+
+    assert_eq!(
+        rig.state.pipeline.peek_utterance_id(),
+        utterance_id,
+        "takeover during Thinking must not re-arm a fresh utterance"
+    );
+    assert_eq!(
+        rig.state.pipeline.transcript_history.lock().len(),
+        1,
+        "exactly one dictation transcript must be stored"
+    );
+    assert_eq!(
+        rig.state.dictation_last_transcript.lock().as_deref(),
+        Some("takeover thinking probe"),
+        "the completed utterance must land under the dictation owner"
+    );
+    assert_eq!(
+        rig.state.pipeline.state(),
+        InteractionState::Ready,
+        "the Assistant track must be untouched by the dictation takeover close"
+    );
+    rig.assert_no_final("takeover during Thinking: exactly one Final");
+
+    rig.close();
+}
+
+/// PURPOSE:  Disabling dictation mid-session must land the session in
+///           Idle at close (not Ready), or a disabled feature
+///           re-arms as enabled after one stop (RULE-DICT-03.5).
+/// SCENARIO: Dictation rig; drive one utterance into Thinking, flip
+///           `dictation.enabled` off, send PttStop (closing), then
+///           release completion with a TranscriptFinal.
+/// SEAM:     settings enabled=false -> PttStop (Thinking -> closing)
+///           -> TranscriptFinal -> DictationOutputComplete ->
+///           close_target reads enabled=false -> Idle.
+/// ASSERTS:  Dictation lands Idle (not Ready), no fresh utterance id
+///           is allocated, and exactly one transcript is stored.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   In `close_target` (ptt.rs), replace the enabled read with
+///           an unconditional `InteractionState::Ready` — a disabled
+///           mid-session close lands Ready instead of Idle.
+#[tokio::test]
+async fn disabled_mid_session_stop_during_thinking_lands_idle() {
+    let mut rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.silence_auto_stop_ms = 150;
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "disabled session open")
+        .await;
+    let (session_turn, utterance_id) =
+        drive_to_thinking(&mut rig, "disabled utterance dispatch").await;
+
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.enabled = false;
+    }
+    rig.send(VoxEvent::PttStop {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: session_turn,
+        text: "disabled thinking probe".to_string(),
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Idle, "disabled completion")
+        .await;
+
+    assert_eq!(
+        rig.state.pipeline.peek_utterance_id(),
+        utterance_id,
+        "a disabled mid-session close must not re-arm a fresh utterance"
+    );
+    assert_eq!(
+        rig.state.pipeline.transcript_history.lock().len(),
+        1,
+        "exactly one utterance transcript must be stored"
+    );
+    rig.assert_no_final("disabled during Thinking: exactly one Final");
+
+    rig.close();
+}
+
+/// PURPOSE:  Dictation triggers must be dropped with the exact toast
+///           while the Assistant is AwaitingInput (RULE-OWN-07) and
+///           silently while a remote controller is Connected
+///           (RULE-OWN-13), consuming no turn in either case.
+/// SCENARIO: Dictation rig; Assistant=AwaitingInput, PttStart via the
+///           router (toast proves processing). Then
+///           RemoteLinkState=Connected, PttStart again, with a
+///           PauseSession behind it as the FIFO barrier: the Paused
+///           transition can only be observed after the router
+///           processed (and remote-dropped) the start ahead of it.
+///           Finally the remote detaches and a legitimate PttStart
+///           opens exactly one session.
+/// SEAM:     PttStart -> open_session gating (Assistant engaged /
+///           remote Connected) -> feedback terminal toast; legitimate
+///           start -> Listening with exactly one fresh turn.
+/// ASSERTS:  Both gated attempts leave dictation Ready and consume no
+///           turn (exact RULE-OWN-07 message delivered for the
+///           AwaitingInput attempt; dictation still Ready when the
+///           PauseSession barrier lands for the remote attempt); after
+///           detach the legitimate start reaches Listening having
+///           consumed exactly one turn.
+/// CLASS:    suppression
+/// REQUIRES: none
+/// MUTANT:   In `open_session` (ptt.rs), remove `AwaitingInput` from
+///           the engaged-state match — the gated start then opens a
+///           session and consumes a turn instead of toasting.
+#[tokio::test]
+async fn awaiting_input_and_remote_connection_gate_dictation_start() {
+    let rig = Rig::new().await;
+    rig.dictation_mode();
+    {
+        let mut settings = rig.state.settings.write().unwrap();
+        settings.dictation.session_idle_timeout_secs = 0;
+    }
+    let before = rig.state.pipeline.peek_turn_id();
+
+    // Phase 1: Assistant AwaitingInput gate (exact RULE-OWN-07 toast).
+    rig.state
+        .pipeline
+        .set_state(InteractionState::AwaitingInput);
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_for_delivered(
+        "Cannot use dictation hotkey while Assistant is engaged",
+        1,
+        "awaiting-input gate toast",
+    )
+    .await;
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "an AwaitingInput-gated start must not enter Listening"
+    );
+    assert_eq!(
+        rig.state.pipeline.peek_turn_id(),
+        before,
+        "an AwaitingInput-gated start must not consume a turn"
+    );
+
+    // Phase 2: remote Connected gate. PauseSession behind the gated
+    // start is the FIFO barrier: Assistant Paused can only be observed
+    // after the router processed (and remote-dropped) the start ahead
+    // of it, while the remote link stayed Connected throughout.
+    rig.state.pipeline.set_state(InteractionState::Ready);
+    rig.state
+        .remote_manager
+        .set_state(RemoteLinkState::Connected);
+    assert_eq!(
+        rig.state.remote_manager.state(),
+        RemoteLinkState::Connected,
+        "precondition: remote link must read Connected"
+    );
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.send(VoxEvent::PauseSession);
+    {
+        let deadline = Instant::now() + DEADLINE;
+        while rig.state.pipeline.state() != InteractionState::Paused {
+            assert!(
+                Instant::now() < deadline,
+                "PauseSession barrier must land (proving the remote-gated start was processed), saw {:?}",
+                rig.state.pipeline.state()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    assert_eq!(
+        rig.state.remote_manager.state(),
+        RemoteLinkState::Connected,
+        "the remote link must stay Connected across the gated attempt"
+    );
+    assert_eq!(
+        rig.state.pipeline.dictation_state(),
+        InteractionState::Ready,
+        "a remote-gated start must not enter Listening"
+    );
+    assert_eq!(
+        rig.state.pipeline.peek_turn_id(),
+        before,
+        "a remote-gated start must not consume a turn"
+    );
+
+    // Phase 3: detach restores dictation; exactly one turn is consumed.
+    rig.state.remote_manager.set_state(RemoteLinkState::Unpaired);
+    rig.state.pipeline.set_state(InteractionState::Ready);
+    rig.send(VoxEvent::PttStart {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Listening, "post-detach start")
+        .await;
+    assert_eq!(
+        rig.state.pipeline.peek_turn_id(),
+        before + 1,
+        "only the legitimate post-detach start may consume a turn"
+    );
+    rig.assert_no_final("gating: no Final may be dispatched");
+
+    rig.send(VoxEvent::PttCancel {
+        owner: InteractionOwner::Dictation,
+    });
+    rig.wait_dictation(InteractionState::Ready, "gating cleanup cancel")
+        .await;
 
     rig.close();
 }

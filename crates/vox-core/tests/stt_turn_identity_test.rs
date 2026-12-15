@@ -170,6 +170,7 @@ fn chunk(turn_id: u32, samples: usize) -> SttCommand {
         turn_id,
         utterance_id: 0,
         audio: vec![0.05; samples],
+        owner: InteractionOwner::Assistant,
     }
 }
 
@@ -447,6 +448,7 @@ fn partial_command_recycles_its_buffer() {
         turn_id: 1,
         utterance_id: 0,
         audio: vec![0.1; 4],
+        owner: InteractionOwner::Assistant,
         recycle_tx,
     });
     h.send(final_cmd(1, 16, InteractionOwner::Assistant));

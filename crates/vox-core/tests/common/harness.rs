@@ -25,7 +25,7 @@ use vox_core::{
             IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
         },
         runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxRuntime},
-        state::AppWindow,
+        state::{AppWindow, SyncEngineChannels},
     },
     services::{
         audio::{
@@ -36,7 +36,7 @@ use vox_core::{
         },
         llm::actor::{spawn_llm_worker, LlmCommand},
         stt::{
-            actor::{spawn_stt_worker, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
             EmbeddedSttProvider, SttProvider,
         },
         tts::{
@@ -987,6 +987,20 @@ pub async fn get_test_app_and_state_with_alert_sink(
     (ports, state)
 }
 
+/// Publishes the synchronous engine channels exactly as production
+/// `start_audio_engine` does, so router-owned dictation can arm VAD and
+/// dispatch STT without touching the async engine lock (RULE-DICT-04A).
+fn publish_sync_engine_channels(
+    state: &vox_core::core::state::AppState,
+    stt_tx: &mpsc::Sender<SttCommand>,
+    vad_tx: &mpsc::Sender<VadCommand>,
+) {
+    *state.sync_engine_channels.lock() = Some(SyncEngineChannels {
+        vad_tx: vad_tx.clone(),
+        stt_tx: stt_tx.clone(),
+    });
+}
+
 fn assign_mock_engine(
     state: &vox_core::core::state::AppState,
     engine: vox_core::core::engine::VoxEngine,
@@ -1012,6 +1026,7 @@ pub fn attach_mock_engine_with_vad_to_state(
     let (telemetry_tx, _) = crossbeam_channel::unbounded();
     let (playback_engine, _) = create_mock_playback_engine();
 
+    publish_sync_engine_channels(state, &stt_tx, &vad_tx);
     let engine = vox_core::core::engine::VoxEngine {
         audio_stream: vox_core::services::audio::AudioStream::mock(),
         stt_tx,
@@ -1067,6 +1082,7 @@ pub fn attach_mock_engine_with_llm_tts_to_state(
     let (telemetry_tx, _) = crossbeam_channel::unbounded();
     let (playback_engine, _) = create_mock_playback_engine();
 
+    publish_sync_engine_channels(state, &stt_tx, &vad_tx);
     let engine = vox_core::core::engine::VoxEngine {
         audio_stream: vox_core::services::audio::AudioStream::mock(),
         stt_tx,
@@ -1103,6 +1119,7 @@ pub fn attach_mock_engine_with_pipeline_tx_to_state(
     let (telemetry_tx, _) = crossbeam_channel::unbounded();
     let (playback_engine, _) = create_mock_playback_engine();
 
+    publish_sync_engine_channels(state, &stt_tx, &vad_tx);
     let engine = vox_core::core::engine::VoxEngine {
         audio_stream: vox_core::services::audio::AudioStream::mock(),
         stt_tx,
@@ -1145,6 +1162,7 @@ pub fn attach_lifecycle_mock_engine(
     let (llm_tx, _llm_rx) = mpsc::channel();
     let (tts_tx, _tts_rx) = mpsc::channel();
 
+    publish_sync_engine_channels(state, &stt_tx, &vad_tx);
     let engine = vox_core::core::engine::VoxEngine {
         audio_stream: vox_core::services::audio::AudioStream::mock(),
         stt_tx: stt_tx.clone(),
@@ -1196,6 +1214,7 @@ pub fn attach_rig_engine(
     vad_handle: Option<std::thread::JoinHandle<()>>,
 ) {
     let (telemetry_tx, _telemetry_rx) = crossbeam_channel::unbounded();
+    publish_sync_engine_channels(state, &stt_tx, &vad_tx);
     let engine = vox_core::core::engine::VoxEngine {
         audio_stream: vox_core::services::audio::AudioStream::mock(),
         stt_tx,
@@ -1474,7 +1493,7 @@ impl E2eVoiceRig {
         let (engine, sink, ref_cons) =
             create_headless_playback_with_aec_tap(&state, vox_event_tx.clone());
 
-        let partial_emitter: Option<Arc<dyn Fn(u32, String) + Send + Sync>> = None;
+        let partial_emitter: Option<PartialEmitter> = None;
         let hardware_cancel_flag = Arc::new(AtomicBool::new(false));
 
         let nemotron_dir = super::paths::get_nemotron_model_dir();

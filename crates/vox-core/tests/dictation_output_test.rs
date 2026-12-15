@@ -38,7 +38,7 @@ use vox_core::{
         state::{AppState, InteractionState},
     },
     pipeline::dictation::{transition_dictation, DictationOutputMode},
-    services::dictation::output_router::route_transcript,
+    services::dictation::output_router::{route_transcript, RouteTranscriptRequest},
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -286,10 +286,12 @@ async fn transcript_is_dropped_while_dictation_is_disabled() {
     rig.set_output_mode(DictationOutputMode::Stdout);
     transition_dictation(InteractionState::Idle, &rig.state);
 
+    let mut session = None;
     vox_core::pipeline::dictation::transcript::on_transcript_final(
         rig.state.pipeline.peek_turn_id(),
         "must not be stored".to_string(),
         &rig.state,
+        &mut session,
     );
 
     assert_eq!(
@@ -414,14 +416,16 @@ async fn every_transcript_gets_its_own_history_entry() {
 #[tokio::test]
 async fn output_router_returns_ok_for_stdout_mode() {
     let rig = Rig::new().await;
-    let result = route_transcript(
-        &rig.state.settings,
-        &rig.state.event_sink,
-        &rig.state.alert_sink,
-        "stdout text",
-        DictationOutputMode::Stdout,
-        &rig.state.db,
-    )
+    let result = route_transcript(RouteTranscriptRequest {
+        settings: &rig.state.settings,
+        event_sink: &rig.state.event_sink,
+        alert_sink: &rig.state.alert_sink,
+        db: &rig.state.db,
+        feedback: &rig.state.dictation_feedback,
+        turn_id: rig.state.pipeline.peek_turn_id(),
+        text: "stdout text",
+        output_mode: DictationOutputMode::Stdout,
+    })
     .await;
     assert!(
         result.is_ok(),
@@ -441,14 +445,16 @@ async fn output_router_returns_ok_for_stdout_mode() {
 #[tokio::test]
 async fn output_router_reports_a_typed_error_without_a_display() {
     let rig = Rig::new().await;
-    let result = route_transcript(
-        &rig.state.settings,
-        &rig.state.event_sink,
-        &rig.state.alert_sink,
-        "clipboard text",
-        DictationOutputMode::Clipboard,
-        &rig.state.db,
-    )
+    let result = route_transcript(RouteTranscriptRequest {
+        settings: &rig.state.settings,
+        event_sink: &rig.state.event_sink,
+        alert_sink: &rig.state.alert_sink,
+        db: &rig.state.db,
+        feedback: &rig.state.dictation_feedback,
+        turn_id: rig.state.pipeline.peek_turn_id(),
+        text: "clipboard text",
+        output_mode: DictationOutputMode::Clipboard,
+    })
     .await;
 
     if headless() {
@@ -475,7 +481,9 @@ async fn output_router_reports_a_typed_error_without_a_display() {
 /// ASSERTS:  After the transcript the dictation state is Ready.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   Remove the `transition_dictation(Ready, ...)` after the transcript.
+/// MUTANT:   In `on_output_complete` (pipeline/dictation/ptt.rs), skip the
+///           `after_utterance_finalized(state, session);` call — the track
+///           never lands Ready after `DictationOutputComplete`.
 #[tokio::test]
 async fn dictation_returns_to_ready_after_the_transcript() {
     let rig = Rig::new().await;
