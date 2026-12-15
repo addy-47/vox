@@ -22,6 +22,16 @@ fn clear_session(session: &mut Option<DictationSession>) {
 
 /// Logs dictation errors, updates halo state, and handles recovery per 2D Error Classification.
 pub fn on_error(err: PipelineError, state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if let Some(active) = session.as_ref() {
+        if !active.matches_turn(err.turn_id) {
+            log::debug!(
+                "[Dictation::Error] Dropping stale error (turn {} vs session {})",
+                err.turn_id,
+                active.turn_id
+            );
+            return;
+        }
+    }
     log::error!(
         "[Dictation::Error] Error on turn {} (impact: {:?}): {}",
         err.turn_id,

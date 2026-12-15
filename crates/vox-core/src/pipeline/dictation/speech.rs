@@ -3,8 +3,18 @@ use std::sync::Arc;
 
 use crate::{
     core::state::{AppState, InteractionState},
-    pipeline::dictation::{ptt, transition_dictation, DictationSession},
+    pipeline::dictation::{
+        ptt, transition_dictation, DictationInteractionMode, DictationSession,
+    },
 };
+
+fn dictation_is_ptt(state: &AppState) -> bool {
+    state
+        .settings
+        .read()
+        .map(|s| s.dictation.interaction_mode == DictationInteractionMode::Ptt)
+        .unwrap_or(true)
+}
 
 /// Handles user speech onset for dictation. With an active PTT session it
 /// only resets the rolling idle timer (RULE-DICT-03); passive mode allocates
@@ -12,6 +22,13 @@ use crate::{
 pub fn on_speech_start(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     if let Some(active) = session.as_mut() {
         ptt::reset_idle_timer(state, active);
+        return;
+    }
+    // B1: in PTT mode a sessionless SpeechStart is stray (e.g. queued before
+    // PttStop/PttCancel landed). Passive allocation must never run there:
+    // it would wedge Dictation in Thinking with no window owner.
+    if dictation_is_ptt(state) {
+        log::debug!("[Dictation::Speech] Dropping sessionless SpeechStart in PTT mode");
         return;
     }
     let current = state.pipeline.dictation_state();
@@ -48,6 +65,12 @@ pub fn on_speech_start(state: &Arc<AppState>, session: &mut Option<DictationSess
 
 /// Handles user speech completion for background passive dictation.
 pub fn on_speech_end(state: &Arc<AppState>) {
+    // B1: same PTT boundary as on_speech_start — a sessionless SpeechEnd in
+    // PTT mode has no window owner and must not drive Thinking.
+    if dictation_is_ptt(state) {
+        log::debug!("[Dictation::Speech] Dropping sessionless SpeechEnd in PTT mode");
+        return;
+    }
     if state.pipeline.dictation_state() != InteractionState::Listening {
         return;
     }

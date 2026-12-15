@@ -6,7 +6,7 @@ use crate::{
         events::{HaloWindowAction, Severity, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::{transition_dictation, DictationSession},
+    pipeline::dictation::{transition_dictation, DictationInteractionMode, DictationSession},
     services::{
         dictation::DICTATION_SILENCE_AUTOSTOP_MS,
         notifications::lifecycle::FeedbackCard,
@@ -30,9 +30,10 @@ pub fn on_ptt_start(state: &Arc<AppState>, session: &mut Option<DictationSession
     }
     if session.is_some() {
         if state.pipeline.dictation_state() == InteractionState::Thinking {
-            feedback_terminal(
+            // M7: transient only — a replaceable terminal here would consume
+            // the active turn's resident card id.
+            feedback_transient(
                 state,
-                state.pipeline.peek_turn_id(),
                 "Dictation",
                 "Previous turn transcribing",
                 Severity::Info,
@@ -126,12 +127,14 @@ pub fn on_idle_timeout(
         InteractionState::Listening => {
             if let Some(active) = session.as_mut() {
                 active.closing = true;
+                active.closed_by_idle = true;
             }
             finalize_listening_window(state, session, FinalizeOrigin::IdleTimeout);
         }
         InteractionState::Thinking => {
             if let Some(active) = session.as_mut() {
                 active.closing = true;
+                active.closed_by_idle = true;
             }
         }
         _ => {}
@@ -178,13 +181,13 @@ pub(crate) fn after_utterance_finalized(
         return;
     }
 
-    let idle_expired = active.idle_expired();
+    let closed_by_idle = active.closed_by_idle;
     let ended = take_session(session);
     if let Some(ended_session) = ended {
         state.dictation_feedback.session_ended(ended_session.turn_id);
     }
     transition_dictation(close_target(state), state);
-    if idle_expired {
+    if closed_by_idle {
         unload_idle_engine(state);
     }
 }
@@ -230,6 +233,17 @@ fn cancel_active_session(state: &Arc<AppState>, session: &mut Option<DictationSe
 }
 
 fn open_session(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    // B2: PTT sessions open only in PTT mode (RULE-DICT-03.5). In Passive
+    // mode the hotkey must not kick VAD out of ContinuousSegmentation.
+    let is_ptt = state
+        .settings
+        .read()
+        .map(|s| s.dictation.interaction_mode == DictationInteractionMode::Ptt)
+        .unwrap_or(true);
+    if !is_ptt {
+        log::debug!("[Dictation] Dropping PTT open in Passive mode");
+        return;
+    }
     let turn_id_peek = state.pipeline.peek_turn_id();
     if state.pipeline.dictation_state() == InteractionState::Idle {
         log::warn!("[Dictation] Trigger dropped: dictation disabled (Idle)");
@@ -244,9 +258,10 @@ fn open_session(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
         return;
     }
     if state.pipeline.dictation_state() == InteractionState::Thinking {
-        feedback_terminal(
+        // Defensive: Thinking without a session should be unreachable in PTT
+        // mode after the B1 guard, but never consume a resident card here.
+        feedback_transient(
             state,
-            turn_id_peek,
             "Dictation",
             "Previous turn transcribing",
             Severity::Info,
@@ -340,6 +355,11 @@ fn arm_ptt_window(state: &Arc<AppState>, turn_id: u32, utterance_id: u32) {
 /// (Re)arms the single cancellable rolling idle timer for this session.
 pub(crate) fn reset_idle_timer(state: &Arc<AppState>, session: &mut DictationSession) {
     session.cancel_idle_timer();
+    // M4: a closing session never re-arms the 5-minute timer.
+    if session.closing {
+        return;
+    }
+    session.closed_by_idle = false;
     let timeout_secs = state
         .settings
         .read()
@@ -384,7 +404,7 @@ fn finalize_listening_window(
     let turn_id = active.turn_id;
     let utterance_id = active.utterance_id;
     let closing = active.closing;
-    let idle_expired = active.idle_expired();
+    let closed_by_idle = active.closed_by_idle;
 
     let channels = state.sync_engine_channels();
     let validation = channels.as_ref().and_then(|channels| {
@@ -413,7 +433,7 @@ fn finalize_listening_window(
         );
         state.dictation_feedback.show_transcribing(turn_id);
         transition_dictation(InteractionState::Thinking, state);
-        if origin != FinalizeOrigin::IdleTimeout {
+        if origin != FinalizeOrigin::IdleTimeout && !closing {
             if let Some(active) = session.as_mut() {
                 reset_idle_timer(state, active);
             }
@@ -455,7 +475,7 @@ fn finalize_listening_window(
             );
         }
         transition_dictation(close_target(state), state);
-        if idle_expired || origin == FinalizeOrigin::IdleTimeout {
+        if closed_by_idle || origin == FinalizeOrigin::IdleTimeout {
             unload_idle_engine(state);
         }
         return;
@@ -545,6 +565,22 @@ fn unload_idle_engine(state: &Arc<AppState>) {
         if let Err(e) = stop_audio_engine(&unload_state).await {
             log::warn!("[Dictation] Idle-close engine unload failed: {}", e);
         }
+    });
+}
+
+/// Ephemeral gating toast that never touches the resident lifecycle card.
+fn feedback_transient(
+    state: &Arc<AppState>,
+    title: &str,
+    message: &str,
+    severity: Severity,
+    duration_ms: u64,
+) {
+    state.dictation_feedback.show_transient(FeedbackCard {
+        title: title.to_string(),
+        message: message.to_string(),
+        severity,
+        duration_ms,
     });
 }
 

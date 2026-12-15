@@ -23,6 +23,10 @@ pub struct DictationSession {
     pub turn_id: u32,
     pub utterance_id: u32,
     pub closing: bool,
+    /// Latched when `DictationIdleTimeout` closes this session. Replaces
+    /// cross-thread `AbortHandle::is_finished()` polling, which can read
+    /// false before Tokio marks the fired timer finished (M3 race).
+    pub closed_by_idle: bool,
     pub idle_timer: Option<tokio::task::AbortHandle>,
 }
 
@@ -32,20 +36,13 @@ impl DictationSession {
             turn_id,
             utterance_id,
             closing: false,
+            closed_by_idle: false,
             idle_timer: None,
         }
     }
 
     pub fn matches_turn(&self, turn_id: u32) -> bool {
         self.turn_id == turn_id
-    }
-
-    /// True when the idle timer has fired (finished) without being re-armed.
-    /// This is the sole idle-origin marker: PTT stop/toggle never finish it.
-    pub fn idle_expired(&self) -> bool {
-        self.idle_timer
-            .as_ref()
-            .is_some_and(|handle| handle.is_finished())
     }
 
     pub fn cancel_idle_timer(&mut self) {

@@ -32,6 +32,7 @@ pub enum FeedbackCmd {
     ShowTranscribing { turn_id: u32 },
     UpdatePartial { turn_id: u32, text: String },
     ShowTerminal { turn_id: u32, card: FeedbackCard },
+    ShowTransient { card: FeedbackCard },
     SessionEnded { turn_id: u32 },
 }
 
@@ -110,6 +111,13 @@ impl DictationFeedbackActor {
         self.send(FeedbackCmd::ShowTerminal { turn_id, card });
     }
 
+    /// Ephemeral gating toast: never touches the resident card id or the
+    /// active-turn gate (M7 — "Previous turn transcribing" must not consume
+    /// the in-flight turn's replaceable card).
+    pub fn show_transient(&self, card: FeedbackCard) {
+        self.send(FeedbackCmd::ShowTransient { card });
+    }
+
     pub fn session_ended(&self, turn_id: u32) {
         self.send(FeedbackCmd::SessionEnded { turn_id });
     }
@@ -126,6 +134,9 @@ async fn handle_cmd(cmd: FeedbackCmd, state: &mut WorkerState, deps: &WorkerDeps
         }
         FeedbackCmd::ShowTerminal { turn_id, card } => {
             show_terminal(turn_id, &card, state, deps).await
+        }
+        FeedbackCmd::ShowTransient { card } => {
+            notify_transient(deps, &card).await;
         }
         FeedbackCmd::SessionEnded { turn_id } => {
             if state.active_turn == Some(turn_id) {

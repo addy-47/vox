@@ -144,9 +144,9 @@ async fn handle_dictation_side_effects(
                 DictationInteractionMode::Passive => VadOperationalMode::ContinuousSegmentation,
                 DictationInteractionMode::Ptt => VadOperationalMode::WindowedValidation,
             };
-            if let Ok(guard) = state.engine.try_lock() {
-                if let Some(ref engine) = *guard {
-                    if let Err(e) = engine
+            match state.sync_engine_channels() {
+                Some(channels) => {
+                    if let Err(e) = channels
                         .vad_tx
                         .send(VadCommand::SetOperationalMode(vad_op_mode))
                     {
@@ -156,6 +156,11 @@ async fn handle_dictation_side_effects(
                         );
                     }
                 }
+                None => {
+                    log::warn!(
+                        "[SettingsMutation] No engine channels to send SetOperationalMode to VAD"
+                    );
+                }
             }
         }
 
@@ -163,7 +168,10 @@ async fn handle_dictation_side_effects(
         if !enabled && !session_active {
             state.event_sink.halo_window_action(HaloWindowAction::Destroy);
 
-            if state.pipeline.state() == InteractionState::Idle {
+            if matches!(
+                state.pipeline.state(),
+                InteractionState::Idle | InteractionState::Sleeping
+            ) {
                 let state_clone = Arc::clone(state);
                 state.runtime_handle.clone().spawn(async move {
                     if let Err(e) = stop_audio_engine(&state_clone).await {
@@ -175,12 +183,25 @@ async fn handle_dictation_side_effects(
             // Feedback surface is always-on (RULE-DICT-05): ensure the
             // HUD whenever dictation is enabled, in every output mode.
             state.event_sink.halo_window_action(HaloWindowAction::Ensure);
-            let state_clone = Arc::clone(state);
-            state.runtime_handle.clone().spawn(async move {
-                if let Err(e) = start_audio_engine(&state_clone).await {
-                    log::error!("[Settings] Failed to launch engine for dictation: {}", e);
-                }
-            });
+            // M6a: eager engine start only for Passive (continuous VAD needs
+            // the engine). PTT stays lazy per RULE-DICT-04 until first press.
+            let is_passive = state
+                .settings
+                .read()
+                .map(|s| s.dictation.interaction_mode == DictationInteractionMode::Passive)
+                .unwrap_or(false);
+            if is_passive {
+                let state_clone = Arc::clone(state);
+                state.runtime_handle.clone().spawn(async move {
+                    if let Err(e) = start_audio_engine(&state_clone).await {
+                        log::error!("[Settings] Failed to launch engine for dictation: {}", e);
+                    }
+                });
+            } else {
+                log::debug!(
+                    "[Settings] Dictation enabled in PTT mode; engine stays lazy until first press"
+                );
+            }
         }
     } else if key == "output_mode" {
         // Delivery destination only; feedback stays ensured while enabled.
@@ -200,14 +221,19 @@ async fn handle_dictation_side_effects(
                     DictationInteractionMode::Passive => VadOperationalMode::ContinuousSegmentation,
                     DictationInteractionMode::Ptt => VadOperationalMode::WindowedValidation,
                 };
-                if let Ok(guard) = state.engine.try_lock() {
-                    if let Some(ref engine) = *guard {
-                        if let Err(e) = engine
+                match state.sync_engine_channels() {
+                    Some(channels) => {
+                        if let Err(e) = channels
                             .vad_tx
                             .send(VadCommand::SetOperationalMode(vad_op_mode))
                         {
                             log::warn!("[Settings::Mutation] Failed to update VAD mode on dictation interaction_mode change: {}", e);
                         }
+                    }
+                    None => {
+                        log::warn!(
+                            "[Settings::Mutation] No engine channels to update VAD mode on dictation interaction_mode change"
+                        );
                     }
                 }
             }

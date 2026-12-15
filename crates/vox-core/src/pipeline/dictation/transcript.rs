@@ -58,15 +58,15 @@ pub fn on_transcript_final(
 
     if text.trim().is_empty() {
         // Idle-expiry empty finals stay silent (RULE-DICT-03.4).
-        let idle_expired = session
+        let closed_by_idle = session
             .as_ref()
-            .is_some_and(|active| active.closing && active.idle_expired());
+            .is_some_and(|active| active.closing && active.closed_by_idle);
         log::info!(
             "[Dictation] Empty speech transcript received (turn: {}) -> notifying user={}",
             turn_id,
-            !idle_expired
+            !closed_by_idle
         );
-        if !idle_expired {
+        if !closed_by_idle {
             state.dictation_feedback.show_terminal(
                 turn_id,
                 FeedbackCard {
