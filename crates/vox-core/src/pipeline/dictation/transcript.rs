@@ -29,6 +29,16 @@ pub fn on_transcript_final(
     state: &Arc<AppState>,
     session: &mut Option<DictationSession>,
 ) {
+    if let Some(active) = session.as_ref() {
+        if !active.matches_turn(turn_id) {
+            log::debug!(
+                "[Dictation::Transcript] Dropping stale transcript (turn {} vs session {})",
+                turn_id,
+                active.turn_id
+            );
+            return;
+        }
+    }
     if state.pipeline.dictation_state() == InteractionState::Idle {
         log::debug!(
             "[Dictation::Transcript] Dropping transcript — dictation disabled (turn: {})",

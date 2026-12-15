@@ -506,7 +506,7 @@ fn discard_window(state: &Arc<AppState>) {
 
 /// Landing state at session close: `Idle` when dictation was disabled
 /// mid-session, otherwise `Ready` (RULE-DICT-03.4/03.5).
-fn close_target(state: &AppState) -> InteractionState {
+pub(crate) fn close_target(state: &AppState) -> InteractionState {
     let enabled = state
         .settings
         .read()

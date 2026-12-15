@@ -7,7 +7,7 @@ use crate::{
         events::Severity,
         state::{AppState, InteractionState},
     },
-    pipeline::dictation::{transition_dictation, DictationSession},
+    pipeline::dictation::{ptt::close_target, transition_dictation, DictationSession},
     services::{
         self,
         notifications::{Action, NotificationCategory, NotificationParams},
@@ -29,20 +29,15 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>, session: &mut Option<
         err.message
     );
 
-    let was_idle = state.pipeline.dictation_state() == InteractionState::Idle;
-
     match err.impact {
         PipelineImpact::None | PipelineImpact::Degraded => {
             // Degraded dictation or None (e.g. transliteration dropped): No state change
         }
         PipelineImpact::TurnAborted => {
             clear_session(session);
-            // Transient STT recovery: if dictation remains enabled, transition back to Ready.
-            if was_idle {
-                transition_dictation(InteractionState::Idle, state);
-            } else {
-                transition_dictation(InteractionState::Ready, state);
-            }
+            // Transient STT recovery: land via close target (Idle when
+            // dictation was disabled mid-session, otherwise Ready).
+            transition_dictation(close_target(state), state);
         }
         PipelineImpact::SessionHalted => {
             clear_session(session);
@@ -88,8 +83,19 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>, session: &mut Option<
     });
 }
 
-/// Handles cancellation event and resets state machine to Ready.
+/// Handles cancellation event and lands in Idle when dictation was disabled
+/// mid-session, otherwise Ready (via the shared close target).
 pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, session: &mut Option<DictationSession>) {
+    if let Some(active) = session.as_ref() {
+        if !active.matches_turn(turn_id) {
+            log::debug!(
+                "[Dictation::Error] Dropping stale cancellation (turn {} vs session {})",
+                turn_id,
+                active.turn_id
+            );
+            return;
+        }
+    }
     log::info!(
         "[Dictation::Error] Interaction cancelled on turn {}",
         turn_id
@@ -99,5 +105,5 @@ pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, session: &mut Option<Di
     if let Some(ended_turn) = ended_turn {
         state.dictation_feedback.session_ended(ended_turn);
     }
-    transition_dictation(InteractionState::Ready, state);
+    transition_dictation(close_target(state), state);
 }

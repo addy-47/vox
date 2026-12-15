@@ -12,7 +12,7 @@ use crate::{
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::models::upsert_model_active,
-    pipeline::dictation::{transition_dictation, DictationInteractionMode},
+    pipeline::dictation::{transition_dictation_if_inactive, DictationInteractionMode},
     services::{
         dictation::init_dictation_hotkey_listener,
         memory::{
@@ -117,19 +117,20 @@ async fn handle_dictation_side_effects(
             InteractionState::Idle
         };
         // No session event exists for settings (revised RULE-DICT-03.5):
-        // with no active session, transition directly; an active session
-        // runs out and lands in Idle at close (router checks enabled).
-        let session_active = matches!(
-            state.pipeline.dictation_state(),
-            InteractionState::Listening | InteractionState::Thinking
-        );
+        // with no active session, CAS-transition directly; an active session
+        // runs out and lands in Idle at close (router checks enabled). The
+        // CAS loses cleanly if the router opened a session in between.
+        let applied = transition_dictation_if_inactive(new_dict_state, state);
+        let session_active = !applied
+            && matches!(
+                state.pipeline.dictation_state(),
+                InteractionState::Listening | InteractionState::Thinking
+            );
         if session_active {
             log::info!(
                 "[Settings] Dictation enabled={} while a session is active; it will run out",
                 enabled
             );
-        } else {
-            transition_dictation(new_dict_state, state);
         }
 
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();

@@ -169,6 +169,35 @@ impl PipelineAtomics {
         }
     }
 
+    /// Atomically moves the dictation state from `expected` to `new_state`.
+    /// Returns false without side effects when the current state differs.
+    pub fn compare_exchange_dictation_state(
+        &self,
+        expected: InteractionState,
+        new_state: InteractionState,
+    ) -> bool {
+        if self
+            .dictation_state_atomic
+            .compare_exchange(
+                expected as u32,
+                new_state as u32,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        self.update_ingestion_gate();
+        if let Err(e) = self.dictation_state_tx.send(new_state) {
+            log::warn!(
+                "[Pipeline::DictationState] Failed to broadcast state to observers: {}",
+                e
+            );
+        }
+        true
+    }
+
     /// Subscribes to the broadcast dictation state channel for multi-consumer fanout.
     pub fn subscribe_dictation_state(&self) -> tokio::sync::watch::Receiver<InteractionState> {
         self.dictation_state_tx.subscribe()

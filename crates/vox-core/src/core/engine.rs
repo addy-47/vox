@@ -5,6 +5,7 @@ use std::{
         mpsc, Arc,
     },
     thread::{Builder, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use ringbuf::traits::Split;
@@ -78,6 +79,11 @@ pub struct VoxEngine {
 }
 
 const RING_BUFFER_SIZE: usize = 16000 * 4; // 4s buffer
+
+/// Total bound for joining engine threads during stop before detaching.
+const ENGINE_THREAD_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Poll interval while waiting for engine threads to finish.
+const ENGINE_THREAD_JOIN_POLL: Duration = Duration::from_millis(10);
 
 /// Ensures the persistence background worker is active and holds a valid channel.
 fn ensure_persistence_worker(state: &AppState) {
@@ -370,6 +376,8 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
 
     let partial_sink = Arc::clone(&state.event_sink);
     let partial_feedback = Arc::clone(&state.dictation_feedback);
+    let partial_event_tx = vox_event_tx.clone();
+    let partial_dictation_atomic = Arc::clone(&state.pipeline.dictation_state_atomic);
     let partial_emitter = Some(Arc::new(move |turn_id: u32, owner: InteractionOwner, text: String| {
         let target = target_window(owner);
         log::debug!(
@@ -395,6 +403,20 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
             // FIFO feedback actor enqueue only (RULE-NOTIF-08): the STT
             // worker thread never spawns notification subprocesses.
             partial_feedback.update_partial(turn_id, text);
+            // Rolling idle refresh (RULE-DICT-03): speech activity re-enters
+            // the router as SpeechStart only while Listening. The PTT session
+            // branch resets the idle timer; the passive Listening branch
+            // returns harmlessly and can never allocate a turn. Thinking and
+            // no-session states never emit.
+            let dictation_state =
+                InteractionState::from(partial_dictation_atomic.load(Ordering::SeqCst));
+            if dictation_state == InteractionState::Listening {
+                if let Err(e) = partial_event_tx.send(VoxEvent::SpeechStart {
+                    owner: InteractionOwner::Dictation,
+                }) {
+                    log::warn!("[Core::Engine] Failed to emit partial SpeechStart: {}", e);
+                }
+            }
         }
     }) as Arc<dyn Fn(u32, InteractionOwner, String) + Send + Sync>);
 
@@ -450,6 +472,40 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Bounded-joins engine worker threads under one shared deadline
+/// (`ENGINE_THREAD_JOIN_TIMEOUT`). Threads that outlive the bound are
+/// detached with a warning; the calling thread never joins itself (the
+/// router thread reaches stop via `block_on` on the EndSession path).
+async fn join_engine_threads(handles: Vec<(&'static str, JoinHandle<()>)>) {
+    let deadline = Instant::now() + ENGINE_THREAD_JOIN_TIMEOUT;
+    let current_id = std::thread::current().id();
+    for (label, handle) in handles {
+        if handle.thread().id() == current_id {
+            log::warn!(
+                "[Core::Engine] Detaching {} thread: stop called from the worker itself",
+                label
+            );
+            continue;
+        }
+        while !handle.is_finished() && Instant::now() < deadline {
+            tokio::time::sleep(ENGINE_THREAD_JOIN_POLL).await;
+        }
+        if handle.is_finished() {
+            if let Err(e) = handle.join() {
+                log::warn!("[Core::Engine] {} thread panicked: {:?}", label, e);
+            } else {
+                log::info!("[Core::Engine] {} thread joined", label);
+            }
+        } else {
+            log::warn!(
+                "[Core::Engine] Detaching {} thread after {:?} join bound",
+                label,
+                ENGINE_THREAD_JOIN_TIMEOUT
+            );
+        }
+    }
+}
+
 /// Shuts down all audio engine background threads, flushes persistence, and unloads models.
 pub async fn stop_audio_engine(state: &AppState) -> Result<(), String> {
     let mut engine = {
@@ -483,19 +539,32 @@ pub async fn stop_audio_engine(state: &AppState) -> Result<(), String> {
     cool_down_llm(&mut engine.llm_tx, Some(&state.llm_provider));
     cool_down_tts(&mut engine.tts_tx, &mut engine.tts_handle);
 
-    let llm_handle = engine.llm_handle.take();
-    let tts_handle = engine.tts_handle.take();
-    let orch_handle = engine.orchestrator_handle.take();
-    let stt_handle = engine.stt_handle.take();
-    let vad_handle = engine.vad_handle.take();
-    let route_watcher_handle = engine.route_watcher_handle.take();
-
-    drop(llm_handle);
-    drop(tts_handle);
-    drop(orch_handle);
-    drop(stt_handle);
-    drop(vad_handle);
-    drop(route_watcher_handle);
+    // Bounded-join every worker before native unload: detached STT/VAD
+    // threads may still be inside blocking inference against the models
+    // `unload_all_onnx_models` releases (double-cycle SIGSEGV, M3).
+    let mut handles: Vec<(&'static str, JoinHandle<()>)> = Vec::new();
+    if let Some(handle) = engine.stt_handle.take() {
+        handles.push(("stt", handle));
+    }
+    if let Some(handle) = engine.vad_handle.take() {
+        handles.push(("vad", handle));
+    }
+    if let Some(handle) = engine.aec_handle.take() {
+        handles.push(("aec", handle));
+    }
+    if let Some(handle) = engine.orchestrator_handle.take() {
+        handles.push(("router", handle));
+    }
+    if let Some(handle) = engine.route_watcher_handle.take() {
+        handles.push(("route_watcher", handle));
+    }
+    if let Some(handle) = engine.llm_handle.take() {
+        handles.push(("llm", handle));
+    }
+    if let Some(handle) = engine.tts_handle.take() {
+        handles.push(("tts", handle));
+    }
+    join_engine_threads(handles).await;
 
     {
         let mut persist_lock = state.persist_tx.lock();

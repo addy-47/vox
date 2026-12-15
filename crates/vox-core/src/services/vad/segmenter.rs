@@ -442,6 +442,15 @@ pub fn process_windowed_validation(
             state.window_first_speech_sample = state
                 .window_sample_offset
                 .saturating_sub(VAD_PRE_ROLL_FLUSH_SAMPLES.min(VAD_PRE_ROLL_CAPACITY));
+            if state.window_owner == InteractionOwner::Dictation {
+                if let Some(tx) = channels.vox_event_tx.as_ref() {
+                    if let Err(e) = tx.send(VoxEvent::SpeechStart {
+                        owner: InteractionOwner::Dictation,
+                    }) {
+                        log::warn!("[VAD Actor] Failed to send windowed SpeechStart event: {}", e);
+                    }
+                }
+            }
         }
         state.window_last_speech_sample = state.window_sample_offset + chunk.len();
     }

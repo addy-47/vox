@@ -65,6 +65,39 @@ pub fn transition_dictation(
     }
 
     state.pipeline.set_dictation_state(new_state);
+    emit_dictation_state_changed(state, new_state);
+}
+
+/// CAS transition used by settings dispatch: applies only when no dictation
+/// session is active (not Listening/Thinking). Returns false cleanly when
+/// the router opened a session first, so dispatch can never overwrite a
+/// live session. Emits StateChanged only on an actual change.
+pub fn transition_dictation_if_inactive(
+    new_state: InteractionState,
+    state: &Arc<AppState>,
+) -> bool {
+    loop {
+        let current = state.pipeline.dictation_state();
+        if matches!(
+            current,
+            InteractionState::Listening | InteractionState::Thinking
+        ) {
+            return false;
+        }
+        if current == new_state {
+            return true;
+        }
+        if state
+            .pipeline
+            .compare_exchange_dictation_state(current, new_state)
+        {
+            emit_dictation_state_changed(state, new_state);
+            return true;
+        }
+    }
+}
+
+fn emit_dictation_state_changed(state: &Arc<AppState>, new_state: InteractionState) {
     let turn_id = state.pipeline.peek_turn_id();
     let state_str = match new_state {
         InteractionState::Idle => "Idle",
