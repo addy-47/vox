@@ -500,6 +500,12 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Dictation, passive speech: SpeechStart/SpeechEnd drive the same state machine.
     {
         rig.dictation_mode();
+        // Passive drive requires Passive mode: post-B1-guard, the router
+        // drops sessionless SpeechStart while dictation is in PTT mode,
+        // so this scenario must override the PTT mode dictation_mode()
+        // just forced (enabled/Stdout/owner/Ready setup stays intact).
+        rig.state.settings.write().unwrap().dictation.interaction_mode =
+            DictationInteractionMode::Passive;
         rig.send(VoxEvent::SpeechStart {
             owner: InteractionOwner::Dictation,
         });
@@ -527,6 +533,11 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         );
         rig.assert_no_final("passive dictation: routing must not inject into STT");
         rig.assert_llm_silent("passive dictation: no LLM dispatch");
+
+        // Restore PTT mode for the following scenarios, which drive
+        // PttStart through open_session's PTT-only guard.
+        rig.state.settings.write().unwrap().dictation.interaction_mode =
+            DictationInteractionMode::Ptt;
     }
 
     // ---------------------------------------------------------------- S11
@@ -702,6 +713,10 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
     // Dictation: a speech onset must have a valid cancellation token.
     {
         rig.dictation_mode();
+        // Same B1-guard boundary as S10: sessionless SpeechStart only
+        // allocates in Passive mode, so override dictation_mode()'s PTT.
+        rig.state.settings.write().unwrap().dictation.interaction_mode =
+            DictationInteractionMode::Passive;
         rig.state.pipeline.turn_cancel_token().cancel();
         assert!(
             rig.state.pipeline.turn_cancel_token().is_cancelled(),
