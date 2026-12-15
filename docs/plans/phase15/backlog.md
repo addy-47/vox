@@ -70,3 +70,12 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
 - **Requirements**: thread a joinable handle through `ensure_persistence_worker` (replace worker atomically on engine restart: signal Shutdown to the old worker, join bounded, then spawn); `shutdown()` must account for the currently-live worker handle, not only the boot one.
 - **Target**: before GUI adopts `VoxRuntime::shutdown()` unification (GUI Exit still hand-rolls teardown — carried minor from the same review).
 
+## 10. Dictation Refactor Residuals (Batch 4/5 review, 2026-12-15)
+
+- **M3 bound-expiry tail + unproven SIGSEGV repro**: `join_engine_threads` (`core/engine.rs`) bounded-joins engine threads (5s shared deadline) before native unload, but a thread wedged in blocking native inference past the bound detaches (logged) and unload proceeds concurrently — the original double-cycle SIGSEGV tail survives in that exceptional case only. The Batch 3 repro was not re-proven fixed (blacklist barred a targeted seam). **Requirement**: targeted seam cycling boot/stop with in-flight STT work, asserting no crash and counting bound-expiry detaches.
+- **PTT session-None SpeechStart resurrect race** (introduced by Batch 5 M1 fix, sub-frame probability): a windowed/partial `SpeechStart` queued just before `PttCancel` is processed falls into passive allocation with no session/idle timer, wedging Listening. **Fix shape**: drop session-None `SpeechStart` when dictation mode is PTT (router ctx knows mode); passive allocation unchanged.
+- **Router mid-open CAS window** (pre-existing, self-correcting): dispatch CAS can land while router open path still reads Ready; final state correct via `close_target`, but dispatch side effects (halo destroy/engine stop) can misfire.
+- **`on_error` TurnAborted/SessionHalted missing turn guard** (pre-existing, `dictation/error.rs`): a stale error can clear a newer session. Same `matches_turn` pattern as M4 applies.
+- **Closing-session timer rearm**: lagging partials during Thinking rearm idle timer (ignores `closing`), deferring idle-unload to standby path. Cosmetic/resource delay only.
+- **Sync finalize router stall**: `StopWindowValidation`+`recv_timeout(500ms)` (`dictation/ptt.rs`) blocks router ≤500ms per finalize — accepted per dictation-spec SSOT (RULE-DICT-04A.3 bans `try_lock`, not the sync channel); revisit only if cancel/takeover latency complaints arise.
+
