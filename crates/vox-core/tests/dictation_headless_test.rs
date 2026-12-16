@@ -101,6 +101,7 @@ fn seed_dictation_settings(
 ///           `init_dictation_hotkey_listener` — no registration recorded.
 #[tokio::test]
 async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
+    let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
@@ -148,6 +149,7 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
 ///           loop — no dictation session ever starts.
 #[tokio::test]
 async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
+    let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
@@ -331,6 +333,7 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
 ///           on the empty models dir and the slot would stay `None`.
 #[tokio::test]
 async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
+    let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     let empty_models = dir.path().join("empty-models");
@@ -656,6 +659,7 @@ async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
 /// one process segfaults — observed SIGSEGV on the second cycle).
 /// Stands in for a manual session end followed by standby inactivity.
 async fn standby_unload_phase(sleeping_phase: bool) {
+    let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
@@ -797,4 +801,149 @@ async fn standby_timeout_unloads_engine_under_assistant_idle() {
 #[tokio::test]
 async fn standby_timeout_unloads_engine_under_assistant_sleeping() {
     standby_unload_phase(true).await;
+}
+
+// ============================================================================
+// GNOME Wayland shortcut gate (b96d9d0aa) — init-time registration decision
+// ============================================================================
+
+/// Restores the session env vars the gate subtests overwrite.
+struct SessionEnvGuard {
+    saved: Vec<(&'static str, Option<String>)>,
+}
+
+impl SessionEnvGuard {
+    fn new(vars: &[&'static str]) -> Self {
+        Self {
+            saved: vars.iter().map(|v| (*v, std::env::var(v).ok())).collect(),
+        }
+    }
+}
+
+impl Drop for SessionEnvGuard {
+    fn drop(&mut self) {
+        for (var, value) in &self.saved {
+            match value {
+                Some(value) => std::env::set_var(var, value),
+                None => std::env::remove_var(var),
+            }
+        }
+    }
+}
+
+/// Pins a non-GNOME session for subtests that exercise the in-process
+/// registration path, whose behavior the GNOME Wayland gate suppresses.
+/// Without the pin those subtests pass or fail with the host session.
+fn pin_non_gnome_session() -> SessionEnvGuard {
+    let guard = SessionEnvGuard::new(&[
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "WAYLAND_DISPLAY",
+        "VOX_MODELS_DIR",
+    ]);
+    std::env::set_var("XDG_SESSION_TYPE", "x11");
+    std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
+    std::env::remove_var("WAYLAND_DISPLAY");
+    // A prior subtest's TempPathsGuard drop leaves VOX_HOME pointing at an
+    // isolated dummy root; env-resolved model paths then miss the real
+    // models. Pin the models root the pinned subtests already boot against.
+    if std::env::var("VOX_MODELS_DIR").is_err() {
+        std::env::set_var("VOX_MODELS_DIR", real_models_dir());
+    }
+    guard
+}
+
+/// Runs init_dictation_hotkey_listener under a pinned session env and
+/// returns the shortcuts the injected driver was asked to register.
+/// GSETTINGS_BACKEND=memory keeps the GNOME media-key sync the init
+/// performs from touching the host dconf database.
+#[cfg(target_os = "linux")]
+async fn hotkey_registration_under_session(
+    session_type: &str,
+    desktop: &str,
+    wayland_display: Option<&str>,
+) -> Vec<String> {
+    use vox_core::{
+        core::events::HotkeyDriver,
+        services::dictation::hotkey::init_dictation_hotkey_listener,
+    };
+
+    let _env = SessionEnvGuard::new(&[
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "WAYLAND_DISPLAY",
+        "GSETTINGS_BACKEND",
+    ]);
+    std::env::set_var("XDG_SESSION_TYPE", session_type);
+    std::env::set_var("XDG_CURRENT_DESKTOP", desktop);
+    match wayland_display {
+        Some(value) => std::env::set_var("WAYLAND_DISPLAY", value),
+        None => std::env::remove_var("WAYLAND_DISPLAY"),
+    }
+    std::env::set_var("GSETTINGS_BACKEND", "memory");
+
+    let (_guard, ports, state) = common::harness::setup_isolated_app_state().await;
+    let driver: Arc<dyn HotkeyDriver> =
+        Arc::clone(&ports.hotkey_driver) as Arc<dyn HotkeyDriver>;
+    let _tx = init_dictation_hotkey_listener(
+        state,
+        SEEDED_HOTKEY,
+        tokio::runtime::Handle::current(),
+        driver,
+    )
+    .expect("hotkey listener init must succeed");
+
+    let registered = ports.hotkey_driver.registered.lock().clone();
+    registered
+}
+
+/// PURPOSE:  On GNOME Wayland, registering the dictation shortcut in-process
+///           is a dead grab: the media-keys binding via vox-trigger owns it,
+///           and a duplicate registration can only fail or shadow the real
+///           path (the b96d9d0aa gate).
+/// SCENARIO: Init the dictation hotkey listener under a pinned GNOME
+///           Wayland session env with a recording driver.
+/// ASSERTS:  Init succeeds (listener armed on the returned channel) and the
+///           driver records zero registrations.
+/// CLASS:    regression
+/// REQUIRES: Linux; gsettings writes isolated via GSETTINGS_BACKEND=memory
+/// MUTANT:   Remove the gnome_wayland_media_keys branch so register() runs
+///           unconditionally in init_dictation_hotkey_listener.
+// SCENE:    GNOME Wayland dictation shortcut is owned by vox-trigger, not the process
+// SEAM:     init_dictation_hotkey_listener -> HotkeyDriver::register calls
+// ASSERTS:  zero registrations under GNOME Wayland; init still returns Ok
+// MUTANT:   Delete the `if gnome_wayland_media_keys { ... } else` gate in hotkey.rs
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn gnome_wayland_init_skips_in_process_hotkey_registration() {
+    let registered = hotkey_registration_under_session("wayland", "GNOME", Some("wayland-1")).await;
+    assert!(
+        registered.is_empty(),
+        "GNOME Wayland must skip in-process registration, got {registered:?}"
+    );
+}
+
+/// PURPOSE:  The GNOME gate must not swallow registration on sessions where
+///           the in-process driver is the only shortcut path (X11/KDE):
+///           skipping there leaves dictation with no trigger at all.
+/// SCENARIO: Init the dictation hotkey listener under a pinned non-GNOME
+///           X11 session env with a recording driver.
+/// ASSERTS:  The driver records exactly the configured shortcut string.
+/// CLASS:    regression
+/// REQUIRES: Linux
+/// MUTANT:   Invert the gate condition so registration is skipped on
+///           non-GNOME sessions and attempted on GNOME Wayland.
+// SCENE:    Non-GNOME sessions keep the in-process global-shortcut registration
+// SEAM:     init_dictation_hotkey_listener -> HotkeyDriver::register calls
+// ASSERTS:  exactly [SEEDED_HOTKEY] registered under X11/KDE
+// MUTANT:   Negate `gnome_wayland_media_keys` in the registration gate
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn non_gnome_init_registers_dictation_hotkey_in_process() {
+    let registered = hotkey_registration_under_session("x11", "KDE", None).await;
+    assert_eq!(
+        registered,
+        vec![SEEDED_HOTKEY.to_string()],
+        "non-GNOME session must register the configured shortcut in-process"
+    );
 }
