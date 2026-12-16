@@ -39,6 +39,7 @@ mod desktop {
         };
 
         use vox_core::core::events::{DictationFeedbackPayload, DictationFeedbackPhase};
+        use vox_core::utils::paths::HALO_SOCKET_FILENAME;
 
         const LEVEL_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -65,11 +66,13 @@ mod desktop {
             }
             if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 if !runtime_dir.is_empty() {
-                    return PathBuf::from(runtime_dir).join("vox").join("halo.sock");
+                    return PathBuf::from(runtime_dir)
+                        .join("vox")
+                        .join(HALO_SOCKET_FILENAME);
                 }
             }
             let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-            PathBuf::from(home).join(".vox/run/halo.sock")
+            PathBuf::from(home).join(".vox/run").join(HALO_SOCKET_FILENAME)
         }
 
         impl PillBridge {

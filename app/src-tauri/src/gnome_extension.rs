@@ -1,8 +1,9 @@
 //! Per-user provisioning and status for the bundled GNOME Shell pill
 //! extension.
 //!
-//! The extension bundle ships in Tauri resources and is copied atomically
-//! into `$XDG_DATA_HOME/gnome-shell/extensions/<uuid>/`, then enabled via
+//! The extension bundle ships in Tauri resources and is swapped into
+//! `$XDG_DATA_HOME/gnome-shell/extensions/<uuid>/` by remove-then-rename
+//! (staging outside the scan dir; the swap is not atomic), then enabled via
 //! `gsettings`. GNOME Shell scans local extension directories only at
 //! session startup, so a first install reports `PendingRestart` until one
 //! logout/login; the extension writes an active marker on load, and the
@@ -21,6 +22,10 @@ mod desktop {
 
     /// Bundled extension UUID (also the key in `metadata.json`).
     pub const GNOME_EXTENSION_UUID: &str = "vox-halo@addy-47.github.io";
+
+    /// Serializes concurrent `ensure_installed` calls so two installs
+    /// cannot interleave staging removal/copy/rename.
+    static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Canonical pill status returned to the frontend (camelCase wire shape).
     #[derive(Debug, Clone, Serialize)]
@@ -99,7 +104,25 @@ mod desktop {
             ));
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(text
+        let trimmed = text.trim();
+        // A successful exit with unparseable output is an error, never an
+        // empty list: writing back an empty set would clobber the user's
+        // enabled extensions. `[]` is the one legitimate empty list.
+        let inner = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .ok_or_else(|| {
+                format!("unparseable enabled-extensions output: {trimmed:?}")
+            })?;
+        if inner.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        if inner.matches('\'').count() % 2 != 0 {
+            return Err(format!(
+                "unparseable enabled-extensions output: {trimmed:?}"
+            ));
+        }
+        Ok(inner
             .split('\'')
             .skip(1)
             .step_by(2)
@@ -168,14 +191,19 @@ mod desktop {
         dto(surface, "pending_restart", None)
     }
 
-    /// Atomically installs (or refreshes) the bundle and enables it.
-    /// Idempotent: safe to call on every GNOME Wayland GUI boot and from the
-    /// Settings repair action. First install lands in `PendingRestart`.
+    /// Installs (or refreshes) the bundle and enables it. The bundle is
+    /// staged outside the extensions scan dir and swapped in by
+    /// remove-then-rename (not atomic). Idempotent: safe to call on every
+    /// GNOME Wayland GUI boot and from the Settings repair action; calls
+    /// are serialized. First install lands in `PendingRestart`.
     pub fn ensure_installed(
         surface: &str,
         resource_dir: &Path,
         pill_connected: bool,
     ) -> DictationPillStatusDto {
+        let _install_guard = INSTALL_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !is_gnome_wayland() {
             return status(surface, pill_connected);
         }
@@ -227,18 +255,33 @@ mod desktop {
         // Stage OUTSIDE the extensions directory: GNOME Shell scans every
         // entry under extensions/ at startup, so an in-tree staging dir
         // surfaces as a phantom broken extension. The staging dir is a
-        // sibling of extensions/ (same filesystem, atomic rename still
-        // holds); stale staging from an interrupted install is cleaned
-        // at install start.
+        // sibling of extensions/ (same filesystem); activation below is
+        // remove-then-rename, not atomic. Stale staging from an
+        // interrupted install is cleaned at install start.
         let staging = dest
             .parent()
             .and_then(|extensions| extensions.parent())
             .map(|shell_dir| shell_dir.join(".vox-halo-staging"))
             .ok_or_else(|| "extension dest has no grandparent dir".to_string())?;
-        let _ = std::fs::remove_dir_all(&staging);
+        if let Err(e) = std::fs::remove_dir_all(&staging) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!(
+                    "[Halo::GNOME] Failed to clear stale extension staging dir {}: {e}",
+                    staging.display()
+                );
+            }
+        }
         // Legacy in-tree staging dir from the pre-fix layout; remove so
         // the shell stops reporting a phantom load error.
-        let _ = std::fs::remove_dir_all(dest.with_extension("vox-halo-tmp"));
+        let legacy_staging = dest.with_extension("vox-halo-tmp");
+        if let Err(e) = std::fs::remove_dir_all(&legacy_staging) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!(
+                    "[Halo::GNOME] Failed to remove legacy extension staging dir {}: {e}",
+                    legacy_staging.display()
+                );
+            }
+        }
         if bundle_matches(&src_dir, &dest) {
             log::debug!("[Halo::GNOME] Bundled extension already current; keeping install");
             return Ok(());

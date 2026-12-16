@@ -3,9 +3,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 use vox_core::core::{
-    events::{EventSink, HaloWindowAction, IpcEvent, Severity, TransientAlert},
+    events::{
+        AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, IpcEvent, Severity,
+        TransientAlert,
+    },
     state::{AppState, AppWindow},
 };
 
@@ -33,6 +36,10 @@ pub struct TauriEventSink<R: Runtime> {
     // the stale-socket sweep), so the sink is built first and the bridge
     // is attached by setter once boot completes.
     pill_bridge: Arc<RwLock<Option<Arc<crate::gnome_pill::PillBridge>>>>,
+    // Injected before `VoxRuntime::boot` so fallback delivery never
+    // round-trips through managed state (absent in the pre-manage window
+    // while boot arms the hotkey). Interior slot mirrors the bridge setter.
+    alert_sink: RwLock<Option<Arc<dyn AlertSink>>>,
     last_fallback: Arc<Mutex<Option<(String, Instant)>>>,
 }
 
@@ -42,8 +49,22 @@ impl<R: Runtime> TauriEventSink<R> {
             app,
             runtime_handle,
             pill_bridge: Arc::new(RwLock::new(None)),
+            alert_sink: RwLock::new(None),
             last_fallback: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Attaches the shell `AlertSink` used for no-live-pill fallback
+    /// delivery. MUST be called before `VoxRuntime::boot` so no
+    /// pre-manage delivery window exists.
+    pub fn set_alert_sink(&self, sink: Arc<dyn AlertSink>) {
+        if let Ok(mut slot) = self.alert_sink.write() {
+            *slot = Some(sink);
+        }
+    }
+
+    fn alert_sink(&self) -> Option<Arc<dyn AlertSink>> {
+        self.alert_sink.read().ok().and_then(|slot| slot.clone())
     }
 
     /// Attaches (or replaces) the GNOME pill UDS bridge after boot
@@ -71,42 +92,54 @@ impl<R: Runtime> TauriEventSink<R> {
     /// Routes one no-live-pill feedback message to the wired alert/toast
     /// sink so a dictation toggle is never silent on GNOME Wayland.
     fn deliver_fallback(&self, message: String) {
-        let app = self.app.clone();
+        let Some(sink) = self.alert_sink() else {
+            log::warn!(
+                "[EventSink::Halo] No live GNOME pill and no alert sink attached; feedback dropped: {message}"
+            );
+            return;
+        };
         let dedupe = Arc::clone(&self.last_fallback);
         self.runtime_handle.spawn(async move {
-            deliver_fallback_alert(&app, &dedupe, &message);
+            deliver_fallback_alert(&sink, &dedupe, &message);
         });
     }
 }
 
-/// Delivers one fallback alert via the managed state's `AlertSink`
-/// (desktop: native OS toast). Identical repeats inside
-/// [`FALLBACK_DEDUPE_WINDOW`] collapse to a single toast.
-fn deliver_fallback_alert<R: Runtime>(
-    app: &AppHandle<R>,
+/// Delivers one fallback alert via the injected `AlertSink` (desktop:
+/// native OS toast). Identical repeats inside
+/// [`FALLBACK_DEDUPE_WINDOW`] collapse to a single toast, but the dedupe
+/// slot is recorded only after a successful delivery attempt, so a
+/// failed or dropped delivery never suppresses a later retry.
+fn deliver_fallback_alert(
+    sink: &Arc<dyn AlertSink>,
     dedupe: &Arc<Mutex<Option<(String, Instant)>>>,
     message: &str,
 ) {
-    if let Ok(mut last) = dedupe.lock() {
+    if let Ok(last) = dedupe.lock() {
         let duplicate = last
             .as_ref()
             .is_some_and(|(prev, at)| prev == message && at.elapsed() < FALLBACK_DEDUPE_WINDOW);
         if duplicate {
             return;
         }
-        *last = Some((message.to_string(), Instant::now()));
     }
-    if let Some(state) = app.try_state::<Arc<AppState>>() {
-        state.alert_sink.deliver_transient(&TransientAlert {
-            title: "Dictation",
-            message,
-            severity: Severity::Info,
-            duration_ms: Some(3000),
-        });
-    } else {
-        log::warn!(
-            "[EventSink::Halo] No live GNOME pill and no alert sink available; feedback dropped: {message}"
-        );
+    let outcome = sink.deliver_transient(&TransientAlert {
+        title: "Dictation",
+        message,
+        severity: Severity::Info,
+        duration_ms: Some(3000),
+    });
+    match outcome {
+        DeliveryOutcome::Shown => {
+            if let Ok(mut last) = dedupe.lock() {
+                *last = Some((message.to_string(), Instant::now()));
+            }
+        }
+        DeliveryOutcome::Failed => {
+            log::warn!(
+                "[EventSink::Halo] Fallback alert delivery failed (not deduped): {message}"
+            );
+        }
     }
 }
 
@@ -164,6 +197,7 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
     fn halo_window_action(&self, action: HaloWindowAction) {
         let app = self.app.clone();
         let bridge = self.pill_bridge();
+        let alert_sink = self.alert_sink();
         let last_fallback = Arc::clone(&self.last_fallback);
         self.runtime_handle.spawn(async move {
             match action {
@@ -182,11 +216,19 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                         if let Some(bridge) = &bridge {
                             if bridge.is_connected() {
                                 bridge.show();
+                            } else if let Some(sink) = &alert_sink {
+                                deliver_fallback_alert(sink, &last_fallback, "Listening...");
                             } else {
-                                deliver_fallback_alert(&app, &last_fallback, "Listening...");
+                                log::warn!(
+                                    "[EventSink::Halo] No live GNOME pill and no alert sink attached; feedback dropped: Listening..."
+                                );
                             }
+                        } else if let Some(sink) = &alert_sink {
+                            deliver_fallback_alert(sink, &last_fallback, "Listening...");
                         } else {
-                            deliver_fallback_alert(&app, &last_fallback, "Listening...");
+                            log::warn!(
+                                "[EventSink::Halo] No live GNOME pill and no alert sink attached; feedback dropped: Listening..."
+                            );
                         }
                         if let Err(e) = dispatch_targeted(&app, AppWindow::Halo, IpcEvent::ShowHalo)
                         {

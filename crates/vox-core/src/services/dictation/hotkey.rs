@@ -29,10 +29,26 @@ pub fn init_dictation_hotkey_listener(
 ) -> Result<UnboundedSender<HotkeyAction>, DictationError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyAction>();
 
+    // The media-keys sync runs before registration below. Its result gates
+    // the in-process skip: only a successful sync proves the sole path
+    // (media-keys -> vox-trigger) is live. On failure we log here (boot
+    // surfaces it) and fall back to in-process registration.
     #[cfg(target_os = "linux")]
-    {
-        init_linux_wayland_hotkey_daemon(shortcut_str, &state.paths);
-    }
+    let gnome_media_keys_synced = {
+        let synced = match init_linux_wayland_hotkey_daemon(shortcut_str, &state.paths) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!(
+                    "[Dictation::Wayland] GNOME media-keys sync failed: {e}; \
+                     falling back to in-process global-shortcut registration"
+                );
+                false
+            }
+        };
+        synced && is_gnome_wayland_session()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let gnome_media_keys_synced = false;
 
     runtime_handle.clone().spawn(async move {
         let mut last_toggle_instant: Option<std::time::Instant> = None;
@@ -98,12 +114,10 @@ pub fn init_dictation_hotkey_listener(
     // dead: the media-keys binding registered above routes through
     // `vox-trigger` to the control server, which feeds this same
     // channel. Registering in-process there only adds a failing/no-op
-    // grab. Every other platform keeps the existing registration.
-    #[cfg(target_os = "linux")]
-    let gnome_wayland_media_keys = is_gnome_wayland_session();
-    #[cfg(not(target_os = "linux"))]
-    let gnome_wayland_media_keys = false;
-    if gnome_wayland_media_keys {
+    // grab. Skip it ONLY when the media-keys sync succeeded; a failed
+    // sync (logged above) falls through to in-process registration so
+    // the hotkey is never sole-path on a binding that does not exist.
+    if gnome_media_keys_synced {
         log::info!(
             "[Dictation::Wayland] Skipping in-process global-shortcut registration; \
              GNOME media-keys binding via vox-trigger owns the shortcut"
@@ -130,10 +144,15 @@ fn is_gnome_wayland_session() -> bool {
 /// JSON lines to the control server (RULE-CLI-06). No socket listener
 /// or generated script lives here anymore (ZBC plaintext deletion).
 #[cfg(target_os = "linux")]
-fn init_linux_wayland_hotkey_daemon(shortcut_str: &str, paths: &crate::utils::paths::VoxPaths) {
+fn init_linux_wayland_hotkey_daemon(
+    shortcut_str: &str,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<(), String> {
     if is_gnome_session() {
         let trigger_path = crate::utils::paths::resolve_trigger_bin(paths);
-        sync_gnome_media_key(shortcut_str, &trigger_path);
+        sync_gnome_media_key(shortcut_str, &trigger_path)
+    } else {
+        Ok(())
     }
 }
 
@@ -179,7 +198,24 @@ fn gnome_trigger_command(trigger_path: &std::path::Path) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
+fn run_gsettings(args: &[&str]) -> Result<std::process::Output, String> {
+    let output = std::process::Command::new("gsettings")
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run gsettings {}: {e}", args.join(" ")))?;
+    if !output.status.success() {
+        return Err(format!(
+            "gsettings {} failed ({}): {}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output)
+}
+
+#[cfg(target_os = "linux")]
+fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) -> Result<(), String> {
     let gnome_binding = vox_shortcut_to_gnome(shortcut_str);
     let path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/vox-dictation/";
     let schema = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
@@ -192,65 +228,52 @@ fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
         trigger_path
     );
 
-    let _ = std::process::Command::new("gsettings")
-        .args([
-            "set",
-            &format!("{}:{}", schema, path),
-            "name",
-            "Vox Dictation",
-        ])
-        .output();
+    run_gsettings(&[
+        "set",
+        &format!("{}:{}", schema, path),
+        "name",
+        "Vox Dictation",
+    ])?;
+    run_gsettings(&[
+        "set",
+        &format!("{}:{}", schema, path),
+        "command",
+        &gnome_trigger_command(trigger_path),
+    ])?;
+    run_gsettings(&[
+        "set",
+        &format!("{}:{}", schema, path),
+        "binding",
+        &gnome_binding,
+    ])?;
 
-    let _ = std::process::Command::new("gsettings")
-        .args([
-            "set",
-            &format!("{}:{}", schema, path),
-            "command",
-            &gnome_trigger_command(trigger_path),
-        ])
-        .output();
-
-    let _ = std::process::Command::new("gsettings")
-        .args([
-            "set",
-            &format!("{}:{}", schema, path),
-            "binding",
-            &gnome_binding,
-        ])
-        .output();
-
-    if let Ok(output) = std::process::Command::new("gsettings")
-        .args(["get", parent_schema, "custom-keybindings"])
-        .output()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let trimmed = stdout.trim();
-        if !trimmed.contains("vox-dictation") {
-            let mut items: Vec<String> = Vec::new();
-            for part in trimmed.split(',') {
-                let cleaned = part.replace(['[', ']', '\'', ' '], "");
-                if !cleaned.is_empty() && cleaned.starts_with('/') {
-                    items.push(cleaned);
-                }
+    let output = run_gsettings(&["get", parent_schema, "custom-keybindings"])?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    if !trimmed.contains("vox-dictation") {
+        let mut items: Vec<String> = Vec::new();
+        for part in trimmed.split(',') {
+            let cleaned = part.replace(['[', ']', '\'', ' '], "");
+            if !cleaned.is_empty() && cleaned.starts_with('/') {
+                items.push(cleaned);
             }
-            items.push(path.to_string());
-            let array_str = format!(
-                "[{}]",
-                items
-                    .iter()
-                    .map(|s| format!("'{}'", s))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            let _ = std::process::Command::new("gsettings")
-                .args(["set", parent_schema, "custom-keybindings", &array_str])
-                .output();
-            log::info!(
-                "[Dictation::Wayland] Added vox-dictation to GNOME custom-keybindings array: {}",
-                array_str
-            );
         }
+        items.push(path.to_string());
+        let array_str = format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|s| format!("'{}'", s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        run_gsettings(&["set", parent_schema, "custom-keybindings", &array_str])?;
+        log::info!(
+            "[Dictation::Wayland] Added vox-dictation to GNOME custom-keybindings array: {}",
+            array_str
+        );
     }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]

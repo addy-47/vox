@@ -676,6 +676,9 @@ pub fn run() {
                 Arc::clone(&event_sink_arc) as Arc<dyn vox_core::core::events::EventSink>;
             let alert_sink: Arc<dyn vox_core::core::events::AlertSink> =
                 Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone(), Arc::clone(&vox_paths)));
+            // Attach before boot: fallback delivery must not depend on
+            // managed state, which does not exist until after boot returns.
+            event_sink_arc.set_alert_sink(Arc::clone(&alert_sink));
             let hotkey_driver: Arc<dyn vox_core::core::events::HotkeyDriver> = {
                 #[cfg(desktop)]
                 {
@@ -758,12 +761,15 @@ pub fn run() {
             #[cfg(desktop)]
             if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
                 if let Ok(resource_dir) = app.path().resource_dir() {
-                    let pill_connected = pill_bridge
-                        .as_ref()
-                        .is_some_and(|bridge| bridge.is_connected());
+                    let pill_bridge_for_provision = pill_bridge.clone();
                     std::thread::Builder::new()
                         .name("vox-gnome-pill-provision".to_string())
                         .spawn(move || {
+                            // Read liveness from the live bridge handle at
+                            // provision/log time, not at the bind instant.
+                            let pill_connected = pill_bridge_for_provision
+                                .as_ref()
+                                .is_some_and(|bridge| bridge.is_connected());
                             let dto = crate::gnome_extension::ensure_installed(
                                 "gnome_pill",
                                 &resource_dir,
