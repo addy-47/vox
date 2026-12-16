@@ -37,7 +37,11 @@ pub struct CloudTtsSidecarProvider {
 impl CloudTtsSidecarProvider {
     pub const SPEED_RANGE: ParamRange = speed_range(MIN_SPEED, MAX_SPEED);
 
-    pub fn new_google(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
+    pub fn new_google(
+        voice: &str,
+        project_override: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    ) -> Result<Self, String> {
         Ok(Self {
             paths,
             kind: CloudProviderKind::Google {
@@ -192,11 +196,19 @@ impl TtsProvider for CloudTtsSidecarProvider {
 pub struct GoogleTtsProvider(pub CloudTtsSidecarProvider);
 
 impl GoogleTtsProvider {
-    pub fn new(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
+    pub fn new(
+        voice: &str,
+        project_override: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    ) -> Result<Self, String> {
         CloudTtsSidecarProvider::new_google(voice, project_override, paths).map(Self)
     }
 
-    pub fn new_google(voice: &str, project_override: Option<&str>, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, String> {
+    pub fn new_google(
+        voice: &str,
+        project_override: Option<&str>,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    ) -> Result<Self, String> {
         Self::new(voice, project_override, paths)
     }
 }
@@ -226,7 +238,8 @@ impl AzureTtsProvider {
         resource_id: Option<&str>,
         paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
     ) -> Result<Self, String> {
-        CloudTtsSidecarProvider::new_azure(region_or_endpoint, voice, key, resource_id, paths).map(Self)
+        CloudTtsSidecarProvider::new_azure(region_or_endpoint, voice, key, resource_id, paths)
+            .map(Self)
     }
 
     pub fn new_azure(

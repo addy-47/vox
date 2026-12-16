@@ -95,7 +95,8 @@ fn handle_supervisor_session_token(params: &LinkSupervisorParams, token: Session
     let cancel = params.cancel.clone();
     let paths = params.paths.clone();
     tokio::spawn(async move {
-        dial_secondary_audio_socket(audio_slot, db_opt, paths, peer_id, host_addr, token, cancel).await;
+        dial_secondary_audio_socket(audio_slot, db_opt, paths, peer_id, host_addr, token, cancel)
+            .await;
     });
 }
 

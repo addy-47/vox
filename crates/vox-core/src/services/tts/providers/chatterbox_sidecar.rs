@@ -66,7 +66,11 @@ impl TtsProvider for ChatterboxSidecarProvider {
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async move {
                 let sidecar_endpoint = global_sidecar_supervisor()
-                    .ensure_ready(SidecarKind::TtsClone, &[("--model-dir", &model_dir_str)], &paths)
+                    .ensure_ready(
+                        SidecarKind::TtsClone,
+                        &[("--model-dir", &model_dir_str)],
+                        &paths,
+                    )
                     .await
                     .map_err(|e| anyhow!("Failed to start Chatterbox sidecar: {}", e))?;
 

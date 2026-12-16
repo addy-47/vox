@@ -69,11 +69,6 @@ export function searchHistory(
   });
 }
 
-/** Ephemeral in-memory transcript history (halo buffer). */
-export function getTranscriptHistory(): Promise<string[]> {
-  return invoke("get_transcript_history");
-}
-
 // Lifecycle functions moved to pipelineService to match ipc/pipeline.rs domain
 export { createSession, continueSession } from "./pipelineService";
 

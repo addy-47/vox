@@ -263,8 +263,7 @@ async fn coordinator_declines_a_slice_while_a_compaction_is_in_progress() {
             .unwrap();
 
         let slice_res =
-            CompactionCoordinator::run_compaction_slice(&state, session_id, "manual", None)
-                .await;
+            CompactionCoordinator::run_compaction_slice(&state, session_id, "manual", None).await;
         assert!(slice_res.is_ok());
         assert!(
             slice_res.unwrap().is_none(),
@@ -294,4 +293,3 @@ fn inline_compaction_requires_the_minimum_message_count() {
     assert!(!plugin.can_perform_inline_compaction(3));
     assert!(plugin.can_perform_inline_compaction(4));
 }
-

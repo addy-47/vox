@@ -57,6 +57,14 @@ export interface TranscriptPayload {
   owner?: InteractionOwner;
 }
 
+/** `dictation_feedback` payload (GUI pill surface only). */
+export interface DictationFeedbackPayload {
+  phase: "listening" | "speaking" | "finalizing" | "idle";
+  level?: number;
+  tailText?: string;
+  terminal?: string;
+}
+
 /** `llm_token` streaming delta payload. */
 export interface LlmTokenPayload {
   turn_id: number;
@@ -310,6 +318,7 @@ export interface IpcEventMap {
   "settings-updated": void;
   show_halo: void;
   hide_halo: void;
+  dictation_feedback: DictationFeedbackPayload;
   notification_created: NotificationRecord;
   notification_updated: NotificationRecord;
   session_title_updated?: never; // removed in v2 — title changes surface via sessions_changed
@@ -409,12 +418,14 @@ export function onHideHalo(handler: () => void): () => void {
   return on("hide_halo", handler);
 }
 
-export function onTelemetry(handler: (payload: TelemetryData) => void): () => void {
-  return on("telemetry", handler);
+export function onDictationFeedback(
+  handler: (payload: DictationFeedbackPayload) => void,
+): () => void {
+  return on("dictation_feedback", handler);
 }
 
-export function onSystemStats(handler: (payload: SystemStatsPayload) => void): () => void {
-  return on("system_stats", handler);
+export function onTelemetry(handler: (payload: TelemetryData) => void): () => void {
+  return on("telemetry", handler);
 }
 
 export function onSettingsUpdated(handler: () => void): () => void {

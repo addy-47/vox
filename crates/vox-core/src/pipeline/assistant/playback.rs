@@ -2,21 +2,16 @@ use std::sync::Arc;
 
 use std::sync::atomic::Ordering;
 
-
 use crate::{
     core::{
-        events::{IpcEvent},
+        events::IpcEvent,
         state::{AppState, InteractionState},
     },
     pipeline::{transition, RoutingContext},
 };
 
 /// Handles onset of audio playback and transitions to Speaking (RULE-EVT-09 §1).
-pub fn on_playback_started(
-    turn_id: u32,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_playback_started(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
     let active_turn_id = state.pipeline.peek_turn_id();
     if turn_id != active_turn_id {
         log::debug!(
@@ -43,11 +38,20 @@ pub fn on_playback_started(
         return;
     }
 
-    transition(InteractionState::Speaking, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Speaking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
     let metrics_payload = state
         .turn_metrics
         .record_playback_started(turn_id, &state.telemetry);
-    if let Err(e) = state.event_sink.emit(IpcEvent::TurnMetrics(metrics_payload)) {
+    if let Err(e) = state
+        .event_sink
+        .emit(IpcEvent::TurnMetrics(metrics_payload))
+    {
         log::warn!(
             "[Pipeline::Playback] Failed to emit TurnMetrics IPC: {:?}",
             e
@@ -61,11 +65,7 @@ pub fn on_playback_started(
 }
 
 /// Handles audio drain and resolves the duplex quiescence law (RULE-EVT-09 §2).
-pub fn on_playback_finished(
-    turn_id: u32,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_playback_finished(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
     let active_turn_id = state.pipeline.peek_turn_id();
     if turn_id != active_turn_id {
         log::debug!(
@@ -120,7 +120,13 @@ pub fn on_playback_finished(
     // A prompt just finished speaking while a question is still open: return to AwaitingInput
     // before llm_done or current_activity can pull the state elsewhere.
     if state.pipeline.pending_question.lock().is_some() {
-        transition(InteractionState::AwaitingInput, None, ctx, &state.event_sink, state);
+        transition(
+            InteractionState::AwaitingInput,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
+        );
         state.turn_metrics.record_playback_finished(turn_id);
         log::info!(
             "[Pipeline::Playback] Playback finished ({:?} -> AwaitingInput, turn {})",

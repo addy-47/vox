@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::{
         error::PipelineImpact,
@@ -169,9 +168,9 @@ pub fn on_transcript_final(
             text: text.clone(),
             owner: Some(ctx.owner),
         };
-        let _ = state.event_sink.emit_to(target_window(ctx.owner),
-            IpcEvent::TranscriptFinal(payload),
-        );
+        let _ = state
+            .event_sink
+            .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload));
         log::info!(
             "[Pipeline::Transcript] AwaitingInput draft captured for turn {} ({} chars)",
             turn_id,
@@ -208,10 +207,22 @@ pub fn on_transcript_final(
                 if state.pipeline.is_llm_done() {
                     transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
                 } else if state.pipeline.current_activity().is_some() {
-                    transition(InteractionState::Working, None, ctx, &state.event_sink, state);
+                    transition(
+                        InteractionState::Working,
+                        None,
+                        ctx,
+                        &state.event_sink,
+                        state,
+                    );
                 } else {
                     state.pipeline.rearm_stream_cancel_token();
-                    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+                    transition(
+                        InteractionState::Thinking,
+                        None,
+                        ctx,
+                        &state.event_sink,
+                        state,
+                    );
                 }
                 log::info!(
                     "[Pipeline::Transcript] False barge-in on turn {} released speech hold",
@@ -233,7 +244,13 @@ pub fn on_transcript_final(
                         metadata: None,
                         duration_ms: None,
                     };
-                    let _ = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await;
+                    let _ = services::notifications::notify(
+                        &notify_event_sink,
+                        &notify_alert_sink,
+                        &db,
+                        params,
+                    )
+                    .await;
                 });
                 return;
             }
@@ -272,10 +289,16 @@ pub fn on_transcript_final(
                 text: query.clone(),
                 owner: Some(ctx.owner),
             };
-            let _ = state.event_sink.emit_to(target_window(ctx.owner),
-                IpcEvent::TranscriptFinal(payload),
+            let _ = state
+                .event_sink
+                .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload));
+            transition(
+                InteractionState::Thinking,
+                None,
+                ctx,
+                &state.event_sink,
+                state,
             );
-            transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
             spawn_harness_turn_task(turn_id, query, state, ctx);
             return;
         }
@@ -361,10 +384,16 @@ pub fn on_transcript_final(
             text: query.clone(),
             owner: Some(ctx.owner),
         };
-        let _ = state.event_sink.emit_to(target_window(ctx.owner),
-            IpcEvent::TranscriptFinal(payload),
+        let _ = state
+            .event_sink
+            .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload));
+        transition(
+            InteractionState::Thinking,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
         );
-        transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
         spawn_harness_turn_task(new_turn_id, query, state, ctx);
         return;
     }
@@ -445,7 +474,13 @@ pub fn on_transcript_final(
                     metadata: None,
                     duration_ms: None,
                 };
-                let _ = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await;
+                let _ = services::notifications::notify(
+                    &notify_event_sink,
+                    &notify_alert_sink,
+                    &db,
+                    params,
+                )
+                .await;
             });
             return;
         }
@@ -489,10 +524,16 @@ pub fn on_transcript_final(
         text: query.clone(),
         owner: Some(ctx.owner),
     };
-    let _ = state.event_sink.emit_to(target_window(ctx.owner),
-        IpcEvent::TranscriptFinal(payload),
+    let _ = state
+        .event_sink
+        .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload));
+    transition(
+        InteractionState::Thinking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
     );
-    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
 
     match ctx.pipeline_mode {
         PipelineMode::Modular => spawn_harness_turn_task(turn_id, query, state, ctx),

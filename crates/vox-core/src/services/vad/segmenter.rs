@@ -125,23 +125,27 @@ pub fn f32_to_i16_pcm(chunk: &[f32], target: &mut Vec<i16>) {
 pub fn process_and_emit_telemetry(
     chunk: &[f32],
     filter_bank: &mut FilterBank,
-    noise_gate: f32,
+    energy_floor: f32,
     telemetry_tx: &Sender<TelemetryEvent>,
     dropped_counter: &Arc<AtomicU64>,
 ) -> f32 {
     let (raw_low, raw_mid, raw_high) = filter_bank.process_chunk(chunk);
     let raw_energy = calculate_rms(chunk);
 
-    let gated_raw = if raw_energy > noise_gate {
+    let gated_raw = if raw_energy > energy_floor {
         raw_energy
     } else {
         0.0
     };
     let energy = (gated_raw * 12.0).clamp(0.0, 1.0).powf(0.5);
 
-    let gated_low = if raw_low > noise_gate { raw_low } else { 0.0 };
-    let gated_mid = if raw_mid > noise_gate { raw_mid } else { 0.0 };
-    let gated_high = if raw_high > noise_gate { raw_high } else { 0.0 };
+    let gated_low = if raw_low > energy_floor { raw_low } else { 0.0 };
+    let gated_mid = if raw_mid > energy_floor { raw_mid } else { 0.0 };
+    let gated_high = if raw_high > energy_floor {
+        raw_high
+    } else {
+        0.0
+    };
 
     let low = (gated_low * 12.0).clamp(0.0, 1.0).powf(0.5);
     let mid = (gated_mid * 12.0).clamp(0.0, 1.0).powf(0.5);
@@ -304,7 +308,7 @@ pub fn accumulate_speech_frames(
 /// Executes ContinuousSegmentation mode with acoustic VAD and SmartTurn prosodic turn-taking.
 pub fn process_continuous_segmentation(
     chunk: &[f32],
-    raw_energy: f32,
+    _raw_energy: f32,
     vad: &mut VadBackend,
     state: &mut VadActorState,
     handles: &VadActorHandles,
@@ -316,18 +320,9 @@ pub fn process_continuous_segmentation(
     let interaction_state = InteractionState::from(handles.state_atomic.load(Ordering::Relaxed));
 
     if !state.in_speech {
-        // Continuous adaptive noise floor tracking on non-speech frames
-        // During Speaking, require higher SNR margin and minimum gate floor (0.038 RMS)
-        // to cleanly reject residual acoustic loudspeaker echo before AEC fully converges.
-        let base_gate = state.noise_gate * vad.noise_gate_multiplier();
-        let onset_gate = if interaction_state == InteractionState::Speaking {
-            (state.noise_floor_ema * 3.5)
-                .max(base_gate * 2.0)
-                .max(0.038)
-        } else {
-            (state.noise_floor_ema * 2.0).max(base_gate * 0.5)
-        };
-        let is_speech_chunk = vad_detected && raw_energy >= onset_gate;
+        // The neural VAD is the sole speech detector. APM owns gain and noise
+        // suppression, so no raw-RMS AND-gate may suppress quiet onsets.
+        let is_speech_chunk = vad_detected;
 
         // Require firmer confirmation when barging in over active playback to prevent echo bleed
         let base_start_frames = state.speech_start_frames.max(2) as f32;
@@ -338,12 +333,9 @@ pub fn process_continuous_segmentation(
         };
 
         if is_speech_chunk {
-            let snr_boost = if raw_energy >= onset_gate * 2.5 {
-                1.35
-            } else {
-                1.0
-            };
-            state.onset_score += snr_boost;
+            // Confidence comes from the neural VAD alone; raw RMS no longer
+            // accelerates onset confirmation.
+            state.onset_score += 1.0;
             state.active_frames += 1;
             state.inactive_frames = 0;
 
@@ -361,13 +353,6 @@ pub fn process_continuous_segmentation(
                 state.active_frames = 0;
             }
             state.inactive_frames += 1;
-            // Adapt ambient noise floor EMA during non-speech frames
-            if raw_energy < state.noise_floor_ema {
-                state.noise_floor_ema = 0.95 * state.noise_floor_ema + 0.05 * raw_energy;
-            } else {
-                state.noise_floor_ema = 0.998 * state.noise_floor_ema + 0.002 * raw_energy;
-            }
-            state.noise_floor_ema = state.noise_floor_ema.clamp(0.0005, 0.035);
             state.pre_roll_buffer.push(chunk);
         }
     } else {
@@ -423,7 +408,7 @@ pub fn process_continuous_segmentation(
 /// Executes WindowedValidation mode to evaluate speech presence and sample boundaries in caller-owned windows.
 pub fn process_windowed_validation(
     chunk: &[f32],
-    raw_energy: f32,
+    _raw_energy: f32,
     vad: &mut VadBackend,
     state: &mut VadActorState,
     channels: &VadActorChannels,
@@ -434,7 +419,7 @@ pub fn process_windowed_validation(
     }
 
     state.window_buffer.extend_from_slice(chunk);
-    let is_speech = vad.predict(chunk) && vad.is_above_noise_gate(raw_energy, state.noise_gate);
+    let is_speech = vad.predict(chunk);
 
     if is_speech {
         if !state.window_speech_detected {
@@ -447,7 +432,10 @@ pub fn process_windowed_validation(
                     if let Err(e) = tx.send(VoxEvent::SpeechStart {
                         owner: InteractionOwner::Dictation,
                     }) {
-                        log::warn!("[VAD Actor] Failed to send windowed SpeechStart event: {}", e);
+                        log::warn!(
+                            "[VAD Actor] Failed to send windowed SpeechStart event: {}",
+                            e
+                        );
                     }
                 }
             }
@@ -544,7 +532,7 @@ mod tests {
     }
 
     impl Rig {
-        fn new(onset_ms: u32, silence_ms: u32, noise_gate: f32) -> Self {
+        fn new(onset_ms: u32, silence_ms: u32) -> Self {
             let (stt_tx, stt_rx) = mpsc::channel();
             let (event_tx, event_rx) = mpsc::channel();
             let handles = VadActorHandles {
@@ -563,7 +551,6 @@ mod tests {
             };
             let mut state = VadActorState::new(
                 0.5,
-                noise_gate,
                 silence_ms,
                 onset_ms,
                 InteractionMode::Passive,
@@ -650,7 +637,7 @@ mod tests {
 
     #[test]
     fn onset_requires_configured_confirmation_frames() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         rig.step(true);
         assert!(
             rig.events().is_empty(),
@@ -667,7 +654,7 @@ mod tests {
 
     #[test]
     fn unvoiced_dropout_does_not_reset_onset_progress() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         rig.step(true);
         rig.step(false);
         assert!(
@@ -684,7 +671,7 @@ mod tests {
 
     #[test]
     fn pre_roll_tail_is_forwarded_as_the_first_stream_chunk() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         rig.step_amp(0.05, true);
         rig.step_amp(0.06, true);
         rig.bind_utterance(1);
@@ -709,12 +696,12 @@ mod tests {
 
     #[test]
     fn streamed_audio_matches_final_audio_without_overlap() {
-        let mut rig = Rig::new(32, 100, 0.01);
+        let mut rig = Rig::new(32, 100);
         rig.step(true);
         rig.step(true);
         rig.bind_utterance(1);
         for _ in 0..23 {
-            rig.step(true); // >= 4800 voiced samples to qualify as an utterance
+            rig.step(true); // >= 1600 voiced samples to qualify as an utterance
         }
         for _ in 0..50 {
             rig.step(false); // early-utterance hangover; 50th frame ends the turn
@@ -739,13 +726,13 @@ mod tests {
 
     #[test]
     fn one_utterance_uses_one_turn_id_across_pre_roll_stream_and_final() {
-        let mut rig = Rig::new(32, 100, 0.01);
+        let mut rig = Rig::new(32, 100);
         rig.handles.turn_id_atomic.store(7, Ordering::Relaxed);
         rig.step(true);
         rig.step(true); // opens the turn and triggers onset
         rig.bind_utterance(8); // router commits turn 8
         for _ in 0..23 {
-            rig.step(true); // >= 4800 voiced samples to emit Final
+            rig.step(true); // >= 1600 voiced samples to emit Final
         }
         for _ in 0..50 {
             rig.step(false);
@@ -774,7 +761,7 @@ mod tests {
 
     #[test]
     fn barge_in_over_playback_requires_firmer_onset() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         rig.handles
             .state_atomic
             .store(InteractionState::Speaking as u32, Ordering::Relaxed);
@@ -791,7 +778,7 @@ mod tests {
 
     #[test]
     fn silence_emits_no_events_and_no_stt_commands() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         for _ in 0..100 {
             rig.step(false);
         }
@@ -805,7 +792,7 @@ mod tests {
 
     #[test]
     fn onset_progress_decays_to_zero_after_sustained_silence() {
-        let mut rig = Rig::new(32, 400, 0.01);
+        let mut rig = Rig::new(32, 400);
         rig.step(true);
         for _ in 0..10 {
             rig.step(false);
@@ -817,7 +804,7 @@ mod tests {
 
     #[test]
     fn speech_end_clears_utterance_and_repopulates_pre_roll() {
-        let mut rig = Rig::new(32, 100, 0.01);
+        let mut rig = Rig::new(32, 100);
         rig.step(true);
         rig.step(true);
         for _ in 0..50 {
@@ -836,7 +823,7 @@ mod tests {
 
     #[test]
     fn utterance_below_minimum_emits_no_final() {
-        let mut rig = Rig::new(32, 100, 0.01);
+        let mut rig = Rig::new(32, 100);
         rig.step(true);
         rig.step(true);
         for _ in 0..60 {
@@ -918,12 +905,13 @@ mod tests {
     fn window_autostop_fires_once_silence_exceeds_threshold() {
         let mut state = VadActorState::new(
             0.5,
-            0.01,
             400,
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
-&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
+            &crate::utils::paths::VoxPaths::resolve(
+                crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()),
+            ),
         );
         state.window_active = true;
         state.window_speech_detected = true;
@@ -943,12 +931,13 @@ mod tests {
     fn window_autostop_ignores_silence_before_first_speech() {
         let mut state = VadActorState::new(
             0.5,
-            0.01,
             400,
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
-&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
+            &crate::utils::paths::VoxPaths::resolve(
+                crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()),
+            ),
         );
         state.window_active = true;
         state.window_speech_detected = false;
@@ -967,12 +956,13 @@ mod tests {
     fn window_autostop_does_nothing_without_config() {
         let mut state = VadActorState::new(
             0.5,
-            0.01,
             400,
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
-&crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())),
+            &crate::utils::paths::VoxPaths::resolve(
+                crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()),
+            ),
         );
         state.window_active = true;
         state.window_speech_detected = true;
@@ -990,7 +980,7 @@ mod tests {
     #[test]
     fn tier1_fallback_uses_configured_silence_duration() {
         // silence_ms = 160 => 10 frames of 16ms
-        let mut rig = Rig::new(32, 160, 0.01);
+        let mut rig = Rig::new(32, 160);
         rig.step(true);
         rig.step(true); // turn opens
         assert!(rig.state.in_speech);

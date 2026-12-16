@@ -41,7 +41,9 @@ static ROUTING_TABLE: LazyLock<HashMap<String, CommandClass>> = LazyLock::new(||
     // ─── 2. Window Chrome & Input Simulation (Host Local) ────────────────
     table.insert("show_main_window".into(), CommandClass::Local);
     table.insert("hide_halo_window".into(), CommandClass::Local);
-    table.insert("set_window_click_through".into(), CommandClass::Local);
+    table.insert("get_dictation_pill_status".into(), CommandClass::Local);
+    table.insert("install_gnome_pill".into(), CommandClass::Local);
+    table.insert("set_pill_expanded".into(), CommandClass::Local);
     table.insert("list_audio_devices".into(), CommandClass::Local);
 
     // ─── 3. Settings commands ────────────────────────────────────────────

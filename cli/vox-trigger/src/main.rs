@@ -40,9 +40,8 @@ fn main() -> ExitCode {
 
 /// Sends one hotkey request; returns true iff the host replied ok:true.
 fn exchange(action: &str) -> Result<bool, String> {
-    let request = format!(
-        "{{\"id\":\"1\",\"command\":\"hotkey\",\"args\":{{\"action\":\"{action}\"}}}}\n"
-    );
+    let request =
+        format!("{{\"id\":\"1\",\"command\":\"hotkey\",\"args\":{{\"action\":\"{action}\"}}}}\n");
     let response_line = round_trip(&request)?;
     Ok(response_line.contains("\"ok\":true"))
 }
@@ -181,9 +180,7 @@ fn platform_default_root() -> PathBuf {
 }
 
 fn current_dir_fallback() -> PathBuf {
-    env::current_dir()
-        .unwrap_or_default()
-        .join(".vox")
+    env::current_dir().unwrap_or_default().join(".vox")
 }
 
 /// Exact mirror of core `windows_pipe_name`: FNV-1a 32-bit over the

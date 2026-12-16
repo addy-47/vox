@@ -153,11 +153,11 @@ describe("dirty ownership split (transliteration | vad noise gate)", () => {
     expect(checkDomainDirty(committed, draft, "interaction")).toBe(false);
   });
 
-  it("NEGATIVE: the removed vad noise gate never marks the owning card dirty", () => {
-    // `vad.ptt_noise_gate` left the UI but stays in the wire payload, so the
-    // card that owns the vad scope must ignore it.
+  it("NEGATIVE: a legacy vad noise gate key never marks the owning card dirty", () => {
+    // `vad.ptt_noise_gate` was deleted under ZBC. Legacy payloads may still
+    // carry it; the card that owns the vad scope must ignore the unknown key.
     const draft = settingsFrom(committed);
-    draft.vad.ptt_noise_gate = committed.vad.ptt_noise_gate + 0.1;
+    (draft.vad as unknown as Record<string, number>).ptt_noise_gate = 0.5;
     expect(checkDomainDirty(committed, draft, "speech")).toBe(false);
     expect(checkDomainDirty(committed, draft, "interaction")).toBe(false);
   });

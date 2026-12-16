@@ -17,8 +17,8 @@ use vox_lib::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
-            IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
+            AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, HotkeyAction, HotkeyDriver,
+            InteractionOwner, IpcEvent, TransientAlert, VoxEvent,
         },
         runtime::{BootOverride, HostMode, RuntimeProfile, VoxRuntime},
         state::AppWindow,
@@ -430,10 +430,7 @@ pub async fn assert_pipeline_state_stable<F>(
 /// environments. The ports carry the capturing `MockEventSink` that seam
 /// assertions read; the returned `TestPorts` must stay alive for the test
 /// scope so its doubles remain reachable (the state also holds clones).
-pub async fn get_test_app_and_state() -> (
-    TestPorts,
-    Arc<vox_lib::core::state::AppState>,
-) {
+pub async fn get_test_app_and_state() -> (TestPorts, Arc<vox_lib::core::state::AppState>) {
     let mut ports = make_test_ports();
     let paths = super::paths::resolve_env_paths();
     if let Some(home) = dirs::home_dir() {

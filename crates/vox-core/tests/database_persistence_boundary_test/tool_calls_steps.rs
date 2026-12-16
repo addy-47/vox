@@ -74,8 +74,14 @@ async fn tool_call_event_self_heals_a_missing_session() {
         let rate = Arc::new(AtomicU32::new(0));
         let is_private = Arc::new(AtomicBool::new(false));
 
-        let persist_tx =
-            spawn_persistence_worker(tokio::runtime::Handle::current(), common::paths::resolve_env_paths(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+        let persist_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
+            Arc::new(db),
+            is_healthy,
+            rate,
+            Arc::clone(&is_private),
+        );
 
         let orphan_sid = 999111222i64;
         let call_id = "call_test_123".to_string();
@@ -159,8 +165,14 @@ async fn tool_call_is_not_persisted_in_private_mode() {
         let rate = Arc::new(AtomicU32::new(0));
         let is_private = Arc::new(AtomicBool::new(false));
 
-        let persist_tx =
-            spawn_persistence_worker(tokio::runtime::Handle::current(), common::paths::resolve_env_paths(), Arc::new(db), is_healthy, rate, Arc::clone(&is_private));
+        let persist_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
+            common::paths::resolve_env_paths(),
+            Arc::new(db),
+            is_healthy,
+            rate,
+            Arc::clone(&is_private),
+        );
 
         let orphan_sid = 999111222i64;
 
@@ -478,4 +490,3 @@ async fn multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_call
     .await
     .expect("multi_step_turn_persists_session_steps_and_foreign_key_linked_tool_calls timed out");
 }
-

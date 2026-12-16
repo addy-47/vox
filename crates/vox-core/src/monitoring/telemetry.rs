@@ -278,7 +278,6 @@ pub fn spawn_system_monitor(state_arc: Arc<AppState>) {
 
 /// Spawns periodic background task pushing audio and VAD telemetry to active window.
 pub fn spawn_telemetry_emitter(state: Arc<AppState>) {
-
     state.runtime_handle.clone().spawn(async move {
         loop {
             tokio::time::sleep(TELEMETRY_EMITTER_INTERVAL).await;
@@ -305,7 +304,8 @@ pub fn spawn_telemetry_emitter(state: Arc<AppState>) {
             }
             let target = get_target_window(&state);
 
-            if let Err(e) = state.event_sink.emit_to(target,
+            if let Err(e) = state.event_sink.emit_to(
+                target,
                 IpcEvent::Telemetry(TelemetryData {
                     energy,
                     vad_prob,

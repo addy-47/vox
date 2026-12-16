@@ -410,7 +410,10 @@ async fn oversized_tool_observation_spills_to_tier4_cache_and_commits_head_tail_
         );
 
         // Verify Tier 4 spillover file exists on disk
-        let spillover_file = rig.state.paths.session_tool_outputs_dir(rig.session_id)
+        let spillover_file = rig
+            .state
+            .paths
+            .session_tool_outputs_dir(rig.session_id)
             .join(format!("{}.txt", call_id));
         assert!(
             spillover_file.exists(),
@@ -912,4 +915,3 @@ async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_comp
     .await
     .expect("test timed out");
 }
-

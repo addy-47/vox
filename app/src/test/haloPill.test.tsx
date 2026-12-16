@@ -1,7 +1,6 @@
 import React from "react";
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, waitFor } from "@testing-library/react";
-import { TranscriptRenderer } from "@/halo/components/TranscriptRenderer";
 import { HaloApp } from "@/halo/HaloApp";
 import {
   setTransport,
@@ -9,82 +8,19 @@ import {
   type Transport,
   type UnlistenFn,
 } from "@/services/transport";
-import { useSettingsStore } from "@/store/settingsStore";
-import { minimalSettings } from "./harness/settingsFixtures";
 
 /**
- * Halo pill hybrid-switch contract (dictation-spec §5.3):
- * waveform shows only while Listening/Thinking with no text yet;
- * once partial text exists, streaming text replaces it.
+ * Minimal pill two-beat contract (dictation-spec §5.3, RULE-DICT-05):
+ * seven energy bars while waiting for speech; one tail-text line as soon
+ * as a partial arrives; no canvas, no waveform, no processing state.
  *
- * False-green table:
- *   | waveform rendered alongside text        | must fail |
- *   | streaming text absent when partial text | must fail |
- *   | fresh-word accent classes not applied   | must fail |
+ * SCENE:    GUI dictation feedback renders only in the click-through pill.
+ * SEAM:     dictation_feedback / show_halo / hide_halo -> pill DOM.
+ * ASSERTS:  bars before text, tail replaces bars, terminal flash clears,
+ *           hide dismisses immediately.
+ * MUTANT:   rendering the energy bars alongside tail text (must fail).
  */
-describe("Halo pill hybrid switch", () => {
-  const telemetryRef = {
-    current: { energy: 0, vad_prob: 0 },
-  } as React.MutableRefObject<{ energy: number; vad_prob: number }>;
-
-  beforeAll(() => {
-    // LiveWaveform constructs a ResizeObserver unguarded; jsdom lacks it.
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  });
-
-  afterAll(() => {
-    vi.unstubAllGlobals();
-  });
-
-  afterEach(() => {
-    cleanup();
-  });
-
-  it("shows the waveform while Listening with no text yet", () => {
-    const { container } = render(
-      <TranscriptRenderer displayText="" interactionState="Listening" telemetryRef={telemetryRef} />,
-    );
-    expect(container.querySelector("canvas")).not.toBeNull();
-    expect(screen.getByText("Listening")).toBeTruthy();
-    expect(screen.queryByText("Standby")).toBeNull();
-  });
-
-  it("streams text instead of the waveform once partial text exists", () => {
-    const { container } = render(
-      <TranscriptRenderer
-        displayText="hello streaming world"
-        interactionState="Listening"
-        telemetryRef={telemetryRef}
-      />,
-    );
-    expect(container.querySelector("canvas")).toBeNull();
-    expect(container.querySelector('[data-slot="streaming-text"]')).not.toBeNull();
-    expect(screen.getByText("hello")).toBeTruthy();
-    // Newest words carry the project accent token (not the vendored default blue).
-    expect(screen.getByText("world").className).toContain("text-[rgb(var(--accent))]");
-  });
-});
-
-/**
- * HaloApp discrete visibility + session text continuity (dictation-spec §5.3):
- * `show_halo` reveals and never hides an already-visible pill; `hide_halo`
- * dismisses it immediately; `Listening` resets accumulated text only when
- * `turn_id` changes, so utterance 2 on the same turn preserves utterance 1.
- *
- * False-green table:
- *   | show_halo hides a visible pill (old toggle)      | must fail |
- *   | Listening on same turn_id wipes prior text       | must fail |
- *   | Listening on a new turn_id keeps prior text      | must fail |
- *   | hide_halo leaves the pill mounted                | must fail |
- */
-describe("HaloApp discrete show/hide and turn-keyed text continuity", () => {
+describe("Halo pill two-beat contract", () => {
   type Handler = (event: { payload: unknown }) => void;
   let handlers: Map<string, Set<Handler>> = new Map();
 
@@ -114,118 +50,95 @@ describe("HaloApp discrete show/hide and turn-keyed text continuity", () => {
     });
   }
 
-  function emitListening(turnId: number): void {
-    emit("state_changed", { owner: "Dictation", state: "Listening", turn_id: turnId });
-  }
-
-  function emitFinal(turnId: number, text: string): void {
-    emit("transcript_final", { turn_id: turnId, text, owner: "Dictation" });
-  }
-
-  beforeAll(() => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  });
-
-  afterAll(() => {
-    vi.unstubAllGlobals();
-  });
-
-  beforeEach(async () => {
+  beforeEach(() => {
     handlers = new Map();
     installTransport();
-    useSettingsStore.setState({ settings: minimalSettings(), isLoading: false });
   });
 
   afterEach(() => {
     cleanup();
     setTransport(new TauriTransport());
-    useSettingsStore.setState({ settings: null, isLoading: true });
   });
 
-  async function renderHalo(): Promise<HTMLElement> {
+  async function renderPill(): Promise<HTMLElement> {
     const { container } = render(<HaloApp />);
     await waitFor(() => {
-      expect(handlers.get("state_changed")?.size ?? 0).toBeGreaterThanOrEqual(1);
+      expect(handlers.get("dictation_feedback")?.size ?? 0).toBe(1);
       expect(handlers.get("show_halo")?.size ?? 0).toBe(1);
       expect(handlers.get("hide_halo")?.size ?? 0).toBe(1);
     });
     return container;
   }
 
-  it("show_halo never hides an already-visible pill, hide_halo dismisses it", async () => {
-    const container = await renderHalo();
-    expect(container.querySelector(".glass-card")).toBeNull();
+  it("shows seven energy bars and no text while listening", async () => {
+    const container = await renderPill();
+    expect(container.querySelector('[data-slot="pill-capsule"]')).toBeNull();
+
+    emit("dictation_feedback", { phase: "listening" });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="pill-capsule"]')).not.toBeNull();
+    });
+    const bars = container.querySelector('[data-slot="pill-bars"]');
+    expect(bars).not.toBeNull();
+    expect(bars?.childElementCount).toBe(7);
+    expect(container.querySelector('[data-slot="pill-tail"]')).toBeNull();
+    expect(container.querySelector("canvas")).toBeNull();
+  });
+
+  it("replaces the bars with one tail-text line once speaking", async () => {
+    const container = await renderPill();
+
+    emit("dictation_feedback", { phase: "listening" });
+    emit("dictation_feedback", {
+      phase: "speaking",
+      tailText: "hello streaming world",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("hello streaming world")).toBeTruthy();
+    });
+    expect(container.querySelector('[data-slot="pill-bars"]')).toBeNull();
+    expect(container.querySelector('[data-slot="pill-tail"]')).not.toBeNull();
+
+    // Finalizing holds the spoken tail; it must not fall back to bars.
+    emit("dictation_feedback", { phase: "finalizing" });
+    expect(screen.getByText("hello streaming world")).toBeTruthy();
+    expect(container.querySelector('[data-slot="pill-bars"]')).toBeNull();
+  });
+
+  it("flashes the terminal receipt inline, then hides", async () => {
+    const container = await renderPill();
+
+    emit("dictation_feedback", { phase: "speaking", tailText: "saved words" });
+    emit("dictation_feedback", { phase: "idle", terminal: "Saved to Clipboard" });
+
+    await waitFor(() => {
+      expect(screen.getByText("Saved to Clipboard")).toBeTruthy();
+    });
+
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slot="pill-capsule"]')).toBeNull();
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("show_halo reveals the bars and hide_halo dismisses the pill", async () => {
+    const container = await renderPill();
 
     emit("show_halo");
     await waitFor(() => {
-      expect(container.querySelector(".glass-card")).not.toBeNull();
+      expect(container.querySelector('[data-slot="pill-bars"]')).not.toBeNull();
     });
 
-    // A second discrete show must preserve the open pill (never toggle shut).
-    emit("show_halo");
-    expect(container.querySelector(".glass-card")).not.toBeNull();
+    emit("dictation_feedback", { phase: "speaking", tailText: "live words" });
+    expect(screen.getByText("live words")).toBeTruthy();
 
     emit("hide_halo");
     await waitFor(() => {
-      expect(container.querySelector(".glass-card")).toBeNull();
+      expect(container.querySelector('[data-slot="pill-capsule"]')).toBeNull();
     });
-  });
-
-  it("Listening preserves accumulated text on the same turn_id and resets on a new turn_id", async () => {
-    await renderHalo();
-
-    emitListening(7);
-    emitFinal(7, "first utterance");
-    expect(screen.getAllByText("first").length).toBeGreaterThan(0);
-
-    // Utterance 2 re-arms Listening under the same session turn_id.
-    emit("state_changed", { owner: "Dictation", state: "Thinking", turn_id: 7 });
-    emitListening(7);
-    expect(screen.getAllByText("first").length).toBeGreaterThan(0);
-
-    emitFinal(7, "second utterance");
-    expect(screen.getAllByText("first").length).toBeGreaterThan(0);
-    // StreamingText groups across the committed-text newline, so the second
-    // utterance's first word shares a span with the preceding word.
-    expect(screen.getAllByText(/second/).length).toBeGreaterThan(0);
-
-    // A new dictation session (new turn_id) clears accumulated text.
-    emitListening(8);
-    expect(screen.queryAllByText("first")).toHaveLength(0);
-    expect(screen.queryAllByText(/second/)).toHaveLength(0);
-  });
-
-  it("hide clears the tracked session turn so same-turn Listening after hide resets", async () => {
-    const container = await renderHalo();
-
-    emitListening(7);
-    emitFinal(7, "first utterance");
-    expect(screen.getAllByText("first").length).toBeGreaterThan(0);
-
-    // Hiding clears accumulated text and must also clear the tracked turn.
-    emit("hide_halo");
-    await waitFor(() => {
-      expect(container.querySelector(".glass-card")).toBeNull();
-    });
-
-    // A final landing while hidden re-shows the pill with new text.
-    emitFinal(7, "stale words");
-    expect(screen.getAllByText(/stale/).length).toBeGreaterThan(0);
-
-    // Same-turn Listening re-delivery must reset now that hide cleared the
-    // ref; a stale ref would skip the reset and preserve "stale".
-    emitListening(7);
-    expect(screen.queryAllByText(/stale/)).toHaveLength(0);
-    expect(screen.queryAllByText("first")).toHaveLength(0);
-
-    emitFinal(7, "fresh words");
-    expect(screen.getAllByText("fresh").length).toBeGreaterThan(0);
   });
 });

@@ -42,7 +42,7 @@ use crate::{
         OutputConstraint, RemoteTransport, GEMMA_MODEL_DIR, QWEN_MODEL_DIR,
     },
     setup::manifest::VoxManifest,
-    };
+};
 
 pub const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 60;
 pub const DEFAULT_VALIDATION_TIMEOUT_SECS: u64 = 8;
@@ -465,9 +465,10 @@ pub async fn probe_capabilities(
 
     let target = model_id.or(Some(active_model));
 
-    let mut caps = CapabilityProbeEngine::probe_capabilities(&config, target.as_deref(), kind, &state.paths)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut caps =
+        CapabilityProbeEngine::probe_capabilities(&config, target.as_deref(), kind, &state.paths)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let mut validated_cap: Option<u32> = None;
     if let Some(cap) = target_cap {
@@ -699,7 +700,10 @@ fn extract_probe_text(line: &str, transport: TransportType) -> Vec<String> {
 }
 
 /// Locates an embedded weight file by filename in the known model directories.
-fn locate_embedded_weights(model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<std::path::PathBuf> {
+fn locate_embedded_weights(
+    model_id: &str,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Option<std::path::PathBuf> {
     let models = paths.models.clone();
     [
         models.join(model_id),
@@ -779,7 +783,9 @@ async fn write_capability_cache(
 }
 
 /// Reads the on-disk capability cache without contacting any endpoint.
-pub async fn read_capabilities_cache(paths: &crate::utils::paths::VoxPaths) -> Result<CapabilityCacheRead, String> {
+pub async fn read_capabilities_cache(
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<CapabilityCacheRead, String> {
     let cache_file = paths.cache.join("model_capabilities.json");
     if !cache_file.exists() {
         return Ok(CapabilityCacheRead {
@@ -874,7 +880,11 @@ impl CapabilityProbeEngine {
     /// Only values present in the local models manifest or the GGUF file header are
     /// reported; everything else stays Unknown. The embedded engine implements no
     /// tool calls, so tool support is a declared No rather than a probe result.
-    pub fn probe_local_embedded(model_id: &str, now: u64, paths: &crate::utils::paths::VoxPaths) -> ModelCapabilities {
+    pub fn probe_local_embedded(
+        model_id: &str,
+        now: u64,
+        paths: &crate::utils::paths::VoxPaths,
+    ) -> ModelCapabilities {
         let started = Instant::now();
         let mut checks = Vec::new();
         let manifest_path = paths.models.join("models_manifest.json");

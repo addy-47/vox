@@ -1,15 +1,10 @@
 use std::sync::Arc;
 
-
-use crate::core::{
-        error::VoxIpcError,
-        state::AppState,
-    };
+use crate::core::{error::VoxIpcError, state::AppState};
 use crate::monitoring::{
-        collect_profiler_snapshot, persist_memory_profile_event, MemoryProfileLogEvent,
-        ProfilerSnapshot, RuntimeSnapshot,
-    };
-
+    collect_profiler_snapshot, persist_memory_profile_event, MemoryProfileLogEvent,
+    ProfilerSnapshot, RuntimeSnapshot,
+};
 
 /// Get the most recent runtime snapshot.
 /// Throttled pull-based IPC for frontend monitoring.

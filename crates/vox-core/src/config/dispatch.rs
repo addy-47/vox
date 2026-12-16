@@ -3,12 +3,13 @@ use std::{
     time::Duration,
 };
 
-
 use crate::{
     config::types::ActiveSelection,
     core::{
-        engine::{ensure_memory_embedder, restart_engine_inner, start_audio_engine, stop_audio_engine},
-        events::{EngineRestartStatePayload, InteractionMode, IpcEvent, HaloWindowAction},
+        engine::{
+            ensure_memory_embedder, restart_engine_inner, start_audio_engine, stop_audio_engine,
+        },
+        events::{EngineRestartStatePayload, HaloWindowAction, InteractionMode, IpcEvent},
         state::{AppState, InteractionOwner, InteractionState},
     },
     persistence::models::upsert_model_active,
@@ -31,15 +32,13 @@ pub const SETTINGS_SAVE_DEBOUNCE_MS: u64 = 1500;
 
 pub const RESTART_COALESCE_MS: u64 = 150;
 
-pub fn request_engine_restart(
-    state: &Arc<AppState>,
-    reason: &str,
-) -> bool {
-    let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
+pub fn request_engine_restart(state: &Arc<AppState>, reason: &str) -> bool {
+    let _ = state
+        .event_sink
+        .emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
             restarting: true,
             target: Some("engine".to_string()),
-        }),
-    );
+        }));
 
     state.restart_requested.store(true, Ordering::Release);
 
@@ -78,11 +77,13 @@ pub fn request_engine_restart(
             }
 
             state.restart_in_flight.store(true, Ordering::Release);
-            let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
-                    restarting: true,
-                    target: Some("engine".to_string()),
-                }),
-            );
+            let _ =
+                state
+                    .event_sink
+                    .emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
+                        restarting: true,
+                        target: Some("engine".to_string()),
+                    }));
             let outcome = restart_engine_inner(&state, true).await;
             state.restart_in_flight.store(false, Ordering::Release);
 
@@ -91,11 +92,12 @@ pub fn request_engine_restart(
                 Err(e) => log::error!("[Settings] Engine restart failed: {}", e),
             }
         }
-        let _ = state.event_sink.emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
+        let _ = state
+            .event_sink
+            .emit(IpcEvent::EngineRestartState(EngineRestartStatePayload {
                 restarting: false,
                 target: None,
-            }),
-        );
+            }));
         log::debug!("[Settings] Engine restart runner finished");
     });
 
@@ -164,9 +166,10 @@ async fn handle_dictation_side_effects(
             }
         }
 
-
         if !enabled && !session_active {
-            state.event_sink.halo_window_action(HaloWindowAction::Destroy);
+            state
+                .event_sink
+                .halo_window_action(HaloWindowAction::Destroy);
 
             if matches!(
                 state.pipeline.state(),
@@ -182,7 +185,9 @@ async fn handle_dictation_side_effects(
         } else if enabled {
             // Feedback surface is always-on (RULE-DICT-05): ensure the
             // HUD whenever dictation is enabled, in every output mode.
-            state.event_sink.halo_window_action(HaloWindowAction::Ensure);
+            state
+                .event_sink
+                .halo_window_action(HaloWindowAction::Ensure);
             // M6a: eager engine start only for Passive (continuous VAD needs
             // the engine). PTT stays lazy per RULE-DICT-04 until first press.
             let is_passive = state
@@ -211,7 +216,9 @@ async fn handle_dictation_side_effects(
             .map(|s| s.dictation.enabled)
             .unwrap_or(false);
         if enabled {
-            state.event_sink.halo_window_action(HaloWindowAction::Ensure);
+            state
+                .event_sink
+                .halo_window_action(HaloWindowAction::Ensure);
         }
     } else if key == "interaction_mode" {
         let owner: InteractionOwner = state.owner.load(Ordering::Relaxed).into();
@@ -244,7 +251,12 @@ async fn handle_dictation_side_effects(
                 "[Dictation::Trace] Settings mutation: re-registering global dictation hotkey: '{}'",
                 new_shortcut
             );
-            if let Err(e) = init_dictation_hotkey_listener(Arc::clone(state), new_shortcut, state.runtime_handle.clone(), std::sync::Arc::clone(&state.hotkey_driver)) {
+            if let Err(e) = init_dictation_hotkey_listener(
+                Arc::clone(state),
+                new_shortcut,
+                state.runtime_handle.clone(),
+                std::sync::Arc::clone(&state.hotkey_driver),
+            ) {
                 log::warn!(
                     "[Dictation::Trace] Failed to re-register dictation hotkey: {:?}",
                     e
@@ -298,11 +310,7 @@ async fn handle_interaction_side_effects(
     }
 }
 
-async fn handle_memory_side_effects(
-    state: &Arc<AppState>,
-    key: &str,
-    value: &serde_json::Value,
-) {
+async fn handle_memory_side_effects(state: &Arc<AppState>, key: &str, value: &serde_json::Value) {
     if key == "consolidation_cadence" || key == "consolidation_time" {
         let cadence = state
             .settings
@@ -328,7 +336,11 @@ async fn handle_memory_side_effects(
                     .read()
                     .unwrap_or_else(|p| p.into_inner())
                     .clone();
-                ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
+                ensure_memory_embedder(
+                    &settings,
+                    &state.runtime_handle,
+                    std::sync::Arc::clone(&state.paths),
+                );
             }
         } else {
             state.runtime_handle.clone().spawn_blocking(|| {
@@ -454,17 +466,6 @@ pub async fn dispatch_worker_command(
                     log::debug!("[Settings] VadCommand::UpdateThreshold({}) dispatched", v);
                 }
             }
-            ("vad", "ptt_noise_gate") => {
-                if let Some(v) = value.as_f64() {
-                    if let Err(e) = engine.vad_tx.send(VadCommand::UpdateNoiseGate(v as f32)) {
-                        log::warn!(
-                            "[Settings] Failed to send VadCommand::UpdateNoiseGate: {}",
-                            e
-                        );
-                    }
-                    log::debug!("[Settings] VadCommand::UpdateNoiseGate({}) dispatched", v);
-                }
-            }
             ("vad", "silence_duration_ms") => {
                 if let Some(v) = value.as_u64() {
                     if let Err(e) = engine
@@ -545,7 +546,6 @@ pub fn dispatch_worker_command_has_arm(domain: &str, key: &str) -> bool {
     matches!(
         (domain, key),
         ("vad", "threshold")
-            | ("vad", "ptt_noise_gate")
             | ("vad", "silence_duration_ms")
             | ("vad", "speech_onset_ms")
             | ("tts", "voice_id" | "voice" | "active_voice_id")

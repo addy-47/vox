@@ -3,7 +3,6 @@ use std::{
     thread::{Builder, JoinHandle},
 };
 
-
 use super::ROUTER_THREAD_NAME;
 use crate::{
     core::{

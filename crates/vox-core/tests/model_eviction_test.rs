@@ -49,7 +49,8 @@ fn loaded_embedder_produces_384_dimension_vector() {
     let _guard = common::paths::TempPathsGuard::new();
     unload_all_onnx_models();
 
-    let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
+    let loaded =
+        ensure_embedder_loaded(true, &_guard.paths()).expect("ensure_embedder_loaded failed");
     assert!(loaded, "ensure_embedder_loaded must return true");
     assert!(is_embedder_loaded(), "Embedder must be loaded");
 
@@ -186,8 +187,8 @@ fn embedder_reloads_cleanly_after_full_unload() {
     unload_all_onnx_models();
     assert!(!is_embedder_loaded());
 
-    let reload_embedder =
-        ensure_embedder_loaded(true, &_guard.paths()).expect("Reloading embedder after unload must succeed");
+    let reload_embedder = ensure_embedder_loaded(true, &_guard.paths())
+        .expect("Reloading embedder after unload must succeed");
     assert!(reload_embedder);
     assert!(is_embedder_loaded());
 }

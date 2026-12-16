@@ -151,7 +151,6 @@ export type AudioOutputMode = "Speaker" | "Headset";
 
 export interface VadSettings {
   threshold: number;
-  ptt_noise_gate: number;
   vad_backend: string;
   silence_duration_ms: number;
   speech_onset_ms: number;
@@ -308,7 +307,7 @@ export interface DomainFlags {
  */
 export interface DraftKeyMap {
   appearance: "theme" | "preset" | "dark_accent" | "light_accent" | "dark_bg" | "light_bg";
-  vad: "threshold" | "ptt_noise_gate" | "silence_duration_ms" | "speech_onset_ms" | "vad_backend";
+  vad: "threshold" | "silence_duration_ms" | "speech_onset_ms" | "vad_backend";
   stt: "active" | "last_selected" | "transliterate_enabled";
   llm: "active" | "last_selected" | "servers" | "cloud_keys";
   tts: "active" | "last_selected" | "active_voice_id" | "voice" | "voice_id" | "servers";

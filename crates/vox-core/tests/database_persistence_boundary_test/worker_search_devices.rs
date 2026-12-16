@@ -221,7 +221,9 @@ async fn f32_blob_roundtrip_preserves_every_float_bit() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         // 1. Generate 384 distinctive float values
         let original_vec: Vec<f32> = (0..384).map(|i| (i as f32 * 0.01234567).sin()).collect();
@@ -319,7 +321,9 @@ async fn paired_devices_access_layer_crud_and_unrecognized_hints_roundtrip() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("migrations");
 
         let device_id = "9f8c1d2b3a4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
         let public_key = vec![0u8; 32];
@@ -452,4 +456,3 @@ async fn search_history_matches_titles_and_turns() {
     .await
     .expect("timeout");
 }
-

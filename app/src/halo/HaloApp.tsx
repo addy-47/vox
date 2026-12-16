@@ -1,396 +1,307 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Header } from "./components/Header";
-import { TranscriptRenderer } from "./components/TranscriptRenderer";
-import { Footer } from "./components/Footer";
-import { useVisibility, useInteraction } from "./useHaloState";
-import { useTelemetry } from "@/shared/hooks/useTelemetry";
-import { hideHaloWindow, setWindowClickThrough } from "@/services/haloService";
-import { pttStart, pttStop } from "@/services/pipelineService";
-import { getTranscriptHistory } from "@/services/persistenceService";
-import { HALO_COPY } from "@/data/haloCopy";
-import { useSettingsStore } from "@/store/settingsStore";
-import { ErrorBoundary } from "@/shared/components/common";
+import React, { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Mic } from "lucide-react";
 import {
-  onStateChanged,
-  onTranscriptPartial,
-  onTranscriptFinal,
-  onSystemStats,
-  onShowHalo,
+  onDictationFeedback,
   onHideHalo,
-  type InteractionState,
+  onShowHalo,
+  onTelemetry,
+  type DictationFeedbackPayload,
 } from "@/services/eventsService";
+import { setPillExpanded } from "@/services/haloService";
+import { useSettingsStore } from "@/store/settingsStore";
 
-interface SystemStats {
-  system_cpu: number;
-  system_ram_pct: number;
-  vox_cpu: number;
-  vox_ram_mb: number;
-  threads: number;
+const BAR_COUNT = 7;
+const TERMINAL_FLASH_MS = 1500;
+const LEVEL_MIN_INTERVAL_MS = 50;
+const MAX_HISTORY = 15;
+
+type PillPhase = DictationFeedbackPayload["phase"];
+
+/** Converts a `#rrggbb` theme color to an rgba() string; falls back to the raw value. */
+function hexToRgba(hex: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return hex;
+  const value = parseInt(match[1], 16);
+  const r = (value >> 16) & 0xff;
+  const g = (value >> 8) & 0xff;
+  const b = value & 0xff;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/**
+ * Minimal OS dictation pill (dictation-spec §5.3, RULE-DICT-05).
+ * Two beats: seven GPU scaleY energy bars while waiting for speech, then
+ * one single-line accent-colored tail of live text on the user's theme
+ * background. Clicking the capsule expands a mic/history panel; clicks
+ * outside the capsule footprint pass through at the OS window level.
+ */
 export const HaloApp: React.FC = () => {
-  const settings = useSettingsStore((s) => s.settings);
-  const isLoading = useSettingsStore((s) => s.isLoading);
-  
+  const appearance = useSettingsStore((s) => s.settings?.appearance);
+  const [phase, setPhase] = useState<PillPhase>("idle");
+  const [tail, setTail] = useState("");
+  const [terminal, setTerminal] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState<number>(-1);
-  const [viewingHistory, setViewingHistory] = useState(false);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
-  const { 
-    interactionId, committedText, partialText, 
-    startNewInteraction, endSpeechSegment, updatePartial, commitFinal, reset 
-  } = useInteraction();
-  const telemetryRef = useTelemetry();
-  
-  const liveTargetText = useMemo(() => {
-    const separator = committedText && partialText ? "\n" : "";
-    return committedText + separator + partialText;
-  }, [committedText, partialText]);
+  const levelRef = useRef(0);
+  const barRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const lastBarPaintRef = useRef(0);
+  const terminalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tailRef = useRef("");
+  const lastPushedRef = useRef("");
+  const expandedRef = useRef(false);
 
-  const currentTargetText = useMemo(() => {
-    if (viewingHistory && historyIndex >= 0) {
-      return history[historyIndex] || "";
-    }
-    return liveTargetText;
-  }, [viewingHistory, historyIndex, history, liveTargetText]);
-
-  const displayText = currentTargetText;
-  
-  const { 
-    state: visibilityState, setIsHovered, show, startFade, cancelFade, hideImmediately 
-  } = useVisibility();
-
-  const [interactionState, setInteractionState] = useState<InteractionState>("Idle");
-  const [copied, setCopied] = useState(false);
-  const [stats, setStats] = useState<SystemStats | null>(null);
-  const [pttBusy, setPttBusy] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
-
-  const activeSessionTurnIdRef = useRef<number | null>(null);
-  const pttBusyRef = useRef(false);
-  const micErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
-      if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (terminalTimerRef.current) clearTimeout(terminalTimerRef.current);
     };
   }, []);
 
-  const flashMicError = useCallback((msg: string) => {
-    setMicError(msg);
-    if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
-    micErrorTimerRef.current = setTimeout(() => setMicError(null), 2500);
-  }, []);
-
-  // Sync React state to OS Window and Backend state
-  useEffect(() => {
-    const syncVisibility = async () => {
-      try {
-        if (visibilityState === 'HIDDEN') {
-          await hideHaloWindow();
-          await setWindowClickThrough("halo", true);
-          activeSessionTurnIdRef.current = null;
-          reset();
-          setInteractionState("Idle");
-          setCopied(false);
-          setHistoryIndex(-1);
-          setViewingHistory(false);
-        } else if (visibilityState === 'ACTIVE' || visibilityState === 'APPEARING') {
-          await setWindowClickThrough("halo", false);
-        } else if (visibilityState === 'FADING') {
-          await setWindowClickThrough("halo", true);
-        }
-      } catch (e) {
-        console.warn("[HaloApp] Failed to sync visibility:", e);
-      }
-    };
-    void syncVisibility();
-  }, [visibilityState, reset]);
-
-  const stateRef = useRef({
-    visibilityState,
-    interactionId,
-    interactionState,
-    history,
-    liveTargetText,
-    callbacks: {
-      startNewInteraction,
-      updatePartial,
-      commitFinal,
-      endSpeechSegment,
-      show,
-      startFade,
-      cancelFade,
-      hideImmediately,
-      reset
-    }
-  });
-
-  useEffect(() => {
-    stateRef.current = { 
-      visibilityState, 
-      interactionId, 
-      interactionState, 
-      history,
-      liveTargetText,
-      callbacks: {
-        startNewInteraction,
-        updatePartial,
-        commitFinal,
-        endSpeechSegment,
-        show,
-        startFade,
-        cancelFade,
-        hideImmediately,
-        reset
-      }
-    };
-  }, [visibilityState, interactionId, interactionState, history, 
-      liveTargetText, startNewInteraction, updatePartial, commitFinal, endSpeechSegment, show, startFade, cancelFade, hideImmediately, reset]);
-
-  const copyToClipboard = async () => {
-    const textToCopy = currentTargetText;
-    if (!textToCopy) return;
-    try {
-      await navigator.clipboard.writeText(textToCopy);
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error("[HaloApp] Failed to copy text: ", err);
-    }
+  const applyExpanded = (next: boolean) => {
+    expandedRef.current = next;
+    setExpanded(next);
+    setPillExpanded(next).catch((err) => {
+      console.warn("[HaloApp] Failed to resize pill window:", err);
+    });
   };
 
-  const handleClose = useCallback(() => {
-    const textToCommit = stateRef.current.liveTargetText;
-    if (textToCommit.trim()) {
-      getTranscriptHistory()
-        .then((h) => {
-          setHistory(h);
-        })
-        .catch((e) => {
-          console.warn("[HaloApp] Failed to load history on close:", e);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && expandedRef.current) {
+        expandedRef.current = false;
+        setExpanded(false);
+        setPillExpanded(false).catch((err) => {
+          console.warn("[HaloApp] Failed to collapse pill window:", err);
         });
-    }
-    stateRef.current.callbacks.reset();
-    setHistoryIndex(-1);
-    setViewingHistory(false);
-    stateRef.current.callbacks.hideImmediately();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  const handlePrev = useCallback(() => {
-    if (history.length === 0) return;
-    setViewingHistory(true);
-    setHistoryIndex(prev => (prev === -1 ? history.length - 1 : Math.max(0, prev - 1)));
-  }, [history]);
-
-  const handleNext = useCallback(() => {
-    setHistoryIndex(prev => {
-      if (prev === -1 || prev >= history.length - 1) {
-        setViewingHistory(false);
-        return -1;
-      }
-      return prev + 1;
-    });
-  }, [history]);
-
-  // Mic button acts as Push-To-Talk Toggle for Dictation from the Halo HUD.
-  const handleMicPress = useCallback(async () => {
-    if (pttBusyRef.current) return;
-    pttBusyRef.current = true;
-    setPttBusy(true);
-    try {
-      if (interactionState === "Listening") {
-        await pttStop();
-      } else {
-        await pttStart();
-      }
-    } catch (e) {
-      console.error("[HaloApp] Mic press failed:", e);
-      flashMicError(
-        interactionState === "Listening"
-          ? HALO_COPY.micStopFailed
-          : HALO_COPY.micEngageFailed
-      );
-    } finally {
-      pttBusyRef.current = false;
-      setPttBusy(false);
-    }
-  }, [interactionState, flashMicError]);
 
   useEffect(() => {
     let active = true;
-    const localUnlisteners: (() => void)[] = [];
+    const unlisteners: Array<() => void> = [];
 
-    try {
-      localUnlisteners.push(
-        onStateChanged((payload) => {
-          if (!active || !payload) return;
-          if (payload.owner === "Assistant") return;
-          const canonicalState = (payload.state.charAt(0).toUpperCase() + payload.state.slice(1).toLowerCase()) as InteractionState;
-          
-          if (canonicalState === "Listening") {
-            // Wake up if fading (user resumed mid-fade), then existing behaviour.
-            stateRef.current.callbacks.cancelFade();
-            if (payload.turn_id !== activeSessionTurnIdRef.current) {
-              activeSessionTurnIdRef.current = payload.turn_id;
-              stateRef.current.callbacks.reset();
-            }
-            setViewingHistory(false);
-            if (stateRef.current.visibilityState === 'HIDDEN') {
-              stateRef.current.callbacks.show();
-            }
-          } else if (
-            canonicalState === "Ready" ||
-            canonicalState === "Idle" ||
-            canonicalState === "Sleeping"
-          ) {
-            // Auto-sleep: the halo earned its ambient dismissal. Hover-pause
-            // inside startFade keeps the card while the user is reading it.
-            stateRef.current.callbacks.startFade();
-          }
-          
-          if (stateRef.current.visibilityState !== 'HIDDEN' || canonicalState === "Listening") {
-            setInteractionState(canonicalState);
-          }
-        })
-      );
+    const flashTerminal = (message: string) => {
+      setTerminal(message);
+      if (terminalTimerRef.current) clearTimeout(terminalTimerRef.current);
+      terminalTimerRef.current = setTimeout(() => {
+        if (!active) return;
+        setTerminal(null);
+      }, TERMINAL_FLASH_MS);
+    };
 
-      localUnlisteners.push(
-        onTranscriptPartial((payload) => {
-          if (!active) return;
-          if (payload.owner === "Assistant") return;
-          if (payload.text) {
-            if (stateRef.current.visibilityState === 'HIDDEN') {
-              stateRef.current.callbacks.show();
-            }
-            stateRef.current.callbacks.updatePartial(payload.text);
-          }
-        })
-      );
+    const rememberUtterance = () => {
+      const done = tailRef.current;
+      if (!done || done === lastPushedRef.current) return;
+      lastPushedRef.current = done;
+      setHistory((current) => [...current.slice(-(MAX_HISTORY - 1)), done]);
+      setHistoryIndex(-1);
+    };
 
-      localUnlisteners.push(
-        onTranscriptFinal((payload) => {
-          if (!active) return;
-          if (payload.owner === "Assistant") return;
-          if (payload.text) {
-            if (stateRef.current.visibilityState === 'HIDDEN') {
-              stateRef.current.callbacks.show();
-            }
-            stateRef.current.callbacks.commitFinal(payload.text);
-          }
-        })
-      );
+    unlisteners.push(
+      onDictationFeedback((payload) => {
+        if (!active) return;
+        setPhase(payload.phase);
+        if (payload.phase === "listening") {
+          setTail("");
+          tailRef.current = "";
+          setTerminal(null);
+        }
+        if (payload.tailText !== undefined) {
+          setTail(payload.tailText);
+          tailRef.current = payload.tailText;
+        }
+        if (payload.phase === "finalizing" || payload.phase === "idle") {
+          rememberUtterance();
+        }
+        if (payload.terminal) {
+          flashTerminal(payload.terminal);
+        }
+      }),
+    );
 
-      localUnlisteners.push(
-        onSystemStats((payload) => {
-          if (!active) return;
-          if (stateRef.current.visibilityState === 'HIDDEN') return;
-          setStats(payload);
-        })
-      );
+    unlisteners.push(
+      onShowHalo(() => {
+        if (!active) return;
+        setPhase((current) => (current === "idle" ? "listening" : current));
+      }),
+    );
 
-      localUnlisteners.push(
-        onShowHalo(() => {
-          if (!active) return;
-          stateRef.current.callbacks.cancelFade();
-          stateRef.current.callbacks.show();
-        })
-      );
+    unlisteners.push(
+      onHideHalo(() => {
+        if (!active) return;
+        setPhase("idle");
+        setTail("");
+        tailRef.current = "";
+        setTerminal(null);
+        if (expandedRef.current) {
+          expandedRef.current = false;
+          setExpanded(false);
+        }
+      }),
+    );
 
-      localUnlisteners.push(
-        onHideHalo(() => {
-          if (!active) return;
-          stateRef.current.callbacks.hideImmediately();
-        })
-      );
-    } catch (err) {
-      console.error("[HaloApp] Failed to setup listeners:", err);
+    unlisteners.push(
+      onTelemetry((payload) => {
+        if (!active) return;
+        levelRef.current = payload.energy;
+      }),
+    );
+
+    let raf = 0;
+    const paintBars = (now: number) => {
+      raf = requestAnimationFrame(paintBars);
+      if (now - lastBarPaintRef.current < LEVEL_MIN_INTERVAL_MS) return;
+      lastBarPaintRef.current = now;
+      const level = Math.max(0, Math.min(1, levelRef.current));
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const bar = barRefs.current[i];
+        if (!bar) continue;
+        const frac = Math.max(0, Math.min(1, level * 1.4 - i * 0.12));
+        bar.style.transform = `scaleY(${(0.2 + frac * 0.8).toFixed(3)})`;
+      }
+    };
+    if (typeof requestAnimationFrame !== "undefined") {
+      raf = requestAnimationFrame(paintBars);
     }
-
-    // Initial History Sync
-    getTranscriptHistory()
-      .then((h: string[]) => {
-        if (active) setHistory(h);
-      })
-      .catch((e) => {
-        console.warn("[HaloApp] Failed to load initial transcript history:", e);
-      });
 
     return () => {
       active = false;
-      localUnlisteners.forEach((u) => u());
+      if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(raf);
+      unlisteners.forEach((unlisten) => unlisten());
     };
-  }, []); // Stable Listeners
+  }, []);
 
-  const containerVariants = {
-    HIDDEN: { opacity: 0, x: 20, scale: 0.98, pointerEvents: "none" as const },
-    APPEARING: { opacity: 1, x: 0, scale: 1 },
-    ACTIVE: { opacity: 1, x: 0, scale: 1, pointerEvents: "auto" as const },
-    FADING: { opacity: 0, x: 10, scale: 0.99, transition: { duration: 0.5 }, pointerEvents: "none" as const }
+  const visible = phase !== "idle" || terminal !== null;
+  const showingText = terminal !== null || tail.length > 0;
+  const displayText = terminal ?? tail;
+
+  const isLight = (appearance?.theme ?? "dark").toLowerCase().includes("light");
+  const backgroundHex = appearance
+    ? isLight
+      ? appearance.light_bg
+      : appearance.dark_bg
+    : null;
+  const pillBackground = backgroundHex
+    ? hexToRgba(backgroundHex, 0.92)
+    : "rgba(var(--background), 0.92)";
+  const accentColor = "rgb(var(--accent))";
+  const historyText =
+    historyIndex >= 0
+      ? (history[historyIndex] ?? "")
+      : tail || history[history.length - 1] || "";
+
+  const cycleHistory = (delta: number) => {
+    if (history.length === 0) return;
+    setHistoryIndex((current) => {
+      const base = current < 0 ? history.length - 1 : current;
+      return Math.max(0, Math.min(history.length - 1, base + delta));
+    });
   };
 
-  if (isLoading || !settings) return null;
+  if (!visible) return null;
 
   return (
-    <div
-      className="halo-container w-full h-full select-none overflow-hidden relative flex flex-col"
-      style={{ alignItems: "center", paddingRight: 0 }}
-    >
-      <AnimatePresence>
-        {visibilityState !== 'HIDDEN' && (
-          <motion.div 
-            key="halo-card"
-            variants={containerVariants}
-            initial="HIDDEN"
-            animate={visibilityState}
-            exit="HIDDEN"
-            transition={{ duration: 0.15, ease: "easeOut" }}
-      className="w-[520px] h-[180px] flex flex-col glass-card overflow-hidden rounded-full transition-all "
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
-            style={{ 
-               backdropFilter: `blur(20px) saturate(180%)`,
-               WebkitBackdropFilter: `blur(20px) saturate(180%)`,
-               backgroundColor: `rgba(var(--card), 0.88)`,
+    <div className="flex w-full flex-col items-center" aria-hidden="true">
+      <div
+        data-slot="pill-capsule"
+        role="status"
+        aria-live="polite"
+        onClick={() => applyExpanded(!expanded)}
+        className="vox-pill mt-[6px] flex h-[38px] max-w-[400px] cursor-pointer items-center gap-2 overflow-hidden rounded-full px-4"
+        style={{
+          backgroundColor: pillBackground,
+          border: "1px solid rgba(var(--foreground), 0.14)",
+          boxShadow: "0 2px 10px rgba(0, 0, 0, 0.45)",
+          pointerEvents: "auto",
+        }}
+      >
+        <span
+          className="h-[6px] w-[6px] shrink-0 rounded-full"
+          style={{ backgroundColor: accentColor }}
+        />
+        {showingText ? (
+          <span
+            data-slot="pill-tail"
+            className="min-w-0 flex-1 truncate text-left text-[13px] leading-none"
+            style={{
+              color: accentColor,
+              maskImage: "linear-gradient(90deg, transparent, black 20px)",
+              WebkitMaskImage: "linear-gradient(90deg, transparent, black 20px)",
             }}
           >
-            <ErrorBoundary name="HaloAppContent">
-              <Header 
-                isListening={interactionState === "Listening"} 
-                hasContent={!!currentTargetText} 
-                copied={copied} 
-                interactionMode={String(settings.dictation?.interaction_mode || "ptt").toUpperCase()}
-                silenceAutoStopMs={settings.dictation?.silence_auto_stop_ms ?? 1200}
-                onCopy={copyToClipboard}
-                onClose={handleClose}
-                onTogglePtt={handleMicPress}
-                pttBusy={pttBusy}
-                micError={micError}
+            {displayText}
+          </span>
+        ) : (
+          <div data-slot="pill-bars" className="flex items-center">
+            {Array.from({ length: BAR_COUNT }, (_, index) => (
+              <div
+                key={index}
+                ref={(el) => {
+                  barRefs.current[index] = el;
+                }}
+                className="mx-[1px] h-[14px] w-[2px] origin-bottom rounded-full"
+                style={{
+                  backgroundColor: accentColor,
+                  transform: "scaleY(0.2)",
+                }}
               />
-
-              <div className="flex-1 flex flex-col relative overflow-hidden group">
-                <TranscriptRenderer 
-                  displayText={displayText} 
-                  interactionState={interactionState}
-                  telemetryRef={telemetryRef}
-                />
-              </div>
-
-              <Footer 
-                stats={stats} 
-                onPrev={handlePrev}
-                onNext={handleNext}
-                historyIndex={historyIndex}
-                viewingHistory={viewingHistory}
-                historyCount={history.length}
-              />
-            </ErrorBoundary>
-          </motion.div>
+            ))}
+          </div>
         )}
-      </AnimatePresence>
+      </div>
+
+      {expanded && (
+        <div
+          data-slot="pill-panel"
+          className="mt-[6px] w-[400px] max-w-[400px] rounded-2xl px-4 py-3"
+          style={{
+            backgroundColor: pillBackground,
+            border: "1px solid rgba(var(--foreground), 0.14)",
+            boxShadow: "0 2px 10px rgba(0, 0, 0, 0.45)",
+            pointerEvents: "auto",
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span style={{ color: accentColor }} className="flex shrink-0 items-center">
+              <Mic size={16} aria-hidden="true" />
+            </span>
+            <span
+              className="min-w-0 flex-1 truncate text-left text-[12px] leading-snug"
+              style={{ color: accentColor }}
+            >
+              {historyText}
+            </span>
+            <button
+              type="button"
+              aria-label="Previous transcription"
+              onClick={() => cycleHistory(-1)}
+              className="flex shrink-0 cursor-pointer items-center rounded-full p-1 transition-opacity hover:opacity-70"
+              style={{ color: accentColor }}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next transcription"
+              onClick={() => cycleHistory(1)}
+              className="flex shrink-0 cursor-pointer items-center rounded-full p-1 transition-opacity hover:opacity-70"
+              style={{ color: accentColor }}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <p
+            className="mt-1 text-left text-[10px] leading-none"
+            style={{ color: "rgba(var(--foreground), 0.55)" }}
+          >
+            Press Escape to close
+          </p>
+        </div>
+      )}
     </div>
   );
 };

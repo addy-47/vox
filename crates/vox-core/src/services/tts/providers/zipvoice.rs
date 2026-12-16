@@ -319,7 +319,10 @@ impl ZipvoiceEngine {
         );
 
         Ok(Self {
-            models_dir: model_path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+            models_dir: model_path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default(),
             tts: Mutex::new(tts),
             speed: AtomicF32::new(clamped_speed),
             guidance_scale: AtomicF32::new(clamped_guidance),
@@ -402,8 +405,12 @@ impl ZipvoiceEngine {
         }
 
         let speed = self.speed.load(Ordering::Relaxed);
-        self.devanagari
-            .synthesize(text, ctx, &self.models_dir.join(SUPERTONIC_MODEL_DIR), speed)
+        self.devanagari.synthesize(
+            text,
+            ctx,
+            &self.models_dir.join(SUPERTONIC_MODEL_DIR),
+            speed,
+        )
     }
 
     fn execute_synthesis(

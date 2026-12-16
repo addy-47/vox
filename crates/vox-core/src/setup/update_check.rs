@@ -5,9 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    setup::manifest::{AppManifest, VerifiedMarker, VoxManifest},
-    };
+use crate::setup::manifest::{AppManifest, VerifiedMarker, VoxManifest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateReport {
@@ -100,7 +98,9 @@ async fn get_models_manifest(paths: &crate::utils::paths::VoxPaths) -> anyhow::R
 }
 
 /// Performs a version comparison check by fetching the remote AppManifest from GitHub Pages
-pub async fn check_app_updates(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<UpdateReport> {
+pub async fn check_app_updates(
+    paths: &crate::utils::paths::VoxPaths,
+) -> anyhow::Result<UpdateReport> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let manifest = get_app_manifest(paths).await?;
 
@@ -124,7 +124,9 @@ pub struct ModelUpdateReport {
 }
 
 /// Performs a version and individual model checksum comparison check against HF remote manifest.
-pub async fn check_model_updates(paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<ModelUpdateReport> {
+pub async fn check_model_updates(
+    paths: &crate::utils::paths::VoxPaths,
+) -> anyhow::Result<ModelUpdateReport> {
     let local_manifest_path = paths.models.join("models_manifest.json");
 
     let local_version = if local_manifest_path.exists() {

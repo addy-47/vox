@@ -181,4 +181,3 @@ async fn consolidation_succeeds_when_quiescent_without_active_facts() {
     .await
     .expect("consolidation_succeeds_when_quiescent_without_active_facts timed out");
 }
-

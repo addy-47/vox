@@ -113,9 +113,15 @@ pub fn create_tts_provider(
         } => {
             log::info!("[TTS Factory] Initializing Chatterbox engine");
             let chatterbox_path = paths.model_dir(CHATTERBOX_MODEL_DIR);
-            ChatterboxEngine::new(&chatterbox_path, language, *cb_speed, reference_audio, paths.clone())
-                .map(|e| Box::new(e) as Box<dyn TtsProvider>)
-                .map_err(|e| format!("Failed to create Chatterbox engine: {}", e))
+            ChatterboxEngine::new(
+                &chatterbox_path,
+                language,
+                *cb_speed,
+                reference_audio,
+                paths.clone(),
+            )
+            .map(|e| Box::new(e) as Box<dyn TtsProvider>)
+            .map_err(|e| format!("Failed to create Chatterbox engine: {}", e))
         }
         TtsProviderConfig::ChatterboxRemote {
             endpoint,
@@ -140,9 +146,15 @@ pub fn create_tts_provider(
             resource_id,
         } => {
             log::info!("[TTS Factory] Initializing AzureTTS provider");
-            AzureTtsProvider::new_azure(region_or_endpoint, voice, key, resource_id.as_deref(), Arc::clone(&paths))
-                .map(|p| Box::new(p) as Box<dyn TtsProvider>)
-                .map_err(|e| format!("Failed to create AzureTTS provider: {}", e))
+            AzureTtsProvider::new_azure(
+                region_or_endpoint,
+                voice,
+                key,
+                resource_id.as_deref(),
+                Arc::clone(&paths),
+            )
+            .map(|p| Box::new(p) as Box<dyn TtsProvider>)
+            .map_err(|e| format!("Failed to create AzureTTS provider: {}", e))
         }
         TtsProviderConfig::GoogleTts {
             voice,

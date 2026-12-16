@@ -14,11 +14,7 @@
 
 mod common;
 
-use std::{
-    future::Future,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use common::harness::setup_isolated_app_state;
 use tauri::{Listener, WebviewWindowBuilder};
@@ -61,10 +57,7 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
         app.clone(),
         common::harness::test_runtime_handle(),
     ));
-    let sink = vox_lib::core::bus::CoreEventBus::new(
-        shell_sink,
-        Arc::clone(&state.remote_manager),
-    );
+    let sink = vox_lib::core::bus::CoreEventBus::new(shell_sink, Arc::clone(&state.remote_manager));
 
     let (host_link, controller_link) = LoopbackLink::pair();
     state
@@ -93,8 +86,8 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
         desktop_sessions.lock().push("sessions_changed".to_string())
     });
 
-    sink.emit(
-        IpcEvent::ToolActivity(ToolActivityPayload::CallStarted(CallStartedPayload {
+    sink.emit(IpcEvent::ToolActivity(ToolActivityPayload::CallStarted(
+        CallStartedPayload {
             turn_id: 3,
             step_index: 0,
             group_id: "group-1".to_string(),
@@ -102,10 +95,11 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
             tool_name: "read_file".to_string(),
             args: serde_json::json!({ "path": "a.txt" }),
             started_at: 1,
-        })),
-    )
+        },
+    )))
     .expect("emit tool_activity");
-    sink.emit(IpcEvent::SessionsChanged).expect("emit sessions_changed");
+    sink.emit(IpcEvent::SessionsChanged)
+        .expect("emit sessions_changed");
 
     let first = within("recv tool_activity", controller_link.recv_control())
         .await

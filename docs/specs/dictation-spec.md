@@ -66,8 +66,9 @@ Dictation serves as an ambient, operating-system-level speech-to-text utility. I
 - **RULE-DICT-05 (Destinations & Feedback Separation)**: Dictation output MUST be dispatched to exactly one configured delivery destination: `Paste`, `Clipboard`, or `Stdout`.
   - `Stdout` is strictly an ephemeral CLI runtime override (`--output stdout`) and MUST NOT be persisted to `settings.jsonc`.
   - Legacy persisted value `tray` MUST migrate to `Paste` on settings load and MUST never be written back. (Pre-amendment `Tray` was a delivery destination; it is now a feedback surface, below.)
-  - User feedback (lifecycle notifications, live partial preview, Halo HUD pill) is a feedback surface orthogonal to delivery: it MUST be driven by router state transitions in every destination and trigger mode (toggle hotkey, hold hotkey, IPC/HUD mic button) and MUST NOT itself receive the transcript as its destination.
-  - Lifecycle OS notification cards MUST be serialized by a runtime-owned FIFO feedback actor (`DictationFeedbackActor`) owning the resident notification ID and partial change gate locally — zero global static mutexes or generation counters.
+  - User feedback (live pill preview, OS card in CLI only) is a feedback surface orthogonal to delivery: it MUST be driven by router state transitions in every destination and trigger mode (toggle hotkey, hold hotkey, IPC/HUD mic button) and MUST NOT itself receive the transcript as its destination.
+  - The feedback surface is injected by the shell, never derived from `RuntimeProfile`. GUI shells inject `Halo`; headless CLI shells inject `OsCard`. In `Halo` mode the runtime MUST make zero `AlertSink` / `notify-send` / Action Center calls for dictation lifecycle events. In `OsCard` mode the runtime MUST keep replaceable OS cards. Non-dictation alerts are unaffected in both modes.
+   - Lifecycle feedback MUST be serialized by a runtime-owned FIFO feedback actor (`DictationFeedbackActor`) owning the active turn, the resident card id, and the partial change gate locally — zero global static mutexes or generation counters.
 - **RULE-DICT-06 (Clipboard Preservation Contract)**: When using `Paste` output mode:
   1. The system MUST back up existing clipboard text before writing the transcript.
   2. The system MUST dispatch the synthetic paste keystroke (`Ctrl+V` or `Cmd+V`).
@@ -168,6 +169,17 @@ stateDiagram-v2
   4. Permission denial on `/dev/uinput` MUST degrade to clipboard retention with a notification naming the one-time setup (`sudo usermod -aG input $USER`, re-login). Success MUST NOT be claimed for events merely dispatched to a bus; only the transport's own completion reports success.
      Under Wayland desktop compositors that block synthetic keystrokes for focused non-X11 clients, execution cleanly downgrades to Clipboard retention with immediate user notification (RULE-DICT-06.4).
 
+### 4.5 Audio Front-End Single Ownership
+
+- **RULE-DICT-09 (Single Audio Front-End Owner)**: The capture → APM → VAD → STT front end MUST have exactly one owner per concern:
+  1. **Capture and resampling**: the rubato-based resampler is the sole sample-rate converter. Capture downmixes channels once using a calibrated channel choice and hands f32 samples to that resampler. No ad-hoc moving-average or linear-interpolation decimation.
+  2. **Audio Processing Module**: Sonora APM is the sole owner of echo cancellation, noise suppression, and gain control. It MUST enable AGC2 (adaptive digital gain), moderate noise suppression, and a high-pass filter, and MUST use the HMM transparent AEC mode so silent far-end render does not suppress quiet near-end speech. No second RMS gate may duplicate APM gain decisions.
+  3. **Speech detection**: the neural VAD is the sole speech detector. Raw RMS energy MAY feed the energy meter and telemetry, but MUST NOT be stacked as an AND-gate on top of a neural VAD decision. There is no `ptt_noise_gate` setting.
+  4. **Onset and hangover**: the VAD segmenter is the sole owner of onset confirmation and end-of-utterance hangover. Backends MUST expose low-latency frame classifications and MUST NOT keep their own long onset/hangover buffers.
+  5. **Minimum utterance**: one constant (`VAD_MIN_UTTERANCE_SAMPLES`, 1600 samples = 100 ms @ 16 kHz) governs the minimum voiced span. Duplicate minimum-window constants are forbidden.
+- **RULE-DICT-10 (VAD Window Alignment)**: A backend with a native window larger than the actor chunk MUST buffer chunks into complete native windows before inference, and MUST drain its speech-segment queue on every classification so no stale segment survives an utterance boundary.
+- **RULE-DICT-11 (STT Finalization Padding)**: Every STT engine MUST append a trailing silence pad before finalization so the encoder registers a post-speech boundary. Streaming reuse of a previously fed online stream MUST be exact-match only; a mismatch MUST rebuild a fresh stream over the complete utterance rather than slice by an approximate margin.
+
 ---
 
 ## 5. Output Modes
@@ -182,12 +194,12 @@ Copies the transcript to the system clipboard without generating synthetic keyst
 
 ### 5.3 Feedback Surface (not a destination)
 
-Session state feedback is always-on and orthogonal to delivery (RULE-DICT-05):
+Session state feedback is always-on and orthogonal to delivery (RULE-DICT-05). It has exactly two surfaces, selected by the injected surface enum:
 
-- **GUI shell (Halo HUD)**: floating HUD pill (top-center, minimal) showing Listening/Thinking/Pasted state, a level waveform only until the first word arrives, then streaming transcript text (newest words in the primary accent, settling to plain ink; auto-scrolling; copy action; recent-transcript navigation). Buffered in an in-memory ring buffer (up to 15 utterances); wiped on exit.
-  - **Discrete Visibility Verbs**: Session activation dispatches `HaloWindowAction::Show` which emits `ShowHalo` (`show_halo`), NEVER `ToggleHalo`. An already-visible or fading Halo HUD MUST remain open and cancel its fade when a session starts or re-arms. Discrete `ShowHalo` / `HideHalo` events govern both automatic session reveals and explicit tray menu visibility changes.
-  - **Session Text Continuity**: Halo clears accumulated session text ONLY when `turn_id` changes (new dictation session), preserving prior utterances across `Listening` $\to$ `Thinking` $\to$ `Listening` re-arms within the same session.
-- **CLI & Desktop OS Card**: OS-native notifications (Linux `notify-send` with `--print-id`/`--replace-id` single morphing card, macOS `osascript`, Windows toast) showing the same state sequence plus the live partial preview, alongside stderr lines, driven by the runtime-owned FIFO `DictationFeedbackActor` (subprocess calls execute off the audio/STT/router hot paths with child reaping). A native tray icon for `vox serve` is Layer 3 (`cli-spec.md` v2.0); it is a presence/menu surface, not this feedback card.
+- **GUI shell (`Halo`)**: one minimal, edge-hugging, top-center, focusless, fully click-through OS pill across all desktop OSes. It MUST render two beats only: (1) while waiting for speech, a cyan dot plus seven ultra-light energy bars driven by mic energy at low frequency; (2) as soon as a partial arrives, one single-line horizontal tail of text with a leading fade, held through finalization with an optional short inline receipt flash. It MUST NOT render a "LISTENING" label, a "Processing" waveform, a canvas, per-word spans, buttons, hover states, or telemetry chrome. The tail text MUST be truncated from the end in the backend to at most ~110 characters. The pill MUST stay click-through and focusless at all times; stop/cancel uses the hotkey or Escape. On Linux GNOME Wayland the surface is a bundled GNOME Shell extension; on other Linux compositors a tiny layer-shell or X11 window; on macOS a nonactivating panel; on Windows a standard focusless always-on-top window.
+  - **Discrete Visibility Verbs**: Session activation dispatches `HaloWindowAction::Show` which emits `ShowHalo` (`show_halo`), NEVER `ToggleHalo`. An already-visible Halo pill MUST remain open and cancel any fade when a session starts or re-arms. Discrete `ShowHalo` / `HideHalo` events govern both automatic session reveals and tray menu visibility changes, and MUST drive both the webview pill and the GNOME Shell extension.
+  - **Session Text Continuity**: Halo clears the displayed tail ONLY when `turn_id` changes (new dictation session), preserving the tail across `Listening` $\to$ `Thinking` $\to$ `Listening` re-arms within the same session.
+- **CLI `OsCard` surface (strictly headless/CLI)**: OS-native notifications (Linux `notify-send` with `--print-id`/`--replace-id` single morphing card, macOS `osascript`, Windows toast) showing the same state sequence plus the live partial preview, alongside stderr lines, driven by the runtime-owned FIFO `DictationFeedbackActor` (subprocess calls execute off the audio/STT/router hot paths with child reaping). GUI dictation MUST NOT use this surface. A native tray icon for `vox serve` is Layer 3 (`cli-spec.md` v2.0); it is a presence/menu surface, not this feedback card.
 
 ### 5.4 Mode 3: Standard Output (`Stdout` — Ephemeral CLI Override)
 
@@ -221,3 +233,8 @@ Writes the finalized transcript line directly to `stdout` for headless CLI sessi
 - **Non-Blocking Engine Lock Test**: Hold the async engine bundle lock (`state.engine.lock().await`) while issuing `PttStop`; verify `vox-router` reads `SyncEngineChannels` directly and does not drop the utterance.
 - **Feedback Ordering & Halo Continuity Test**: Run multi-utterance dictation across two concurrent `VoxRuntime` instances or across toggle/hold/IPC triggers; verify strict FIFO card ordering (`Listening` $\to$ `Transcribing` $\to$ terminal $\to$ `Listening`) with zero static state leakage, `ShowHalo` never hiding an already-visible Halo, and Halo retaining utterance 1 when utterance 2 begins under the same `turn_id`.
 - **Transcript Cache Retrieval**: Dictate a sentence. Invoke the recovery command and verify that the exact transcript string is returned from memory.
+- **Quiet-Speech Acquisition**: In a quiet room, speech at −45 dBFS MUST open a VAD turn with zero dropped onsets. A threshold sweep over `{0.30, 0.35, 0.40, 0.45}` MUST yield zero dropped utterances and <5% false speech on noise-only audio.
+- **APM Near-End Preservation**: With silent render reference, AGC2 and moderate NS MUST preserve low-level near-end speech; the ERLE regression harness MUST show no increase in near-end attenuation versus the baseline.
+- **GUI Zero OS Toast**: With the `Halo` surface injected, a full dictation lifecycle MUST produce zero `AlertSink` calls and zero `notify-send` process spawns. With `OsCard` injected, replaceable OS cards MUST still be produced.
+- **Pill Geometry and Input**: The pill MUST sit top-center below the panel, remain fully click-through and focusless, render seven bars before the first partial and one tail-text line afterward, and never render a waveform or a "Processing" state.
+- **GNOME First-Install UX**: On GNOME Wayland, the bundled extension MUST be copied and enabled automatically; first install MUST report `PendingRestart` until one logout/login, then `Active`. No OS toast fallback is emitted while pending.

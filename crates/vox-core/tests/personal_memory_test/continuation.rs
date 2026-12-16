@@ -161,4 +161,3 @@ async fn session_continuation_excludes_compacted_turns() {
     .await
     .expect("session_continuation_excludes_compacted_turns timed out");
 }
-

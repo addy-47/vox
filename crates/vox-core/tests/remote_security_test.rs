@@ -8,9 +8,9 @@
 //! Run          : cargo nextest run --test remote_security_test --release --nocapture --test-threads=1
 //! ============================================================================
 
-mod common;
 #[path = "remote_security_test/approval_trust.rs"]
 mod approval_trust;
+mod common;
 #[path = "remote_security_test/dispatcher_routing.rs"]
 mod dispatcher_routing;
 #[path = "remote_security_test/handshake_transport.rs"]
@@ -89,7 +89,9 @@ async fn open_migrated_db(dir: &std::path::Path, file_name: &str) -> (VoxDb, tur
         .await
         .expect("database open failed");
     let conn = db.connect().expect("connection vend failed");
-    run_migrations(&conn, &common::paths::resolve_root_paths(dir.to_path_buf())).await.expect("migrations failed");
+    run_migrations(&conn, &common::paths::resolve_root_paths(dir.to_path_buf()))
+        .await
+        .expect("migrations failed");
     (db, conn)
 }
 
@@ -117,4 +119,3 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 // ============================================================================
 // Noise Handshake & Transport Subtests
 // ============================================================================
-

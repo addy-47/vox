@@ -80,7 +80,6 @@ impl SeamRig {
         let router_join = spawn_router(Arc::clone(&state), pipeline_rx).expect("router thread");
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-
             &state,
             stt_tx,
             vad_tx,
@@ -350,8 +349,13 @@ async fn harness_turn_streams_clauses_to_tts_and_commits_history() {
         );
 
         let provider = Arc::new(
-            EmbeddedProvider::new(&qwen_model_path, 8192, 4, common::paths::resolve_env_paths())
-                .expect("Failed to load local Qwen GGUF model via EmbeddedProvider"),
+            EmbeddedProvider::new(
+                &qwen_model_path,
+                8192,
+                4,
+                common::paths::resolve_env_paths(),
+            )
+            .expect("Failed to load local Qwen GGUF model via EmbeddedProvider"),
         ) as Arc<dyn vox_core::services::llm::LlmProvider>;
         let rig = SeamRig::new(provider).await;
         let turn_id = 201;

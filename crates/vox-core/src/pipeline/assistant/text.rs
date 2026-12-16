@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::{
         events::{IpcEvent, PipelineMode, TranscriptPayload},
@@ -11,11 +10,7 @@ use crate::{
 };
 
 /// Orchestrates typed user query submission into modular or realtime conversational pipelines.
-pub fn on_text_input(
-    text: String,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_text_input(text: String, state: &Arc<AppState>, ctx: &RoutingContext) {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle {
         log::debug!("[Pipeline::Text] TextInput dropped in {:?}", current_state);
@@ -122,13 +117,20 @@ pub fn on_text_input(
         text: query.clone(),
         owner: Some(ctx.owner),
     };
-    if let Err(e) = state.event_sink.emit_to(target_window(ctx.owner),
-        IpcEvent::TranscriptFinal(payload),
-    ) {
+    if let Err(e) = state
+        .event_sink
+        .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload))
+    {
         log::warn!("[Pipeline::Text] Failed to emit TranscriptFinal IPC: {}", e);
     }
 
-    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Thinking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
 
     match ctx.pipeline_mode {
         PipelineMode::Modular => {

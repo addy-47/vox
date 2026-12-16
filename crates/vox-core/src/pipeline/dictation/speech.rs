@@ -1,11 +1,8 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::state::{AppState, InteractionState},
-    pipeline::dictation::{
-        ptt, transition_dictation, DictationInteractionMode, DictationSession,
-    },
+    pipeline::dictation::{ptt, transition_dictation, DictationInteractionMode, DictationSession},
 };
 
 fn dictation_is_ptt(state: &AppState) -> bool {

@@ -78,7 +78,6 @@ impl Rig {
 
         let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-
             &state,
             stt_tx,
             vad_tx,
@@ -645,7 +644,8 @@ async fn transcript_is_transliterated_before_dispatch() {
         settings.stt.transliterate_enabled = true;
     }
     rig.state.pipeline.set_state(InteractionState::Thinking);
-    let engine_available = vox_core::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
+    let engine_available =
+        vox_core::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
 
     rig.send(VoxEvent::TranscriptFinal {
         turn_id: 19,

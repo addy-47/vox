@@ -1,0 +1,284 @@
+//! Per-user provisioning and status for the bundled GNOME Shell pill
+//! extension.
+//!
+//! The extension bundle ships in Tauri resources and is copied atomically
+//! into `$XDG_DATA_HOME/gnome-shell/extensions/<uuid>/`, then enabled via
+//! `gsettings`. GNOME Shell scans local extension directories only at
+//! session startup, so a first install reports `PendingRestart` until one
+//! logout/login; the extension writes an active marker on load, which the
+//! status probe reads to report `Active`. The extension is a Shell JS
+//! module, never a Vox sidecar (RULE-SIDECAR-12).
+
+#[cfg(desktop)]
+mod desktop {
+    use std::{
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    use serde::Serialize;
+
+    /// Bundled extension UUID (also the key in `metadata.json`).
+    pub const GNOME_EXTENSION_UUID: &str = "vox-halo@addy-47.github.io";
+
+    /// Canonical pill status returned to the frontend (camelCase wire shape).
+    #[derive(Debug, Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct DictationPillStatusDto {
+        pub surface: String,
+        pub gnome_status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub gnome_error: Option<String>,
+    }
+
+    fn data_home() -> PathBuf {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg);
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        PathBuf::from(home).join(".local/share")
+    }
+
+    fn extensions_dir() -> PathBuf {
+        data_home()
+            .join("gnome-shell/extensions")
+            .join(GNOME_EXTENSION_UUID)
+    }
+
+    fn marker_path() -> PathBuf {
+        data_home().join("vox-halo/active")
+    }
+
+    fn is_gnome_wayland() -> bool {
+        let wayland = std::env::var("XDG_SESSION_TYPE")
+            .map(|value| value.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false);
+        let gnome = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .split(':')
+            .any(|token| token.trim().eq_ignore_ascii_case("gnome"));
+        wayland && gnome
+    }
+
+    fn shell_major_version() -> Option<u32> {
+        let output = Command::new("gnome-shell").arg("--version").output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        for token in text.split_whitespace() {
+            if token.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return token.split('.').next()?.parse::<u32>().ok();
+            }
+        }
+        None
+    }
+
+    fn shell_supported() -> Result<(), String> {
+        match shell_major_version() {
+            Some(major) if (46..=49).contains(&major) => Ok(()),
+            Some(major) => Err(format!(
+                "GNOME Shell {major} is not supported (46-49 supported)"
+            )),
+            None => Err("could not determine the GNOME Shell version".to_string()),
+        }
+    }
+
+    fn enabled_extensions() -> Vec<String> {
+        let Ok(output) = Command::new("gsettings")
+            .args(["get", "org.gnome.shell", "enabled-extensions"])
+            .output()
+        else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn set_enabled_extensions(list: &[String]) -> Result<(), String> {
+        let joined = list
+            .iter()
+            .map(|uuid| format!("'{uuid}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let value = format!("[{joined}]");
+        let status = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.shell",
+                "enabled-extensions",
+                value.as_str(),
+            ])
+            .status()
+            .map_err(|e| format!("failed to run gsettings: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("gsettings rejected the enabled-extensions value".to_string())
+        }
+    }
+
+    fn dto(surface: &str, status: &str, error: Option<String>) -> DictationPillStatusDto {
+        DictationPillStatusDto {
+            surface: surface.to_string(),
+            gnome_status: status.to_string(),
+            gnome_error: error,
+        }
+    }
+
+    /// Reports the canonical extension status for the resolved surface.
+    pub fn status(surface: &str) -> DictationPillStatusDto {
+        if !is_gnome_wayland() {
+            return dto(surface, "not_gnome_wayland", None);
+        }
+        if shell_supported().is_err() {
+            return dto(surface, "unsupported_shell", None);
+        }
+        let installed = extensions_dir().join("metadata.json").exists();
+        if !installed {
+            return dto(surface, "not_installed", None);
+        }
+        let enabled = enabled_extensions()
+            .iter()
+            .any(|uuid| uuid == GNOME_EXTENSION_UUID);
+        if !enabled {
+            return dto(surface, "installed_disabled", None);
+        }
+        if marker_path().exists() {
+            return dto(surface, "active", None);
+        }
+        dto(surface, "pending_restart", None)
+    }
+
+    /// Atomically installs (or refreshes) the bundle and enables it.
+    /// Idempotent: safe to call on every GNOME Wayland GUI boot and from the
+    /// Settings repair action. First install lands in `PendingRestart`.
+    pub fn ensure_installed(surface: &str, resource_dir: &Path) -> DictationPillStatusDto {
+        if !is_gnome_wayland() {
+            return status(surface);
+        }
+        if let Err(error) = shell_supported() {
+            return dto(surface, "unsupported_shell", Some(error));
+        }
+        match install_bundle(resource_dir).and_then(|()| enable_extension()) {
+            Ok(()) => status(surface),
+            Err(error) => dto(surface, "error", Some(error)),
+        }
+    }
+
+    /// True when every bundled file already matches the installed copy.
+    /// Boot-time provisioning must not churn the install (or clear the
+    /// active marker) when the bundle is unchanged.
+    fn bundle_matches(src_dir: &Path, dest: &Path) -> bool {
+        ["metadata.json", "extension.js", "stylesheet.css"]
+            .iter()
+            .all(|file| {
+                match (
+                    std::fs::read(src_dir.join(file)),
+                    std::fs::read(dest.join(file)),
+                ) {
+                    (Ok(bundled), Ok(installed)) => bundled == installed,
+                    _ => false,
+                }
+            })
+    }
+
+    fn resolve_bundle_dir(resource_dir: &Path) -> Option<PathBuf> {
+        let candidates = [
+            resource_dir.join("vox-halo"),
+            resource_dir.join("resources/vox-halo"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/vox-halo"),
+        ];
+        candidates
+            .into_iter()
+            .find(|dir| dir.join("metadata.json").exists())
+    }
+
+    fn install_bundle(resource_dir: &Path) -> Result<(), String> {
+        let src_dir = resolve_bundle_dir(resource_dir).ok_or_else(|| {
+            format!(
+                "bundled extension dir missing under {}",
+                resource_dir.display()
+            )
+        })?;
+        let dest = extensions_dir();
+        if bundle_matches(&src_dir, &dest) {
+            log::debug!("[Halo::GNOME] Bundled extension already current; keeping install");
+            return Ok(());
+        }
+        let staging = dest.with_extension("vox-halo-tmp");
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging)
+            .map_err(|e| format!("failed to create extension staging dir: {e}"))?;
+        for file in ["metadata.json", "extension.js", "stylesheet.css"] {
+            let from = src_dir.join(file);
+            if !from.exists() {
+                return Err(format!(
+                    "bundled extension file missing: {}",
+                    from.display()
+                ));
+            }
+            std::fs::copy(&from, staging.join(file))
+                .map_err(|e| format!("failed to copy {file}: {e}"))?;
+        }
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)
+                .map_err(|e| format!("failed to remove previous extension dir: {e}"))?;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create extensions dir: {e}"))?;
+        }
+        std::fs::rename(&staging, &dest)
+            .map_err(|e| format!("failed to activate extension dir: {e}"))?;
+        // A fresh bundle is not loaded into the running shell yet.
+        let _ = std::fs::remove_file(marker_path());
+        Ok(())
+    }
+
+    fn enable_extension() -> Result<(), String> {
+        let mut list = enabled_extensions();
+        if !list.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID) {
+            list.push(GNOME_EXTENSION_UUID.to_string());
+            set_enabled_extensions(&list)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(desktop)]
+pub use desktop::*;
+
+#[cfg(not(desktop))]
+mod stub {
+    use std::path::Path;
+
+    use serde::Serialize;
+
+    #[derive(Debug, Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct DictationPillStatusDto {
+        pub surface: String,
+        pub gnome_status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub gnome_error: Option<String>,
+    }
+
+    pub fn status(surface: &str) -> DictationPillStatusDto {
+        DictationPillStatusDto {
+            surface: surface.to_string(),
+            gnome_status: "not_gnome_wayland".to_string(),
+            gnome_error: None,
+        }
+    }
+
+    pub fn ensure_installed(surface: &str, _resource_dir: &Path) -> DictationPillStatusDto {
+        status(surface)
+    }
+}
+
+#[cfg(not(desktop))]
+pub use stub::*;

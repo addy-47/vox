@@ -256,10 +256,12 @@ impl ModelManager {
             let archive_type_clone = archive_type.clone();
             let extract_dest_clone = extract_dest.clone();
 
-            let extract_res = self.runtime_handle.spawn_blocking(move || {
-                Self::do_extract(&temp_path_clone, &archive_type_clone, &extract_dest_clone)
-            })
-            .await;
+            let extract_res = self
+                .runtime_handle
+                .spawn_blocking(move || {
+                    Self::do_extract(&temp_path_clone, &archive_type_clone, &extract_dest_clone)
+                })
+                .await;
 
             match extract_res {
                 Ok(Ok(_)) => {}

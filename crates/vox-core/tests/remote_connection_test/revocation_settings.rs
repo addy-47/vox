@@ -288,4 +288,3 @@ async fn remote_connection_settings_toggle_round_trip() {
         Some(device_id.to_string())
     );
 }
-

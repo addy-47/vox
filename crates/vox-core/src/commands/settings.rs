@@ -1,20 +1,17 @@
 use std::sync::{atomic::Ordering, Arc};
 
-
 use crate::config::{
-        apply_model_parameter_mutation, apply_setting_mutation, apply_settings_patch_tree,
-        build_settings_contract, dispatch_worker_command, get_setting_reload_policy,
-        handle_setting_side_effects, is_secret_key, request_engine_restart,
-        schedule_debounced_save, supported_keys_for_domain, SettingReloadPolicy, SettingsContract,
-        VoxSettings,
-    };
+    apply_model_parameter_mutation, apply_setting_mutation, apply_settings_patch_tree,
+    build_settings_contract, dispatch_worker_command, get_setting_reload_policy,
+    handle_setting_side_effects, is_secret_key, request_engine_restart, schedule_debounced_save,
+    supported_keys_for_domain, SettingReloadPolicy, SettingsContract, VoxSettings,
+};
 use crate::core::{
-        error::VoxIpcError,
-        events::{IpcEvent, HaloWindowAction},
-        state::AppState,
-    };
+    error::VoxIpcError,
+    events::{HaloWindowAction, IpcEvent},
+    state::AppState,
+};
 use crate::services::tts::auth::redact_secret;
-
 
 /// Initial boot payload returned to the frontend during application initialization.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -48,9 +45,7 @@ pub struct ResetSettingsResult {
 }
 
 /// Queries the active engine restart status.
-pub async fn get_restart_status(
-    state: &Arc<AppState>,
-) -> Result<RestartStatusDto, VoxIpcError> {
+pub async fn get_restart_status(state: &Arc<AppState>) -> Result<RestartStatusDto, VoxIpcError> {
     let in_flight = state.restart_in_flight.load(Ordering::Relaxed);
     let requested = state.restart_requested.load(Ordering::Relaxed);
     let restarting = in_flight || requested;
@@ -71,7 +66,7 @@ pub async fn get_restart_status(
 }
 
 /// Called by the frontend on mount to load initial settings snapshot and model paths.
-pub async fn get_settings(state: &Arc<AppState>, ) -> Result<BootState, VoxIpcError> {
+pub async fn get_settings(state: &Arc<AppState>) -> Result<BootState, VoxIpcError> {
     let settings = state
         .settings
         .read()
@@ -120,12 +115,12 @@ fn redact_setting_value(domain: &str, key: &str, value: &serde_json::Value) -> s
 }
 
 /// Generic settings update command.
-pub async fn update_setting(state: &Arc<AppState>,
+pub async fn update_setting(
+    state: &Arc<AppState>,
     domain: String,
     key: String,
     value: serde_json::Value,
 ) -> Result<SettingUpdateResult, VoxIpcError> {
-
     if domain == "model_parameters" {
         apply_model_parameter_mutation(state, &key, &value)
             .await
@@ -171,7 +166,9 @@ pub async fn update_setting(state: &Arc<AppState>,
 
     let policy = get_setting_reload_policy(&domain, &key);
     handle_setting_side_effects(state, &domain, &key, &value).await;
-    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
+    state
+        .event_sink
+        .halo_window_action(HaloWindowAction::UpdateMenu);
 
     if policy == SettingReloadPolicy::WorkerCommand {
         dispatch_worker_command(state, &domain, &key, &value).await;
@@ -219,7 +216,8 @@ pub async fn update_setting(state: &Arc<AppState>,
 }
 
 /// Updates the client-local appearance (theme, preset, accents, and backgrounds).
-pub async fn set_appearance(state: &Arc<AppState>,
+pub async fn set_appearance(
+    state: &Arc<AppState>,
     theme: Option<String>,
     preset: Option<String>,
     dark_accent: Option<String>,
@@ -227,7 +225,6 @@ pub async fn set_appearance(state: &Arc<AppState>,
     dark_bg: Option<String>,
     light_bg: Option<String>,
 ) -> Result<SettingUpdateResult, VoxIpcError> {
-
     {
         if let Some(ref da) = dark_accent {
             if !crate::config::mutation::is_valid_hex_color(da) {
@@ -297,10 +294,10 @@ pub async fn set_appearance(state: &Arc<AppState>,
 }
 
 /// Applies a batched settings patch atomically.
-pub async fn apply_settings_patch(state: &Arc<AppState>,
+pub async fn apply_settings_patch(
+    state: &Arc<AppState>,
     patch: serde_json::Value,
 ) -> Result<SettingUpdateResult, VoxIpcError> {
-
     // Acquire the settings write lock once and apply the whole patch in memory.
     let changed = {
         let mut settings = state
@@ -320,7 +317,9 @@ pub async fn apply_settings_patch(state: &Arc<AppState>,
             .cloned()
             .unwrap_or(serde_json::Value::Null);
         handle_setting_side_effects(state, domain, key, &value).await;
-        state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
+        state
+            .event_sink
+            .halo_window_action(HaloWindowAction::UpdateMenu);
 
         let policy = get_setting_reload_policy(domain, key);
         if policy == SettingReloadPolicy::WorkerCommand {
@@ -361,9 +360,7 @@ pub async fn apply_settings_patch(state: &Arc<AppState>,
 }
 
 /// Resets all settings to system defaults.
-pub async fn reset_settings(state: &Arc<AppState>,
-) -> Result<ResetSettingsResult, VoxIpcError> {
-
+pub async fn reset_settings(state: &Arc<AppState>) -> Result<ResetSettingsResult, VoxIpcError> {
     let defaults = VoxSettings::default();
     {
         let mut settings = state
@@ -374,27 +371,36 @@ pub async fn reset_settings(state: &Arc<AppState>,
     }
 
     // Push subsystems that inspect live settings back into sync with defaults
-    handle_setting_side_effects(state,
+    handle_setting_side_effects(
+        state,
         "memory",
         "private_mode",
         &serde_json::json!(defaults.memory.private_mode),
     )
     .await;
-    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
-    handle_setting_side_effects(state,
+    state
+        .event_sink
+        .halo_window_action(HaloWindowAction::UpdateMenu);
+    handle_setting_side_effects(
+        state,
         "memory",
         "context_retrieval_enabled",
         &serde_json::json!(defaults.memory.context_retrieval_enabled),
     )
     .await;
-    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
-    handle_setting_side_effects(state,
+    state
+        .event_sink
+        .halo_window_action(HaloWindowAction::UpdateMenu);
+    handle_setting_side_effects(
+        state,
         "interaction",
         "web_search_enabled",
         &serde_json::json!(defaults.interaction.web_search_enabled),
     )
     .await;
-    state.event_sink.halo_window_action(HaloWindowAction::UpdateMenu);
+    state
+        .event_sink
+        .halo_window_action(HaloWindowAction::UpdateMenu);
 
     if let Err(e) = state.event_sink.emit(IpcEvent::SettingsUpdated) {
         log::warn!(
@@ -405,8 +411,7 @@ pub async fn reset_settings(state: &Arc<AppState>,
 
     schedule_debounced_save(Arc::clone(state)).await;
 
-    let restart_scheduled =
-        request_engine_restart(state, "reset_settings -> defaults");
+    let restart_scheduled = request_engine_restart(state, "reset_settings -> defaults");
 
     Ok(ResetSettingsResult {
         settings: defaults,

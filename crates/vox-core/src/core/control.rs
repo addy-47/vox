@@ -6,11 +6,7 @@ use tokio::sync::{mpsc::UnboundedSender, Notify};
 
 use crate::{
     commands::gateway::CommandGateway,
-    core::{
-        error::VoxIpcError,
-        events::HotkeyAction,
-        state::AppState,
-    },
+    core::{error::VoxIpcError, events::HotkeyAction, state::AppState},
 };
 
 /// Camel-to-snake renames inside nested `provider` configs.
@@ -199,8 +195,7 @@ async fn handle_connection<R, W>(
 {
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        let (response, shutdown_requested) =
-            dispatch_line(&line, &state, &hotkey_tx).await;
+        let (response, shutdown_requested) = dispatch_line(&line, &state, &hotkey_tx).await;
         let encoded = match serde_json::to_string(&response) {
             Ok(encoded) => encoded,
             Err(e) => {
@@ -208,7 +203,11 @@ async fn handle_connection<R, W>(
                 continue;
             }
         };
-        if writer.write_all(format!("{encoded}\n").as_bytes()).await.is_err() {
+        if writer
+            .write_all(format!("{encoded}\n").as_bytes())
+            .await
+            .is_err()
+        {
             break;
         }
         if shutdown_requested {
@@ -331,7 +330,10 @@ fn translate_args(command: &str, args: &serde_json::Value) -> serde_json::Value 
             None,
         ),
         "save_personal_memory" => (
-            &[("expectedVersion", "expected_version"), ("projectId", "project_id")],
+            &[
+                ("expectedVersion", "expected_version"),
+                ("projectId", "project_id"),
+            ],
             None,
         ),
         "get_observations" => (
@@ -341,11 +343,12 @@ fn translate_args(command: &str, args: &serde_json::Value) -> serde_json::Value 
             ],
             None,
         ),
-        "get_personal_memory" | "consolidate_personal_memory"
-        | "regenerate_personal_memory" | "get_personal_memory_versions"
-        | "set_active_personal_memory_version" | "get_memory_revisions" => {
-            (&[("projectId", "project_id")], None)
-        }
+        "get_personal_memory"
+        | "consolidate_personal_memory"
+        | "regenerate_personal_memory"
+        | "get_personal_memory_versions"
+        | "set_active_personal_memory_version"
+        | "get_memory_revisions" => (&[("projectId", "project_id")], None),
         "get_provider_caps" => (&[("providerId", "provider_id")], None),
         "toggle_model_favorite" => (&[("modelId", "model_id")], None),
         "probe_provider_target" => (
@@ -360,7 +363,9 @@ fn translate_args(command: &str, args: &serde_json::Value) -> serde_json::Value 
             &[("modelId", "model_id"), ("targetCap", "target_cap")],
             None,
         ),
-        "synthesize_voice_preview" | "toggle_voice_favorite" | "record_voice_used"
+        "synthesize_voice_preview"
+        | "toggle_voice_favorite"
+        | "record_voice_used"
         | "set_active_voice" => (&[("voiceId", "voice_id")], None),
         // NotificationFilter { ids, group_key, category, action_type }
         // (persistence/notifications.rs); nested under `filter`.

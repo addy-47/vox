@@ -1,35 +1,31 @@
 use std::sync::Arc;
 
-
 use crate::core::{
-        defaults::DEFAULT_LLM_CONTEXT_WINDOW,
-        error::VoxIpcError,
-        events::{AlertSink, EventSink, IpcEvent, Severity},
-        state::AppState,
-    };
+    defaults::DEFAULT_LLM_CONTEXT_WINDOW,
+    error::VoxIpcError,
+    events::{AlertSink, EventSink, IpcEvent, Severity},
+    state::AppState,
+};
 use crate::persistence::{
-        fetch_all_observations, fetch_ingestion_aggregate_stats, fetch_pending_queue_observations,
-        list_personal_memory_versions,
-        personal_memory::get_personal_memory as db_get_personal_memory,
-        set_active_personal_memory_version as db_set_active_version, IngestionStatsRecord,
-        ObservationRecord, PersonalMemoryRecord, RevisionDecision, VoxDb,
-    };
+    fetch_all_observations, fetch_ingestion_aggregate_stats, fetch_pending_queue_observations,
+    list_personal_memory_versions, personal_memory::get_personal_memory as db_get_personal_memory,
+    set_active_personal_memory_version as db_set_active_version, IngestionStatsRecord,
+    ObservationRecord, PersonalMemoryRecord, RevisionDecision, VoxDb,
+};
 use crate::services::{
-        llm::{
-            actor::create_llm_provider_from_llm_settings, LlmProvider, QWEN_MODEL_DIR,
-            QWEN_MODEL_FILE,
-        },
-        memory::personal::{
-            batch_resolve_memory_revisions as service_batch_resolve_memory_revisions,
-            consolidate_personal_memory as service_consolidate_personal_memory,
-            list_memory_revision_views,
-            regenerate_personal_memory as service_regenerate_personal_memory,
-            save_personal_memory_from_markdown, ConsolidateOutcome, ConsolidationRequest,
-            MemoryRevisionError, MemoryRevisionView,
-        },
-        notifications::{notify, Action, NotificationCategory, NotificationParams},
-    };
-
+    llm::{
+        actor::create_llm_provider_from_llm_settings, LlmProvider, QWEN_MODEL_DIR, QWEN_MODEL_FILE,
+    },
+    memory::personal::{
+        batch_resolve_memory_revisions as service_batch_resolve_memory_revisions,
+        consolidate_personal_memory as service_consolidate_personal_memory,
+        list_memory_revision_views,
+        regenerate_personal_memory as service_regenerate_personal_memory,
+        save_personal_memory_from_markdown, ConsolidateOutcome, ConsolidationRequest,
+        MemoryRevisionError, MemoryRevisionView,
+    },
+    notifications::{notify, Action, NotificationCategory, NotificationParams},
+};
 
 /// Retrieves the active Personal Memory rendered as Markdown.
 pub async fn get_personal_memory(
@@ -110,13 +106,22 @@ pub async fn consolidate_personal_memory(
         Ok(outcome) => outcome,
         Err(e) => {
             log::error!("[IPC::Memory] consolidate_personal_memory failed: {}", e);
-            notify_consolidation_failure(&state.event_sink, &state.alert_sink, &state.db, &e.to_string()).await;
+            notify_consolidation_failure(
+                &state.event_sink,
+                &state.alert_sink,
+                &state.db,
+                &e.to_string(),
+            )
+            .await;
             return Err(VoxIpcError::Engine(e.to_string()));
         }
     };
 
     if let ConsolidateOutcome::Completed { record } = &outcome {
-        if let Err(e) = state.event_sink.emit(IpcEvent::PersonalMemoryUpdated(record.clone())) {
+        if let Err(e) = state
+            .event_sink
+            .emit(IpcEvent::PersonalMemoryUpdated(record.clone()))
+        {
             log::warn!("[IPC::Memory] Failed to emit PersonalMemoryUpdated: {}", e);
         }
     }
@@ -329,10 +334,7 @@ pub async fn regenerate_personal_memory(
 }
 
 /// Emits the `personal_memory_updated` event.
-fn emit_memory_updated(
-    event_sink: &Arc<dyn EventSink>,
-    record: PersonalMemoryRecord,
-) {
+fn emit_memory_updated(event_sink: &Arc<dyn EventSink>, record: PersonalMemoryRecord) {
     if let Err(e) = event_sink.emit(IpcEvent::PersonalMemoryUpdated(record)) {
         log::warn!("[IPC::Memory] Failed to emit PersonalMemoryUpdated: {}", e);
     }

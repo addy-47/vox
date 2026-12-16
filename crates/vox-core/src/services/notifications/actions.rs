@@ -4,10 +4,7 @@ use anyhow::{anyhow, Result};
 
 use super::ActionPayload;
 use crate::{
-    core::{
-        events::IpcEvent,
-        state::AppState,
-    },
+    core::{events::IpcEvent, state::AppState},
     persistence::notifications::{fetch_notification_by_id, resolve_notification_in_place},
     services::memory::{
         compaction::coordinator::CompactionCoordinator, scheduler::run_consolidation_once,
@@ -16,10 +13,7 @@ use crate::{
 
 /// Executes the backend remediation action associated with an interactive notification.
 /// On completion, updates the interactive task card in-place to resolved state without duplicating cards.
-pub async fn execute_notification_action(
-    state: &Arc<AppState>,
-    id: &str,
-) -> Result<()> {
+pub async fn execute_notification_action(state: &Arc<AppState>, id: &str) -> Result<()> {
     let conn = state.db.connect()?;
     let record = fetch_notification_by_id(&conn, id)
         .await?
@@ -174,7 +168,10 @@ pub async fn execute_notification_action(
             if let Ok(Some(updated)) =
                 resolve_notification_in_place(&conn, id, "resolved", Some(&msg)).await
             {
-                if let Err(e) = state.event_sink.emit(IpcEvent::NotificationUpdated(updated)) {
+                if let Err(e) = state
+                    .event_sink
+                    .emit(IpcEvent::NotificationUpdated(updated))
+                {
                     log::error!(
                         "[Notifications::Action] Failed to emit notification update: {}",
                         e

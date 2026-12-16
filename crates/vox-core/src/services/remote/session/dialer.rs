@@ -45,7 +45,8 @@ pub(crate) async fn drive_noise_handshake(
     host_public_key: &[u8],
     paths: &crate::utils::paths::VoxPaths,
 ) -> Result<SenderIdentity, LinkError> {
-    let key_store = KeyStore::default_path(paths).map_err(|e| LinkError::Transport(e.to_string()))?;
+    let key_store =
+        KeyStore::default_path(paths).map_err(|e| LinkError::Transport(e.to_string()))?;
     let device_key = key_store
         .load_or_create()
         .map_err(|e| LinkError::Transport(e.to_string()))?;
@@ -268,14 +269,14 @@ pub async fn dial_and_connect(
         .ok_or_else(|| LinkError::Transport("paths not configured".to_string()))?;
     let (ws_link, local_identity, chosen_candidate) =
         perform_dial_handshake(&host_device, address, &paths_arc)
-        .await
-        .map_err(|e| {
-            if !was_reconnecting {
-                let kind = classify_dial_error(&e.to_string());
-                manager.set_state(RemoteLinkState::failed(format!("Dial failed: {e}"), kind));
-            }
-            e
-        })?;
+            .await
+            .map_err(|e| {
+                if !was_reconnecting {
+                    let kind = classify_dial_error(&e.to_string());
+                    manager.set_state(RemoteLinkState::failed(format!("Dial failed: {e}"), kind));
+                }
+                e
+            })?;
 
     *manager.active_host_addr.write() = Some(chosen_candidate.clone());
 

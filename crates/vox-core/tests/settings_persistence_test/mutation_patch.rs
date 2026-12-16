@@ -104,14 +104,14 @@ fn setting_mutation_recognises_every_live_domain_key() {
         "vad.threshold should be recognized"
     );
     assert!(
-        apply_setting_mutation(
+        !apply_setting_mutation(
             &mut settings,
             "vad",
             "ptt_noise_gate",
             &serde_json::json!(0.04)
         )
-        .expect("vad.ptt_noise_gate mutation failed"),
-        "vad.ptt_noise_gate should be recognized"
+        .expect("legacy vad.ptt_noise_gate mutation must resolve as unknown"),
+        "vad.ptt_noise_gate was removed under ZBC and must be rejected"
     );
     assert!(
         apply_setting_mutation(
@@ -416,4 +416,3 @@ fn patch_tree_failure_leaves_settings_untouched() {
 // ============================================================================
 // Subtest 12: Remote Settings Domain Contract & Mutation
 // ============================================================================
-

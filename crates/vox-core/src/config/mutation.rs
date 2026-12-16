@@ -21,7 +21,6 @@ pub fn supported_keys_for_domain(domain: &str) -> &'static [&'static str] {
         ],
         "vad" => &[
             "threshold",
-            "ptt_noise_gate",
             "silence_duration_ms",
             "speech_onset_ms",
             "vad_backend",
@@ -227,10 +226,6 @@ fn apply_vad_mutation(
                 return Err("threshold must be between 0.0 and 1.0".to_string());
             }
             settings.vad.threshold = threshold;
-        }
-        "ptt_noise_gate" => {
-            settings.vad.ptt_noise_gate =
-                value.as_f64().ok_or("ptt_noise_gate must be a number")? as f32;
         }
         "silence_duration_ms" => {
             let duration = value

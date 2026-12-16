@@ -823,4 +823,3 @@ async fn mid_loop_critical_budget_triggers_compaction_while_preserving_active_tu
 // ============================================================================
 // Section 13: Domain 4 — Two-Phase Mid-Work Interruption, Step Steering & Architectural Clean Boundaries
 // ============================================================================
-

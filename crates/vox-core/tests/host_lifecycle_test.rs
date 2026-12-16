@@ -24,9 +24,7 @@ use common::harness::{boot_runtime_test, TestPorts};
 /// `<root>/run` runtime dir; no env/XDG races between boots in one process).
 fn temp_paths() -> (tempfile::TempDir, Arc<VoxPaths>) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     (dir, Arc::new(paths))
 }
 
@@ -160,7 +158,10 @@ async fn exclusive_boot_succeeds_after_prior_runtime_dropped() {
         )
         .await
         .expect("first Exclusive boot must succeed");
-        assert!(paths.pid.exists(), "Exclusive boot must create the pid file");
+        assert!(
+            paths.pid.exists(),
+            "Exclusive boot must create the pid file"
+        );
         drop(first);
     }
 

@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-
 use super::{INACTIVITY_PAUSED_TIMEOUT, INACTIVITY_READY_TIMEOUT};
 use crate::{
     core::{

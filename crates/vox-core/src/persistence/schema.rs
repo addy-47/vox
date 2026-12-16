@@ -246,7 +246,10 @@ const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
 ];
 
 /// Initializes the database schema to the current version and seeds initial static assets.
-pub async fn run_migrations(conn: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
+pub async fn run_migrations(
+    conn: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<()> {
     let current_version: u32 = {
         let mut rows = conn.query("PRAGMA user_version;", ()).await?;
         if let Some(row) = rows.next().await? {

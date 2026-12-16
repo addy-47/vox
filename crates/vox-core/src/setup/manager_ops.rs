@@ -5,14 +5,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-
 use crate::{
     core::state::AppState,
     setup::{
         manifest::{ModelEntry, VerifiedMarker, VoxManifest},
         model_manager::ModelManager,
     },
-    };
+};
 
 pub async fn ensure_manifest_loaded(state: &AppState) -> Result<(), String> {
     {

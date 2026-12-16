@@ -18,7 +18,7 @@ use crate::{
             SUPERTONIC_MODEL_DIR, ZIPVOICE_MODEL_DIR,
         },
     },
-    };
+};
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(untagged)]

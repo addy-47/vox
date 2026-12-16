@@ -29,4 +29,3 @@ use vox_core::{
     pipeline::dictation::DictationOutputMode,
     services::vad::VadBackendOption,
 };
-

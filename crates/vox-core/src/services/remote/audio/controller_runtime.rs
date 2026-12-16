@@ -22,24 +22,22 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use tokio::sync::RwLock as AsyncRwLock;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-        services::{
-        audio::{
-            device::{resolve_audio_host, resolve_output_device_and_config, AudioStream},
-            resampler::upsample_2x_into,
-            SharedRingProducer, PLAYBACK_BUFFER_SAMPLES,
-        },
-        remote::{
-            audio::sender::NetworkAudioSender,
-            link::RemoteLink,
-            protocol::{framing::AudioPayload, messages::AudioControlMessage},
-        },
-        vad::{
-            create_vad_instance_from_settings,
-            factory::VadInitOutput,
-            providers::{EarshotVadEngine, VadBackend, VadEngine},
-            PreRollBuffer, VadBackendOption, VadSettings, VAD_CHUNK_SIZE, VAD_PRE_ROLL_CAPACITY,
-        },
+use crate::services::{
+    audio::{
+        device::{resolve_audio_host, resolve_output_device_and_config, AudioStream},
+        resampler::upsample_2x_into,
+        SharedRingProducer, PLAYBACK_BUFFER_SAMPLES,
+    },
+    remote::{
+        audio::sender::NetworkAudioSender,
+        link::RemoteLink,
+        protocol::{framing::AudioPayload, messages::AudioControlMessage},
+    },
+    vad::{
+        create_vad_instance_from_settings,
+        factory::VadInitOutput,
+        providers::{EarshotVadEngine, VadBackend, VadEngine},
+        PreRollBuffer, VadBackendOption, VadSettings, VAD_CHUNK_SIZE, VAD_PRE_ROLL_CAPACITY,
     },
 };
 

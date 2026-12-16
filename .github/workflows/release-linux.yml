@@ -47,6 +47,7 @@ jobs:
             apt-utils \
             libasound2-dev \
             libssl-dev \
+            libgtk-layer-shell0 \
             pkg-config
 
       - name: Set up Rust

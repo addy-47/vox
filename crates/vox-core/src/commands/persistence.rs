@@ -1,26 +1,23 @@
 use std::sync::Arc;
 
-
 use crate::core::{
-        error::VoxIpcError,
-        events::{ArtifactDocument, IpcEvent, SessionArtifactSummary},
-        state::AppState,
-    };
+    error::VoxIpcError,
+    events::{ArtifactDocument, IpcEvent, SessionArtifactSummary},
+    state::AppState,
+};
 use crate::persistence::{
-        artifacts::{fetch_artifact_by_id, fetch_session_artifacts},
-        sessions::{
-            delete_session as delete_session_row, fetch_sessions, fetch_turns,
-            search_history as db_search_history, update_session_metadata,
-        },
-    };
+    artifacts::{fetch_artifact_by_id, fetch_session_artifacts},
+    sessions::{
+        delete_session as delete_session_row, fetch_sessions, fetch_turns,
+        search_history as db_search_history, update_session_metadata,
+    },
+};
 
-pub use crate::persistence::sessions::{HistorySearchHit, SessionRow, TurnRow};
 pub use crate::commands::pipeline::ContinueSessionResult;
+pub use crate::persistence::sessions::{HistorySearchHit, SessionRow, TurnRow};
 
 /// Retrieves the cached dictation transcript history (halo ephemeral buffer).
-pub async fn get_transcript_history(
-    state: &Arc<AppState>,
-) -> Result<Vec<String>, VoxIpcError> {
+pub async fn get_transcript_history(state: &Arc<AppState>) -> Result<Vec<String>, VoxIpcError> {
     let file_path = state.paths.dictation_history_file();
     if !file_path.exists() {
         return Ok(Vec::new());
@@ -222,7 +219,10 @@ pub async fn read_artifact(
         .map_err(|e| VoxIpcError::Database(e.to_string()))?
         .ok_or_else(|| VoxIpcError::NotFound(format!("Artifact {} not found", artifact_id)))?;
 
-    let path = state.paths.brain_artifacts_dir(summary.session_id).join(&summary.filename);
+    let path = state
+        .paths
+        .brain_artifacts_dir(summary.session_id)
+        .join(&summary.filename);
     let _guard = state.file_locks.read_lock(&path).await;
     let content = tokio::fs::read_to_string(&path).await?;
 

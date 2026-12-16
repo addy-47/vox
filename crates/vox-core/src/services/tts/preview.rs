@@ -410,13 +410,15 @@ async fn synthesize_for_provider(
 
 /// Locates a voice's own reference audio when its family ships or stores one.
 fn find_reference_clip(voice_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<PathBuf> {
-    let zipvoice_clip = paths.model_dir("tts/zipvoice/voices")
+    let zipvoice_clip = paths
+        .model_dir("tts/zipvoice/voices")
         .join(voice_id)
         .join("clip.wav");
     if zipvoice_clip.exists() {
         return Some(zipvoice_clip);
     }
-    let zipvoice_fp32_clip = paths.model_dir("tts/zipvoice-fp32/voices")
+    let zipvoice_fp32_clip = paths
+        .model_dir("tts/zipvoice-fp32/voices")
         .join(voice_id)
         .join("clip.wav");
     if zipvoice_fp32_clip.exists() {
@@ -425,7 +427,8 @@ fn find_reference_clip(voice_id: &str, paths: &crate::utils::paths::VoxPaths) ->
     let clean_chatterbox_id = voice_id
         .strip_prefix("chatterbox_voice_")
         .unwrap_or(voice_id);
-    let chatterbox_source = paths.model_dir("tts/chatterbox/voices")
+    let chatterbox_source = paths
+        .model_dir("tts/chatterbox/voices")
         .join(clean_chatterbox_id)
         .join("source.wav");
     if chatterbox_source.exists() {
@@ -435,7 +438,9 @@ fn find_reference_clip(voice_id: &str, paths: &crate::utils::paths::VoxPaths) ->
     if custom_voice_source.exists() {
         return Some(custom_voice_source);
     }
-    let bundled_clip = paths.model_dir("tts/previews").join(format!("{}.wav", voice_id));
+    let bundled_clip = paths
+        .model_dir("tts/previews")
+        .join(format!("{}.wav", voice_id));
     if bundled_clip.exists() {
         return Some(bundled_clip);
     }

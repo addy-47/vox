@@ -122,7 +122,10 @@ impl KokoroEngine {
         );
 
         Ok(Self {
-            models_dir: model_path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+            models_dir: model_path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default(),
             tts: Mutex::new(tts),
             speed: AtomicF32::new(speed.clamp(Self::SPEED_RANGE.min, Self::SPEED_RANGE.max)),
             voice: AtomicI32::new(clamped_voice),
@@ -194,9 +197,12 @@ impl TtsProvider for KokoroEngine {
                 log::warn!("[Kokoro] Failed to emit error event: {}", e);
             }
             let speed = self.speed.load(Ordering::Relaxed);
-            return self
-                .devanagari
-                .synthesize(text, ctx, &self.models_dir.join(SUPERTONIC_MODEL_DIR), speed);
+            return self.devanagari.synthesize(
+                text,
+                ctx,
+                &self.models_dir.join(SUPERTONIC_MODEL_DIR),
+                speed,
+            );
         }
 
         let sid = self.voice.load(Ordering::Relaxed);

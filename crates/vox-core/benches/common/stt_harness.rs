@@ -15,7 +15,9 @@ use vox_core::{
     core::events::{InteractionMode, VoxEvent},
     services::{
         stt::{
-            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{
+                spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand,
+            },
             SttProvider,
         },
         vad::{
@@ -60,10 +62,9 @@ pub fn benchmark_streaming_provider(
 
     let partials_counter = Arc::new(AtomicUsize::new(0));
     let partials_clone = Arc::clone(&partials_counter);
-    let partial_emitter =
-        Some(Arc::new(move |_turn_id: u32, _owner, _text: String| {
-            partials_clone.fetch_add(1, Ordering::Relaxed);
-        }) as PartialEmitter);
+    let partial_emitter = Some(Arc::new(move |_turn_id: u32, _owner, _text: String| {
+        partials_clone.fetch_add(1, Ordering::Relaxed);
+    }) as PartialEmitter);
 
     let channels = SttActorChannels {
         rx: stt_rx,
@@ -86,7 +87,6 @@ pub fn benchmark_streaming_provider(
             vox_core::utils::paths::HostPathsConfig::from_env(),
         )),
         initial_threshold: 0.3,
-        initial_noise_gate: 0.001,
         initial_silence_duration_ms: 800,
         initial_speech_onset_ms: 32,
         initial_mode: InteractionMode::Passive,
@@ -117,10 +117,20 @@ pub fn benchmark_streaming_provider(
         )),
     };
 
-    let earshot_engine =
-        vox_core::services::vad::earshot_vad::EarshotVadEngine::new(vad_config.initial_threshold)
-            .expect("Failed to create EarshotVadEngine");
-    let vad_backend = vox_core::services::vad::VadBackend::Earshot(earshot_engine);
+    let silero_model_path = vad_config
+        .paths
+        .models
+        .join(vox_core::services::vad::MODEL_DIR_VAD)
+        .join(vox_core::services::vad::MODEL_FILE_VAD_SILERO);
+    let silero_engine = vox_core::services::vad::silero_onnx::SileroVadEngine::new(
+        &silero_model_path,
+        vad_config.initial_threshold,
+        0.064,
+        0.032,
+        30.0,
+    )
+    .expect("Failed to create SileroVadEngine");
+    let vad_backend = vox_core::services::vad::VadBackend::Silero(silero_engine);
 
     let vad_handle = std::thread::Builder::new()
         .name("bench-vad-actor".to_string())

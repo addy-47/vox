@@ -20,11 +20,16 @@ async fn uncompacted_session_notification_is_created_as_a_pending_card() {
         let conn = state.db.connect().unwrap();
         let session_id = 9105;
 
-        let _notif_id =
-            CompactionCoordinator::notify_uncompacted_session(&state.event_sink, &state.alert_sink, &state.db, session_id, 15)
-                .await
-                .unwrap()
-                .expect("Must emit notification ID");
+        let _notif_id = CompactionCoordinator::notify_uncompacted_session(
+            &state.event_sink,
+            &state.alert_sink,
+            &state.db,
+            session_id,
+            15,
+        )
+        .await
+        .unwrap()
+        .expect("Must emit notification ID");
 
         let group_key = format!("session_compaction:{}", session_id);
         let card = find_notification_by_group(&conn, &group_key)
@@ -60,11 +65,16 @@ async fn compaction_card_is_resolved_in_place_on_completion() {
         let conn = state.db.connect().unwrap();
         let session_id = 9105;
 
-        let notif_id =
-            CompactionCoordinator::notify_uncompacted_session(&state.event_sink, &state.alert_sink, &state.db, session_id, 15)
-                .await
-                .unwrap()
-                .expect("Must emit notification ID");
+        let notif_id = CompactionCoordinator::notify_uncompacted_session(
+            &state.event_sink,
+            &state.alert_sink,
+            &state.db,
+            session_id,
+            15,
+        )
+        .await
+        .unwrap()
+        .expect("Must emit notification ID");
 
         let resolved = vox_core::persistence::notifications::resolve_notification_in_place(
             &conn,
@@ -86,4 +96,3 @@ async fn compaction_card_is_resolved_in_place_on_completion() {
     .await
     .expect("compaction_card_is_resolved_in_place_on_completion timed out");
 }
-

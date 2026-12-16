@@ -49,7 +49,6 @@ use vox_core::{
     },
 };
 
-
 const DEADLINE: Duration = Duration::from_secs(10);
 
 struct Rig {
@@ -70,7 +69,7 @@ impl Rig {
     async fn new() -> Self {
         Self::new_with_backend(|_paths| {
             common::harness::create_test_vad_backend(
-                vox_core::services::vad::VadBackendOption::Earshot,
+                vox_core::services::vad::VadBackendOption::SileroVad,
                 vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
             )
         })
@@ -82,7 +81,9 @@ impl Rig {
     /// rig's own paths/models root (explicit-root helper), never from
     /// ambient env a previous rig's guard drop may have poisoned.
     async fn new_with_backend(
-        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+        make_backend: impl FnOnce(
+            &vox_core::utils::paths::VoxPaths,
+        ) -> vox_core::services::vad::VadBackend,
     ) -> Self {
         Self::build(make_backend, None).await
     }
@@ -91,21 +92,23 @@ impl Rig {
     /// (retained on the rig so lifecycle-card seams can assert on the
     /// recorded call sequence after boot).
     async fn new_with_alert_sink(
-        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+        make_backend: impl FnOnce(
+            &vox_core::utils::paths::VoxPaths,
+        ) -> vox_core::services::vad::VadBackend,
         alert_sink: Arc<common::harness::MockAlertSink>,
     ) -> Self {
         Self::build(make_backend, Some(alert_sink)).await
     }
 
     async fn build(
-        make_backend: impl FnOnce(&vox_core::utils::paths::VoxPaths) -> vox_core::services::vad::VadBackend,
+        make_backend: impl FnOnce(
+            &vox_core::utils::paths::VoxPaths,
+        ) -> vox_core::services::vad::VadBackend,
         alert_sink: Option<Arc<common::harness::MockAlertSink>>,
     ) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (ports, state) = match alert_sink {
-            Some(sink) => {
-                common::harness::get_test_app_and_state_with_alert_sink(sink).await
-            }
+            Some(sink) => common::harness::get_test_app_and_state_with_alert_sink(sink).await,
             None => common::harness::get_test_app_and_state().await,
         };
         let alert_sink = ports.alert_sink.clone();
@@ -114,7 +117,6 @@ impl Rig {
         let vad_config = VadActorConfig {
             paths: state.paths.clone(),
             initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-            initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
             initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
             initial_mode: InteractionMode::PTT,
@@ -139,7 +141,6 @@ impl Rig {
             event_tx.clone(),
         );
         common::harness::attach_mock_engine_with_llm_vad_to_state(
-
             &state,
             stt_tx,
             vad_cmd_tx.clone(),
@@ -504,8 +505,12 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         // drops sessionless SpeechStart while dictation is in PTT mode,
         // so this scenario must override the PTT mode dictation_mode()
         // just forced (enabled/Stdout/owner/Ready setup stays intact).
-        rig.state.settings.write().unwrap().dictation.interaction_mode =
-            DictationInteractionMode::Passive;
+        rig.state
+            .settings
+            .write()
+            .unwrap()
+            .dictation
+            .interaction_mode = DictationInteractionMode::Passive;
         rig.send(VoxEvent::SpeechStart {
             owner: InteractionOwner::Dictation,
         });
@@ -536,8 +541,12 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
 
         // Restore PTT mode for the following scenarios, which drive
         // PttStart through open_session's PTT-only guard.
-        rig.state.settings.write().unwrap().dictation.interaction_mode =
-            DictationInteractionMode::Ptt;
+        rig.state
+            .settings
+            .write()
+            .unwrap()
+            .dictation
+            .interaction_mode = DictationInteractionMode::Ptt;
     }
 
     // ---------------------------------------------------------------- S11
@@ -715,8 +724,12 @@ async fn validated_speech_reaches_only_the_selected_dispatch_arm() {
         rig.dictation_mode();
         // Same B1-guard boundary as S10: sessionless SpeechStart only
         // allocates in Passive mode, so override dictation_mode()'s PTT.
-        rig.state.settings.write().unwrap().dictation.interaction_mode =
-            DictationInteractionMode::Passive;
+        rig.state
+            .settings
+            .write()
+            .unwrap()
+            .dictation
+            .interaction_mode = DictationInteractionMode::Passive;
         rig.state.pipeline.turn_cancel_token().cancel();
         assert!(
             rig.state.pipeline.turn_cancel_token().is_cancelled(),
@@ -982,8 +995,14 @@ async fn dictation_session_survives_utterance_finalize_until_release() {
     let first_utterance = rig.state.pipeline.peek_utterance_id();
 
     let (turn1, utterance1) = drive_utterance(&mut rig, "first utterance probe").await;
-    assert_eq!(turn1, session_turn, "utterance 1 must belong to the open session");
-    assert_eq!(utterance1, first_utterance, "utterance 1 must carry the armed utterance id");
+    assert_eq!(
+        turn1, session_turn,
+        "utterance 1 must belong to the open session"
+    );
+    assert_eq!(
+        utterance1, first_utterance,
+        "utterance 1 must carry the armed utterance id"
+    );
     assert_eq!(
         rig.state.pipeline.dictation_state(),
         InteractionState::Listening,
@@ -1001,8 +1020,14 @@ async fn dictation_session_survives_utterance_finalize_until_release() {
     );
 
     let (turn2, utterance2) = drive_utterance(&mut rig, "second utterance probe").await;
-    assert_eq!(turn2, session_turn, "utterance 2 must belong to the same session");
-    assert_ne!(utterance2, utterance1, "utterance 2 must carry a fresh utterance id");
+    assert_eq!(
+        turn2, session_turn,
+        "utterance 2 must belong to the same session"
+    );
+    assert_ne!(
+        utterance2, utterance1,
+        "utterance 2 must carry a fresh utterance id"
+    );
     assert!(
         rig.state.pipeline.peek_utterance_id() != utterance2,
         "re-arm after utterance 2 must allocate the next utterance id"
@@ -1201,8 +1226,14 @@ async fn gateway_ptt_stop_during_listening_ends_session_without_rearm() {
     rig.wait_dictation(InteractionState::Thinking, "gateway stop finalize")
         .await;
     let (turn_id, utterance_id) = recv_final(&rig, "gateway stop");
-    assert_eq!(turn_id, session_turn, "Final must belong to the open session");
-    assert_eq!(utterance_id, armed_utterance, "Final must carry the armed utterance");
+    assert_eq!(
+        turn_id, session_turn,
+        "Final must belong to the open session"
+    );
+    assert_eq!(
+        utterance_id, armed_utterance,
+        "Final must carry the armed utterance"
+    );
 
     rig.send(VoxEvent::TranscriptFinal {
         turn_id,
@@ -1479,7 +1510,7 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
     let mut rig = Rig::new_with_alert_sink(
         |_paths| {
             common::harness::create_test_vad_backend(
-                vox_core::services::vad::VadBackendOption::Earshot,
+                vox_core::services::vad::VadBackendOption::SileroVad,
                 vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
             )
         },
@@ -1545,7 +1576,10 @@ async fn lifecycle_card_reshow_targets_newest_id_across_utterances() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let id2 = recorded_shows(&rig.alert_sink)[1];
-    assert!(id2 > id1, "re-show must allocate a newer card id ({id1} -> {id2})");
+    assert!(
+        id2 > id1,
+        "re-show must allocate a newer card id ({id1} -> {id2})"
+    );
 
     drive_partial_until(
         &rig,
@@ -1964,7 +1998,9 @@ async fn awaiting_input_and_remote_connection_gate_dictation_start() {
     );
 
     // Phase 3: detach restores dictation; exactly one turn is consumed.
-    rig.state.remote_manager.set_state(RemoteLinkState::Unpaired);
+    rig.state
+        .remote_manager
+        .set_state(RemoteLinkState::Unpaired);
     rig.state.pipeline.set_state(InteractionState::Ready);
     rig.send(VoxEvent::PttStart {
         owner: InteractionOwner::Dictation,

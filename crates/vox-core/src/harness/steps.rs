@@ -13,7 +13,7 @@ use crate::{
     core::{
         error::{PipelineError, PipelineImpact},
         events::{
-            ActivityEnvelope, ActivityKind, InteractionOwner, EventSink, IpcEvent, PipelineMode,
+            ActivityEnvelope, ActivityKind, EventSink, InteractionOwner, IpcEvent, PipelineMode,
             VoxEvent, ACTIVITY_COMPACTION,
         },
         state::{AppState, AppWindow, InteractionState},

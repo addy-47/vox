@@ -21,8 +21,8 @@ use vox_core::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, InteractionOwner,
-            IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
+            AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, HotkeyAction, HotkeyDriver,
+            InteractionOwner, IpcEvent, TransientAlert, VoxEvent,
         },
         runtime::{BootError, BootOverride, HostMode, RuntimeProfile, VoxRuntime},
         state::{AppWindow, SyncEngineChannels},
@@ -36,7 +36,9 @@ use vox_core::{
         },
         llm::actor::{spawn_llm_worker, LlmCommand},
         stt::{
-            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{
+                spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand,
+            },
             EmbeddedSttProvider, SttProvider,
         },
         tts::{
@@ -471,8 +473,8 @@ pub async fn boot_runtime_test(
     tokio::task::spawn_blocking(move || {
         VoxRuntime::boot(profile, mode, vox_ports, BootOverride::default())
     })
-        .await
-        .expect("runtime boot task panicked")
+    .await
+    .expect("runtime boot task panicked")
 }
 
 /// Boots a real `VoxRuntime` with an explicit ephemeral `BootOverride`,
@@ -488,9 +490,7 @@ pub async fn boot_runtime_test_with_override(
     boot_override: BootOverride,
 ) -> Result<VoxRuntime, BootError> {
     let vox_ports = ports.to_vox_ports(paths);
-    tokio::task::spawn_blocking(move || {
-        VoxRuntime::boot(profile, mode, vox_ports, boot_override)
-    })
+    tokio::task::spawn_blocking(move || VoxRuntime::boot(profile, mode, vox_ports, boot_override))
         .await
         .expect("runtime boot task panicked")
 }
@@ -893,10 +893,7 @@ pub async fn assert_flag_remains_false(
 
 /// Synchronous wrapper around `get_test_app_and_state` for plain `#[test]` functions.
 /// Builds a throwaway current-thread runtime for setup only; test bodies stay runtime-free.
-pub fn get_test_app_and_state_sync() -> (
-    TestPorts,
-    Arc<vox_core::core::state::AppState>,
-) {
+pub fn get_test_app_and_state_sync() -> (TestPorts, Arc<vox_core::core::state::AppState>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -908,10 +905,7 @@ pub fn get_test_app_and_state_sync() -> (
 /// environments. The ports carry the capturing `MockEventSink` that seam
 /// assertions read; the returned `TestPorts` must stay alive for the test
 /// scope so its doubles remain reachable (the state also holds clones).
-pub async fn get_test_app_and_state() -> (
-    TestPorts,
-    Arc<vox_core::core::state::AppState>,
-) {
+pub async fn get_test_app_and_state() -> (TestPorts, Arc<vox_core::core::state::AppState>) {
     let mut ports = make_test_ports();
     let paths = super::paths::resolve_env_paths();
     if let Some(home) = dirs::home_dir() {
@@ -954,10 +948,7 @@ pub async fn get_test_app_and_state() -> (
 /// ownership contract as `get_test_app_and_state`.
 pub async fn get_test_app_and_state_with_alert_sink(
     alert_sink: Arc<MockAlertSink>,
-) -> (
-    TestPorts,
-    Arc<vox_core::core::state::AppState>,
-) {
+) -> (TestPorts, Arc<vox_core::core::state::AppState>) {
     let mut ports = make_test_ports();
     ports.alert_sink = alert_sink;
     let paths = super::paths::resolve_env_paths();
@@ -1400,8 +1391,9 @@ impl AudioSceneRig {
             Some(wired.vad_handle),
         );
 
-        let router_join = vox_core::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
-            .expect("Failed to spawn router thread");
+        let router_join =
+            vox_core::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
+                .expect("Failed to spawn router thread");
 
         Self {
             cap_prod: wired.cap_prod,
@@ -1449,13 +1441,7 @@ impl E2eVoiceRig {
         vad_backend: VadBackend,
         llm_provider: Arc<dyn vox_core::services::llm::LlmProvider>,
     ) -> Self {
-        Self::new_with_kokoro_override(
-            state,
-            vad_config,
-            vad_backend,
-            true,
-            Some(llm_provider),
-        )
+        Self::new_with_kokoro_override(state, vad_config, vad_backend, true, Some(llm_provider))
     }
 
     /// Builds the rig with Kokoro synthesis disabled. Clauses still dispatch to the
@@ -1578,8 +1564,9 @@ impl E2eVoiceRig {
             Some(wired.vad_handle),
         );
 
-        let router_join = vox_core::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
-            .expect("Failed to spawn router thread");
+        let router_join =
+            vox_core::pipeline::router::spawn_router(Arc::clone(&state), vox_event_rx)
+                .expect("Failed to spawn router thread");
 
         Self {
             cap_prod: wired.cap_prod,
@@ -1856,7 +1843,8 @@ pub fn run_scripted_worker(llm_rx: mpsc::Receiver<LlmCommand>, scripted: Arc<Scr
                 scripted.requests.lock().push((turn_id, offers_tools));
 
                 if cancel.is_cancelled() {
-                    let _ = response_tx.send(vox_core::services::llm::actor::LlmResponse::Cancelled);
+                    let _ =
+                        response_tx.send(vox_core::services::llm::actor::LlmResponse::Cancelled);
                     continue;
                 }
 

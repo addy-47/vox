@@ -37,15 +37,13 @@ fn scene_vad_config(
     use vox_core::{
         config::AudioOutputMode,
         core::defaults::{
-            DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
-            DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
+            DEFAULT_VAD_SILENCE_DURATION_MS, DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
         },
     };
 
     vox_core::services::vad::actor::VadActorConfig {
         paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,
         initial_speech_onset_ms: DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,
@@ -135,19 +133,17 @@ impl SceneFixture {
         spawn_persistence_worker_for_state(&state);
 
         let vad_backend = common::harness::create_test_vad_backend(
-            VadBackendOption::Earshot,
+            VadBackendOption::SileroVad,
             vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         );
         let rig = if with_kokoro {
             common::harness::E2eVoiceRig::new(
-
                 Arc::clone(&state),
                 scene_vad_config(state.paths.clone()),
                 vad_backend,
             )
         } else {
             common::harness::E2eVoiceRig::new_without_kokoro(
-
                 Arc::clone(&state),
                 scene_vad_config(state.paths.clone()),
                 vad_backend,
@@ -401,7 +397,7 @@ async fn mid_thought_continuation_combines_both_bursts() {
                 .expect("Qwen GGUF model must load via the production UDS sidecar path"),
         );
         let vad_backend = common::harness::create_test_vad_backend(
-            VadBackendOption::Earshot,
+            VadBackendOption::SileroVad,
             vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         );
         let vad_cfg = scene_vad_config(state.paths.clone());

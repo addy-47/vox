@@ -1,9 +1,9 @@
 use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-
 use vox_core::core::state::AppState;
-use crate::{halo::refresh_tray_menu};
+
+use crate::halo::refresh_tray_menu;
 
 /// Returns the live "main" webview, rebuilding it if it was destroyed.
 pub fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {

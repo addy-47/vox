@@ -146,4 +146,3 @@ async fn claimed_identity_must_match_handshake_static_key() {
     })
     .await;
 }
-

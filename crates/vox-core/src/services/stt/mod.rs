@@ -28,6 +28,10 @@ pub const MODEL_FILE_ASR_TOKENIZER: &str = "tokenizer";
 pub const QWEN_MAX_TOTAL_LEN: i32 = 2048;
 pub const QWEN_MAX_NEW_TOKENS: i32 = 128;
 
+/// Trailing silence (samples at 16 kHz, ~300 ms) appended to a Qwen offline
+/// utterance before decode so its frontend registers the post-speech boundary.
+pub const QWEN_TRAILING_SILENCE_SAMPLES: usize = 4800;
+
 pub const STT_DEFAULT_INFERENCE_DURATION_MS: u64 = 300;
 pub const STT_MIN_PARTIAL_THROTTLE_MS: u64 = 300;
 pub const STT_PARTIAL_ERROR_PENALTY_MS: u64 = 500;

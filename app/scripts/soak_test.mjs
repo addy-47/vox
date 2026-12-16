@@ -119,7 +119,7 @@ const MOCK_BACKEND_SCRIPT = `
 
   const mockSettings = {
     audio: { sample_rate: 24000, channels: 1, buffer_size: 512, input_device: "Default Input", output_device: "Default Output", echo_cancellation: true, noise_suppression: true },
-    vad: { threshold: 0.5, ptt_noise_gate: 0.3, vad_backend: "silero", silence_duration_ms: 800, speech_onset_ms: 90, max_speech_duration_s: 30 },
+    vad: { threshold: 0.5, vad_backend: "silero", silence_duration_ms: 800, speech_onset_ms: 90, max_speech_duration_s: 30 },
     stt: { active: { category: "embedded", provider: null, model: "whisper-small" }, last_selected: { embedded: "whisper-small" }, transliterate_enabled: false },
     llm: { active: { category: "server", provider: "srv-1", model: "llama-3.2-3b" }, last_selected: { server: "llama-3.2-3b" }, cloud_keys: {}, servers: [{ id: "srv-1", name: "Local Ollama", url: "http://127.0.0.1:11434", model: "llama-3.2-3b", protocol: "openai", api_key: null }] },
     tts: { active: { category: "embedded", provider: null, model: "kokoro-de" }, last_selected: { embedded: "kokoro-de" }, servers: [] },

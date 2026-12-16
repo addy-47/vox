@@ -16,9 +16,15 @@ const SILERO_INTERNAL_MIN_SPEECH_S: f32 = 0.032;
 /// to the adaptive segmenter in `segmenter.rs`.
 const SILERO_INTERNAL_MIN_SILENCE_S: f32 = 0.064;
 
+/// Native Silero window length in samples (32 ms @ 16 kHz). The actor feeds
+/// 256-sample chunks, so a rolling two-chunk window gives one classification
+/// per chunk with the model's required 512-sample context.
+const SILERO_WINDOW_SAMPLES: usize = 512;
+
 /// Voice Activity Detection engine wrapping Silero VAD ONNX model via Sherpa-ONNX.
 pub struct SileroVadEngine {
     detector: VoiceActivityDetector,
+    window_buf: Vec<f32>,
     model_path: PathBuf,
     threshold: f32,
     min_silence_duration: f32,
@@ -53,6 +59,7 @@ impl SileroVadEngine {
         );
         Ok(Self {
             detector,
+            window_buf: Vec::with_capacity(SILERO_WINDOW_SAMPLES),
             model_path: model_path_buf,
             threshold,
             min_silence_duration,
@@ -166,6 +173,7 @@ impl SileroVadEngine {
 
     /// Resets internal detector state at utterance boundaries.
     pub fn flush(&mut self) {
+        self.window_buf.clear();
         self.detector.flush();
     }
 }
@@ -173,9 +181,23 @@ impl SileroVadEngine {
 impl VadEngineTrait for SileroVadEngine {
     /// Evaluates if the current audio buffer chunk contains speech.
     fn predict(&mut self, chunk: &[f32]) -> bool {
-        self.detector.accept_waveform(chunk);
+        if self.window_buf.len() < SILERO_WINDOW_SAMPLES {
+            self.window_buf.extend_from_slice(chunk);
+            if self.window_buf.len() < SILERO_WINDOW_SAMPLES {
+                return false;
+            }
+        } else {
+            self.window_buf
+                .drain(..chunk.len().min(self.window_buf.len()));
+            self.window_buf.extend_from_slice(chunk);
+        }
+
+        // Feed exactly one native 512-sample window so the classifier sees the
+        // context Silero expects, with a 256-sample hop for low latency.
+        self.detector
+            .accept_waveform(&self.window_buf[..SILERO_WINDOW_SAMPLES]);
         let detected = self.detector.detected();
-        // Prevent internal Sherpa speech-segment queue growth across long sessions
+        // Prevent internal Sherpa speech-segment queue growth across long sessions.
         while !self.detector.is_empty() {
             self.detector.pop();
         }

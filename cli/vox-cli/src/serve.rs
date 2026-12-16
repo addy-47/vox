@@ -63,8 +63,8 @@ pub fn run(args: &ServeArgs) -> i32 {
         }
     }
 
-    let stdout_transcripts = effective_output.unwrap_or(settings.dictation.output_mode)
-        == DictationOutputMode::Stdout;
+    let stdout_transcripts =
+        effective_output.unwrap_or(settings.dictation.output_mode) == DictationOutputMode::Stdout;
 
     // The Runtime binding must outlive boot + wait + shutdown: dropping
     // it starts runtime shutdown and cancels the spawn_blocking boot.
@@ -86,17 +86,16 @@ pub fn run(args: &ServeArgs) -> i32 {
         hotkey_driver: Arc::new(CliHotkeyDriver::new()),
         runtime_handle: runtime_handle.clone(),
         paths: Arc::clone(&paths),
+        dictation_surface: vox_core::core::runtime::DictationFeedbackSurface::OsCard,
     };
-    let boot_result = runtime_handle.block_on(
-        runtime_handle.spawn_blocking(move || {
-            VoxRuntime::boot(
-                RuntimeProfile::VoiceHost,
-                HostMode::Exclusive,
-                ports,
-                boot_override,
-            )
-        }),
-    );
+    let boot_result = runtime_handle.block_on(runtime_handle.spawn_blocking(move || {
+        VoxRuntime::boot(
+            RuntimeProfile::VoiceHost,
+            HostMode::Exclusive,
+            ports,
+            boot_override,
+        )
+    }));
     let runtime = match boot_result {
         Ok(Ok(runtime)) => runtime,
         Ok(Err(BootError::ExclusiveLockHeld(lock_path))) => {
@@ -166,7 +165,10 @@ fn install_sibling_trigger(paths: &vox_core::utils::paths::VoxPaths) {
     }
     if let Some(parent) = paths.trigger_bin.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
-            anstream::eprintln!("vox serve: warning: cannot create {}: {e}", parent.display());
+            anstream::eprintln!(
+                "vox serve: warning: cannot create {}: {e}",
+                parent.display()
+            );
             return;
         }
     }

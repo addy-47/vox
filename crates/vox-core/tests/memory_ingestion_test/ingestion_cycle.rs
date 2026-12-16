@@ -169,4 +169,3 @@ async fn ingestion_cycle_stores_one_active_vector_per_fact() {
     .await
     .expect("ingestion_cycle_stores_one_active_vector_per_fact timed out");
 }
-

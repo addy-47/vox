@@ -66,7 +66,8 @@ pub fn parse_setup_progress(line: &str) -> Option<(SetupStep, f32)> {
     }
 }
 
-pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
+pub async fn run_remote_ssh_task(
+    event_sink: std::sync::Arc<dyn EventSink>,
     script_path: PathBuf,
     connection_string: String,
     ssh_port: Option<u16>,
@@ -102,14 +103,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
             let err_msg = format!("Failed to spawn ssh command: {}", e);
             log::error!("{}", err_msg);
             if let Err(emit_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                    model_id: "chatterbox_remote_server".to_string(),
-                    step: SetupStep::Failed,
-                    progress: 0.0,
-                    bytes_downloaded: 0,
-                    total_bytes: 100,
-                    error: Some(err_msg),
-                }),
-            ) {
+                model_id: "chatterbox_remote_server".to_string(),
+                step: SetupStep::Failed,
+                progress: 0.0,
+                bytes_downloaded: 0,
+                total_bytes: 100,
+                error: Some(err_msg),
+            })) {
                 log::warn!(
                     "[RemoteServer] Failed to emit ModelProgress failure: {}",
                     emit_err
@@ -125,14 +125,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
             let err_msg = format!("Failed to read setup script: {}", e);
             log::error!("{}", err_msg);
             if let Err(ipc_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                    model_id: "chatterbox_remote_server".to_string(),
-                    step: SetupStep::Failed,
-                    progress: 0.0,
-                    bytes_downloaded: 0,
-                    total_bytes: 100,
-                    error: Some(err_msg),
-                }),
-            ) {
+                model_id: "chatterbox_remote_server".to_string(),
+                step: SetupStep::Failed,
+                progress: 0.0,
+                bytes_downloaded: 0,
+                total_bytes: 100,
+                error: Some(err_msg),
+            })) {
                 log::warn!(
                     "[SetupRemote] Failed to emit ModelProgress IPC: {}",
                     ipc_err
@@ -151,14 +150,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
                     e
                 );
                 if let Err(ipc_err) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                        model_id: "chatterbox_remote_server".to_string(),
-                        step: SetupStep::Failed,
-                        progress: 0.0,
-                        bytes_downloaded: 0,
-                        total_bytes: 100,
-                        error: Some(e.to_string()),
-                    }),
-                ) {
+                    model_id: "chatterbox_remote_server".to_string(),
+                    step: SetupStep::Failed,
+                    progress: 0.0,
+                    bytes_downloaded: 0,
+                    total_bytes: 100,
+                    error: Some(e.to_string()),
+                })) {
                     log::warn!(
                         "[SetupRemote] Failed to emit ModelProgress IPC on write error: {}",
                         ipc_err
@@ -180,14 +178,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
                         continue;
                     };
                     if let Err(e) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                            model_id: "chatterbox_remote_server".to_string(),
-                            step,
-                            progress,
-                            bytes_downloaded: progress as u64,
-                            total_bytes: 100,
-                            error: None,
-                        }),
-                    ) {
+                        model_id: "chatterbox_remote_server".to_string(),
+                        step,
+                        progress,
+                        bytes_downloaded: progress as u64,
+                        total_bytes: 100,
+                        error: None,
+                    })) {
                         log::warn!(
                             "[SetupRemote] Failed to emit ModelProgress on stdout: {}",
                             e
@@ -210,14 +207,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
                         continue;
                     };
                     if let Err(e) = sink_clone.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                            model_id: "chatterbox_remote_server".to_string(),
-                            step,
-                            progress,
-                            bytes_downloaded: progress as u64,
-                            total_bytes: 100,
-                            error: None,
-                        }),
-                    ) {
+                        model_id: "chatterbox_remote_server".to_string(),
+                        step,
+                        progress,
+                        bytes_downloaded: progress as u64,
+                        total_bytes: 100,
+                        error: None,
+                    })) {
                         log::warn!(
                             "[SetupRemote] Failed to emit ModelProgress on stderr: {}",
                             e
@@ -234,14 +230,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
         Ok(status) if status.success() => {
             log::info!("[SetupRemote] Setup completed successfully.");
             if let Err(e) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                    model_id: "chatterbox_remote_server".to_string(),
-                    step: SetupStep::Completed,
-                    progress: 100.0,
-                    bytes_downloaded: 100,
-                    total_bytes: 100,
-                    error: None,
-                }),
-            ) {
+                model_id: "chatterbox_remote_server".to_string(),
+                step: SetupStep::Completed,
+                progress: 100.0,
+                bytes_downloaded: 100,
+                total_bytes: 100,
+                error: None,
+            })) {
                 log::warn!("[SetupRemote] Failed to emit ModelProgress success: {}", e);
             }
         }
@@ -249,14 +244,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
             let err_msg = format!("SSH command exited with code: {:?}", status.code());
             log::error!("[SetupRemote] {}", err_msg);
             if let Err(e) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                    model_id: "chatterbox_remote_server".to_string(),
-                    step: SetupStep::Failed,
-                    progress: 0.0,
-                    bytes_downloaded: 0,
-                    total_bytes: 100,
-                    error: Some(err_msg),
-                }),
-            ) {
+                model_id: "chatterbox_remote_server".to_string(),
+                step: SetupStep::Failed,
+                progress: 0.0,
+                bytes_downloaded: 0,
+                total_bytes: 100,
+                error: Some(err_msg),
+            })) {
                 log::warn!("[SetupRemote] Failed to emit ModelProgress error: {}", e);
             }
         }
@@ -264,14 +258,13 @@ pub async fn run_remote_ssh_task(event_sink: std::sync::Arc<dyn EventSink>,
             let err_msg = format!("Failed to wait for SSH child: {}", e);
             log::error!("[SetupRemote] {}", err_msg);
             if let Err(emit_err) = event_sink.emit(IpcEvent::ModelProgress(ModelSetupStatus {
-                    model_id: "chatterbox_remote_server".to_string(),
-                    step: SetupStep::Failed,
-                    progress: 0.0,
-                    bytes_downloaded: 0,
-                    total_bytes: 100,
-                    error: Some(err_msg),
-                }),
-            ) {
+                model_id: "chatterbox_remote_server".to_string(),
+                step: SetupStep::Failed,
+                progress: 0.0,
+                bytes_downloaded: 0,
+                total_bytes: 100,
+                error: Some(err_msg),
+            })) {
                 log::warn!(
                     "[SetupRemote] Failed to emit ModelProgress error: {}",
                     emit_err

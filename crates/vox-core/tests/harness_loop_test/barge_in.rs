@@ -777,4 +777,3 @@ async fn tool_active_false_barge_in_restores_working_with_intact_activity() {
 // ============================================================================
 // Section 14: Domain 5 — Background Tasks, Timeout Promotion & Router Wake-Up
 // ============================================================================
-

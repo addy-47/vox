@@ -445,10 +445,16 @@ fn main() {
             let cd_str = chatterbox_dir.to_string_lossy().to_string();
             let voice = base_voice;
             let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> = Box::new(
-                vox_core::services::tts::ChatterboxEngine::new(&chatterbox_dir, "en", 1.0, None, std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
-                    vox_core::utils::paths::HostPathsConfig::from_env(),
-                )))
-                    .expect("Failed to init Chatterbox"),
+                vox_core::services::tts::ChatterboxEngine::new(
+                    &chatterbox_dir,
+                    "en",
+                    1.0,
+                    None,
+                    std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                        vox_core::utils::paths::HostPathsConfig::from_env(),
+                    )),
+                )
+                .expect("Failed to init Chatterbox"),
             );
             let run = benchmark_tts_provider(
                 "Chatterbox Local (10 fixed steps, speed 1.0)",
@@ -577,11 +583,13 @@ fn main() {
         ];
 
         for (voice_name, desc) in google_voices {
-            if let Ok(provider_impl) =
-                vox_core::services::tts::GoogleTtsProvider::new(voice_name, Some("vox-agent-001"), std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+            if let Ok(provider_impl) = vox_core::services::tts::GoogleTtsProvider::new(
+                voice_name,
+                Some("vox-agent-001"),
+                std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
                     vox_core::utils::paths::HostPathsConfig::from_env(),
-                )))
-            {
+                )),
+            ) {
                 let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> =
                     Box::new(provider_impl);
                 let tag = format!("google_tts_{}", voice_name.replace("en-US-Chirp3-HD-", ""));
@@ -624,11 +632,15 @@ fn main() {
             eprintln!("[WARN] AZURE_SPEECH_KEY not set; set AZURE_SPEECH_KEY to benchmark Azure AI Speech");
         } else {
             for (voice_name, desc) in azure_voices {
-                if let Ok(provider_impl) =
-                    vox_core::services::tts::AzureTtsProvider::new(&region, voice_name, &key, None, std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
-                    vox_core::utils::paths::HostPathsConfig::from_env(),
-                )))
-                {
+                if let Ok(provider_impl) = vox_core::services::tts::AzureTtsProvider::new(
+                    &region,
+                    voice_name,
+                    &key,
+                    None,
+                    std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
+                        vox_core::utils::paths::HostPathsConfig::from_env(),
+                    )),
+                ) {
                     let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> =
                         Box::new(provider_impl);
                     let tag = format!("azure_tts_{}", voice_name.replace("en-US-", ""));

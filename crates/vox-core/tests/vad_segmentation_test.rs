@@ -4,7 +4,7 @@
 //! Category  : Integration (Seam 2 — VAD segmentation → STT command stream)
 //! Component : services/vad/{actor,segmenter}.rs + services/stt/actor.rs + router
 //! Binary    : vad_segmentation_test
-//! Prereqs   : Nemotron STT + Earshot VAD (VOX_MODELS_DIR)
+//! Prereqs   : Nemotron STT + Silero VAD (VOX_MODELS_DIR)
 //! Run       : cargo nextest run --test vad_segmentation_test --release --test-threads=1
 //! ============================================================================
 
@@ -22,8 +22,7 @@ use vox_core::{
     config::AudioOutputMode,
     core::{
         defaults::{
-            DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
-            DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
+            DEFAULT_VAD_SILENCE_DURATION_MS, DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
         },
         events::{InteractionMode, PipelineMode, VoxEvent},
         state::{AppState, InteractionOwner, InteractionState},
@@ -92,11 +91,12 @@ fn setup_stt_with_partial_recording() -> RecordingStt {
 }
 
 /// VAD config identical to production defaults (never overridden in tests).
-fn production_vad_config(paths: std::sync::Arc<vox_core::utils::paths::VoxPaths>) -> VadActorConfig {
+fn production_vad_config(
+    paths: std::sync::Arc<vox_core::utils::paths::VoxPaths>,
+) -> VadActorConfig {
     VadActorConfig {
         paths,
         initial_threshold: DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,
         initial_speech_onset_ms: DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,
@@ -118,7 +118,7 @@ fn spawn_vad(
     std::thread::JoinHandle<()>,
 ) {
     let vad_backend = common::harness::create_test_vad_backend(
-        vox_core::services::vad::VadBackendOption::Earshot,
+        vox_core::services::vad::VadBackendOption::SileroVad,
         DEFAULT_VAD_THRESHOLD,
     );
     let vad_config = production_vad_config(common::paths::resolve_env_paths());
@@ -149,7 +149,7 @@ fn realtime_passive(state: &AppState) {
 ///           250 ms intra-utterance pause within the 400 ms silence window.
 /// ASSERTS:  One TranscriptFinal each; similarity >= 0.90 vs ground truth; HI transliterates to ASCII.
 /// CLASS:    happy-path (speech)
-/// REQUIRES: VOX_MODELS_DIR with Earshot + Nemotron.
+/// REQUIRES: VOX_MODELS_DIR with Silero + Nemotron.
 /// MUTANT:   Lower silence duration frames below 250ms so natural pauses split utterances.
 /// NOTE: Scenarios share one VAD/STT worker (re-warming corrupts the ONNX allocator).
 #[test]
@@ -195,7 +195,6 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -263,13 +262,11 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -303,7 +300,12 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             "Passive Streaming HI supertonic_07",
         );
 
-        let roman = vox_core::services::translit::transliterate_if_hi(&transcript, true, true, &common::paths::resolve_env_paths());
+        let roman = vox_core::services::translit::transliterate_if_hi(
+            &transcript,
+            true,
+            true,
+            &common::paths::resolve_env_paths(),
+        );
         assert!(!roman.is_empty(), "Transliterated HI transcript is empty");
         assert!(
             roman.is_ascii(),
@@ -341,13 +343,11 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -395,10 +395,10 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
 
     // ---------- Subtest D: Branch Point 2 / Scenario 2B — sub-300 ms burst ----------
     {
-        // 4160 voiced samples (260 ms) lifted from the clip's high-energy "Hey Vox" burst —
-        // below the 4800-sample (300 ms) minimum utterance, but loud enough to confirm onset.
+        // 1400 voiced samples (87.5 ms) lifted from the clip's high-energy "Hey Vox" burst —
+        // below the unified 1600-sample (100 ms) minimum utterance, but loud enough to confirm onset.
         const BURST_START: usize = 9_200; // 0.575 s @ 16 kHz — first strongly voiced window
-        const BURST_END: usize = 13_360; // 0.835 s — 260 ms of voiced energy
+        const BURST_END: usize = 10_600; // 0.6625 s — 87.5 ms of voiced energy
 
         state.pipeline.set_state(InteractionState::Ready);
         state.pipeline.turn_id.store(4, Ordering::Relaxed);
@@ -416,13 +416,11 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
@@ -483,13 +481,11 @@ fn passive_streaming_segments_speech_and_suppresses_silence() {
             Arc::clone(&vad_shutdown),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),
         );
         common::harness::attach_mock_engine_with_vad_to_state(
-
             &state,
             stt_tx.clone(),
             vad_cmd_tx.clone(),

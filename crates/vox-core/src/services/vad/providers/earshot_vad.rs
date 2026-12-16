@@ -58,8 +58,7 @@ impl VadEngine for EarshotVadEngine {
             self.detector.predict_f32(&clamped_chunk)
         };
 
-        let cal_threshold = (self.threshold + 0.15).min(0.99);
-        score >= cal_threshold
+        score >= self.threshold.min(0.99)
     }
 }
 

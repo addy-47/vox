@@ -314,7 +314,6 @@ fn speech_detection_follows_the_audio_output_mode() {
     let vad_config = VadActorConfig {
         paths: state.paths.clone(),
         initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
         initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,
@@ -325,7 +324,7 @@ fn speech_detection_follows_the_audio_output_mode() {
     let engine_shutdown = Arc::new(AtomicBool::new(false));
 
     let vad_backend = common::harness::create_test_vad_backend(
-        vox_core::services::vad::VadBackendOption::Earshot,
+        vox_core::services::vad::VadBackendOption::SileroVad,
         vad_config.initial_threshold,
     );
     let (vox_event_tx, vox_event_rx) = mpsc::channel::<VoxEvent>();

@@ -77,11 +77,8 @@ impl TempRoot {
     fn new(tag: &str) -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vox-cli-e2e-{}-{}-{tag}",
-            std::process::id(),
-            n
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("vox-cli-e2e-{}-{}-{tag}", std::process::id(), n));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp VOX_HOME");
         Self { dir }
@@ -178,7 +175,9 @@ fn run_bounded(mut cmd: Command, timeout: Duration, what: &str) -> ProcOutput {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("spawn {what} failed: {e}"));
+    let mut child = cmd
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn {what} failed: {e}"));
     let mut out_pipe = child.stdout.take().expect("stdout piped");
     let mut err_pipe = child.stderr.take().expect("stderr piped");
     let out_thread = std::thread::spawn(move || {
@@ -270,9 +269,7 @@ fn spawn_live_serve(root: &TempRoot, tag: &str) -> ChildGuard {
         .write(true)
         .open(logs.join(format!("{tag}.out.log")))
         .expect("open serve stdout log");
-    let stderr_file = stdout_file
-        .try_clone()
-        .expect("clone serve log handle");
+    let stderr_file = stdout_file.try_clone().expect("clone serve log handle");
     let mut cmd = base_command(&root.dir);
     cmd.arg("serve")
         .stdin(Stdio::null())
@@ -316,11 +313,25 @@ fn bare_vox_prints_banner_help_without_escape_bytes() {
     let out = run_bounded(base_command(&root.dir), Duration::from_secs(10), "bare vox");
     let stdout = lossy(&out.stdout);
 
-    assert_eq!(out.code, 0, "bare vox must exit 0, stderr: {}", lossy(&out.stderr));
-    assert!(stdout.contains("__   __"), "banner ASCII art must appear: {stdout}");
-    assert!(stdout.contains("headless dictation"), "runtime line must appear: {stdout}");
+    assert_eq!(
+        out.code,
+        0,
+        "bare vox must exit 0, stderr: {}",
+        lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("__   __"),
+        "banner ASCII art must appear: {stdout}"
+    );
+    assert!(
+        stdout.contains("headless dictation"),
+        "runtime line must appear: {stdout}"
+    );
     for subcommand in ["serve", "service", "status", "models"] {
-        assert!(stdout.contains(subcommand), "help must name subcommand {subcommand}: {stdout}");
+        assert!(
+            stdout.contains(subcommand),
+            "help must name subcommand {subcommand}: {stdout}"
+        );
     }
     assert_no_escape(&out.stdout, "bare vox stdout");
 }
@@ -345,8 +356,16 @@ fn no_color_help_has_zero_escape_bytes() {
     let out = run_bounded(cmd, Duration::from_secs(10), "vox --help");
     let stdout = lossy(&out.stdout);
 
-    assert_eq!(out.code, 0, "--help must exit 0, stderr: {}", lossy(&out.stderr));
-    assert!(stdout.contains("Usage:"), "help must print a usage line: {stdout}");
+    assert_eq!(
+        out.code,
+        0,
+        "--help must exit 0, stderr: {}",
+        lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("Usage:"),
+        "help must print a usage line: {stdout}"
+    );
     assert_no_escape(&out.stdout, "--help stdout");
     assert_no_escape(&out.stderr, "--help stderr");
 }
@@ -406,7 +425,10 @@ fn serve_missing_models_exits_four_with_pull_hint() {
     let out = run_bounded(cmd, Duration::from_secs(15), "serve without models");
     let stderr = lossy(&out.stderr);
 
-    assert_eq!(out.code, 4, "missing-models serve must exit 4, stderr: {stderr}");
+    assert_eq!(
+        out.code, 4,
+        "missing-models serve must exit 4, stderr: {stderr}"
+    );
     assert!(
         stderr.contains("vox models pull"),
         "stderr must carry the pull hint: {stderr}"
@@ -438,12 +460,19 @@ fn serve_missing_models_exits_four_with_pull_hint() {
 fn service_lifecycle_start_status_stop_leaves_host_stopped() {
     let root = TempRoot::new("service");
     plant_dummy_dictation_models(&root);
-    let _guard = ServiceGuard { home: root.dir.clone() };
+    let _guard = ServiceGuard {
+        home: root.dir.clone(),
+    };
 
     let mut start = base_command(&root.dir);
     start.arg("service").arg("start");
     let started = run_bounded(start, Duration::from_secs(15), "service start");
-    assert_eq!(started.code, 0, "service start must exit 0, stderr: {}", lossy(&started.stderr));
+    assert_eq!(
+        started.code,
+        0,
+        "service start must exit 0, stderr: {}",
+        lossy(&started.stderr)
+    );
     assert!(
         lossy(&started.stdout).contains("running (ready)"),
         "service start must announce ready only after the host answers: {}",
@@ -452,21 +481,44 @@ fn service_lifecycle_start_status_stop_leaves_host_stopped() {
 
     let live = status_output(&root.dir);
     let live_stdout = lossy(&live.stdout);
-    assert_eq!(live.code, 0, "live status must exit 0, stderr: {}", lossy(&live.stderr));
-    assert!(live_stdout.contains("status: running"), "live status must report running: {live_stdout}");
-    assert!(!live_stdout.contains("status: stopped"), "live status must not report stopped: {live_stdout}");
+    assert_eq!(
+        live.code,
+        0,
+        "live status must exit 0, stderr: {}",
+        lossy(&live.stderr)
+    );
+    assert!(
+        live_stdout.contains("status: running"),
+        "live status must report running: {live_stdout}"
+    );
+    assert!(
+        !live_stdout.contains("status: stopped"),
+        "live status must not report stopped: {live_stdout}"
+    );
 
     let mut stop = base_command(&root.dir);
     stop.arg("service").arg("stop");
     let stopped = run_bounded(stop, Duration::from_secs(15), "service stop");
-    assert_eq!(stopped.code, 0, "service stop must exit 0, stderr: {}", lossy(&stopped.stderr));
+    assert_eq!(
+        stopped.code,
+        0,
+        "service stop must exit 0, stderr: {}",
+        lossy(&stopped.stderr)
+    );
 
-    poll_until(Duration::from_secs(5), "socket unlinked after service stop", || {
-        !root.socket().exists()
-    });
+    poll_until(
+        Duration::from_secs(5),
+        "socket unlinked after service stop",
+        || !root.socket().exists(),
+    );
 
     let after = status_output(&root.dir);
-    assert_eq!(after.code, 0, "post-stop status must exit 0, stderr: {}", lossy(&after.stderr));
+    assert_eq!(
+        after.code,
+        0,
+        "post-stop status must exit 0, stderr: {}",
+        lossy(&after.stderr)
+    );
     assert!(
         lossy(&after.stdout).contains("status: stopped"),
         "post-stop status must report stopped: {}",
@@ -494,8 +546,16 @@ fn status_on_never_served_root_reports_stopped() {
     let out = status_output(&root.dir);
     let stdout = lossy(&out.stdout);
 
-    assert_eq!(out.code, 0, "never-served status must exit 0, stderr: {}", lossy(&out.stderr));
-    assert!(stdout.contains("status: stopped"), "status must report stopped: {stdout}");
+    assert_eq!(
+        out.code,
+        0,
+        "never-served status must exit 0, stderr: {}",
+        lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("status: stopped"),
+        "status must report stopped: {stdout}"
+    );
     assert!(
         stdout.contains("dictation_models: missing VAD and STT models"),
         "status must report the missing-models health line: {stdout}"
@@ -537,9 +597,18 @@ fn models_list_on_seeded_root_prints_catalog_line() {
     let stderr = lossy(&out.stderr);
 
     assert_eq!(out.code, 0, "models list must exit 0, stderr: {stderr}");
-    assert!(stdout.contains("e2e-probe-group"), "catalog line must name the seeded group: {stdout}");
-    assert!(stdout.contains("installed"), "catalog line must carry the installed label: {stdout}");
-    assert!(!stdout.contains("panicked") && !stderr.contains("panicked"), "models list must not panic: stdout={stdout} stderr={stderr}");
+    assert!(
+        stdout.contains("e2e-probe-group"),
+        "catalog line must name the seeded group: {stdout}"
+    );
+    assert!(
+        stdout.contains("installed"),
+        "catalog line must carry the installed label: {stdout}"
+    );
+    assert!(
+        !stdout.contains("panicked") && !stderr.contains("panicked"),
+        "models list must not panic: stdout={stdout} stderr={stderr}"
+    );
 }
 
 /// PURPOSE:  The shutdown RPC must tear the serve child down cleanly:
@@ -575,15 +644,28 @@ fn shutdown_rpc_stops_serve_child_and_unlinks_socket() {
     let mut reader = BufReader::new(stream);
     let mut reply = String::new();
     reader.read_line(&mut reply).expect("read shutdown reply");
-    assert!(reply.contains("\"ok\":true"), "shutdown reply must be ok:true: {reply}");
+    assert!(
+        reply.contains("\"ok\":true"),
+        "shutdown reply must be ok:true: {reply}"
+    );
 
     let mut child = serve.take_child();
-    let status = wait_bounded(&mut child, Duration::from_secs(10), "serve child after shutdown RPC");
-    assert_eq!(status.code(), Some(0), "serve child must exit 0 after shutdown RPC");
+    let status = wait_bounded(
+        &mut child,
+        Duration::from_secs(10),
+        "serve child after shutdown RPC",
+    );
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "serve child must exit 0 after shutdown RPC"
+    );
 
-    poll_until(Duration::from_secs(5), "socket unlinked after child exit", || {
-        !root.socket().exists()
-    });
+    poll_until(
+        Duration::from_secs(5),
+        "socket unlinked after child exit",
+        || !root.socket().exists(),
+    );
 }
 
 /// PURPOSE:  `vox-trigger toggle` must round-trip spawn-to-exit under
@@ -614,7 +696,9 @@ fn trigger_toggle_round_trips_under_15ms_every_sample() {
         let mut cmd = trigger_command(&root.dir);
         cmd.arg("toggle");
         let started = Instant::now();
-        let mut child = cmd.spawn().unwrap_or_else(|e| panic!("spawn {what} failed: {e}"));
+        let mut child = cmd
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {what} failed: {e}"));
         let status = wait_bounded(&mut child, Duration::from_secs(5), what);
         let elapsed = started.elapsed();
         assert_eq!(status.code(), Some(0), "{what} must exit 0");
@@ -633,8 +717,8 @@ fn trigger_toggle_round_trips_under_15ms_every_sample() {
     // Report channel: the gate command discards captured test output on
     // success, so the distribution is also written aside for the
     // operator report (removed by the operator after reading).
-    let report_path = std::env::temp_dir()
-        .join(format!("vox-cli-e2e-latency-{}.txt", std::process::id()));
+    let report_path =
+        std::env::temp_dir().join(format!("vox-cli-e2e-latency-{}.txt", std::process::id()));
     let listing = samples
         .iter()
         .map(|s| format!("{:.3}", s.as_secs_f64() * 1000.0))

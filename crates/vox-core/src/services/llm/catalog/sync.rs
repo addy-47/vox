@@ -156,7 +156,10 @@ pub fn get_baseline_spec(model_id: &str) -> Option<ModelSpec> {
 
 /// Spawns a background non-blocking task to synchronize the catalog from models.dev using ETag caching.
 /// The caller (shell boot) supplies its runtime handle explicitly.
-pub fn spawn_catalog_sync(runtime_handle: tokio::runtime::Handle, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) {
+pub fn spawn_catalog_sync(
+    runtime_handle: tokio::runtime::Handle,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+) {
     runtime_handle.spawn(async move {
         if let Err(e) = sync_from_models_dev(&paths).await {
             log::debug!(

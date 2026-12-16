@@ -64,9 +64,7 @@ const SOCKET_DEADLINE: Duration = Duration::from_secs(5);
 /// `<root>/run` runtime dir; socket paths stay under the Unix limit).
 fn temp_paths() -> (tempfile::TempDir, Arc<VoxPaths>) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     (dir, Arc::new(paths))
 }
 
@@ -146,14 +144,15 @@ fn error_code(response: &Value) -> Option<&str> {
 }
 
 fn error_message(response: &Value) -> Option<&str> {
-    response
-        .pointer("/error/message")
-        .and_then(Value::as_str)
+    response.pointer("/error/message").and_then(Value::as_str)
 }
 
 /// Boots VoiceHost + Exclusive on the seeded temp root with dictation
 /// disabled on disk; the server must bind independent of that setting.
-async fn boot_exclusive(paths: &Arc<VoxPaths>, ports: &TestPorts) -> vox_core::core::runtime::VoxRuntime {
+async fn boot_exclusive(
+    paths: &Arc<VoxPaths>,
+    ports: &TestPorts,
+) -> vox_core::core::runtime::VoxRuntime {
     boot_runtime_test(
         RuntimeProfile::VoiceHost,
         HostMode::Exclusive,
@@ -190,8 +189,16 @@ async fn hotkey_toggle_over_socket_replies_ok_payload() {
     )
     .await;
 
-    assert_eq!(response.get("id"), Some(&json!("hotkey-1")), "response id must echo request id: {response}");
-    assert_eq!(response.get("ok"), Some(&json!(true)), "hotkey toggle must reply ok:true: {response}");
+    assert_eq!(
+        response.get("id"),
+        Some(&json!("hotkey-1")),
+        "response id must echo request id: {response}"
+    );
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "hotkey toggle must reply ok:true: {response}"
+    );
     assert_eq!(
         response.pointer("/payload/status"),
         Some(&json!("ok")),
@@ -249,14 +256,24 @@ async fn runtime_snapshot_over_socket_returns_recognized_snapshot() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    assert_eq!(response.get("ok"), Some(&json!(true)), "snapshot request must reply ok:true: {response}");
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "snapshot request must reply ok:true: {response}"
+    );
     let pipeline_state = response
         .pointer("/payload/pipeline_state")
         .and_then(Value::as_str)
         .expect("snapshot payload must carry a string pipeline_state");
-    assert!(!pipeline_state.is_empty(), "pipeline_state must be non-empty: {response}");
     assert!(
-        response.pointer("/payload/timestamp_ms").and_then(Value::as_u64).is_some(),
+        !pipeline_state.is_empty(),
+        "pipeline_state must be non-empty: {response}"
+    );
+    assert!(
+        response
+            .pointer("/payload/timestamp_ms")
+            .and_then(Value::as_u64)
+            .is_some(),
         "snapshot payload must carry numeric timestamp_ms: {response}"
     );
 
@@ -288,9 +305,21 @@ async fn unknown_socket_command_replies_error_with_code() {
     )
     .await;
 
-    assert_eq!(response.get("id"), Some(&json!("unknown-1")), "response id must echo request id: {response}");
-    assert_eq!(response.get("ok"), Some(&json!(false)), "unknown command must reply ok:false: {response}");
-    assert_eq!(error_code(&response), Some("InvalidArgument"), "unknown command must carry InvalidArgument code: {response}");
+    assert_eq!(
+        response.get("id"),
+        Some(&json!("unknown-1")),
+        "response id must echo request id: {response}"
+    );
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(false)),
+        "unknown command must reply ok:false: {response}"
+    );
+    assert_eq!(
+        error_code(&response),
+        Some("InvalidArgument"),
+        "unknown command must carry InvalidArgument code: {response}"
+    );
     assert!(
         error_message(&response).is_some_and(|m| m.contains("bogus_command_xyz")),
         "error message must name the unknown command: {response}"
@@ -319,7 +348,11 @@ async fn malformed_json_over_socket_replies_not_ok() {
 
     let response = exchange_json(&paths.socket, "{\"id\":\"bad-1\",\"command\":\n").await;
 
-    assert_eq!(response.get("ok"), Some(&json!(false)), "malformed JSON must reply ok:false: {response}");
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(false)),
+        "malformed JSON must reply ok:false: {response}"
+    );
     assert!(
         error_code(&response).is_some_and(|c| !c.is_empty()),
         "malformed JSON reply must carry a non-empty error code: {response}"
@@ -386,11 +419,23 @@ async fn camel_case_session_id_arg_reaches_domain_command() {
 
     let first = exchange_json(
         &paths.socket,
-        &request_line("arg-1", "continue_session", json!({ "sessionId": 987654321 })),
+        &request_line(
+            "arg-1",
+            "continue_session",
+            json!({ "sessionId": 987654321 }),
+        ),
     )
     .await;
-    assert_eq!(first.get("ok"), Some(&json!(false)), "bogus session must reply ok:false: {first}");
-    assert_eq!(error_code(&first), Some("NotFound"), "bogus session must carry NotFound code: {first}");
+    assert_eq!(
+        first.get("ok"),
+        Some(&json!(false)),
+        "bogus session must reply ok:false: {first}"
+    );
+    assert_eq!(
+        error_code(&first),
+        Some("NotFound"),
+        "bogus session must carry NotFound code: {first}"
+    );
     assert!(
         error_message(&first).is_some_and(|m| m.contains("987654321")),
         "error must echo the exact sessionId sent: {first}"
@@ -398,11 +443,23 @@ async fn camel_case_session_id_arg_reaches_domain_command() {
 
     let second = exchange_json(
         &paths.socket,
-        &request_line("arg-2", "continue_session", json!({ "sessionId": 123456789 })),
+        &request_line(
+            "arg-2",
+            "continue_session",
+            json!({ "sessionId": 123456789 }),
+        ),
     )
     .await;
-    assert_eq!(second.get("ok"), Some(&json!(false)), "bogus session must reply ok:false: {second}");
-    assert_eq!(error_code(&second), Some("NotFound"), "bogus session must carry NotFound code: {second}");
+    assert_eq!(
+        second.get("ok"),
+        Some(&json!(false)),
+        "bogus session must reply ok:false: {second}"
+    );
+    assert_eq!(
+        error_code(&second),
+        Some("NotFound"),
+        "bogus session must carry NotFound code: {second}"
+    );
     assert!(
         error_message(&second).is_some_and(|m| m.contains("123456789")),
         "second error must echo the second sessionId sent: {second}"
@@ -447,30 +504,74 @@ async fn get_session_timeline_camel_session_id_returns_empty_timeline() {
 
     let first = exchange_json(
         &paths.socket,
-        &request_line("timeline-1", "get_session_timeline", json!({ "sessionId": 987654321 })),
+        &request_line(
+            "timeline-1",
+            "get_session_timeline",
+            json!({ "sessionId": 987654321 }),
+        ),
     )
     .await;
-    assert_eq!(first.get("id"), Some(&json!("timeline-1")), "response id must echo request id: {first}");
-    assert_eq!(first.get("ok"), Some(&json!(true)), "camel sessionId must reach the timeline arm: {first}");
-    assert_eq!(first.pointer("/payload/activities"), Some(&json!([])), "unknown session timeline activities must be empty: {first}");
-    assert_eq!(first.pointer("/payload/artifacts"), Some(&json!([])), "unknown session timeline artifacts must be empty: {first}");
-    assert_eq!(first.pointer("/payload/activityGroups"), Some(&json!([])), "unknown session timeline activityGroups must be empty: {first}");
+    assert_eq!(
+        first.get("id"),
+        Some(&json!("timeline-1")),
+        "response id must echo request id: {first}"
+    );
+    assert_eq!(
+        first.get("ok"),
+        Some(&json!(true)),
+        "camel sessionId must reach the timeline arm: {first}"
+    );
+    assert_eq!(
+        first.pointer("/payload/activities"),
+        Some(&json!([])),
+        "unknown session timeline activities must be empty: {first}"
+    );
+    assert_eq!(
+        first.pointer("/payload/artifacts"),
+        Some(&json!([])),
+        "unknown session timeline artifacts must be empty: {first}"
+    );
+    assert_eq!(
+        first.pointer("/payload/activityGroups"),
+        Some(&json!([])),
+        "unknown session timeline activityGroups must be empty: {first}"
+    );
 
     let second = exchange_json(
         &paths.socket,
-        &request_line("timeline-2", "get_session_timeline", json!({ "sessionId": 123456789 })),
+        &request_line(
+            "timeline-2",
+            "get_session_timeline",
+            json!({ "sessionId": 123456789 }),
+        ),
     )
     .await;
-    assert_eq!(second.get("ok"), Some(&json!(true)), "second bogus sessionId must also reach the timeline arm: {second}");
-    assert_eq!(second.pointer("/payload/activities"), Some(&json!([])), "second unknown session timeline must be empty: {second}");
+    assert_eq!(
+        second.get("ok"),
+        Some(&json!(true)),
+        "second bogus sessionId must also reach the timeline arm: {second}"
+    );
+    assert_eq!(
+        second.pointer("/payload/activities"),
+        Some(&json!([])),
+        "second unknown session timeline must be empty: {second}"
+    );
 
     let missing = exchange_json(
         &paths.socket,
         &request_line("timeline-3", "get_session_timeline", json!({})),
     )
     .await;
-    assert_eq!(missing.get("ok"), Some(&json!(false)), "missing sessionId must reply ok:false: {missing}");
-    assert_eq!(error_code(&missing), Some("InvalidArgument"), "missing sessionId must carry InvalidArgument code: {missing}");
+    assert_eq!(
+        missing.get("ok"),
+        Some(&json!(false)),
+        "missing sessionId must reply ok:false: {missing}"
+    );
+    assert_eq!(
+        error_code(&missing),
+        Some("InvalidArgument"),
+        "missing sessionId must carry InvalidArgument code: {missing}"
+    );
     assert!(
         error_message(&missing).is_some_and(|m| m.contains("sessionId")),
         "missing-key error must name the camelCase key: {missing}"
@@ -533,16 +634,19 @@ async fn hotkey_toggle_over_socket_reaches_dictation_listener() {
     let (vad_tx, _vad_rx) = mpsc::channel();
     attach_mock_engine_with_llm_vad_to_state(&state, stt_tx, vad_tx, None);
     *state.event_tx.lock() = Some(event_tx.clone());
-    let router_join =
-        vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
-            .expect("spawn production router");
+    let router_join = vox_core::pipeline::router::spawn_router(Arc::clone(&state), event_rx)
+        .expect("spawn production router");
 
     let response = exchange_json(
         &paths.socket,
         &request_line("hotkey-2", "hotkey", json!({ "action": "toggle" })),
     )
     .await;
-    assert_eq!(response.get("ok"), Some(&json!(true)), "hotkey toggle must reply ok:true: {response}");
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "hotkey toggle must reply ok:true: {response}"
+    );
 
     // The router enqueues the Listening feedback on session open; poll
     // the capture sink until it lands (5 s per-stage ceiling).
@@ -607,8 +711,16 @@ async fn shutdown_command_replies_ok_and_socket_unlinked_after_shutdown() {
         &request_line("shut-1", "shutdown", json!({})),
     )
     .await;
-    assert_eq!(response.get("id"), Some(&json!("shut-1")), "response id must echo request id: {response}");
-    assert_eq!(response.get("ok"), Some(&json!(true)), "shutdown must reply ok:true: {response}");
+    assert_eq!(
+        response.get("id"),
+        Some(&json!("shut-1")),
+        "response id must echo request id: {response}"
+    );
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "shutdown must reply ok:true: {response}"
+    );
 
     tokio::task::spawn_blocking(move || runtime.shutdown())
         .await
@@ -667,7 +779,8 @@ async fn boot_override_arms_dictation_without_mutating_settings_file() {
         .await
         .expect("runtime shutdown task panicked");
 
-    let settings_after = std::fs::read(&paths.settings).expect("settings file must survive shutdown");
+    let settings_after =
+        std::fs::read(&paths.settings).expect("settings file must survive shutdown");
     assert_eq!(
         settings_after, settings_before,
         "ephemeral boot override must never rewrite the settings file"
@@ -714,7 +827,10 @@ fn empty_models_root_reports_missing_dictation_models() {
 fn vad_and_stt_files_present_reports_ready_dictation_models() {
     let (_dir, paths) = temp_paths();
     let vad_file = paths.models.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD);
-    let stt_file = paths.models.join(NEMOTRON_MODEL_DIR).join(MODEL_FILE_ASR_ENCODER);
+    let stt_file = paths
+        .models
+        .join(NEMOTRON_MODEL_DIR)
+        .join(MODEL_FILE_ASR_ENCODER);
     std::fs::create_dir_all(vad_file.parent().expect("vad parent")).expect("create vad dir");
     std::fs::create_dir_all(stt_file.parent().expect("stt parent")).expect("create stt dir");
     std::fs::write(&vad_file, b"").expect("plant VAD file");
@@ -759,10 +875,22 @@ fn vad_and_stt_files_present_reports_ready_dictation_models() {
 #[tokio::test]
 async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
     fn assert_seeded_trio(file: &Value, phase: &str) {
-        assert_eq!(file.pointer("/dictation/enabled"), Some(&json!(false)), "{phase}: dictation.enabled must stay seeded false: {file}");
-        assert_eq!(file.pointer("/dictation/interaction_mode"), Some(&json!("passive")), "{phase}: dictation.interaction_mode must stay seeded passive: {file}");
+        assert_eq!(
+            file.pointer("/dictation/enabled"),
+            Some(&json!(false)),
+            "{phase}: dictation.enabled must stay seeded false: {file}"
+        );
+        assert_eq!(
+            file.pointer("/dictation/interaction_mode"),
+            Some(&json!("passive")),
+            "{phase}: dictation.interaction_mode must stay seeded passive: {file}"
+        );
         assert_eq!(file.pointer("/dictation/output_mode"), Some(&json!("paste")), "{phase}: dictation.output_mode must stay seeded paste (legacy tray seed migrated): {file}");
-        assert_eq!(file.pointer("/interaction/web_search_enabled"), Some(&json!(false)), "{phase}: unrelated key must persist its new value: {file}");
+        assert_eq!(
+            file.pointer("/interaction/web_search_enabled"),
+            Some(&json!(false)),
+            "{phase}: unrelated key must persist its new value: {file}"
+        );
     }
 
     let (_dir, paths) = temp_paths();
@@ -776,7 +904,8 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
     // Legacy seed: rewrite the just-saved output value to the pre-G1
     // persisted string; load must migrate it to Paste on boot.
     let seed_text = std::fs::read_to_string(&paths.settings).expect("seeded settings file re-read");
-    let mut seed_file: Value = serde_json::from_str(&seed_text).expect("seeded settings must parse");
+    let mut seed_file: Value =
+        serde_json::from_str(&seed_text).expect("seeded settings must parse");
     seed_file["dictation"]["output_mode"] = json!("tray");
     std::fs::write(
         &paths.settings,
@@ -808,8 +937,16 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
         ),
     )
     .await;
-    assert_eq!(response.get("ok"), Some(&json!(true)), "update_setting must reply ok:true: {response}");
-    assert_eq!(response.pointer("/payload/applied"), Some(&json!(true)), "update_setting must report applied: {response}");
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "update_setting must reply ok:true: {response}"
+    );
+    assert_eq!(
+        response.pointer("/payload/applied"),
+        Some(&json!(true)),
+        "update_setting must report applied: {response}"
+    );
 
     // Poll until the debounced save lands on disk (content-based, 5 s
     // bound over the 1.5 s debounce): proves scrub is not a freeze.
@@ -836,8 +973,10 @@ async fn boot_override_trio_stays_scrubbed_after_midrun_setting_save() {
         .await
         .expect("runtime shutdown task panicked");
 
-    let final_text = std::fs::read_to_string(&paths.settings).expect("settings file must survive shutdown");
-    let final_file: Value = serde_json::from_str(&final_text).expect("settings file must stay parseable JSON");
+    let final_text =
+        std::fs::read_to_string(&paths.settings).expect("settings file must survive shutdown");
+    let final_file: Value =
+        serde_json::from_str(&final_text).expect("settings file must stay parseable JSON");
     assert_seeded_trio(&final_file, "after shutdown");
 }
 
@@ -901,21 +1040,42 @@ async fn dismiss_notifications_group_key_filter_dismisses_only_that_group() {
         ),
     )
     .await;
-    assert_eq!(response.get("ok"), Some(&json!(true)), "dismiss must reply ok:true: {response}");
-    assert_eq!(response.pointer("/payload/status"), Some(&json!("ok")), "dismiss payload must confirm: {response}");
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "dismiss must reply ok:true: {response}"
+    );
+    assert_eq!(
+        response.pointer("/payload/status"),
+        Some(&json!("ok")),
+        "dismiss payload must confirm: {response}"
+    );
 
     let active = fetch_active_notifications(&conn)
         .await
         .expect("fetch active notifications after dismiss");
-    assert_eq!(active.len(), 1, "exactly one notification must survive: {active:?}");
-    assert_eq!(active[0].id, "notif-beta", "the surviving record must be beta: {active:?}");
-    assert_eq!(active[0].group_key, "e2e-group-beta", "the surviving group must be beta: {active:?}");
+    assert_eq!(
+        active.len(),
+        1,
+        "exactly one notification must survive: {active:?}"
+    );
+    assert_eq!(
+        active[0].id, "notif-beta",
+        "the surviving record must be beta: {active:?}"
+    );
+    assert_eq!(
+        active[0].group_key, "e2e-group-beta",
+        "the surviving group must be beta: {active:?}"
+    );
 
     let alpha = fetch_notification_by_id(&conn, "notif-alpha")
         .await
         .expect("fetch alpha record")
         .expect("alpha record must still exist");
-    assert_eq!(alpha.status, "dismissed", "alpha record must be dismissed: {alpha:?}");
+    assert_eq!(
+        alpha.status, "dismissed",
+        "alpha record must be dismissed: {alpha:?}"
+    );
 
     drop(runtime);
 }
@@ -977,9 +1137,21 @@ async fn check_provider_health_nested_base_url_reaches_server_target() {
     )
     .await;
 
-    assert_eq!(response.get("id"), Some(&json!("provider-1")), "response id must echo request id: {response}");
-    assert_eq!(response.get("ok"), Some(&json!(true)), "health check must reply ok:true: {response}");
-    assert_eq!(response.pointer("/payload/healthy"), Some(&json!(false)), "closed loopback port must report unhealthy: {response}");
+    assert_eq!(
+        response.get("id"),
+        Some(&json!("provider-1")),
+        "response id must echo request id: {response}"
+    );
+    assert_eq!(
+        response.get("ok"),
+        Some(&json!(true)),
+        "health check must reply ok:true: {response}"
+    );
+    assert_eq!(
+        response.pointer("/payload/healthy"),
+        Some(&json!(false)),
+        "closed loopback port must report unhealthy: {response}"
+    );
     assert!(
         response
             .pointer("/payload/dialect")

@@ -39,6 +39,17 @@ pub enum RuntimeProfile {
     HeadlessTextAgent,
 }
 
+/// Which surface receives dictation lifecycle feedback. Injected by the
+/// shell at boot; never derived from `RuntimeProfile` (GUI and CLI both
+/// boot `VoiceHost`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DictationFeedbackSurface {
+    /// GUI: feedback only via the Halo/GNOME pill; zero OS dictation toasts.
+    Halo,
+    /// Headless CLI: replaceable OS notification cards.
+    OsCard,
+}
+
 /// Host admission mode (RULE-ARCH-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostMode {
@@ -68,6 +79,7 @@ pub struct VoxPorts {
     pub hotkey_driver: Arc<dyn HotkeyDriver>,
     pub runtime_handle: tokio::runtime::Handle,
     pub paths: Arc<VoxPaths>,
+    pub dictation_surface: DictationFeedbackSurface,
 }
 
 /// Ephemeral dictation override for one boot (RULE-CLI-07): applied in
@@ -153,7 +165,9 @@ impl VoxRuntime {
             .runtime_handle
             .block_on(VoxDb::open(&paths.db))
             .map_err(|e| BootError::DatabaseOpen(e.to_string()))?;
-        let migration_conn = vox_db.connect().map_err(|e| BootError::DatabaseOpen(e.to_string()))?;
+        let migration_conn = vox_db
+            .connect()
+            .map_err(|e| BootError::DatabaseOpen(e.to_string()))?;
         ports
             .runtime_handle
             .block_on(schema::run_migrations(&migration_conn, &paths))
@@ -193,6 +207,7 @@ impl VoxRuntime {
                 runtime_handle: ports.runtime_handle.clone(),
                 hotkey_driver: Arc::clone(&ports.hotkey_driver),
                 paths: Arc::clone(&paths),
+                dictation_surface: ports.dictation_surface,
             },
             remote_manager,
             trust_store,
@@ -216,15 +231,10 @@ impl VoxRuntime {
             // apply_boot_override) — no boot transition patch. PTT keeps
             // zero-idle-RAM (engine boots on first press).
             let (dictation_enabled, interaction_mode) = {
-                let s = state
-                    .settings
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner());
+                let s = state.settings.read().unwrap_or_else(|p| p.into_inner());
                 (s.dictation.enabled, s.dictation.interaction_mode)
             };
-            if dictation_enabled
-                && interaction_mode == DictationInteractionMode::Passive
-            {
+            if dictation_enabled && interaction_mode == DictationInteractionMode::Passive {
                 let state_for_launch = Arc::clone(&state);
                 ports.runtime_handle.spawn(async move {
                     if let Err(e) =
@@ -274,14 +284,12 @@ impl VoxRuntime {
                         .map(|s| s.remote.accepts_controllers)
                         .unwrap_or(false);
                     let remote_mgr = &state_for_hydrate.remote_manager;
-                    if remote_mgr.role()
-                        == crate::services::remote::session::SessionRole::Host
+                    if remote_mgr.role() == crate::services::remote::session::SessionRole::Host
                         && !accepts
                     {
                         remote_mgr.set_peer_identity(None);
-                        remote_mgr.set_state(
-                            crate::services::remote::session::RemoteLinkState::Disabled,
-                        );
+                        remote_mgr
+                            .set_state(crate::services::remote::session::RemoteLinkState::Disabled);
                         return;
                     }
                     remote_mgr.hydrate_from_db(&state_for_hydrate.db).await;
@@ -289,17 +297,15 @@ impl VoxRuntime {
             }
             {
                 let state_for_pause = Arc::clone(&state);
-                state
-                    .remote_manager
-                    .set_pause_session_fn(Arc::new(move || {
-                        let state = Arc::clone(&state_for_pause);
-                        if state.pipeline.state() != crate::core::state::InteractionState::Idle {
-                            let event_tx = state.event_tx.lock().clone();
-                            if let Some(tx) = event_tx {
-                                let _ = tx.send(crate::core::events::VoxEvent::PauseSession);
-                            }
+                state.remote_manager.set_pause_session_fn(Arc::new(move || {
+                    let state = Arc::clone(&state_for_pause);
+                    if state.pipeline.state() != crate::core::state::InteractionState::Idle {
+                        let event_tx = state.event_tx.lock().clone();
+                        if let Some(tx) = event_tx {
+                            let _ = tx.send(crate::core::events::VoxEvent::PauseSession);
                         }
-                    }));
+                    }
+                }));
             }
             {
                 state.remote_manager.set_gateway(Arc::new(
@@ -320,13 +326,10 @@ impl VoxRuntime {
             // Client mode must never touch the socket (RULE-ARCH-10).
             if mode == HostMode::Exclusive {
                 let (dictation_enabled, hotkey) = {
-                    let s = state
-                        .settings
-                        .read()
-                        .unwrap_or_else(|p| {
-                            log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
-                            p.into_inner()
-                        });
+                    let s = state.settings.read().unwrap_or_else(|p| {
+                        log::warn!("[BOOTSTRAP] Settings RwLock poisoned; recovering inner state.");
+                        p.into_inner()
+                    });
                     (s.dictation.enabled, s.dictation.hotkey.clone())
                 };
                 let mut hotkey_tx = None;
@@ -339,16 +342,22 @@ impl VoxRuntime {
                     ) {
                         Ok(tx) => hotkey_tx = Some(tx),
                         Err(e) => {
-                            log::warn!("[BOOTSTRAP] Could not register global dictation hotkey: {:?}", e);
+                            log::warn!(
+                                "[BOOTSTRAP] Could not register global dictation hotkey: {:?}",
+                                e
+                            );
                         }
                     }
                 }
-                let control_handle = ports.runtime_handle.spawn(crate::core::control::run_control_server(
-                    paths.socket.clone(),
-                    Arc::clone(&state),
-                    hotkey_tx,
-                    Arc::clone(&shutdown_signal),
-                ));
+                let control_handle =
+                    ports
+                        .runtime_handle
+                        .spawn(crate::core::control::run_control_server(
+                            paths.socket.clone(),
+                            Arc::clone(&state),
+                            hotkey_tx,
+                            Arc::clone(&shutdown_signal),
+                        ));
                 control_abort = Some(control_handle.abort_handle());
             }
         }
@@ -455,10 +464,7 @@ fn apply_boot_override(state: &Arc<AppState>, boot_override: &BootOverride) {
     {
         return;
     }
-    let mut settings = state
-        .settings
-        .write()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut settings = state.settings.write().unwrap_or_else(|p| p.into_inner());
     let pre_override = (
         settings.dictation.enabled,
         settings.dictation.interaction_mode,

@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
-
 use crate::core::{error::VoxIpcError, state::AppState};
 use crate::setup::{
-        manager_ops,
-        manifest::VoxManifest,
-        runtime_check::{verify_runtime, RuntimeReport},
-        update_check::{check_app_updates, check_model_updates, ModelUpdateReport, UpdateReport},
-    };
-
+    manager_ops,
+    manifest::VoxManifest,
+    runtime_check::{verify_runtime, RuntimeReport},
+    update_check::{check_app_updates, check_model_updates, ModelUpdateReport, UpdateReport},
+};
 
 #[derive(Debug, serde::Serialize)]
 pub struct UnifiedUpdateReport {
@@ -82,9 +80,7 @@ pub async fn fetch_manifest(state: &Arc<AppState>) -> Result<VoxManifest, VoxIpc
 }
 
 /// Verify runtime system hardware and model readiness against the manifest.
-pub async fn get_runtime_report(
-    state: &Arc<AppState>,
-) -> Result<RuntimeReport, VoxIpcError> {
+pub async fn get_runtime_report(state: &Arc<AppState>) -> Result<RuntimeReport, VoxIpcError> {
     let manifest_guard = state.manifest.read().await;
     // `RwLockReadGuard` derefs to `Option<VoxManifest>`; `as_ref()` on the guard
     // borrows that inner `Option` as `Option<&VoxManifest>`. The plain
@@ -142,4 +138,3 @@ pub async fn manage_models(
         ))),
     }
 }
-

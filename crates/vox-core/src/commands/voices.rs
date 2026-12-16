@@ -7,18 +7,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-
 use crate::core::{error::VoxIpcError, state::AppState};
 use crate::persistence::voices::{self, VoiceEntry, VoiceSourceKind};
 use crate::services::tts::{
-        auth,
-        preview::{PreviewSynthesizer, VoicePreviewResult},
-        voice::{
-            self, convert_and_validate_audio, pre_bake_speaker_tensors, resolve_voice_scope,
-            start_recording, stop_recording, write_pcm_to_wav, UnifiedVoiceDto, VoiceScopeDto,
-        },
-    };
-
+    auth,
+    preview::{PreviewSynthesizer, VoicePreviewResult},
+    voice::{
+        self, convert_and_validate_audio, pre_bake_speaker_tensors, resolve_voice_scope,
+        start_recording, stop_recording, write_pcm_to_wav, UnifiedVoiceDto, VoiceScopeDto,
+    },
+};
 
 pub type VoiceEntryDto = UnifiedVoiceDto;
 
@@ -204,10 +202,7 @@ pub async fn toggle_voice_favorite(
 }
 
 /// Records a voice use in recents.
-pub async fn record_voice_used(
-    voice_id: String,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn record_voice_used(voice_id: String, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let id = voice_id.trim().to_string();
     if id.is_empty() || id.len() > 256 {
         return Err(VoxIpcError::InvalidArgument(
@@ -224,10 +219,7 @@ pub async fn record_voice_used(
 }
 
 /// Sets the active canonical voice id in settings.
-pub async fn set_active_voice(
-    voice_id: String,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn set_active_voice(voice_id: String, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let id = voice_id.trim().to_string();
     if id.is_empty() || id.len() > 128 {
         return Err(VoxIpcError::InvalidArgument(
@@ -307,10 +299,12 @@ pub async fn add_voice_from_file(
     let dest_clone2 = dest.clone();
     let baked_dir_clone = baked_dir.clone();
     let paths_clone = std::sync::Arc::clone(&state.paths);
-    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone))
-        .await
-        .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
-        .map_err(VoxIpcError::Engine)?;
+    tokio::task::spawn_blocking(move || {
+        pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone)
+    })
+    .await
+    .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
+    .map_err(VoxIpcError::Engine)?;
 
     let now_sec = now_epoch();
     let entry = VoiceEntry {
@@ -397,10 +391,12 @@ pub async fn add_voice_from_recording(
     let dest_clone2 = dest.clone();
     let baked_dir_clone = baked_dir.clone();
     let paths_clone = std::sync::Arc::clone(&state.paths);
-    tokio::task::spawn_blocking(move || pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone))
-        .await
-        .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
-        .map_err(VoxIpcError::Engine)?;
+    tokio::task::spawn_blocking(move || {
+        pre_bake_speaker_tensors(&dest_clone2, &baked_dir_clone, &paths_clone)
+    })
+    .await
+    .map_err(|e| VoxIpcError::Internal(format!("Task panicked: {}", e)))?
+    .map_err(VoxIpcError::Engine)?;
 
     let now_sec = now_epoch();
     let entry = VoiceEntry {

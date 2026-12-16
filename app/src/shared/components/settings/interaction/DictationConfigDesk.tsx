@@ -5,6 +5,11 @@ import { cn } from "@/shared/lib/utils";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { TriangularLoopSelector, TriangularLoopOption, KeyboardHotkeySkeleton } from "@/shared/ui";
 import { DICTATION_COPY } from "@/data/settingsCopy";
+import {
+  getDictationPillStatus,
+  installGnomePill,
+  type DictationPillStatusDto,
+} from "@/services/haloService";
 import type { DictationSettings } from "@/store/settingsStore";
 
 interface DictationConfigDeskProps {
@@ -59,6 +64,34 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
     setSavedToast(true);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setSavedToast(false), 2200);
+  }, []);
+
+  // GNOME pill provisioning status (backend-owned DTO; null until loaded).
+  const [pillStatus, setPillStatus] = useState<DictationPillStatusDto | null>(null);
+  const [pillBusy, setPillBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getDictationPillStatus()
+      .then((dto) => {
+        if (active) setPillStatus(dto);
+      })
+      .catch((err) => {
+        console.warn("[DictationConfigDesk] Failed to load pill status:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const handleInstallPill = useCallback(async () => {
+    setPillBusy(true);
+    try {
+      const dto = await installGnomePill();
+      setPillStatus(dto);
+    } catch (err) {
+      console.warn("[DictationConfigDesk] Failed to install GNOME pill:", err);
+    } finally {
+      setPillBusy(false);
+    }
   }, []);
 
   // Legacy saved values for removed destinations may arrive before core migration; fall back to paste for display/selection.
@@ -729,6 +762,42 @@ export const DictationConfigDesk = memo(({ layoutMode, disabled = false }: Dicta
           </div>
         )}
       </div>
+
+      {/* GNOME pill provisioning help (backend DTO driven; hidden unless pending/error) */}
+      {pillStatus?.surface === "gnome_pill" && pillStatus.gnomeStatus !== "active" && (
+        <div
+          role="status"
+          className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.08)] p-2.5 sm:p-3 animate-fade-in"
+        >
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-[12px] font-bold uppercase tracking-wider text-[rgb(var(--foreground))]">
+              {DICTATION_COPY.pillTitle}
+            </span>
+            <p className="text-[11px] sm:text-[11.5px] leading-relaxed font-medium text-[rgb(var(--foreground-muted))]">
+              {pillStatus.gnomeStatus === "pending_restart"
+                ? DICTATION_COPY.pillPendingRestart
+                : pillStatus.gnomeStatus === "installed_disabled"
+                  ? DICTATION_COPY.pillInstalledDisabled
+                  : pillStatus.gnomeStatus === "not_installed"
+                    ? DICTATION_COPY.pillNotInstalled
+                    : pillStatus.gnomeStatus === "unsupported_shell"
+                      ? DICTATION_COPY.pillUnsupported
+                      : `${DICTATION_COPY.pillError}${pillStatus.gnomeError ? ` ${pillStatus.gnomeError}` : ""}`}
+            </p>
+            <span className="text-[10px] text-[rgb(var(--foreground-muted))]/70">
+              {DICTATION_COPY.pillOpenExtensionsHint}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleInstallPill}
+            disabled={pillBusy}
+            className="shrink-0 cursor-pointer rounded-full border border-[rgba(var(--accent),0.35)] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.1)] disabled:opacity-50"
+          >
+            {DICTATION_COPY.pillRepair}
+          </button>
+        </div>
+      )}
     </div>
   );
 });

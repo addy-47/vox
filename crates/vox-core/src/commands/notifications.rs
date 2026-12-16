@@ -1,30 +1,26 @@
 use std::sync::Arc;
 
-
-use crate::core::{
-        error::VoxIpcError,
-        events::Severity,
-        state::AppState,
-    };
+use crate::core::{error::VoxIpcError, events::Severity, state::AppState};
 use crate::persistence::notifications::{
-        dismiss_notifications as db_dismiss_notifications,
-        fetch_active_notifications as db_fetch_active, mark_notifications_read as db_mark_read,
-        NotificationFilter, NotificationRecord,
-    };
+    dismiss_notifications as db_dismiss_notifications,
+    fetch_active_notifications as db_fetch_active, mark_notifications_read as db_mark_read,
+    NotificationFilter, NotificationRecord,
+};
 use crate::services::notifications::{
-        execute_notification_action as svc_execute_action, DeliveryOutcome,
-        PermissionStatus, TransientAlert,
-    };
-
+    execute_notification_action as svc_execute_action, DeliveryOutcome, PermissionStatus,
+    TransientAlert,
+};
 
 /// Reports the notification permission state without prompting.
-pub fn notification_permission_state(state: &Arc<AppState>,
+pub fn notification_permission_state(
+    state: &Arc<AppState>,
 ) -> Result<PermissionStatus, VoxIpcError> {
     Ok(state.alert_sink.permission_status())
 }
 
 /// Prompts for notification permission, resolving to the resulting state.
-pub fn request_notification_permission(state: &Arc<AppState>,
+pub fn request_notification_permission(
+    state: &Arc<AppState>,
 ) -> Result<PermissionStatus, VoxIpcError> {
     Ok(state.alert_sink.request_permission())
 }
@@ -62,7 +58,8 @@ pub fn request_notification_permission(state: &Arc<AppState>,
 /// spam a user's device. Arm it for a test run with:
 ///
 ///     adb shell touch /sdcard/Android/data/com.addy.Vox/files/dev_transient_probe
-pub fn debug_fire_transient(state: &Arc<AppState>,
+pub fn debug_fire_transient(
+    state: &Arc<AppState>,
     severity: Option<String>,
 ) -> Result<DebugTransientOutcome, VoxIpcError> {
     if !probe_is_armed(&state.paths) {
@@ -109,19 +106,12 @@ const PROBE_SENTINEL: &str = "dev_transient_probe";
 /// non-debuggable package), while `/sdcard/Android/data/<pkg>/` is shell-writable.
 #[cfg(desktop)]
 fn probe_is_armed(paths: &crate::utils::paths::VoxPaths) -> bool {
-    paths
-        .root
-        .join("dev_transient_probe")
-        .exists()
+    paths.root.join("dev_transient_probe").exists()
 }
 
 #[cfg(not(desktop))]
 fn probe_is_armed(paths: &crate::utils::paths::VoxPaths) -> bool {
-    if paths
-        .root
-        .join(PROBE_SENTINEL)
-        .exists()
-    {
+    if paths.root.join(PROBE_SENTINEL).exists() {
         return true;
     }
 

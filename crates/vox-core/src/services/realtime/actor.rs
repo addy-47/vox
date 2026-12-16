@@ -114,7 +114,8 @@ impl RealtimeActor {
                     }
                     RealtimeProviderEvent::TranscriptPartial { turn_id, text } => {
                         let target = target_window(InteractionOwner::Assistant);
-                        if let Err(e) = event_sink_loop.emit_to(target,
+                        if let Err(e) = event_sink_loop.emit_to(
+                            target,
                             IpcEvent::TranscriptPartial(TranscriptPayload {
                                 turn_id,
                                 text,
@@ -141,7 +142,8 @@ impl RealtimeActor {
                     }
                     RealtimeProviderEvent::LlmToken { turn_id, token } => {
                         let target = target_window(InteractionOwner::Assistant);
-                        if let Err(e) = event_sink_loop.emit_to(target,
+                        if let Err(e) = event_sink_loop.emit_to(
+                            target,
                             IpcEvent::LlmToken(LlmTokenPayload { turn_id, token }),
                         ) {
                             log::trace!("[RealtimeActor] Failed to emit LlmToken IPC: {}", e);
@@ -403,10 +405,7 @@ impl RealtimeActor {
 }
 
 /// Emits a tool_activity payload to the main window from the realtime actor.
-fn emit_activity(
-    event_sink: &Arc<dyn EventSink>,
-    payload: ToolActivityPayload,
-) {
+fn emit_activity(event_sink: &Arc<dyn EventSink>, payload: ToolActivityPayload) {
     if let Err(e) = event_sink.emit_to(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
     }
@@ -429,7 +428,12 @@ fn make_sessions_changed_callback(
 }
 
 /// Asynchronously saves the session resumption handle to disk without blocking the Tokio runtime.
-async fn write_session_cache_non_blocking(handle: &str, model: &str, provider: &str, paths: &crate::utils::paths::VoxPaths) {
+async fn write_session_cache_non_blocking(
+    handle: &str,
+    model: &str,
+    provider: &str,
+    paths: &crate::utils::paths::VoxPaths,
+) {
     let cache_path = paths.cache_dir().join(SESSION_CACHE_FILENAME);
     let now_ms = chrono::Utc::now().timestamp_millis() as u64;
     let expires_at = now_ms + SESSION_CACHE_TTL_MS;

@@ -8,18 +8,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{drain_ingestion_queue_with_progress, INGESTION_THROTTLE_DURATION};
 use crate::{
-    core::{
-        events::{IpcEvent},
-        state::AppState,
-    },
+    core::{events::IpcEvent, state::AppState},
     persistence::has_unfinished_items,
 };
 
 /// Spawns an asynchronous background task to drain pending and failed ingestion items.
-pub fn spawn_ingestion_sweep(
-    state: Arc<AppState>,
-    cancel_token: Option<CancellationToken>,
-) {
+pub fn spawn_ingestion_sweep(state: Arc<AppState>, cancel_token: Option<CancellationToken>) {
     let is_enabled = state
         .settings
         .read()
@@ -65,17 +59,18 @@ pub fn spawn_ingestion_sweep(
                     if last.elapsed() >= INGESTION_THROTTLE_DURATION {
                         *last = Instant::now();
                         if let Err(e) = progress_sink.emit(IpcEvent::MemoryIngestionUpdated) {
-                            log::warn!(
-                                "[Memory::Ingestion] Failed to emit progress event: {}",
-                                e
-                            );
+                            log::warn!("[Memory::Ingestion] Failed to emit progress event: {}", e);
                         }
                     }
                 };
 
-                if let Err(e) =
-                    drain_ingestion_queue_with_progress(&conn, Some(&token), Some(progress_cb), std::sync::Arc::clone(&state_arc.paths))
-                        .await
+                if let Err(e) = drain_ingestion_queue_with_progress(
+                    &conn,
+                    Some(&token),
+                    Some(progress_cb),
+                    std::sync::Arc::clone(&state_arc.paths),
+                )
+                .await
                 {
                     log::warn!("[Memory::Ingestion] Ingestion sweep error: {}", e);
                 }

@@ -18,7 +18,8 @@ use super::{
         process_windowed_validation, PreRollBuffer,
     },
     VadBackend, VAD_ACTOR_IDLE_SLEEP_MS, VAD_CHUNK_SIZE, VAD_INPUT_SAMPLE_RATE,
-    VAD_PARTIAL_INTERVAL_SAMPLES, VAD_PRE_ROLL_CAPACITY,
+    VAD_MIN_UTTERANCE_SAMPLES, VAD_PARTIAL_INTERVAL_SAMPLES, VAD_PRE_ROLL_CAPACITY,
+    VAD_TRAILING_PAD_SAMPLES,
 };
 use crate::{
     config::AudioOutputMode,
@@ -42,7 +43,6 @@ pub enum VadOperationalMode {
 /// Commands dispatched to the dedicated VAD OS thread via `mpsc::Sender<VadCommand>`.
 pub enum VadCommand {
     UpdateThreshold(f32),
-    UpdateNoiseGate(f32),
     UpdateSilenceDuration(u32),
     UpdateSpeechOnset(u32),
     UpdateMode(InteractionMode),
@@ -81,7 +81,6 @@ pub struct VadValidationResult {
 /// Internal mutable state maintained by the synchronous VAD actor loop.
 pub struct VadActorState {
     pub threshold: f32,
-    pub noise_gate: f32,
     pub speech_end_frames: usize,
     pub speech_start_frames: usize,
     pub mode: InteractionMode,
@@ -99,8 +98,7 @@ pub struct VadActorState {
     pub realtime_tx: Option<tokio::sync::mpsc::Sender<Vec<i16>>>,
     pub turn_detector: Option<super::turn_detector::SmartTurnDetector>,
 
-    // Dynamic Ambient Noise Floor & Energy Integration
-    pub noise_floor_ema: f32,
+    // Onset confirmation state (neural VAD owns speech detection)
     pub onset_score: f32,
     pub voiced_samples: usize,
 
@@ -122,7 +120,6 @@ pub struct VadActorState {
 pub struct VadActorConfig {
     pub paths: Arc<crate::utils::paths::VoxPaths>,
     pub initial_threshold: f32,
-    pub initial_noise_gate: f32,
     pub initial_silence_duration_ms: u32,
     pub initial_speech_onset_ms: u32,
     pub initial_mode: InteractionMode,
@@ -154,7 +151,6 @@ impl VadActorState {
     /// Initializes actor state with settings snapshots and allocated buffers.
     pub fn new(
         threshold: f32,
-        noise_gate: f32,
         silence_duration_ms: u32,
         speech_onset_ms: u32,
         mode: InteractionMode,
@@ -171,7 +167,6 @@ impl VadActorState {
 
         Self {
             threshold,
-            noise_gate,
             speech_end_frames,
             speech_start_frames,
             mode,
@@ -196,7 +191,6 @@ impl VadActorState {
                     .join(super::MODEL_FILE_SMART_TURN);
                 super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok()
             },
-            noise_floor_ema: 0.002,
             onset_score: 0.0,
             voiced_samples: 0,
             window_active: false,
@@ -229,10 +223,6 @@ fn process_vad_commands(
                 if let Err(e) = vad.update_threshold(state.threshold) {
                     log::error!("[VAD Actor] Failed to update threshold: {}", e);
                 }
-            }
-            VadCommand::UpdateNoiseGate(v) => {
-                log::info!("[VAD Actor] Updating noise gate to {}", v);
-                state.noise_gate = v;
             }
             VadCommand::UpdateSilenceDuration(ms) => {
                 log::info!("[VAD Actor] Updating silence duration to {} ms", ms);
@@ -380,8 +370,8 @@ fn process_vad_commands(
 /// Extracts the speech region from a PTT window buffer for `StopWindowValidation`.
 pub fn trim_window(state: &VadActorState, raw_len: usize) -> Vec<f32> {
     let start = state.window_first_speech_sample.min(raw_len);
-    let end = state.window_last_speech_sample.min(raw_len);
-    if state.window_speech_detected && start < end && (end - start) >= MIN_WINDOWED_SPEECH_SAMPLES {
+    let end = (state.window_last_speech_sample + VAD_TRAILING_PAD_SAMPLES).min(raw_len);
+    if state.window_speech_detected && start < end && (end - start) >= VAD_MIN_UTTERANCE_SAMPLES {
         state.window_buffer[start..end].to_vec()
     } else if state.window_speech_detected {
         state.window_buffer.clone()
@@ -389,9 +379,6 @@ pub fn trim_window(state: &VadActorState, raw_len: usize) -> Vec<f32> {
         Vec::new()
     }
 }
-
-/// Minimum in-buffer sample span required before a windowed speech region is trimmed.
-const MIN_WINDOWED_SPEECH_SAMPLES: usize = 256;
 
 /// Checks whether audio processing should be ducked due to explicit suppression.
 fn should_suppress_audio(audio_suppressed: &AtomicBool) -> bool {
@@ -418,7 +405,6 @@ where
     let result = catch_unwind(AssertUnwindSafe(|| {
         let mut state = VadActorState::new(
             config.initial_threshold,
-            config.initial_noise_gate,
             config.initial_silence_duration_ms,
             config.initial_speech_onset_ms,
             config.initial_mode,
@@ -480,7 +466,7 @@ where
                 let raw_energy = process_and_emit_telemetry(
                     &chunk,
                     &mut filter_bank,
-                    state.noise_gate,
+                    super::VAD_TELEMETRY_ENERGY_FLOOR,
                     &channels.telemetry_tx,
                     &handles.dropped_counter,
                 );
@@ -534,15 +520,12 @@ mod tests {
     fn window_state() -> VadActorState {
         let mut state = VadActorState::new(
             0.5,
-            0.001,
             800,
             32,
             InteractionMode::PTT,
             AudioOutputMode::Speaker,
             &crate::utils::paths::VoxPaths::resolve(
-                crate::utils::paths::HostPathsConfig::from_app_data_dir(
-                    std::env::temp_dir(),
-                ),
+                crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()),
             ),
         );
         state.window_buffer = (0..1000).map(|i| i as f32).collect();

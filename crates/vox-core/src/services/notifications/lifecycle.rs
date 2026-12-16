@@ -5,7 +5,13 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use super::{notify, Action, NotificationCategory, NotificationParams};
 use crate::{
     config::VoxSettings,
-    core::events::{AlertSink, EventSink, Severity},
+    core::{
+        events::{
+            AlertSink, DictationFeedbackPayload, DictationFeedbackPhase, EventSink, IpcEvent,
+            Severity,
+        },
+        runtime::DictationFeedbackSurface,
+    },
     persistence::VoxDb,
 };
 
@@ -15,6 +21,8 @@ const LIFECYCLE_RESIDENT_MS: u64 = 30_000;
 const LIFECYCLE_GROUP_KEY: &str = "dictation:lifecycle";
 /// Maximum characters of a live partial shown on the lifecycle card.
 const MAX_SNIPPET_CHARS: usize = 240;
+/// Maximum characters of the pill tail text (most recent characters kept).
+const MAX_TAIL_CHARS: usize = 110;
 
 /// Owned content of one Transient lifecycle card delivered through the front door.
 #[derive(Debug, Clone)]
@@ -51,6 +59,7 @@ struct WorkerDeps {
     event_sink: Arc<dyn EventSink>,
     alert_sink: Arc<dyn AlertSink>,
     db: Arc<VoxDb>,
+    surface: DictationFeedbackSurface,
 }
 
 #[derive(Default)]
@@ -67,6 +76,7 @@ impl DictationFeedbackActor {
         event_sink: Arc<dyn EventSink>,
         alert_sink: Arc<dyn AlertSink>,
         db: Arc<VoxDb>,
+        surface: DictationFeedbackSurface,
         runtime_handle: tokio::runtime::Handle,
     ) -> Arc<Self> {
         let (tx, mut rx) = unbounded_channel::<FeedbackCmd>();
@@ -75,6 +85,7 @@ impl DictationFeedbackActor {
             event_sink,
             alert_sink,
             db,
+            surface,
         };
         runtime_handle.spawn(async move {
             let mut state = WorkerState::default();
@@ -88,7 +99,10 @@ impl DictationFeedbackActor {
 
     fn send(&self, cmd: FeedbackCmd) {
         if let Err(e) = self.tx.send(cmd) {
-            log::warn!("[Dictation::Feedback] Failed to enqueue feedback command: {}", e);
+            log::warn!(
+                "[Dictation::Feedback] Failed to enqueue feedback command: {}",
+                e
+            );
         }
     }
 
@@ -126,9 +140,7 @@ impl DictationFeedbackActor {
 async fn handle_cmd(cmd: FeedbackCmd, state: &mut WorkerState, deps: &WorkerDeps) {
     match cmd {
         FeedbackCmd::ShowListening { turn_id } => show_listening(turn_id, state, deps).await,
-        FeedbackCmd::ShowTranscribing { turn_id } => {
-            show_transcribing(turn_id, state, deps).await
-        }
+        FeedbackCmd::ShowTranscribing { turn_id } => show_transcribing(turn_id, state, deps).await,
         FeedbackCmd::UpdatePartial { turn_id, text } => {
             update_partial(turn_id, &text, state, deps).await
         }
@@ -143,6 +155,9 @@ async fn handle_cmd(cmd: FeedbackCmd, state: &mut WorkerState, deps: &WorkerDeps
                 state.active_turn = None;
                 state.resident_id = 0;
                 state.last_partial = None;
+                if is_halo(deps) {
+                    emit_feedback(deps, feedback_payload(DictationFeedbackPhase::Idle)).await;
+                }
             }
         }
     }
@@ -152,6 +167,11 @@ async fn show_listening(turn_id: u32, state: &mut WorkerState, deps: &WorkerDeps
     state.active_turn = Some(turn_id);
     state.last_partial = None;
     state.resident_id = 0;
+
+    if is_halo(deps) {
+        emit_feedback(deps, feedback_payload(DictationFeedbackPhase::Listening)).await;
+        return;
+    }
 
     let auto_stop_ms = deps
         .settings
@@ -201,6 +221,10 @@ async fn show_transcribing(turn_id: u32, state: &mut WorkerState, deps: &WorkerD
         );
         return;
     }
+    if is_halo(deps) {
+        emit_feedback(deps, feedback_payload(DictationFeedbackPhase::Finalizing)).await;
+        return;
+    }
     let card = FeedbackCard {
         title: "Dictation".to_string(),
         message: "Transcribing......".to_string(),
@@ -223,6 +247,19 @@ async fn show_transcribing(turn_id: u32, state: &mut WorkerState, deps: &WorkerD
 }
 
 async fn update_partial(turn_id: u32, text: &str, state: &mut WorkerState, deps: &WorkerDeps) {
+    if is_halo(deps) {
+        if state.active_turn != Some(turn_id) || text.trim().is_empty() {
+            return;
+        }
+        if state.last_partial.as_deref() == Some(text) {
+            return;
+        }
+        state.last_partial = Some(text.to_string());
+        let mut payload = feedback_payload(DictationFeedbackPhase::Speaking);
+        payload.tail_text = Some(tail_truncate(text));
+        emit_feedback(deps, payload).await;
+        return;
+    }
     if state.active_turn != Some(turn_id) || state.resident_id == 0 || text.trim().is_empty() {
         return;
     }
@@ -254,6 +291,12 @@ async fn show_terminal(
             turn_id,
             state.active_turn
         );
+        return;
+    }
+    if is_halo(deps) {
+        let mut payload = feedback_payload(DictationFeedbackPhase::Idle);
+        payload.terminal = Some(card.message.clone());
+        emit_feedback(deps, payload).await;
         return;
     }
     if state.resident_id != 0 {
@@ -307,8 +350,34 @@ async fn update_replaceable_blocking(
     .await;
 }
 
+fn is_halo(deps: &WorkerDeps) -> bool {
+    matches!(deps.surface, DictationFeedbackSurface::Halo)
+}
+
+fn feedback_payload(phase: DictationFeedbackPhase) -> DictationFeedbackPayload {
+    DictationFeedbackPayload {
+        phase,
+        level: None,
+        tail_text: None,
+        terminal: None,
+    }
+}
+
+/// Emits one canonical pill-feedback event; failures are logged, never fatal.
+async fn emit_feedback(deps: &WorkerDeps, payload: DictationFeedbackPayload) {
+    if let Err(e) = deps.event_sink.emit(IpcEvent::DictationFeedback(payload)) {
+        log::warn!("[Dictation::Feedback] Failed to emit pill feedback: {}", e);
+    }
+}
+
 /// Routes a dictation Transient card through the universal front door.
 async fn notify_transient(deps: &WorkerDeps, card: &FeedbackCard) {
+    if is_halo(deps) {
+        let mut payload = feedback_payload(DictationFeedbackPhase::Idle);
+        payload.terminal = Some(card.message.clone());
+        emit_feedback(deps, payload).await;
+        return;
+    }
     let params = NotificationParams {
         group_key: Some(LIFECYCLE_GROUP_KEY),
         category: NotificationCategory::Dictation,
@@ -329,6 +398,16 @@ async fn notify_transient(deps: &WorkerDeps, card: &FeedbackCard) {
     }
 }
 
+/// Keeps only the most recent tail characters for the single-line pill.
+fn tail_truncate(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= MAX_TAIL_CHARS {
+        text.to_string()
+    } else {
+        chars[chars.len() - MAX_TAIL_CHARS..].iter().collect()
+    }
+}
+
 /// Truncates live partial text to a notification-friendly snippet.
 fn truncate_partial(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -337,5 +416,155 @@ fn truncate_partial(text: &str) -> String {
     } else {
         let head: String = chars[..MAX_SNIPPET_CHARS].iter().collect();
         format!("{}…", head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::core::{
+        events::{DeliveryOutcome, HaloWindowAction, TransientAlert},
+        state::AppWindow,
+    };
+
+    struct RecordingEventSink {
+        events: Arc<std::sync::Mutex<Vec<IpcEvent>>>,
+    }
+
+    impl EventSink for RecordingEventSink {
+        fn emit(&self, event: IpcEvent) -> Result<(), String> {
+            self.events.lock().expect("events lock").push(event);
+            Ok(())
+        }
+
+        fn emit_to(&self, _target: AppWindow, event: IpcEvent) -> Result<(), String> {
+            self.emit(event)
+        }
+
+        fn halo_window_action(&self, _action: HaloWindowAction) {}
+    }
+
+    struct CountingAlertSink {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl AlertSink for CountingAlertSink {
+        fn deliver_transient(&self, _alert: &TransientAlert<'_>) -> DeliveryOutcome {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            DeliveryOutcome::Shown
+        }
+
+        fn show_replaceable(
+            &self,
+            _title: &str,
+            _message: &str,
+            _severity: Severity,
+            _duration_ms: u64,
+        ) -> u32 {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            7
+        }
+
+        fn update_replaceable(
+            &self,
+            _server_id: u32,
+            _title: &str,
+            _message: &str,
+            _severity: Severity,
+            _duration_ms: u64,
+        ) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    // SCENE:    GUI dictation lifecycle must never reach OS notifications.
+    // SEAM:     DictationFeedbackActor (Halo) -> EventSink dictation_feedback.
+    // ASSERTS:  zero AlertSink calls; phases Listening->Speaking->Finalizing->Idle.
+    // MUTANT:   dropping the is_halo branch in show_listening (must fail).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn halo_surface_feedback_never_touches_alert_sink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Arc::new(
+            VoxDb::open(dir.path().join("feedback.db"))
+                .await
+                .expect("db open"),
+        );
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let event_sink: Arc<dyn EventSink> = Arc::new(RecordingEventSink {
+            events: Arc::clone(&events),
+        });
+        let alert_calls = Arc::new(AtomicUsize::new(0));
+        let alert_sink: Arc<dyn AlertSink> = Arc::new(CountingAlertSink {
+            calls: Arc::clone(&alert_calls),
+        });
+        let actor = DictationFeedbackActor::spawn(
+            Arc::new(RwLock::new(VoxSettings::default())),
+            event_sink,
+            alert_sink,
+            db,
+            DictationFeedbackSurface::Halo,
+            tokio::runtime::Handle::current(),
+        );
+
+        actor.show_listening(41);
+        actor.update_partial(41, "hello pill");
+        actor.show_transcribing(41);
+        actor.show_terminal(
+            41,
+            FeedbackCard {
+                title: "Dictation".to_string(),
+                message: "Saved to Clipboard".to_string(),
+                severity: Severity::Info,
+                duration_ms: 3000,
+            },
+        );
+
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
+        loop {
+            let count = events.lock().expect("events lock").len();
+            if count >= 4 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for pill feedback events"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
+        }
+
+        assert_eq!(
+            alert_calls.load(Ordering::SeqCst),
+            0,
+            "Halo surface must make zero AlertSink calls for dictation lifecycle"
+        );
+
+        let captured = events.lock().expect("events lock").clone();
+        let mut phases = Vec::new();
+        let mut tail: Option<String> = None;
+        let mut terminal: Option<String> = None;
+        for event in &captured {
+            if let IpcEvent::DictationFeedback(payload) = event {
+                phases.push(payload.phase);
+                if payload.tail_text.is_some() {
+                    tail = payload.tail_text.clone();
+                }
+                if payload.terminal.is_some() {
+                    terminal = payload.terminal.clone();
+                }
+            }
+        }
+        assert_eq!(
+            phases,
+            vec![
+                DictationFeedbackPhase::Listening,
+                DictationFeedbackPhase::Speaking,
+                DictationFeedbackPhase::Finalizing,
+                DictationFeedbackPhase::Idle,
+            ]
+        );
+        assert_eq!(tail.as_deref(), Some("hello pill"));
+        assert_eq!(terminal.as_deref(), Some("Saved to Clipboard"));
     }
 }

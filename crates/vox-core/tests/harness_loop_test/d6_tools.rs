@@ -819,7 +819,6 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         let vad_config = VadActorConfig {
             paths: rig.state.paths.clone(),
             initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-            initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
             initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
             initial_mode: InteractionMode::PTT,
@@ -829,7 +828,7 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
         let vad_shutdown = Arc::new(AtomicBool::new(false));
         let (vad_cmd_tx, mut producer, vad_join) = common::harness::setup_vad_actor(
             common::harness::create_test_vad_backend(
-                VadBackendOption::Earshot,
+                VadBackendOption::SileroVad,
                 vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
             ),
             stt_tx.clone(),
@@ -856,7 +855,6 @@ async fn test_d6_07b_ptt_awaiting_input_draft_dispatches_stt_final_without_inter
             })
             .expect("spawn the VAD command tap thread");
         common::harness::attach_mock_engine_with_llm_vad_to_state(
-
             &rig.state,
             stt_tx,
             vad_tap_tx,

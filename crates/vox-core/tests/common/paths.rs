@@ -2,18 +2,17 @@
 //! tests/common/paths.rs — Path Resolution Helpers for Integration Tests
 //! ============================================================================
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use vox_core::services::{
-    llm::{GEMMA_MODEL_DIR, GEMMA_MODEL_FILE, QWEN_MODEL_DIR, QWEN_MODEL_FILE},
-    stt::{NEMOTRON_MODEL_DIR, QWEN_ASR_MODEL_DIR},
-    tts::{CHATTERBOX_MODEL_DIR, KOKORO_MODEL_DIR, SUPERTONIC_MODEL_DIR},
-    vad::{MODEL_DIR_VAD, MODEL_FILE_VAD, MODEL_FILE_VAD_SILERO},
+use vox_core::{
+    services::{
+        llm::{GEMMA_MODEL_DIR, GEMMA_MODEL_FILE, QWEN_MODEL_DIR, QWEN_MODEL_FILE},
+        stt::{NEMOTRON_MODEL_DIR, QWEN_ASR_MODEL_DIR},
+        tts::{CHATTERBOX_MODEL_DIR, KOKORO_MODEL_DIR, SUPERTONIC_MODEL_DIR},
+        vad::{MODEL_DIR_VAD, MODEL_FILE_VAD, MODEL_FILE_VAD_SILERO},
+    },
+    utils::paths::{HostPathsConfig, VoxPaths},
 };
-
-use std::sync::Arc;
-
-use vox_core::utils::paths::{HostPathsConfig, VoxPaths};
 
 /// Resolves owned paths from the host config derived from the environment
 /// (`$VOX_HOME` else `~/.vox`). Replaces the deleted `paths::init()` +

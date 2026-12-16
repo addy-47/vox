@@ -1,9 +1,12 @@
 #![recursion_limit = "256"]
 
 pub mod adapters;
+pub mod gnome_extension;
+pub mod gnome_pill;
+pub mod halo;
+pub mod halo_surface;
 pub mod ipc;
 pub mod toast;
-pub mod halo;
 pub mod window_customizer;
 pub mod window_main;
 pub mod wizard;
@@ -24,6 +27,10 @@ pub struct ShellState {
     pub restart_menu_item: parking_lot::Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     #[cfg(not(desktop))]
     pub restart_menu_item: parking_lot::Mutex<Option<()>>,
+    #[cfg(desktop)]
+    pub pill_bridge: Option<Arc<crate::gnome_pill::PillBridge>>,
+    #[cfg(not(desktop))]
+    pub pill_bridge: Option<()>,
 }
 
 impl Default for ShellState {
@@ -31,6 +38,7 @@ impl Default for ShellState {
         Self {
             hud_menu_item: parking_lot::Mutex::new(None),
             restart_menu_item: parking_lot::Mutex::new(None),
+            pill_bridge: None,
         }
     }
 }
@@ -41,32 +49,24 @@ use std::{
     backtrace::Backtrace,
     fs::write,
     panic::set_hook,
-    sync::{
-        atomic::Ordering,
-        Arc,
-    },
+    sync::{atomic::Ordering, Arc},
     thread::{current, sleep, Builder as ThreadBuilder},
     time::Duration,
 };
 
 use tauri::{ipc::InvokeBody, Emitter, Manager, State};
-
-#[cfg(desktop)]
-use crate::ipc::halo::toggle_halo_visibility_internal;
-#[cfg(target_os = "linux")]
-use crate::halo::setup_linux_virtual_layer;
-use vox_core::core::{
+use vox_core::{
+    core::{
         error::VoxIpcError,
         events::VoxEvent,
         state::{AppState, InteractionState, RuntimeStatus},
-    };
-use vox_core::persistence::PersistenceEvent;
-use vox_core::pipeline::dictation::DictationInteractionMode;
-use vox_core::services::{
+    },
+    persistence::PersistenceEvent,
+    pipeline::dictation::DictationInteractionMode,
+    services::{
         memory::{
             compaction::reconcile_uncompacted_sessions_on_boot,
-            scheduler::check_missed_consolidation_on_boot,
-            warmup_tokenizer,
+            scheduler::check_missed_consolidation_on_boot, warmup_tokenizer,
         },
         remote::{
             control::{classify_command, is_desktop_command_permitted, CommandClass},
@@ -74,15 +74,25 @@ use vox_core::services::{
         },
         stt::SttCommand,
         vad::VadCommand,
-    };
-use vox_core::setup::manifest::{AppManifest, VoxManifest};
-use vox_core::utils::{check_cpu_governor, hardware::detect_local_gpu};
-use crate::{ipc::{
+    },
+    setup::manifest::{AppManifest, VoxManifest},
+    utils::{check_cpu_governor, hardware::detect_local_gpu},
+};
+
+#[cfg(desktop)]
+use crate::ipc::halo::toggle_halo_visibility_internal;
+use crate::{
+    halo::{ensure_halo_window, refresh_tray_menu},
+    ipc::{
         audio::list_audio_devices,
         catalog::{
             check_provider_health, get_model_capabilities_cache, get_model_catalog,
             get_provider_caps, list_favorite_models, list_llm_models, probe_model_capabilities,
             probe_provider_target, setup_remote_server, toggle_model_favorite,
+        },
+        halo::{
+            get_dictation_pill_status, hide_halo_window, install_gnome_pill, set_pill_expanded,
+            show_main_window,
         },
         memory::{
             consolidate_personal_memory, get_ingestion_stats, get_memory_revisions,
@@ -120,14 +130,15 @@ use crate::{ipc::{
             check_updates, complete_setup_wizard, fetch_manifest, get_onboarding_status,
             get_runtime_report, manage_models, reveal_wizard,
         },
-        halo::{hide_halo_window, set_window_click_through, show_main_window},
         voices::{
             add_voice_from_file, add_voice_from_recording, delete_voice, get_voice_scope,
             list_voices, record_voice_used, rename_voice, set_active_voice,
             start_backend_recording, stop_backend_recording, sync_remote_voices,
             synthesize_voice_preview, toggle_voice_favorite,
         },
-    }, halo::{ensure_halo_window, refresh_tray_menu}, wizard::ensure_wizard_window};
+    },
+    wizard::ensure_wizard_window,
+};
 
 #[cfg(desktop)]
 fn setup_desktop_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
@@ -214,7 +225,9 @@ fn setup_platform_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::E
                 };
                 if dictation_enabled {
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = vox_core::commands::pipeline::launch_engine(&launch_state_arc).await {
+                        if let Err(e) =
+                            vox_core::commands::pipeline::launch_engine(&launch_state_arc).await
+                        {
                             log::warn!("[Halo] Failed to launch engine on tray click: {}", e);
                         }
                     });
@@ -370,7 +383,9 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         set_mic_muted,
         set_session_private_mode,
         hide_halo_window,
-        set_window_click_through,
+        get_dictation_pill_status,
+        install_gnome_pill,
+        set_pill_expanded,
         show_main_window,
         get_settings,
         get_restart_status,
@@ -474,7 +489,6 @@ fn handle_invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-
     if let Err(e) = rustls::crypto::ring::default_provider().install_default() {
         log::debug!(
             "[Crypto] Ring default provider already installed or failed: {:?}",
@@ -650,8 +664,20 @@ pub fn run() {
             // builds adapters/ports and keeps the runtime alive in managed
             // state for the app lifetime.
             let runtime_handle = tauri::async_runtime::handle().inner().clone();
+            #[cfg(desktop)]
+            let pill_bridge = if crate::halo_surface::resolve()
+                == crate::halo_surface::HaloSurface::GnomePill
+            {
+                crate::gnome_pill::PillBridge::start()
+            } else {
+                None
+            };
+            #[cfg(not(desktop))]
+            let pill_bridge: Option<Arc<crate::gnome_pill::PillBridge>> = None;
+            let pill_bridge_handle = pill_bridge.clone();
             let event_sink: Arc<dyn vox_core::core::events::EventSink> = Arc::new(
-                crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone()),
+                crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone())
+                    .with_pill_bridge(pill_bridge),
             );
             let alert_sink: Arc<dyn vox_core::core::events::AlertSink> =
                 Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone(), Arc::clone(&vox_paths)));
@@ -675,6 +701,7 @@ pub fn run() {
                     hotkey_driver,
                     runtime_handle,
                     paths: Arc::clone(&vox_paths),
+                    dictation_surface: vox_core::core::runtime::DictationFeedbackSurface::Halo,
                 },
                 vox_core::core::runtime::BootOverride::default(),
             ) {
@@ -695,7 +722,50 @@ pub fn run() {
             let state_arc = runtime.state().clone();
             app.manage(state_arc.clone());
             app.manage(runtime);
-            app.manage(ShellState::default());
+            #[cfg(desktop)]
+            let pill_bridge_field = pill_bridge_handle.clone();
+            #[cfg(not(desktop))]
+            let pill_bridge_field: Option<()> = None;
+            app.manage(ShellState {
+                hud_menu_item: parking_lot::Mutex::new(None),
+                restart_menu_item: parking_lot::Mutex::new(None),
+                pill_bridge: pill_bridge_field,
+            });
+            if let Some(bridge) = &pill_bridge_handle {
+                if let Ok(settings) = state_arc.settings.read() {
+                    let (background, accent) = crate::gnome_pill::resolve_theme_colors(
+                        &settings.appearance.theme,
+                        &settings.appearance.dark_bg,
+                        &settings.appearance.light_bg,
+                        &settings.appearance.dark_accent,
+                        &settings.appearance.light_accent,
+                    );
+                    bridge.set_theme(background, accent);
+                }
+            }
+
+            // GNOME Wayland GUI boot: auto-install/enable the bundled pill
+            // extension (first install lands in PendingRestart until the
+            // next login; later boots stay automatic).
+            #[cfg(desktop)]
+            if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
+                if let Ok(resource_dir) = app.path().resource_dir() {
+                    std::thread::Builder::new()
+                        .name("vox-gnome-pill-provision".to_string())
+                        .spawn(move || {
+                            let dto = crate::gnome_extension::ensure_installed(
+                                "gnome_pill",
+                                &resource_dir,
+                            );
+                            log::info!(
+                                "[Halo::GNOME] Extension provisioning status={} error={:?}",
+                                dto.gnome_status,
+                                dto.gnome_error
+                            );
+                        })
+                        .ok();
+                }
+            }
             {
                 let app_handle_for_remote_events = app.handle().clone();
                 state_arc.remote_manager.set_on_remote_event(Arc::new(
@@ -886,15 +956,6 @@ pub fn run() {
                         "wizard" => state.wizard_visible.store(false, Ordering::Relaxed),
                         "halo" => state.hud_visible.store(false, Ordering::Relaxed),
                         _ => {}
-                    }
-                }
-            }
-
-            if window.label() == "halo" {
-                if let tauri::WindowEvent::Resized(size) = event {
-                    if size.width > 0 && size.height > 0 {
-                        #[cfg(target_os = "linux")]
-                        setup_linux_virtual_layer(window.app_handle(), window.label());
                     }
                 }
             }

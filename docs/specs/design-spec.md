@@ -307,6 +307,8 @@ Pill-shaped containers (`rounded-full` / `rounded-pill` with background, border,
   2. **No Redundant Value / Status Badges Next to Titles:** Never add a pill badge next to a section or card title that parrots adjacent control settings (e.g. repeating `"300 ms"`, `"1.05x"`, `"Active"`, `"Manual"`). When an active control, button grid, or toggle switch is visible on the card, any duplicate status pill is redundant visual clutter and strictly banned.
   3. Static readouts, kickers, and titles must render as clean, unboxed typography (using font weight, tracking, opacity, or accent text color directly on the card surface).
 
+**Carve-out — OS Dictation Pill:** The dictation feedback pill is an external desktop surface, not an in-app webview card. It is non-interactive, focusless, and fully click-through. It MAY use capsule geometry and a matte dark surface as an OS-level transient indicator. Its accent dot uses the `--accent` token; it carries zero buttons, zero telemetry, and zero `backdrop-filter`. This is the only capsule exception for static copy.
+
 ### 5.2 Navigation Tabs Invariant: Simple Underline Tabs Only
 
 All multi-tab navigation strips across the application (in modals, config desks, or page views) MUST be simple underline tabs. Pill-shaped buttons or capsule wrappers are strictly prohibited for tab navigation.

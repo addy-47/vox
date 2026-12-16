@@ -44,7 +44,10 @@ pub struct Stage2Summary {
 
 /// Executes Stage 2 semantic deduplication using the default MiniLM ONNX embedder singleton
 /// with batched ONNX tensor inference offloaded to a background blocking thread.
-pub async fn run_stage2_cosine_dedup(conn: &Connection, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Stage2Summary> {
+pub async fn run_stage2_cosine_dedup(
+    conn: &Connection,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+) -> Result<Stage2Summary> {
     run_stage2_cosine_dedup_with_batch_embedder(conn, move |texts| {
         if let Err(e) = ensure_embedder_loaded(true, &paths) {
             log::warn!("[Stage2Dedup] Failed to ensure embedder loaded: {}", e);

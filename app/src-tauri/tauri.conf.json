@@ -29,7 +29,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["resources/setup_server.sh"]
+    "resources": ["resources/setup_server.sh", "resources/vox-halo"]
   },
   "plugins": {}
 }

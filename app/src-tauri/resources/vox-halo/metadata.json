@@ -1,0 +1,7 @@
+{
+  "uuid": "vox-halo@addy-47.github.io",
+  "name": "Vox Dictation Pill",
+  "description": "Minimal top-center dictation pill for Vox: a seven-bar energy meter while waiting for speech, then live tail text. Renders natively in GNOME Shell; receives frames from the Vox host over halo.sock.",
+  "shell-version": ["46", "47", "48", "49"],
+  "version": 1
+}

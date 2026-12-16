@@ -6,21 +6,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-
 use crate::{
     core::{
         events::{IpcEvent, Severity, TranscriptPayload, VoxEvent},
         state::{AppState, AppWindow, InteractionOwner, InteractionState},
     },
-    pipeline::dictation::{
-        ptt::after_utterance_finalized, DictationOutputMode, DictationSession,
-    },
+    pipeline::dictation::{ptt::after_utterance_finalized, DictationOutputMode, DictationSession},
     services::{
         dictation::output_router::{route_transcript, RouteTranscriptRequest},
         notifications::lifecycle::FeedbackCard,
         translit::transliterate_if_hi,
     },
-    };
+};
 
 /// Routes finalized transcript directly to OS input simulation without invoking LLM or TTS.
 pub fn on_transcript_final(
@@ -165,7 +162,8 @@ pub fn on_transcript_final(
         AppWindow::Halo,
         processed_text.chars().count()
     );
-    if let Err(e) = state.event_sink.emit_to(AppWindow::Halo,
+    if let Err(e) = state.event_sink.emit_to(
+        AppWindow::Halo,
         IpcEvent::TranscriptFinal(TranscriptPayload {
             turn_id,
             text: processed_text,

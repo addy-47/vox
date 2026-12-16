@@ -8,9 +8,9 @@
 //! Run       : cargo nextest run --test session_lifecycle_test --release --test-threads=1
 //! ============================================================================
 
-mod common;
 #[path = "session_lifecycle_test/capabilities.rs"]
 mod capabilities;
+mod common;
 #[path = "session_lifecycle_test/continuation_compaction.rs"]
 mod continuation_compaction;
 #[path = "session_lifecycle_test/pause_resume.rs"]
@@ -55,7 +55,8 @@ fn wire_persistence_worker(state: &AppState) {
 async fn seed_test_identity_facts(db_path: &std::path::Path) -> anyhow::Result<()> {
     let db = vox_core::persistence::VoxDb::open(db_path).await?;
     let conn = db.connect()?;
-    vox_core::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths()).await?;
+    vox_core::persistence::schema::run_migrations(&conn, &common::paths::resolve_env_paths())
+        .await?;
 
     let seed_json = r#"{"sections":[{"id":"sec_seed","title":"Profile","blocks":[{"id":"blk_seed","text":"User is an advanced systems engineer. Preferred language is Rust."}]}]}"#;
     conn.execute(
@@ -118,4 +119,3 @@ async fn shutdown_router(event_tx: mpsc::Sender<VoxEvent>, handle: std::thread::
     .expect("Router join task panicked");
     joined.expect("Router thread panicked");
 }
-

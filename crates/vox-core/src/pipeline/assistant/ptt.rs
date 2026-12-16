@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use std::{sync::mpsc, time::Duration};
 
-
 use crate::{
     core::{
         events::{InteractionMode, PipelineMode},
@@ -83,7 +82,13 @@ pub fn on_ptt_start(state: &Arc<AppState>, ctx: &RoutingContext) {
             }
         }
 
-        transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Listening,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
+        );
         new_turn_id
     };
 
@@ -158,7 +163,13 @@ fn dispatch_ptt_speech_audio(
     state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
-    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Thinking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
     if !dispatch_ptt_final(turn_id, audio, stt_tx, state, ctx) {
         transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
     }
@@ -256,10 +267,7 @@ pub fn on_ptt_stop(state: &Arc<AppState>, ctx: &RoutingContext) {
 }
 
 /// Cancels an in-progress Push-To-Talk recording without speech dispatch and restores Ready state.
-pub fn on_ptt_cancel(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_ptt_cancel(state: &Arc<AppState>, ctx: &RoutingContext) {
     if ctx.interaction_mode == InteractionMode::Passive {
         log::debug!("[Pipeline::Ptt] PttCancel dropped in Passive mode");
         return;
@@ -299,7 +307,13 @@ pub fn on_ptt_cancel(
             harness.inbox().release_speech_hold();
         }
         state.pipeline_accumulator.lock().clear();
-        transition(InteractionState::Working, None, ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Working,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
+        );
         log::info!(
             "[Pipeline::Ptt] PTT cancelled during speech-held turn {}; released hold -> Working",
             state.pipeline.peek_turn_id()

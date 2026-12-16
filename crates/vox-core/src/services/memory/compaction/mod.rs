@@ -19,9 +19,7 @@ use crate::{
 
 /// Runs a startup sweep across all past sessions to detect any sessions that ended with
 /// uncompacted turns (e.g. from an OS crash, hard reboot, or sudden termination).
-pub async fn reconcile_uncompacted_sessions_on_boot(
-    state: &Arc<AppState>,
-) -> Result<u32> {
+pub async fn reconcile_uncompacted_sessions_on_boot(state: &Arc<AppState>) -> Result<u32> {
     let conn = state.db.connect()?;
 
     let uncompacted = fetch_uncompacted_sessions(&conn).await?;

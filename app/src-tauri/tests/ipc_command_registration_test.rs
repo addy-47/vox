@@ -489,7 +489,9 @@ const REGISTERED_IPC_COMMANDS: &[&str] = &[
     "ptt_cancel",
     "show_main_window",
     "hide_halo_window",
-    "set_window_click_through",
+    "get_dictation_pill_status",
+    "install_gnome_pill",
+    "set_pill_expanded",
     "list_audio_devices",
     "get_settings",
     "get_restart_status",
@@ -689,7 +691,10 @@ fn halo_window_label_is_in_default_capability_windows() {
         .filter_map(|v| v.as_str())
         .collect();
 
-    assert!(!windows.is_empty(), "capability windows must not be empty: {windows:?}");
+    assert!(
+        !windows.is_empty(),
+        "capability windows must not be empty: {windows:?}"
+    );
     assert!(
         windows.contains(&"halo"),
         "capability windows must include the halo label: {windows:?}"

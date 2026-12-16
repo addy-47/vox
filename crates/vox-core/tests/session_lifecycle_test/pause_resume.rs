@@ -301,4 +301,3 @@ async fn resume_from_idle_is_ignored() {
     .await
     .expect("resume_from_idle_is_ignored timed out");
 }
-

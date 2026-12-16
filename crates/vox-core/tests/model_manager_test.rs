@@ -8,9 +8,9 @@
 //! Run       : cargo nextest run --test model_manager_test --release --test-threads=1
 //! ============================================================================
 
-mod common;
 #[path = "model_manager_test/archive_safety.rs"]
 mod archive_safety;
+mod common;
 #[path = "model_manager_test/download_resume.rs"]
 mod download_resume;
 #[path = "model_manager_test/transfer_failures.rs"]
@@ -109,4 +109,3 @@ fn seed_partial_tmp(models_dir: &std::path::Path, payload: &[u8], len: usize) {
     std::fs::create_dir_all(tmp.parent().unwrap()).unwrap();
     std::fs::write(&tmp, &payload[..len]).unwrap();
 }
-

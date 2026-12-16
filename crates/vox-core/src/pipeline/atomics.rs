@@ -78,9 +78,7 @@ impl PipelineAtomics {
             assistant_state_atomic: Arc::new(AtomicU32::new(InteractionState::Idle as u32)),
             state_tx,
             state_rx,
-            dictation_state_atomic: Arc::new(AtomicU32::new(
-                initial_dictation_state as u32
-            )),
+            dictation_state_atomic: Arc::new(AtomicU32::new(initial_dictation_state as u32)),
             dictation_state_tx,
             dictation_state_rx,
             ingestion_gate: Arc::new(AtomicBool::new(false)),

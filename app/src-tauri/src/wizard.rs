@@ -1,6 +1,5 @@
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-
 /// Desktop default + ceiling for the wizard window; the minimum is the mobile floor.
 const WIZARD_DEFAULT_WIDTH: f64 = 900.0;
 const WIZARD_DEFAULT_HEIGHT: f64 = 650.0;

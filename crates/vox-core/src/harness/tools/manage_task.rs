@@ -154,7 +154,9 @@ impl ToolDefinition for ManageTaskTool {
                     Ok(ToolResult::new(payload.to_string()))
                 }
                 "kill_all" => {
-                    ctx.app_state.tasks.kill_all(&ctx.app_state.runtime_handle, ctx.session_id);
+                    ctx.app_state
+                        .tasks
+                        .kill_all(&ctx.app_state.runtime_handle, ctx.session_id);
                     let payload = json!({
                         "status": "all_killed"
                     });

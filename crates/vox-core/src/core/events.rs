@@ -200,6 +200,31 @@ pub struct TranscriptPayload {
     pub owner: Option<InteractionOwner>,
 }
 
+/// Dictation lifecycle phase carried by `dictation_feedback`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationFeedbackPhase {
+    Listening,
+    Speaking,
+    Finalizing,
+    Idle,
+}
+
+/// Canonical dictation feedback pushed only to the GUI pill surface.
+/// `tail_text` is backend-truncated to the most recent characters;
+/// `terminal` carries a short receipt or error flash.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationFeedbackPayload {
+    pub phase: DictationFeedbackPhase,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub level: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tail_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub terminal: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmTokenPayload {
     pub turn_id: u32,
@@ -534,6 +559,7 @@ pub enum IpcEvent {
     EngineRestartState(EngineRestartStatePayload),
     ShowHalo,
     HideHalo,
+    DictationFeedback(DictationFeedbackPayload),
     NotificationCreated(NotificationRecord),
     NotificationUpdated(NotificationRecord),
     PersonalMemoryUpdated(PersonalMemoryRecord),
@@ -560,6 +586,7 @@ impl IpcEvent {
             Self::EngineRestartState(_) => "engine-restart-state",
             Self::ShowHalo => "show_halo",
             Self::HideHalo => "hide_halo",
+            Self::DictationFeedback(_) => "dictation_feedback",
             Self::NotificationCreated(_) => "notification_created",
             Self::NotificationUpdated(_) => "notification_updated",
             Self::PersonalMemoryUpdated(_) => "personal_memory_updated",
@@ -586,7 +613,6 @@ pub fn is_pipeline_event(name: &str) -> bool {
             | "tool_activity"
     )
 }
-
 
 /// An ephemeral, non-persisted alert.
 ///

@@ -3,7 +3,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-
 use crate::{
     core::{
         events::{PipelineMode, Severity, TaskStatus},
@@ -158,7 +157,13 @@ pub fn on_task_finished(
                 .set_user_transcript(query.clone());
             state.turn_metrics.record_transcript_final();
 
-            transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+            transition(
+                InteractionState::Thinking,
+                None,
+                ctx,
+                &state.event_sink,
+                state,
+            );
 
             state.runtime_handle.clone().spawn(async move {
                 if should_coalesce {
@@ -201,7 +206,7 @@ pub fn on_task_finished(
                     super::transcript::spawn_harness_turn_task(
                         new_turn_id,
                         final_query,
-                                                &state_arc,
+                        &state_arc,
                         &ctx_clone,
                     );
                 } else {
@@ -254,10 +259,7 @@ pub fn on_task_finished(
 }
 
 /// Drains any pending task notifications buffered in StepInbox and dispatches a proactive turn if active.
-pub fn check_and_dispatch_inbox_tasks(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn check_and_dispatch_inbox_tasks(state: &Arc<AppState>, ctx: &RoutingContext) {
     // Realtime sessions converse through the provider peer; never start a modular harness turn.
     if ctx.pipeline_mode == PipelineMode::Realtime {
         return;
@@ -332,7 +334,13 @@ pub fn check_and_dispatch_inbox_tasks(
         .set_user_transcript(combined_query.clone());
     state.turn_metrics.record_transcript_final();
 
-    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Thinking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
 
     state.runtime_handle.clone().spawn(async move {
         let still_valid = state_arc.pipeline.state() == InteractionState::Thinking
@@ -342,7 +350,7 @@ pub fn check_and_dispatch_inbox_tasks(
             super::transcript::spawn_harness_turn_task(
                 new_turn_id,
                 combined_query,
-                                &state_arc,
+                &state_arc,
                 &ctx_clone,
             );
         }

@@ -10,11 +10,11 @@
 //! Run       : cargo nextest run --test harness_loop_test --release --test-threads=1
 //! ============================================================================
 
-mod common;
 #[path = "harness_loop_test/barge_in.rs"]
 mod barge_in;
 #[path = "harness_loop_test/cancellation.rs"]
 mod cancellation;
+mod common;
 #[path = "harness_loop_test/d6_tools.rs"]
 mod d6_tools;
 #[path = "harness_loop_test/inbox_ready.rs"]
@@ -42,6 +42,10 @@ use std::{
 use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
 use vox_core::{
+    commands::{
+        persistence::read_artifact,
+        pipeline::{continue_session, get_session_timeline, submit_user_answer},
+    },
     config::AudioOutputMode,
     core::{
         error::{PipelineError, PipelineImpact},
@@ -58,10 +62,6 @@ use vox_core::{
             ToolRegistry, ToolResult, TruncationPolicy, WriteFileTool,
         },
         Role, TurnOutcome,
-    },
-    commands::{
-        persistence::read_artifact,
-        pipeline::{continue_session, get_session_timeline, submit_user_answer},
     },
     services::{
         llm::{actor::LlmResponse, CanonicalToolCall},
@@ -414,10 +414,7 @@ fn capture_tool_activity(
     Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
     Arc<tokio::sync::Notify>,
 ) {
-    (
-        sink.value_capture("tool_activity"),
-        sink.notify(),
-    )
+    (sink.value_capture("tool_activity"), sink.notify())
 }
 
 /// Waits for a captured `tool_activity` payload matching `predicate`.
@@ -558,4 +555,3 @@ async fn wait_for_vad_command(
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
-

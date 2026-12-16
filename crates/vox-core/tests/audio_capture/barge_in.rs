@@ -20,8 +20,7 @@ use vox_core::{
     config::AudioOutputMode,
     core::{
         defaults::{
-            DEFAULT_VAD_PTT_NOISE_GATE, DEFAULT_VAD_SILENCE_DURATION_MS,
-            DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
+            DEFAULT_VAD_SILENCE_DURATION_MS, DEFAULT_VAD_SPEECH_ONSET_MS, DEFAULT_VAD_THRESHOLD,
         },
         events::InteractionMode,
         state::{AppState, InteractionOwner, InteractionState},
@@ -72,22 +71,16 @@ impl EchoScene {
         let vad_cfg = VadActorConfig {
             paths: state.paths.clone(),
             initial_threshold: DEFAULT_VAD_THRESHOLD,
-            initial_noise_gate: DEFAULT_VAD_PTT_NOISE_GATE,
             initial_silence_duration_ms: DEFAULT_VAD_SILENCE_DURATION_MS,
             initial_speech_onset_ms: DEFAULT_VAD_SPEECH_ONSET_MS,
             initial_mode: InteractionMode::Passive,
             initial_audio_mode: AudioOutputMode::Speaker,
         };
         let vad_backend = common::harness::create_test_vad_backend(
-            vox_core::services::vad::VadBackendOption::Earshot,
+            vox_core::services::vad::VadBackendOption::SileroVad,
             DEFAULT_VAD_THRESHOLD,
         );
-        let rig = common::harness::AudioSceneRig::new(
-
-            Arc::clone(&state),
-            vad_cfg,
-            vad_backend,
-        );
+        let rig = common::harness::AudioSceneRig::new(Arc::clone(&state), vad_cfg, vad_backend);
 
         // Queue the whole clip into the playback buffer; it drains while the mic is fed.
         rig.engine.ingest_chunk(&tts_24k);
@@ -209,9 +202,9 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
 
         // Phase B: double talk — the same window again, but the mic now carries
         // real user speech concurrently with the speaker's echo.
-        let user = common::audio::decode_wav_to_mono_16k(
-            &common::paths::get_asset_path("supertonic_01_en_briefing.wav"),
-        )
+        let user = common::audio::decode_wav_to_mono_16k(&common::paths::get_asset_path(
+            "supertonic_01_en_briefing.wav",
+        ))
         .expect("Failed to load user speech WAV");
         let phase_b = common::harness::scene_mic(&scene.tts_16k[..40_000], Some(&user[..40_000]));
         scene.feed_mixed(&phase_b);

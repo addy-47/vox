@@ -159,6 +159,10 @@ impl VadEngineTrait for VadEngine {
     /// Evaluates if the current audio buffer chunk contains speech.
     fn predict(&mut self, chunk: &[f32]) -> bool {
         self.detector.accept_waveform(chunk);
-        self.detector.detected()
+        let detected = self.detector.detected();
+        while !self.detector.is_empty() {
+            self.detector.pop();
+        }
+        detected
     }
 }

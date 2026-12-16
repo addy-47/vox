@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use vox_core::{
     core::{
         defaults::DEFAULT_SYSTEM_PROMPT_MODULAR,
-        events::{EventSink, IpcEvent, PipelineMode, HaloWindowAction},
+        events::{EventSink, HaloWindowAction, IpcEvent, PipelineMode},
         metrics::TurnMetricsCollector,
         state::{AppWindow, InteractionOwner},
     },

@@ -33,7 +33,16 @@ pub const VAD_PRE_ROLL_CAPACITY: usize = 16000;
 pub const VAD_PRE_ROLL_FLUSH_SAMPLES: usize = 9600;
 pub const VAD_SPEECH_START_FRAMES: usize = 4;
 pub const VAD_SPEECH_END_FRAMES: usize = 38;
-pub const VAD_MIN_UTTERANCE_SAMPLES: usize = 4800;
+/// Minimum voiced span for a finalizable utterance (100 ms @ 16 kHz).
+/// This is the sole minimum-utterance constant; duplicate minimum-window
+/// constants were removed under ZBC.
+pub const VAD_MIN_UTTERANCE_SAMPLES: usize = 1600;
+/// Trailing silence appended when trimming a windowed utterance so the final
+/// phonetic boundary is not clipped before STT inference.
+pub const VAD_TRAILING_PAD_SAMPLES: usize = 4800;
+/// Energy floor used to keep the visual meter quiet during digital silence.
+/// This is a display-only gate and never affects speech detection.
+pub const VAD_TELEMETRY_ENERGY_FLOOR: f32 = 0.0005;
 pub const VAD_PARTIAL_INTERVAL_SAMPLES: usize = 12800;
 pub const VAD_MAX_PARTIAL_WINDOW_SAMPLES: usize = 240000;
 
@@ -42,6 +51,3 @@ pub const VAD_ACTOR_IDLE_SLEEP_MS: u64 = 5;
 
 /// Maximum timeout when awaiting synchronous windowed speech validation from the VAD actor.
 pub const VAD_VALIDATION_TIMEOUT_MS: u64 = 500;
-
-/// Earshot pure-Rust energy model noise gate calibration multiplier to compensate for dynamic range scale differences.
-pub const EARSHOT_NOISE_GATE_MULTIPLIER: f32 = 1.5;

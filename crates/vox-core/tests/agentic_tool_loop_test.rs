@@ -113,4 +113,3 @@ fn drain_wire_events(rx: &mpsc::Receiver<LlmStreamEvent>) -> Vec<LlmStreamEvent>
     }
     events
 }
-

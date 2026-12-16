@@ -304,4 +304,3 @@ fn largest_control_message_fits_encrypted_transport() {
 // ============================================================================
 // Pairing Coordinator, Tokens & Trust Store Subtests
 // ============================================================================
-

@@ -108,7 +108,7 @@ pub fn build_provider(settings: &TtsSettings) -> Result<Box<dyn TtsProvider>> {
             vox_core::utils::paths::HostPathsConfig::from_env(),
         )),
     )
-        .map_err(|e| anyhow!("Failed to initialize Kokoro for eval capture: {}", e))
+    .map_err(|e| anyhow!("Failed to initialize Kokoro for eval capture: {}", e))
 }
 
 /// Starts the real TTS worker against a device-free playback engine.

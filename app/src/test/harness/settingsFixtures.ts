@@ -39,7 +39,6 @@ export function minimalSettings(): VoxSettings {
   return {
     vad: {
       threshold: 0.5,
-      ptt_noise_gate: 0.3,
       vad_backend: "silero",
       silence_duration_ms: 800,
       speech_onset_ms: 90,

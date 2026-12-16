@@ -52,9 +52,7 @@ pub async fn route_transcript(request: RouteTranscriptRequest<'_>) -> Result<(),
 
     match output_mode {
         DictationOutputMode::Clipboard => dispatch_to_clipboard(feedback, turn_id, text),
-        DictationOutputMode::Paste => {
-            dispatch_to_paste(feedback, turn_id, text).await
-        }
+        DictationOutputMode::Paste => dispatch_to_paste(feedback, turn_id, text).await,
         DictationOutputMode::Stdout => {
             // Event-only mode: the transcript already reaches the host via
             // IpcEvent::TranscriptFinal; no injection, no clipboard writes.
@@ -125,12 +123,7 @@ async fn dispatch_to_paste(
                             retain_err
                         );
                     }
-                    notify_saved_to_clipboard(
-                        feedback,
-                        turn_id,
-                        text,
-                        is_permission_denied(&e),
-                    );
+                    notify_saved_to_clipboard(feedback, turn_id, text, is_permission_denied(&e));
                     Err(e)
                 }
             }

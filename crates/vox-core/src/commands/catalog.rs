@@ -1,25 +1,23 @@
 use std::{collections::HashMap, fs::read_to_string, sync::Arc};
 
-
 use crate::config::get_preset_colors;
 use crate::core::{error::VoxIpcError, state::AppState};
 use crate::persistence::models::{
-        get_all_model_parameters, list_favorite_models as list_db_favorite_models,
-        toggle_model_favorite as toggle_db_model_favorite,
-    };
+    get_all_model_parameters, list_favorite_models as list_db_favorite_models,
+    toggle_model_favorite as toggle_db_model_favorite,
+};
 use crate::services::{
-        health::{self as health_svc, ProviderConfigPayload},
-        llm::{
-            catalog::{self as llm_catalog, CapabilityCacheRead, LlmModelInfo, ModelProbeResult},
-            LlmRuntimeTarget,
-        },
-        tts::{factory::caps_for_id, ProviderCaps, VoiceProfile},
-    };
+    health::{self as health_svc, ProviderConfigPayload},
+    llm::{
+        catalog::{self as llm_catalog, CapabilityCacheRead, LlmModelInfo, ModelProbeResult},
+        LlmRuntimeTarget,
+    },
+    tts::{factory::caps_for_id, ProviderCaps, VoiceProfile},
+};
 use crate::setup::{
-        manifest::{ModelGroup, VoxManifest},
-        remote_server,
-    };
-
+    manifest::{ModelGroup, VoxManifest},
+    remote_server,
+};
 
 /// Categorized catalog of available local and cloud AI models.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -37,8 +35,7 @@ pub struct ModelCatalog {
 }
 
 /// Query the model manifest catalog filtered into distinct model categories.
-pub async fn get_model_catalog(state: &Arc<AppState>,
-) -> Result<ModelCatalog, VoxIpcError> {
+pub async fn get_model_catalog(state: &Arc<AppState>) -> Result<ModelCatalog, VoxIpcError> {
     let manifest_opt = {
         let guard = state.manifest.read().await;
         guard.clone()
@@ -312,9 +309,7 @@ pub async fn setup_remote_server(
 }
 
 /// Lists all favorited LLM model IDs from the persistent database.
-pub async fn list_favorite_models(
-    state: &Arc<AppState>,
-) -> Result<Vec<String>, VoxIpcError> {
+pub async fn list_favorite_models(state: &Arc<AppState>) -> Result<Vec<String>, VoxIpcError> {
     let conn = state
         .db
         .connect()

@@ -63,7 +63,9 @@ async fn migrations_seed_default_project_and_global_personal_memory() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         let default_project = get_project_by_id(&conn, "default")
             .await
@@ -99,7 +101,9 @@ async fn migrations_create_every_core_table() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         let expected_tables = [
             "projects",
@@ -146,7 +150,9 @@ async fn paired_devices_table_schema_constraints_and_migration() {
             .await
             .expect("open db");
         let conn = db.connect().expect("connect");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("migrations");
 
         let mut rows = conn
             .query(
@@ -470,4 +476,3 @@ async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_c
     .await
     .expect("test timed out");
 }
-

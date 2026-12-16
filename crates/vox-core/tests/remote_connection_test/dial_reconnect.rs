@@ -53,7 +53,9 @@ async fn remote_connection_dial_and_connect_reaches_connected() {
         .save(&ctrl_key)
         .expect("store ctrl key");
     let test_paths = std::sync::Arc::new(vox_core::utils::paths::VoxPaths::resolve(
-        vox_core::utils::paths::HostPathsConfig::from_app_data_dir(ctrl_key_dir.path().to_path_buf()),
+        vox_core::utils::paths::HostPathsConfig::from_app_data_dir(
+            ctrl_key_dir.path().to_path_buf(),
+        ),
     ));
 
     let controller_manager = Arc::new(RemoteSessionManager::new(SessionRole::Controller));

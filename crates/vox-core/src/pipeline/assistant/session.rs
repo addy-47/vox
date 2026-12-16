@@ -82,10 +82,7 @@ fn start_modular_session(state: &Arc<AppState>, ctx: &RoutingContext) -> Result<
 }
 
 /// Connects to the real-time speech-to-speech provider and configures bidirectional audio streaming.
-fn start_realtime_session(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) -> Result<(), String> {
+fn start_realtime_session(state: &Arc<AppState>, ctx: &RoutingContext) -> Result<(), String> {
     let (vad_tx, pipeline_tx, playback_engine) = {
         let guard = state.engine.blocking_lock();
         let engine = guard.as_ref().ok_or("Audio engine not ready")?;
@@ -137,17 +134,18 @@ fn start_realtime_session(
         .read()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
-    ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
+    ensure_memory_embedder(
+        &settings,
+        &state.runtime_handle,
+        std::sync::Arc::clone(&state.paths),
+    );
 
     *rt_guard = Some(rt_actor);
     Ok(())
 }
 
 /// Restarts real-time provider session and wires audio streaming on resume.
-fn resume_realtime(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) -> Result<(), String> {
+fn resume_realtime(state: &Arc<AppState>, ctx: &RoutingContext) -> Result<(), String> {
     let (vad_tx, playback_engine, pipeline_tx) = {
         let guard = state.engine.blocking_lock();
         let engine = guard.as_ref().ok_or("Audio engine not ready")?;
@@ -255,7 +253,13 @@ pub fn on_session_start(
 
     if let Err(e) = start_res {
         log::error!("[Pipeline::Session] Session start failed: {}", e);
-        transition(InteractionState::Error, None, &session_ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Error,
+            None,
+            &session_ctx,
+            &state.event_sink,
+            state,
+        );
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
@@ -277,7 +281,9 @@ pub fn on_session_start(
                 metadata: None,
                 duration_ms: None,
             };
-            if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await
+            if let Err(notify_err) =
+                services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params)
+                    .await
             {
                 log::warn!(
                     "[Pipeline::Session] Failed to dispatch start failure notification: {}",
@@ -298,7 +304,10 @@ pub fn on_session_start(
     let conn = state.db.connect().ok();
     let (personal_memory, summary, turns, max_turn_id, title_is_set) =
         if let (Some(sid), Some(conn)) = (session_id, conn.as_ref()) {
-            match state.runtime_handle.block_on(fetch_session_continuation(conn, sid)) {
+            match state
+                .runtime_handle
+                .block_on(fetch_session_continuation(conn, sid))
+            {
                 Ok(data) => (
                     data.personal_memory_markdown,
                     data.latest_summary,
@@ -312,7 +321,8 @@ pub fn on_session_start(
                 }
             }
         } else if let Some(conn) = conn.as_ref() {
-            let mem = state.runtime_handle
+            let mem = state
+                .runtime_handle
                 .block_on(get_personal_memory(conn, None))
                 .ok()
                 .filter(|r| !r.markdown.trim().is_empty())
@@ -338,8 +348,11 @@ pub fn on_session_start(
                 .ok()
                 .and_then(|g| g.as_ref().and_then(|e| e.llm_tx.clone()));
             if let Some(llm_tx) = llm_tx_opt {
-                let llm_params =
-                    state.runtime_handle.block_on(resolve_llm_execution_params(&state.db, &settings, &state.paths));
+                let llm_params = state.runtime_handle.block_on(resolve_llm_execution_params(
+                    &state.db,
+                    &settings,
+                    &state.paths,
+                ));
 
                 let supports_tools = resolve_model_tool_support(state, &settings);
                 let mut harness = Harness::new_modular(
@@ -377,7 +390,13 @@ pub fn on_session_start(
     spawn_idle_monitor(Arc::clone(state));
 
     state.pipeline_accumulator.lock().clear();
-    transition(InteractionState::Ready, None, &session_ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Ready,
+        None,
+        &session_ctx,
+        &state.event_sink,
+        state,
+    );
     log::info!(
         "[Pipeline::Session] Session started (ID: {}, mode: {:?})",
         conv_id,
@@ -452,7 +471,13 @@ pub fn on_pause(state: &Arc<AppState>, ctx: &RoutingContext) {
         owner: InteractionOwner::Assistant,
         ..ctx.clone()
     };
-    transition(InteractionState::Paused, None, &assistant_ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Paused,
+        None,
+        &assistant_ctx,
+        &state.event_sink,
+        state,
+    );
     log::info!("[Pipeline::Session] Session paused");
 }
 
@@ -509,7 +534,13 @@ pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
 
     if let Err(e) = resume_res {
         log::error!("[Pipeline::Session] Resumption failed: {}", e);
-        transition(InteractionState::Error, None, &assistant_ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Error,
+            None,
+            &assistant_ctx,
+            &state.event_sink,
+            state,
+        );
 
         let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
         let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
@@ -534,7 +565,9 @@ pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
                 metadata: None,
                 duration_ms: None,
             };
-            if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await
+            if let Err(notify_err) =
+                services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params)
+                    .await
             {
                 log::warn!(
                     "[Pipeline::Session] Failed to dispatch resume failure notification: {}",
@@ -545,7 +578,13 @@ pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
         return;
     }
 
-    transition(InteractionState::Ready, None, &assistant_ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Ready,
+        None,
+        &assistant_ctx,
+        &state.event_sink,
+        state,
+    );
     log::info!("[Pipeline::Session] Session resumed -> Ready");
 }
 
@@ -801,7 +840,11 @@ fn capability_kind(settings: &VoxSettings) -> &'static str {
 }
 
 /// Reads one model's probed capabilities from the on-disk capability cache.
-fn read_cached_capabilities(kind: &str, model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Option<ModelCapabilities> {
+fn read_cached_capabilities(
+    kind: &str,
+    model_id: &str,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Option<ModelCapabilities> {
     let cache_file = paths.cache.join("model_capabilities.json");
     let content = fs::read_to_string(&cache_file).ok()?;
     let map = from_str::<HashMap<String, ModelCapabilities>>(&content).ok()?;
@@ -906,7 +949,11 @@ struct AutoMaxCeilings {
 }
 
 impl AutoMaxCeilings {
-    fn resolve(settings: &VoxSettings, model_id: &str, paths: &crate::utils::paths::VoxPaths) -> Self {
+    fn resolve(
+        settings: &VoxSettings,
+        model_id: &str,
+        paths: &crate::utils::paths::VoxPaths,
+    ) -> Self {
         let cached = read_cached_capabilities(capability_kind(settings), model_id, paths);
         let baseline = get_baseline_spec(model_id);
         let preset_context = match settings.llm.runtime_target(Some(&settings.providers.llm)) {
@@ -959,10 +1006,7 @@ impl AutoMaxCeilings {
 }
 
 /// Resolves tool calling capability for the active model from capability cache or 4s probe.
-fn resolve_model_tool_support(
-    state: &Arc<AppState>,
-    settings: &VoxSettings,
-) -> bool {
+fn resolve_model_tool_support(state: &Arc<AppState>, settings: &VoxSettings) -> bool {
     let active_model = settings.llm.active_model();
     let provider_kind = capability_kind(settings);
     let key = format!("{}:{}", provider_kind, active_model);
@@ -1064,10 +1108,7 @@ fn resolve_model_tool_support(
 }
 
 /// Dispatches a warning notification when tool calling is unavailable on the active model.
-fn emit_tool_unsupported_notification(
-    state: &Arc<AppState>,
-    model: &str,
-) {
+fn emit_tool_unsupported_notification(state: &Arc<AppState>, model: &str) {
     let notify_event_sink = std::sync::Arc::clone(&state.event_sink);
     let notify_alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let db = state.db.clone();
@@ -1092,7 +1133,10 @@ fn emit_tool_unsupported_notification(
             metadata: None,
             duration_ms: Some(5000),
         };
-        if let Err(notify_err) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await {
+        if let Err(notify_err) =
+            services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params)
+                .await
+        {
             log::warn!(
                 "[Pipeline::Session] Failed to dispatch tool unsupported notification: {}",
                 notify_err

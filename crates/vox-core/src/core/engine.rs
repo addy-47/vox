@@ -56,7 +56,7 @@ use crate::{
         },
     },
     setup::manifest::VoxManifest,
-    };
+};
 
 /// Native audio and worker thread runtime bundle for the modular voice engine.
 pub struct VoxEngine {
@@ -193,8 +193,13 @@ fn create_playback_engine(
         turn_metrics: Some(Arc::clone(&state.turn_metrics)),
     };
 
-    let pe = PlaybackEngine::new(engine_handles, telemetry_handles, reference_tap, state.runtime_handle.clone())
-        .map_err(|e| format!("[Core::Engine] Playback engine init failed: {}", e))?;
+    let pe = PlaybackEngine::new(
+        engine_handles,
+        telemetry_handles,
+        reference_tap,
+        state.runtime_handle.clone(),
+    )
+    .map_err(|e| format!("[Core::Engine] Playback engine init failed: {}", e))?;
 
     // Remote session: route TTS downlink to the phone speaker.
     if state.remote_manager.state() == RemoteLinkState::Connected {
@@ -261,7 +266,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let stt_provider = create_stt_instance(state)?;
     let vad = create_vad_instance(state).await?;
 
-    let (threshold, noise_gate, silence_duration_ms, speech_onset_ms, mode, audio_mode) = {
+    let (threshold, silence_duration_ms, speech_onset_ms, mode, audio_mode) = {
         let s = state
             .settings
             .read()
@@ -281,7 +286,6 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
         );
         (
             s.vad.threshold,
-            s.vad.ptt_noise_gate,
             s.vad.silence_duration_ms,
             s.vad.speech_onset_ms,
             mode,
@@ -327,7 +331,6 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
         let vad_config = VadActorConfig {
             paths: Arc::clone(&state.paths),
             initial_threshold: threshold,
-            initial_noise_gate: noise_gate,
             initial_silence_duration_ms: silence_duration_ms,
             initial_speech_onset_ms: speech_onset_ms,
             initial_mode: mode,
@@ -378,47 +381,51 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let partial_feedback = Arc::clone(&state.dictation_feedback);
     let partial_event_tx = vox_event_tx.clone();
     let partial_dictation_atomic = Arc::clone(&state.pipeline.dictation_state_atomic);
-    let partial_emitter = Some(Arc::new(move |turn_id: u32, owner: InteractionOwner, text: String| {
-        let target = target_window(owner);
-        log::debug!(
-            "[STT::Partial::Trace] turn={} owner={:?} target={} chars={}",
-            turn_id,
-            owner,
-            target,
-            text.chars().count()
-        );
-        if let Err(e) = partial_sink.emit_to(target,
-            IpcEvent::TranscriptPartial(TranscriptPayload {
+    let partial_emitter = Some(Arc::new(
+        move |turn_id: u32, owner: InteractionOwner, text: String| {
+            let target = target_window(owner);
+            log::debug!(
+                "[STT::Partial::Trace] turn={} owner={:?} target={} chars={}",
                 turn_id,
-                text: text.clone(),
-                owner: Some(owner),
-            }),
-        ) {
-            log::trace!(
-                "[Core::Engine] Failed to emit partial transcript IPC: {}",
-                e
+                owner,
+                target,
+                text.chars().count()
             );
-        }
-        if owner == InteractionOwner::Dictation {
-            // FIFO feedback actor enqueue only (RULE-NOTIF-08): the STT
-            // worker thread never spawns notification subprocesses.
-            partial_feedback.update_partial(turn_id, text);
-            // Rolling idle refresh (RULE-DICT-03): speech activity re-enters
-            // the router as SpeechStart only while Listening. The PTT session
-            // branch resets the idle timer; the passive Listening branch
-            // returns harmlessly and can never allocate a turn. Thinking and
-            // no-session states never emit.
-            let dictation_state =
-                InteractionState::from(partial_dictation_atomic.load(Ordering::SeqCst));
-            if dictation_state == InteractionState::Listening {
-                if let Err(e) = partial_event_tx.send(VoxEvent::SpeechStart {
-                    owner: InteractionOwner::Dictation,
-                }) {
-                    log::warn!("[Core::Engine] Failed to emit partial SpeechStart: {}", e);
+            if let Err(e) = partial_sink.emit_to(
+                target,
+                IpcEvent::TranscriptPartial(TranscriptPayload {
+                    turn_id,
+                    text: text.clone(),
+                    owner: Some(owner),
+                }),
+            ) {
+                log::trace!(
+                    "[Core::Engine] Failed to emit partial transcript IPC: {}",
+                    e
+                );
+            }
+            if owner == InteractionOwner::Dictation {
+                // FIFO feedback actor enqueue only (RULE-NOTIF-08): the STT
+                // worker thread never spawns notification subprocesses.
+                partial_feedback.update_partial(turn_id, text);
+                // Rolling idle refresh (RULE-DICT-03): speech activity re-enters
+                // the router as SpeechStart only while Listening. The PTT session
+                // branch resets the idle timer; the passive Listening branch
+                // returns harmlessly and can never allocate a turn. Thinking and
+                // no-session states never emit.
+                let dictation_state =
+                    InteractionState::from(partial_dictation_atomic.load(Ordering::SeqCst));
+                if dictation_state == InteractionState::Listening {
+                    if let Err(e) = partial_event_tx.send(VoxEvent::SpeechStart {
+                        owner: InteractionOwner::Dictation,
+                    }) {
+                        log::warn!("[Core::Engine] Failed to emit partial SpeechStart: {}", e);
+                    }
                 }
             }
-        }
-    }) as Arc<dyn Fn(u32, InteractionOwner, String) + Send + Sync>);
+        },
+    )
+        as Arc<dyn Fn(u32, InteractionOwner, String) + Send + Sync>);
 
     let stt_channels = SttActorChannels {
         rx: stt_rx,
@@ -603,9 +610,7 @@ pub async fn restart_engine_inner(
         .map_err(VoxIpcError::Engine)?;
 
     if reengage_session {
-        if active_session_id.is_some()
-            && state.pipeline.state() == InteractionState::Sleeping
-        {
+        if active_session_id.is_some() && state.pipeline.state() == InteractionState::Sleeping {
             state.pipeline.set_state(InteractionState::Idle);
         }
         if let Some(sid) = active_session_id {
@@ -738,7 +743,11 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
         }
     }
 
-    ensure_memory_embedder(&settings, &state.runtime_handle, std::sync::Arc::clone(&state.paths));
+    ensure_memory_embedder(
+        &settings,
+        &state.runtime_handle,
+        std::sync::Arc::clone(&state.paths),
+    );
 
     {
         let lock = state.engine.lock().await;
@@ -766,7 +775,11 @@ impl Drop for WarmUpClaim<'_> {
     }
 }
 
-pub fn ensure_memory_embedder(settings: &VoxSettings, runtime_handle: &tokio::runtime::Handle, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) {
+pub fn ensure_memory_embedder(
+    settings: &VoxSettings,
+    runtime_handle: &tokio::runtime::Handle,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+) {
     if settings.memory.context_retrieval_enabled && !is_embedder_loaded() {
         runtime_handle.spawn_blocking(move || {
             if let Err(e) = ensure_embedder_loaded(true, &paths) {

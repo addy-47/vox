@@ -5,7 +5,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-
 /// Kind recorded in the crash filename, so a native abort is distinguishable
 /// from a Rust panic when triaging.
 pub const CRASH_KIND_PANIC: &str = "panic";

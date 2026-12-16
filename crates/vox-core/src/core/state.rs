@@ -183,6 +183,7 @@ pub struct AppStatePorts {
     pub runtime_handle: tokio::runtime::Handle,
     pub hotkey_driver: Arc<dyn HotkeyDriver>,
     pub paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    pub dictation_surface: crate::core::runtime::DictationFeedbackSurface,
 }
 
 pub struct AppState {
@@ -262,13 +263,17 @@ impl AppState {
             runtime_handle,
             hotkey_driver,
             paths,
+            dictation_surface,
         } = ports;
         let settings = VoxSettings::load(&paths);
         telemetry
             .is_private_mode
             .store(settings.memory.private_mode, Ordering::Relaxed);
 
-        let model_manager = Arc::new(ModelManager::new(Arc::clone(&event_sink), runtime_handle.clone()));
+        let model_manager = Arc::new(ModelManager::new(
+            Arc::clone(&event_sink),
+            runtime_handle.clone(),
+        ));
         let manifest = Arc::new(TokioRwLock::new(None));
         let settings_arc = Arc::new(RwLock::new(settings.clone()));
         let dictation_feedback = DictationFeedbackActor::spawn(
@@ -276,9 +281,9 @@ impl AppState {
             Arc::clone(&event_sink),
             Arc::clone(&alert_sink),
             Arc::clone(&db),
+            dictation_surface,
             runtime_handle.clone(),
         );
-
 
         Self {
             engine,
@@ -378,8 +383,7 @@ impl AppState {
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        if let Some((enabled, interaction_mode, output_mode)) =
-            *self.pre_override_dictation.lock()
+        if let Some((enabled, interaction_mode, output_mode)) = *self.pre_override_dictation.lock()
         {
             snapshot.dictation.enabled = enabled;
             snapshot.dictation.interaction_mode = interaction_mode;

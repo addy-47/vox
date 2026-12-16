@@ -61,12 +61,7 @@ pub fn classify_known(domain: &str, key: &str) -> Option<SettingReloadPolicy> {
     const WORKER_COMMAND: &[(&str, &[&str])] = &[
         (
             "vad",
-            &[
-                "threshold",
-                "ptt_noise_gate",
-                "silence_duration_ms",
-                "speech_onset_ms",
-            ],
+            &["threshold", "silence_duration_ms", "speech_onset_ms"],
         ),
         ("tts", &["voice_id", "voice", "active_voice_id"]),
     ];

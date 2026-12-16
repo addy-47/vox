@@ -10,10 +10,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::Ordering::Relaxed,
-        mpsc, Arc,
-    },
+    sync::{atomic::Ordering::Relaxed, mpsc, Arc},
 };
 
 use anyhow::{anyhow, Context as _, Result};
@@ -23,8 +20,8 @@ use vox_core::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
-            IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
+            AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, HotkeyAction, HotkeyDriver,
+            IpcEvent, Severity, TransientAlert, VoxEvent,
         },
         state::{AppState, AppWindow},
     },
@@ -190,6 +187,7 @@ pub async fn setup_isolated_eval_context(
         runtime_handle: eval_runtime_handle(),
         hotkey_driver: Arc::new(EvalHotkeyDriver) as Arc<dyn HotkeyDriver>,
         paths: Arc::clone(&eval_paths),
+        dictation_surface: vox_core::core::runtime::DictationFeedbackSurface::OsCard,
     };
     // Boot on a blocking thread: boot block_on's DB open/migrations, which
     // panics inside this async fn's runtime. Boot also spawns the

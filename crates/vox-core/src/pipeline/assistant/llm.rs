@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-
 use crate::{
     core::{
         events::{IpcEvent, PipelineMode},
@@ -15,7 +14,12 @@ use crate::{
 const PERSIST_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Commits finalized assistant turn to persistence event queue.
-fn persist_assistant_turn(turn_id: u32, full_text: String, user_text: String, state: &Arc<AppState>) {
+fn persist_assistant_turn(
+    turn_id: u32,
+    full_text: String,
+    user_text: String,
+    state: &Arc<AppState>,
+) {
     let conv_id = state.conversation_id.load(Ordering::Relaxed);
 
     let persist_lock = state.persist_tx.lock();
@@ -50,11 +54,7 @@ fn flush_pre_roll(state: &Arc<AppState>, mode: &PipelineMode) {
 }
 
 /// Finalizes LLM output generation, flushes audio pre-roll, and evaluates the synthesis latch.
-pub fn on_llm_finished(
-    turn_id: u32,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_llm_finished(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
     let active_turn_id = state.pipeline.peek_turn_id();
     if turn_id != active_turn_id {
         log::debug!(
@@ -105,11 +105,7 @@ pub fn on_llm_finished(
 }
 
 /// Marks the turn complete and resolves quiescence once its audio has drained.
-fn evaluate_synthesis_latch(
-    turn_id: u32,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+fn evaluate_synthesis_latch(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
     state.pipeline.mark_llm_finished(turn_id);
 
     let pending_jobs = state.pipeline.pending_tts_jobs.load(Ordering::Acquire);

@@ -197,4 +197,3 @@ fn model_removal_clears_the_file_and_the_verified_marker() {
     assert!(!model_full_path.exists(), "Model file must be deleted");
     assert!(!verified_path.exists(), ".verified marker must be deleted");
 }
-

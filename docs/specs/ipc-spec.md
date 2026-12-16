@@ -152,6 +152,8 @@ sequenceDiagram
 | `set_session_private_mode`| `enabled: boolean` | `void` | Enables incognito mode; suppresses database logging for current session. |
 | `list_audio_devices` | None | `Array<AudioDevice>` | Enumerates available host microphones and sample rates. |
 | `get_runtime_snapshot` | None | `RuntimeSnapshot \| null` | Returns current engine/pipeline runtime status, active states, and telemetry snapshot (shared by GUI monitoring and `vox status` over `vox.sock`). |
+| `get_dictation_pill_status` | None | `DictationPillStatusDto` | Returns the injected pill surface and, for GNOME Wayland, the canonical `GnomeHaloStatus` (`NotGnomeWayland`, `UnsupportedShell`, `NotInstalled`, `InstalledDisabled`, `PendingRestart`, `Active`, `Error`). Read-only; drives the Settings status card. |
+| `install_gnome_pill` | None | `DictationPillStatusDto` | Idempotently copies the bundled GNOME Shell extension into the per-user extensions directory and enables it. Returns the resulting status. No OS toast fallback; first install reports `PendingRestart`. |
 
 ### 4.6 Settings & Model Management Domain
 Settings mutations trigger one of three reload policies returned to the frontend:
@@ -244,7 +246,8 @@ All backend events broadcast over the IPC bridge carry the following contracts:
 | `sessions_changed` | `void` | Signals asynchronous session updates (e.g. title auto-generation). |
 | `settings_updated` | `void` | Signals settings hot-reload completion. |
 | `show_halo` | `void` | Discrete verb instructing the Halo HUD window to reveal itself (cancels any active fade; never hides). |
-| `hide_halo` | `void` | Discrete verb instructing the Halo HUD window to dismiss itself immediately. |
+| `hide_halo` | `void` | Discrete verb instructing the Halo pill surface (webview or GNOME Shell extension) to dismiss itself immediately. |
+| `dictation_feedback` | `{ phase, level?, tailText?, terminal? }` | Canonical dictation lifecycle feedback pushed to the GUI pill only. `phase` is `Listening`, `Speaking`, `Finalizing`, or `Idle`. `level` drives the seven energy bars and MUST be absent once `tailText` starts. `tailText` is the backend-truncated (≤~110 chars) live partial. `terminal` is an optional short receipt or error flash. |
 | `remote_state_changed` | `{ link: string, failure?: string, failureKind?: string, deviceId?: string, displayName?: string }` | The canonical remote link state changed. Emitted on every transition, on both the host and the controller. The single source of truth for remote pairing and transport state. When `link` is `Paired` or `Connected`, carries peer identity; when `Unpaired`, peer fields are null. |
 | `remote_pairing_state_changed` | `PairingStateDto` | Ephemeral pairing workflow state changed (`Idle`, `AwaitingApproval`, `Approved`, `Denied`). Drives setup and authorization modals on Host and Controller. Carries `deviceId`, `displayName`, and `expiresAtMs` when `AwaitingApproval`. |
 

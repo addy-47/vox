@@ -1,0 +1,49 @@
+.vox-halo-pill {
+  background-color: rgba(20, 20, 23, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 19px;
+  padding: 7px 16px;
+  margin-top: 6px;
+}
+
+.vox-halo-dot {
+  background-color: #00dbe9;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  margin-right: 8px;
+}
+
+.vox-halo-bar {
+  background-color: #00dbe9;
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  margin: 0 1px;
+}
+
+.vox-halo-label {
+  color: #00dbe9;
+  font-size: 13px;
+  max-width: 340px;
+}
+
+.vox-halo-panel {
+  background-color: rgba(20, 20, 23, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 8px 14px;
+  margin-top: 6px;
+  spacing: 4px;
+}
+
+.vox-halo-history-label {
+  color: #00dbe9;
+  font-size: 12px;
+  max-width: 280px;
+}
+
+.vox-halo-hint {
+  color: rgba(236, 234, 230, 0.55);
+  font-size: 10px;
+}

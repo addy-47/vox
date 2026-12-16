@@ -49,13 +49,10 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
     );
 
     // get_session_timeline: empty session hydrates empty collections.
-    let timeline = CommandGateway::dispatch(
-        &state,
-        "get_session_timeline",
-        &json!({ "sessionId": 42 }),
-    )
-    .await
-    .expect("timeline for an empty session must succeed");
+    let timeline =
+        CommandGateway::dispatch(&state, "get_session_timeline", &json!({ "sessionId": 42 }))
+            .await
+            .expect("timeline for an empty session must succeed");
     assert_eq!(timeline["activities"], json!([]));
     assert_eq!(timeline["artifacts"], json!([]));
 
@@ -117,13 +114,10 @@ async fn test_d6_16_dispatcher_routes_d6_commands_with_camel_case_arguments() {
         "the camelCase key must be named, got {snake_turn}"
     );
 
-    let snake_task = CommandGateway::dispatch(
-        &state,
-        "get_task_log_tail",
-        &json!({ "task_id": "t" }),
-    )
-    .await
-    .expect_err("snake_case keys must be rejected");
+    let snake_task =
+        CommandGateway::dispatch(&state, "get_task_log_tail", &json!({ "task_id": "t" }))
+            .await
+            .expect_err("snake_case keys must be rejected");
     assert!(matches!(snake_task, VoxIpcError::InvalidArgument(_)));
     assert!(
         snake_task.to_string().contains("'taskId'"),

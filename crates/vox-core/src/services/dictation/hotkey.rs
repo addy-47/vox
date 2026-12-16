@@ -40,7 +40,9 @@ pub fn init_dictation_hotkey_listener(
             if action == HotkeyAction::Toggle {
                 let now = std::time::Instant::now();
                 if let Some(prev) = last_toggle_instant {
-                    if now.duration_since(prev) < std::time::Duration::from_millis(TOGGLE_THROTTLE_MS) {
+                    if now.duration_since(prev)
+                        < std::time::Duration::from_millis(TOGGLE_THROTTLE_MS)
+                    {
                         log::debug!("[Dictation] Throttling rapid toggle trigger");
                         continue;
                     }
@@ -79,10 +81,7 @@ pub fn init_dictation_hotkey_listener(
             match event_tx_opt {
                 Some(event_tx) => {
                     if let Err(e) = event_tx.send(event) {
-                        log::error!(
-                            "[Dictation::Trace] Failed to send hotkey event: {}",
-                            e
-                        );
+                        log::error!("[Dictation::Trace] Failed to send hotkey event: {}", e);
                     }
                 }
                 None => {
@@ -185,7 +184,12 @@ fn sync_gnome_media_key(shortcut_str: &str, trigger_path: &std::path::Path) {
         .output();
 
     let _ = std::process::Command::new("gsettings")
-        .args(["set", &format!("{}:{}", schema, path), "binding", &gnome_binding])
+        .args([
+            "set",
+            &format!("{}:{}", schema, path),
+            "binding",
+            &gnome_binding,
+        ])
         .output();
 
     if let Ok(output) = std::process::Command::new("gsettings")

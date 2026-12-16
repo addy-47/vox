@@ -101,4 +101,3 @@ fn tar_archive_with_a_traversal_path_is_rejected() {
         "benign nested entries must be extracted"
     );
 }
-

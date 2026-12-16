@@ -116,6 +116,7 @@ Answers: *Where does the event live, and what does the user do?*
 - **RULE-NOTIF-06 (In-Place Task Resolution)**: When an actionable remediation finishes or fails, the system MUST update the existing notification card in place (`resolution: resolved` or `failed`). It MUST NOT create a secondary receipt card.
 - **RULE-NOTIF-07 (Dismissal Sovereignty)**: Once a user dismisses a notification, that dismissal MUST be permanent. System startup sweeps and background checkers MUST NEVER recreate or resurrect a dismissed card for that entity.
 - **RULE-NOTIF-08 (Hot-Path Isolation)**: Real-time audio threads, speech detection loops, and STT inference workers MUST NEVER spawn notification subprocesses or write to the database directly. They MUST emit pipeline/feedback events to an asynchronous, instance-owned FIFO worker (`DictationFeedbackActor`); subprocess execution and database writes execute asynchronously off the hot path.
+- **RULE-NOTIF-09 (Dictation Surface Split)**: Dictation lifecycle feedback has two mutually exclusive surfaces, injected by the shell. In GUI `Halo` mode, `DictationFeedbackActor` MUST route lifecycle, partial, and terminal feedback only through the canonical `dictation_feedback` event to the pill, and MUST make zero `AlertSink` dispatch calls. In headless CLI `OsCard` mode, it MUST keep the replaceable OS card path. This split does not change the resolution matrix for non-dictation alerts, which continue to use `AlertSink` in every mode.
 
 ---
 
@@ -160,7 +161,7 @@ flowchart TD
 
 ### 5.3 Headless CLI & Daemon Surface
 - When `vox-core` runs under a headless shell (`vox serve` or `vox run` per `cli-spec.md`), persistent drawer records (`NotificationOnly` and `ToastAndNotification`) MUST still commit to the Turso `notifications` table so they remain visible whenever the Tauri GUI launches.
-- Transient alerts (`ToastOnly` and the toast half of `ToastAndNotification`) MUST route through the injected `AlertSink` (`architecture-spec.md RULE-ARCH-03`)—rendering via native desktop notification daemons when a desktop session is available, or falling back cleanly to `stderr` / persistent storage without failing on pure headless TTYs.
+- Transient alerts (`ToastOnly` and the toast half of `ToastAndNotification`) MUST route through the injected `AlertSink` (`architecture-spec.md RULE-ARCH-03`)—rendering via native desktop notification daemons when a desktop session is available, or falling back cleanly to `stderr` / persistent storage without failing on pure headless TTYs. Dictation lifecycle feedback in headless mode specifically uses the `OsCard` surface and is the only dictation path allowed to call native notification daemons; GUI dictation uses the `Halo` pill surface instead (RULE-NOTIF-09).
 
 ---
 

@@ -209,6 +209,7 @@ stateDiagram-v2
 - **RULE-SIDECAR-09 (Crash Restart Limit)**: The supervisor MAY restart a crashed sidecar up to 3 consecutive times. After 3 failures, the supervisor emits an alert error and stops attempting. The user must manually re-activate.
 - **RULE-SIDECAR-10 (Graceful Shutdown — Ownership-Scoped)**: On `HostMode::Exclusive` exit, the supervisor MUST send SIGTERM (Unix) or `TerminateProcess` (Windows) to all sidecars it manages and wait up to 2 seconds for clean exit. A `HostMode::Client` process MUST reap ONLY sidecar processes it personally spawned.
 - **RULE-SIDECAR-11 (Low Priority)**: Sidecars are spawned with below-normal process priority (`nice +10` on Unix, `BELOW_NORMAL_PRIORITY_CLASS` on Windows) to prevent audio capture stutters.
+- **RULE-SIDECAR-12 (GNOME Extension Is Not a Sidecar)**: The bundled GNOME Shell pill extension is a JavaScript module executed inside `gnome-shell`. It is NOT a `SidecarKind`, has no supervisor, no `.pid`, and no sidecar socket. It communicates with the Tauri host only over the `halo.sock` UDS defined in `storage-spec.md RULE-STORAGE-16`. Sidecar lifecycle rules do not apply to it.
 
 ---
 

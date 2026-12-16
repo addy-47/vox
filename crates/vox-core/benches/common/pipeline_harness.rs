@@ -16,8 +16,8 @@ use vox_core::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, Severity,
-            InteractionMode, IpcEvent, TransientAlert, HaloWindowAction, VoxEvent,
+            AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, HotkeyAction, HotkeyDriver,
+            InteractionMode, IpcEvent, Severity, TransientAlert, VoxEvent,
         },
         runtime::{BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
         state::{AppState, AppWindow, VoxEngine},
@@ -30,12 +30,14 @@ use vox_core::{
             AudioStream, PlaybackEngine, AEC_REFERENCE_BUFFER_SAMPLES, PLAYBACK_BUFFER_SAMPLES,
         },
         stt::{
-            actor::{spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand},
+            actor::{
+                spawn_stt_worker, PartialEmitter, SttActorChannels, SttActorHandles, SttCommand,
+            },
             EmbeddedSttProvider, SttProvider,
         },
         vad::{
             actor::{spawn_vad_actor, VadActorChannels, VadActorConfig, VadActorHandles},
-            earshot_vad::EarshotVadEngine,
+            silero_onnx::SileroVadEngine,
             VadBackend, VadCommand,
         },
     },
@@ -223,6 +225,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         runtime_handle: rt_handle.clone(),
         hotkey_driver: Arc::new(BenchHotkeyDriver) as Arc<dyn HotkeyDriver>,
         paths: _bench_guard.paths(),
+        dictation_surface: vox_core::core::runtime::DictationFeedbackSurface::OsCard,
     };
     let runtime = VoxRuntime::boot(
         RuntimeProfile::HeadlessTextAgent,
@@ -230,7 +233,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         ports,
         BootOverride::default(),
     )
-        .expect("Failed to boot bench VoxRuntime");
+    .expect("Failed to boot bench VoxRuntime");
     let state = Arc::clone(runtime.state());
     *state.settings.write().unwrap() = settings.clone();
 
@@ -314,9 +317,20 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let (in_prod, in_cons) = input_rb.split();
     let in_prod_arc = Arc::new(parking_lot::Mutex::new(in_prod));
 
-    let vad_engine = EarshotVadEngine::new(vox_core::core::defaults::DEFAULT_VAD_THRESHOLD)
-        .expect("Failed to initialize Earshot VAD");
-    let vad_backend = VadBackend::Earshot(vad_engine);
+    let silero_model_path = _bench_guard
+        .paths()
+        .models
+        .join(vox_core::services::vad::MODEL_DIR_VAD)
+        .join(vox_core::services::vad::MODEL_FILE_VAD_SILERO);
+    let vad_engine = SileroVadEngine::new(
+        &silero_model_path,
+        vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
+        0.064,
+        0.032,
+        30.0,
+    )
+    .expect("Failed to initialize Silero VAD");
+    let vad_backend = VadBackend::Silero(vad_engine);
     let (vad_cmd_tx, vad_cmd_rx) = mpsc::channel::<VadCommand>();
 
     // Capture -> AEC -> clean stream (production topology).
@@ -361,7 +375,6 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
     let vad_config = VadActorConfig {
         paths: _bench_guard.paths(),
         initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: settings.vad.silence_duration_ms,
         initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::Passive,

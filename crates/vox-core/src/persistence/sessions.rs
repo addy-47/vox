@@ -365,7 +365,12 @@ pub async fn set_session_title_if_unset(
 
 /// Deletes a session. If hard is true, executes hard deletion (cascades to turns and compactions);
 /// otherwise marks deleted_at timestamp (soft delete).
-pub async fn delete_session(conn: &Connection, session_id: i64, hard: bool, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
+pub async fn delete_session(
+    conn: &Connection,
+    session_id: i64,
+    hard: bool,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<()> {
     if hard {
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             .await?;

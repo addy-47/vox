@@ -158,21 +158,22 @@ impl CompactionCoordinator {
             .map(|s| (s.llm.clone(), s.providers.llm.clone()))
             .unwrap_or_default();
 
-        let active_provider = match resolve_llm_provider(&llm_settings, Some(&llm_providers), &state.paths) {
-            Some(p) => p,
-            None => {
-                let err_msg = "Failed to initialize LLM provider for compaction";
-                if let Err(e) =
-                    record_compaction_finish(&conn, run_id, "", "failed", Some(err_msg)).await
-                {
-                    log::warn!(
-                        "[CompactionCoordinator] Failed to record compaction finish: {}",
-                        e
-                    );
+        let active_provider =
+            match resolve_llm_provider(&llm_settings, Some(&llm_providers), &state.paths) {
+                Some(p) => p,
+                None => {
+                    let err_msg = "Failed to initialize LLM provider for compaction";
+                    if let Err(e) =
+                        record_compaction_finish(&conn, run_id, "", "failed", Some(err_msg)).await
+                    {
+                        log::warn!(
+                            "[CompactionCoordinator] Failed to record compaction finish: {}",
+                            e
+                        );
+                    }
+                    return Err(anyhow!(err_msg));
                 }
-                return Err(anyhow!(err_msg));
-            }
-        };
+            };
 
         log::info!(
             "[CompactionCoordinator] Running compaction for session {} (turns {}-{}) via {:?}",
@@ -216,7 +217,14 @@ impl CompactionCoordinator {
                         record_err
                     );
                 }
-                emit_session_compaction_failure_receipt(&state.event_sink, &state.alert_sink, &state.db, session_id, &err_str).await;
+                emit_session_compaction_failure_receipt(
+                    &state.event_sink,
+                    &state.alert_sink,
+                    &state.db,
+                    session_id,
+                    &err_str,
+                )
+                .await;
                 return Err(e);
             }
         };
@@ -231,8 +239,15 @@ impl CompactionCoordinator {
         )
         .await?;
 
-        emit_session_compaction_success_receipt(&state.event_sink, &state.alert_sink, &state.db, &conn, session_id, facts_count)
-            .await;
+        emit_session_compaction_success_receipt(
+            &state.event_sink,
+            &state.alert_sink,
+            &state.db,
+            &conn,
+            session_id,
+            facts_count,
+        )
+        .await;
 
         let _ = state.event_sink.emit(IpcEvent::SessionsChanged);
 

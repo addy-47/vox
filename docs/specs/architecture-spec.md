@@ -130,7 +130,7 @@ flowchart TB
 
 ### 4.5 Unified `CommandGateway`
 - **RULE-ARCH-08 (Single Source of Command Logic)**: All domain command logic (session lifecycle, settings mutation, memory operations, project CRUD, voice catalog, model management, remote pairing) MUST live in `vox-core`'s `CommandGateway`, not in `app/src-tauri/src/ipc/`.
-  - `app/src-tauri/src/ipc/` handlers MUST act strictly as `#[tauri::command]` deserialization adapters forwarding to `CommandGateway`—with a single explicit carve-out for strictly GUI/webview-only UI commands (window chrome, `show_main_window`, `hide_halo_window`, `set_window_click_through`, `reveal_wizard`, `complete_setup_wizard`).
+  - `app/src-tauri/src/ipc/` handlers MUST act strictly as `#[tauri::command]` deserialization adapters forwarding to `CommandGateway`—with a single explicit carve-out for strictly GUI/webview-only UI commands (window chrome, `show_main_window`, `hide_halo_window`, `get_dictation_pill_status`, `install_gnome_pill`, `reveal_wizard`, `complete_setup_wizard`).
   - Under `ZBC`, `vox-core::commands::CommandGateway` absorbs the command dispatch logic previously inside `remote-control-spec.md`'s `RealCommandGateway`; the remote gateway remains a thin remote policy/redaction guard delegating directly to `CommandGateway`.
   - CLI `vox.sock` RPC and future Cloud HTTP/WS or MCP adapters MUST invoke the same `CommandGateway`.
 - **RULE-ARCH-09 (4-Boundary Continuity)**:

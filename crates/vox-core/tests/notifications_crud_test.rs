@@ -38,4 +38,3 @@ use vox_core::{
         DeliveryChannel, NotificationCategory, NotificationParams,
     },
 };
-

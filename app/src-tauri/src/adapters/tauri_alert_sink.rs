@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Runtime};
-
-use vox_core::core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert};
-use vox_core::services::notifications::transient::PermissionStatus;
-use vox_core::utils::paths::VoxPaths;
+use vox_core::{
+    core::events::{AlertSink, DeliveryOutcome, Severity, TransientAlert},
+    services::notifications::transient::PermissionStatus,
+    utils::paths::VoxPaths,
+};
 
 /// Tauri shell implementation of the core `AlertSink` host port.
 ///
@@ -63,7 +64,14 @@ impl<R: Runtime> AlertSink for TauriAlertSink<R> {
         severity: Severity,
         duration_ms: u64,
     ) {
-        crate::toast::update_replaceable_toast(server_id, title, message, severity, duration_ms, &self.paths);
+        crate::toast::update_replaceable_toast(
+            server_id,
+            title,
+            message,
+            severity,
+            duration_ms,
+            &self.paths,
+        );
     }
 }
 
@@ -126,15 +134,14 @@ const NOTIFICATION_ICON: &str = "ic_vox_notification";
 fn channel_for(severity: vox_core::core::events::Severity) -> (&'static str, i32) {
     match severity {
         vox_core::core::events::Severity::Info => (CHANNEL_INFO, SLOT_INFO),
-        vox_core::core::events::Severity::Warning | vox_core::core::events::Severity::Critical => (CHANNEL_URGENT, SLOT_URGENT),
+        vox_core::core::events::Severity::Warning | vox_core::core::events::Severity::Critical => {
+            (CHANNEL_URGENT, SLOT_URGENT)
+        }
     }
 }
 
 #[cfg(target_os = "android")]
-fn deliver_android<R: Runtime>(
-    app: &AppHandle<R>,
-    alert: &TransientAlert<'_>,
-) -> DeliveryOutcome {
+fn deliver_android<R: Runtime>(app: &AppHandle<R>, alert: &TransientAlert<'_>) -> DeliveryOutcome {
     use tauri_plugin_notification::NotificationExt;
 
     let (channel_id, id) = channel_for(alert.severity);
@@ -247,10 +254,7 @@ pub fn request_permission<R: Runtime>(app: &AppHandle<R>) -> PermissionStatus {
             PermissionStatus::NotAsked
         }
         Err(e) => {
-            log::warn!(
-                "[Notification::Android] Permission request failed: {}",
-                e
-            );
+            log::warn!("[Notification::Android] Permission request failed: {}", e);
             PermissionStatus::Unavailable
         }
     }

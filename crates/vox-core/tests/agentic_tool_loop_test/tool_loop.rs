@@ -581,4 +581,3 @@ fn tool_filter_hides_retrieval_tools_when_they_are_disabled() {
 // ============================================================================
 // End-to-End Wire Tests for Reasoning Demuxing (chat_completions & ollama)
 // ============================================================================
-

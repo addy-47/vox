@@ -266,4 +266,3 @@ async fn empty_compaction_output_falls_back_to_the_raw_turns() {
     .await
     .expect("empty_compaction_output_falls_back_to_the_raw_turns timed out");
 }
-

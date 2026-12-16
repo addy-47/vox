@@ -53,10 +53,7 @@ impl DictationSession {
 }
 
 /// Helper function to atomically transition dictation state and emit StateChanged to AppWindow::Halo.
-pub fn transition_dictation(
-    new_state: InteractionState,
-    state: &Arc<AppState>,
-) {
+pub fn transition_dictation(new_state: InteractionState, state: &Arc<AppState>) {
     if state.pipeline.dictation_state() == new_state {
         return;
     }
@@ -113,7 +110,10 @@ fn emit_dictation_state_changed(state: &Arc<AppState>, new_state: InteractionSta
         turn_id,
         activity: None,
     };
-    if let Err(e) = state.event_sink.emit_to(AppWindow::Halo, IpcEvent::StateChanged(payload)) {
+    if let Err(e) = state
+        .event_sink
+        .emit_to(AppWindow::Halo, IpcEvent::StateChanged(payload))
+    {
         log::warn!("[Dictation] Failed to emit state_changed: {}", e);
     }
 }
@@ -141,9 +141,7 @@ pub fn handle_event(
         VoxEvent::DictationOutputComplete { turn_id } => {
             ptt::on_output_complete(state, session, turn_id)
         }
-        VoxEvent::DictationIdleTimeout { turn_id } => {
-            ptt::on_idle_timeout(state, session, turn_id)
-        }
+        VoxEvent::DictationIdleTimeout { turn_id } => ptt::on_idle_timeout(state, session, turn_id),
         VoxEvent::TranscriptFinal { turn_id, text, .. } => {
             transcript::on_transcript_final(turn_id, text, state, session)
         }

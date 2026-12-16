@@ -14,18 +14,13 @@ use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::{
-        error::VoxIpcError,
-        events::{IpcEvent},
-        state::AppState,
-    };
+use crate::core::{error::VoxIpcError, events::IpcEvent, state::AppState};
 use crate::persistence::paired_devices::PairedDevice;
 use crate::services::remote::{
-        control::{get_routing_table, CommandClass},
-        security::mint_pairing_invitation,
-        session::{PairingStateDto, RemoteSessionManager, RemoteStateDto},
-    };
-
+    control::{get_routing_table, CommandClass},
+    security::mint_pairing_invitation,
+    session::{PairingStateDto, RemoteSessionManager, RemoteStateDto},
+};
 
 /// Response payload from `pair_new_device`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,9 +60,7 @@ impl From<PairedDevice> for PairedDeviceDto {
 // ─── Host-side Tier 1 ───────────────────────────────────────────────────────
 
 /// Host initiates pairing: generates ephemeral token and SVG QR data URL.
-pub async fn pair_new_device(
-    state: &Arc<AppState>,
-) -> Result<PairNewDeviceDto, VoxIpcError> {
+pub async fn pair_new_device(state: &Arc<AppState>) -> Result<PairNewDeviceDto, VoxIpcError> {
     let accepts = state
         .settings
         .read()
@@ -92,10 +85,7 @@ pub async fn pair_new_device(
 }
 
 /// Host answers inbound pairing approval modal.
-pub async fn approve_pairing(
-    decision: String,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn approve_pairing(decision: String, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let pending = state
         .pending_pairing
         .lock()
@@ -130,13 +120,12 @@ pub async fn pair_device(
     let event_sink_prompting = Arc::clone(&event_sink);
     let on_prompting = Box::new(move || {
         let _ = event_sink_prompting.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
-                state: "AwaitingApproval".to_string(),
-                device_id: None,
-                display_name: None,
-                expires_at_ms: None,
-                failure_reason: None,
-            }),
-        );
+            state: "AwaitingApproval".to_string(),
+            device_id: None,
+            display_name: None,
+            expires_at_ms: None,
+            failure_reason: None,
+        }));
     });
     let dev_id_clone = device_id.clone();
     tokio::spawn(async move {
@@ -158,24 +147,22 @@ pub async fn pair_device(
                     .map(|p| p.display_name)
                     .unwrap_or_else(|| "Vox Host".to_string());
                 let _ = event_sink.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
-                        state: "Approved".to_string(),
-                        device_id: Some(dev_id_clone),
-                        display_name: Some(display_name),
-                        expires_at_ms: None,
-                        failure_reason: None,
-                    }),
-                );
+                    state: "Approved".to_string(),
+                    device_id: Some(dev_id_clone),
+                    display_name: Some(display_name),
+                    expires_at_ms: None,
+                    failure_reason: None,
+                }));
             }
             Err(e) => {
                 log::error!("[Remote] pair_device failed: {e}");
                 let _ = event_sink.emit(IpcEvent::RemotePairingStateChanged(PairingStateDto {
-                        state: "Denied".to_string(),
-                        device_id: None,
-                        display_name: None,
-                        expires_at_ms: None,
-                        failure_reason: Some(e.to_string()),
-                    }),
-                );
+                    state: "Denied".to_string(),
+                    device_id: None,
+                    display_name: None,
+                    expires_at_ms: None,
+                    failure_reason: Some(e.to_string()),
+                }));
             }
         }
     });
@@ -235,10 +222,7 @@ pub async fn disconnect_device(
 /// Spec §5.8: sends `LinkLoss(Revoked)` if active, deletes from DB,
 /// transitions to `Unpaired` (0 remaining) or `Paired` (>0 remaining).
 /// Emits `remote_state_changed` via the state callback.
-pub async fn revoke_device(
-    device_id: String,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn revoke_device(device_id: String, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     state
         .remote_manager
         .revoke_device(&state.db, &device_id)
@@ -261,9 +245,7 @@ pub async fn list_paired_devices(
 }
 
 /// Returns the canonical remote link state DTO for UI mount hydration.
-pub async fn get_link_state(
-    state: &Arc<AppState>,
-) -> Result<RemoteStateDto, VoxIpcError> {
+pub async fn get_link_state(state: &Arc<AppState>) -> Result<RemoteStateDto, VoxIpcError> {
     Ok(state.remote_manager.state_dto())
 }
 

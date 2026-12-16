@@ -232,13 +232,6 @@ fn settings_reload_preserves_every_mutated_field() {
     assert!(apply_setting_mutation(
         &mut settings,
         "vad",
-        "ptt_noise_gate",
-        &serde_json::json!(0.04)
-    )
-    .expect("vad.ptt_noise_gate mutation failed"));
-    assert!(apply_setting_mutation(
-        &mut settings,
-        "vad",
         "vad_backend",
         &serde_json::json!("earshot")
     )
@@ -367,7 +360,6 @@ fn settings_reload_preserves_every_mutated_field() {
     assert_eq!(reloaded.appearance.dark_bg, "#16161E");
     assert_eq!(reloaded.appearance.light_bg, "#F2F3F7");
     assert!((reloaded.vad.threshold - 0.72).abs() < 1e-5);
-    assert!((reloaded.vad.ptt_noise_gate - 0.04).abs() < 1e-5);
     assert_eq!(reloaded.vad.vad_backend, VadBackendOption::Earshot);
     assert_eq!(reloaded.stt.active.category, "cloud");
     assert_eq!(reloaded.stt.active.provider.as_deref(), Some("deepgram"));
@@ -543,10 +535,8 @@ fn jsonc_comments_are_parsed_in_all_three_config_files() {
     let settings_jsonc = r##"
     // Global hardware and audio configuration
     {
-        // DSP noise gate threshold
         "vad": {
             "threshold": 0.65,
-            "ptt_noise_gate": 0.02,
             "vad_backend": "earshot",
             "silence_duration_ms": 350,
             "speech_onset_ms": 32,
@@ -722,4 +712,3 @@ fn valid_sibling_config_files_survive_settings_corruption() {
         "Valid agent.jsonc must be preserved during settings type-error recovery"
     );
 }
-

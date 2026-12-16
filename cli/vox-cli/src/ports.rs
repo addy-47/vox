@@ -13,8 +13,8 @@ use vox_core::{
     core::{
         error::DictationError,
         events::{
-            AlertSink, DeliveryOutcome, EventSink, HotkeyAction, HotkeyDriver, IpcEvent,
-            Severity, TransientAlert, HaloWindowAction,
+            AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, HotkeyAction, HotkeyDriver,
+            IpcEvent, Severity, TransientAlert,
         },
         state::AppWindow,
     },
@@ -71,7 +71,12 @@ impl CliAlertSink {
 
 impl AlertSink for CliAlertSink {
     fn deliver_transient(&self, alert: &TransientAlert<'_>) -> DeliveryOutcome {
-        anstream::eprintln!("[alert:{:?}] {}: {}", alert.severity, alert.title, alert.message);
+        anstream::eprintln!(
+            "[alert:{:?}] {}: {}",
+            alert.severity,
+            alert.title,
+            alert.message
+        );
         desktop_toast::dispatch_desktop_toast(
             alert.title,
             alert.message,
@@ -217,11 +222,11 @@ fn register_with_global_hotkey(
             message: "global hotkey manager unavailable".to_string(),
         });
     };
-    manager.register(hotkey).map_err(|e| {
-        DictationError::HotkeyRegistrationFailed {
+    manager
+        .register(hotkey)
+        .map_err(|e| DictationError::HotkeyRegistrationFailed {
             message: format!("cannot register hotkey '{shortcut_str}': {e}"),
-        }
-    })?;
+        })?;
     state.registered = Some(hotkey);
     state.tx = Some(hotkey_tx);
     if !state.pump_started {

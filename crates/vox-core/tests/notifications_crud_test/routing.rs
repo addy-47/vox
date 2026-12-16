@@ -112,9 +112,14 @@ async fn transient_notification_writes_no_database_row() {
             duration_ms: Some(3000),
         };
 
-        let result = notify(&state.event_sink, &state.alert_sink, &state.db, transient_params)
-            .await
-            .expect("notify must succeed for transient action");
+        let result = notify(
+            &state.event_sink,
+            &state.alert_sink,
+            &state.db,
+            transient_params,
+        )
+        .await
+        .expect("notify must succeed for transient action");
 
         assert!(
             result.is_none(),
@@ -143,4 +148,3 @@ async fn transient_notification_writes_no_database_row() {
     .await
     .expect("transient_notification_writes_no_database_row timed out");
 }
-

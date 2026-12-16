@@ -54,4 +54,3 @@ fn pruned_system_prompt_carries_the_session_context() {
     assert!(system_text.contains(sample_context));
     assert!(system_text.contains(base_prompt));
 }
-

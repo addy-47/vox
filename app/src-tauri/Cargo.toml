@@ -66,6 +66,7 @@ tauri-plugin-positioner = { path = "./plugins/tauri-plugin-positioner", features
 gtk = { version = "0.18", features = ["v3_24"] }
 webkit2gtk = "2.0"
 cairo-rs = "0.18"
+libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }

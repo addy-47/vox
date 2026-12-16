@@ -12,10 +12,14 @@ use ringbuf::{traits::Producer, HeapCons};
 
 use super::{
     sink::{PlaybackReferenceTap, PlaybackStreamContext},
-    AudioCapture, AudioSink, MockAudioCapture, PlaybackEngineHandles, PlaybackTelemetryHandles,
-    INGESTION_BUFFER_CAPACITY_SAMPLES, INGESTION_OVERFLOW_LOG_INTERVAL, PLAYBACK_CHANNELS,
-    PLAYBACK_SAMPLE_RATE, SAMPLE_RATE,
+    AudioCapture, AudioResampler, AudioSink, MockAudioCapture, PlaybackEngineHandles,
+    PlaybackTelemetryHandles, INGESTION_BUFFER_CAPACITY_SAMPLES, INGESTION_OVERFLOW_LOG_INTERVAL,
+    PLAYBACK_CHANNELS, PLAYBACK_SAMPLE_RATE, SAMPLE_RATE,
 };
+
+/// Channel RMS ratio below which two channels are treated as dual mono and averaged.
+/// Above it, the louder channel is the live microphone and the other is dead.
+const DUAL_MONO_RMS_TOLERANCE: f32 = 1.5;
 
 /// Shared ring buffer producer enabling both local CPAL stream and remote network capture
 /// to feed concurrently into the identical VAD/STT ingestion queue.
@@ -174,11 +178,11 @@ fn build_input_stream(
     producer: SharedRingProducer,
     ingestion_gate: Arc<AtomicBool>,
 ) -> Result<cpal::Stream> {
-    let mut source_index: f32 = 0.0;
-    let resample_ratio = sample_rate as f32 / SAMPLE_RATE as f32;
+    let mut resampler =
+        AudioResampler::new(sample_rate, SAMPLE_RATE, INGESTION_BUFFER_CAPACITY_SAMPLES)?;
     let mut mono_buffer = Vec::with_capacity(INGESTION_BUFFER_CAPACITY_SAMPLES);
-    let mut filtered_buffer = Vec::with_capacity(INGESTION_BUFFER_CAPACITY_SAMPLES);
     let mut resampled_buffer = Vec::with_capacity(INGESTION_BUFFER_CAPACITY_SAMPLES);
+    let mut channel_rms = vec![0.0f32; channels];
 
     let stream = device.build_input_stream(
         config,
@@ -187,51 +191,54 @@ fn build_input_stream(
                 return;
             }
 
+            let n_frames = data.len() / channels;
+            if n_frames == 0 {
+                return;
+            }
+
             mono_buffer.clear();
-            filtered_buffer.clear();
             resampled_buffer.clear();
+            channel_rms.fill(0.0);
+
+            for chunk in data.chunks_exact(channels) {
+                for (rms, &sample) in channel_rms.iter_mut().zip(chunk.iter()) {
+                    *rms += sample * sample;
+                }
+            }
+            for rms in channel_rms.iter_mut() {
+                *rms = (*rms / n_frames as f32).sqrt();
+            }
+
+            let loudest = channel_rms
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            let loudest_rms = channel_rms[loudest];
+            let quietest_rms = channel_rms
+                .iter()
+                .min_by(|a, b| a.total_cmp(b))
+                .copied()
+                .unwrap_or(0.0);
+            let dual_mono = loudest_rms <= quietest_rms * DUAL_MONO_RMS_TOLERANCE;
 
             for chunk in data.chunks_exact(channels) {
                 if mono_buffer.len() >= INGESTION_BUFFER_CAPACITY_SAMPLES {
                     break;
                 }
-                let avg: f32 = chunk.iter().sum::<f32>() / channels as f32;
-                mono_buffer.push(avg);
+                let sample = if dual_mono {
+                    chunk.iter().sum::<f32>() / channels as f32
+                } else {
+                    chunk[loudest]
+                };
+                mono_buffer.push(sample);
             }
 
-            let n_mono = mono_buffer.len();
-            if n_mono == 0 {
+            if let Err(e) = resampler.process_f32_into(&mono_buffer, &mut resampled_buffer) {
+                log::warn!("[Audio::Device] Resampling failed: {}", e);
                 return;
             }
-
-            // Anti-aliasing low-pass filter (3-tap moving average) prior to decimation
-            // to prevent high-frequency noise (8kHz–22kHz) from aliasing into the speech band.
-            filtered_buffer.resize(n_mono, 0.0);
-            if n_mono >= 3 {
-                filtered_buffer[0] = mono_buffer[0];
-                for i in 1..n_mono - 1 {
-                    filtered_buffer[i] = 0.25 * mono_buffer[i - 1]
-                        + 0.5 * mono_buffer[i]
-                        + 0.25 * mono_buffer[i + 1];
-                }
-                filtered_buffer[n_mono - 1] = mono_buffer[n_mono - 1];
-            } else {
-                filtered_buffer.copy_from_slice(&mono_buffer);
-            }
-
-            while (source_index as usize) < n_mono {
-                if resampled_buffer.len() >= INGESTION_BUFFER_CAPACITY_SAMPLES {
-                    break;
-                }
-                let idx = source_index as usize;
-                let next_idx = (idx + 1).min(n_mono - 1);
-                let frac = source_index - idx as f32;
-                let sample = (1.0 - frac) * filtered_buffer[idx] + frac * filtered_buffer[next_idx];
-                resampled_buffer.push(sample);
-                source_index += resample_ratio;
-            }
-
-            source_index = (source_index - n_mono as f32).max(0.0);
 
             if !resampled_buffer.is_empty() {
                 let dropped = match producer.try_push_slice(&resampled_buffer) {

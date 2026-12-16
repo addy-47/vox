@@ -1440,4 +1440,3 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
     .await
     .expect("test timed out");
 }
-

@@ -1,10 +1,13 @@
-use vox_core::core::{ error::VoxIpcError, state::{AppState, AppWindow}, };
-use vox_core::monitoring::{ MemoryProfileLogEvent, ProfilerSnapshot, RuntimeSnapshot, };
-
 use std::sync::Arc;
+
 use tauri::State;
-
-
+use vox_core::{
+    core::{
+        error::VoxIpcError,
+        state::{AppState, AppWindow},
+    },
+    monitoring::{MemoryProfileLogEvent, ProfilerSnapshot, RuntimeSnapshot},
+};
 
 #[tauri::command]
 pub fn get_runtime_snapshot(state: State<'_, Arc<AppState>>) -> Option<RuntimeSnapshot> {
@@ -15,7 +18,6 @@ pub fn get_runtime_snapshot(state: State<'_, Arc<AppState>>) -> Option<RuntimeSn
 pub async fn record_memory_profile_event(event: MemoryProfileLogEvent) -> Result<(), VoxIpcError> {
     vox_core::commands::monitoring::record_memory_profile_event(event).await
 }
-
 
 #[tauri::command]
 pub async fn get_profiler_snapshot<R: tauri::Runtime>(

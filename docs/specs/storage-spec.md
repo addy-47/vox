@@ -111,7 +111,8 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
 │   ├── vox.pid         # Cross-platform advisory InstanceLock held by HostMode::Exclusive
 │   ├── vox-llm.sock    # Unix domain socket for local LLM sidecar (Windows: Named Pipe)
 │   ├── vox-tts-clone.sock # Unix domain socket for voice cloning sidecar
-│   └── vox-tts-cloud.sock # Unix domain socket for cloud TTS sidecar
+│   ├── vox-tts-cloud.sock # Unix domain socket for cloud TTS sidecar
+│   └── halo.sock       # UDS from the Tauri shell to the GNOME Shell pill extension (VOX_HALO_SOCK override)
 │
 └── bin/                # Tier 7: Downloadable Sidecar Executables (Mode 0755, Desktop-only)
     ├── vox-llm         # Local GGUF LLM inference runner
@@ -145,6 +146,8 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
   - Remote provider catalogs persist directly in Turso database (`voices` table), never in configuration files.
 - **RULE-STORAGE-15 (Sidecar Binary Isolation)**: All downloaded sidecar executables MUST reside in `$VOX_HOME/bin/`. They MUST have POSIX permissions `0755` on Unix. On Windows, they MUST have the `.exe` extension. Deleting `$VOX_HOME/bin/` MUST NOT corrupt any user databases, settings, or model weights.
 - **RULE-STORAGE-11 (Sidecar IPC Sockets & Exclusive Sweep)**: Sidecar Unix Domain Sockets MUST reside in the resolved runtime directory (`$XDG_RUNTIME_DIR/vox/` or `$VOX_HOME/run/`) with permissions `0700`. Startup stale-socket sweeps MUST execute strictly under `HostMode::Exclusive` (`architecture-spec.md RULE-ARCH-10`); `HostMode::Client` processes MUST NOT sweep or unlink runtime sockets.
+
+- **RULE-STORAGE-16 (Dictation Pill Surface Paths)**: The `halo.sock` UDS lives in the resolved runtime directory with `0700` permissions and MAY be overridden by `VOX_HALO_SOCK`. The bundled GNOME Shell extension is installed per user at `$XDG_DATA_HOME/gnome-shell/extensions/vox-halo@addy-47.github.io/` (falling back to `~/.local/share/gnome-shell/extensions/...`). It is a Shell JS module, not a Vox sidecar; it has no `.pid` file and is never swept by the runtime socket sweep.
 - **RULE-STORAGE-12 (Desktop-Only Sidecars)**: The `bin/` directory and sidecar sockets MUST NOT be created or accessed on Android targets. Android relies strictly on in-app native runtimes or remote network services.
 - **RULE-STORAGE-13 (Tier 4 Tool Observation Cache Lifecycle)**:
   - Scoped tool observation spillover files MUST reside exclusively in `cache/tool_outputs/<session_id>/<sanitized_call_id>.txt`, resolved through `crate::utils::paths::session_tool_outputs_dir(session_id)`. Direct string construction of `~/.vox/cache` is forbidden (`RULE-STORAGE-01`).

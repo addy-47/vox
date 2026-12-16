@@ -280,4 +280,3 @@ async fn preamble_audio_playback_retains_working_state_during_tool_execution() {
     .await
     .expect("test timed out");
 }
-

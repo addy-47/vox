@@ -124,7 +124,13 @@ pub fn update_desktop_replaceable(
 
     #[cfg(target_os = "linux")]
     {
-        replace_linux(server_id, &formatted_title, &formatted_message, duration_ms, paths);
+        replace_linux(
+            server_id,
+            &formatted_title,
+            &formatted_message,
+            duration_ms,
+            paths,
+        );
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -166,10 +172,7 @@ fn dispatch_linux_notification(
     match cmd.output() {
         Ok(output) if output.status.success() => DeliveryOutcome::Shown,
         Ok(output) => {
-            log::warn!(
-                "[Toast] notify-send exited with status {}",
-                output.status
-            );
+            log::warn!("[Toast] notify-send exited with status {}", output.status);
             DeliveryOutcome::Failed
         }
         Err(e) => {
@@ -236,10 +239,7 @@ fn dispatch_windows_notification(title: &str, message: &str) -> DeliveryOutcome 
     match cmd.output() {
         Ok(output) if output.status.success() => DeliveryOutcome::Shown,
         Ok(output) => {
-            log::warn!(
-                "[Toast] PowerShell exited with status {}",
-                output.status
-            );
+            log::warn!("[Toast] PowerShell exited with status {}", output.status);
             DeliveryOutcome::Failed
         }
         Err(e) => {
@@ -313,7 +313,11 @@ fn replace_linux(server_id: u32, title: &str, message: &str, duration_ms: u64, p
         message,
     ]);
     if let Err(e) = cmd.output() {
-        log::warn!("[Toast] Failed to replace notification {}: {}", server_id, e);
+        log::warn!(
+            "[Toast] Failed to replace notification {}: {}",
+            server_id,
+            e
+        );
     }
 }
 

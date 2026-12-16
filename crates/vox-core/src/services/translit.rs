@@ -396,7 +396,12 @@ fn tokenize_devanagari_slices(text: &str) -> Vec<ScriptToken> {
 }
 
 /// Transliterates Devanagari Hindi text to Roman script with trailing incomplete word protection.
-pub fn transliterate_if_hi(text: &str, is_final: bool, transliterate_enabled: bool, paths: &crate::utils::paths::VoxPaths) -> String {
+pub fn transliterate_if_hi(
+    text: &str,
+    is_final: bool,
+    transliterate_enabled: bool,
+    paths: &crate::utils::paths::VoxPaths,
+) -> String {
     if !transliterate_enabled || !is_devanagari(text) {
         return text.to_string();
     }
@@ -447,12 +452,32 @@ mod tests {
     #[test]
     fn transliteration_is_skipped_when_disabled() {
         let text = "नमस्ते वोक्स";
-        assert_eq!(transliterate_if_hi(text, true, false, &crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()))), text);
+        assert_eq!(
+            transliterate_if_hi(
+                text,
+                true,
+                false,
+                &crate::utils::paths::VoxPaths::resolve(
+                    crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())
+                )
+            ),
+            text
+        );
     }
 
     #[test]
     fn transliteration_skips_non_devanagari_text() {
         let text = "hello vox";
-        assert_eq!(transliterate_if_hi(text, true, true, &crate::utils::paths::VoxPaths::resolve(crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir()))), text);
+        assert_eq!(
+            transliterate_if_hi(
+                text,
+                true,
+                true,
+                &crate::utils::paths::VoxPaths::resolve(
+                    crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())
+                )
+            ),
+            text
+        );
     }
 }

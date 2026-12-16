@@ -403,4 +403,3 @@ async fn remote_connection_host_disconnect_keeps_pairing() {
     );
     assert_eq!(stored.unwrap().display_name, "Pixel 9");
 }
-

@@ -1,24 +1,23 @@
 use tauri::AppHandle;
-
 use vox_core::core::error::VoxIpcError;
-use crate::{window_main::ensure_main_window};
+
+use crate::window_main::ensure_main_window;
 
 #[cfg(desktop)]
 mod desktop {
     use std::sync::{atomic::Ordering, Arc};
 
-    #[cfg(target_os = "linux")]
-    use gtk::prelude::*;
     use tauri::{AppHandle, Manager, State};
-
-    #[cfg(target_os = "linux")]
-    use crate::halo::setup_linux_virtual_layer;
     use vox_core::core::{
-            error::VoxIpcError,
-            events::{IpcEvent, VoxEvent},
-            state::{AppState, AppWindow, InteractionOwner, InteractionState},
-        };
-use crate::{halo::{ensure_halo_window, position_halo_window}};
+        error::VoxIpcError,
+        events::{IpcEvent, VoxEvent},
+        state::{AppState, AppWindow, InteractionOwner, InteractionState},
+    };
+
+    use crate::{
+        gnome_extension::DictationPillStatusDto,
+        halo::{ensure_halo_window, position_halo_window},
+    };
 
     /// Toggles the halo window visibility and updates the menu checkmark state (internal native menu callback).
     pub async fn toggle_halo_visibility_internal<R: tauri::Runtime>(app: AppHandle<R>) {
@@ -132,40 +131,61 @@ use crate::{halo::{ensure_halo_window, position_halo_window}};
         }
     }
 
-    /// Set whether a transparent overlay window (halo or toast) should ignore mouse cursor input events.
+    /// Returns the dictation pill surface and GNOME extension status.
     #[tauri::command]
-    pub fn set_window_click_through<R: tauri::Runtime>(
-        app: AppHandle<R>,
-        window: String,
-        enabled: bool,
-    ) -> Result<(), VoxIpcError> {
-        let target_window = app
-            .get_webview_window(&window)
-            .ok_or_else(|| VoxIpcError::NotFound(format!("Window '{}' not found", window)))?;
+    pub async fn get_dictation_pill_status<R: tauri::Runtime>(
+        _app: AppHandle<R>,
+    ) -> Result<DictationPillStatusDto, VoxIpcError> {
+        Ok(crate::gnome_extension::status(
+            crate::halo_surface::resolve().as_str(),
+        ))
+    }
 
-        #[cfg(target_os = "linux")]
-        {
-            if enabled {
-                if let Ok(gtk_window) = target_window.gtk_window() {
-                    // GTK3 semantics: `None` clears the input shape and the
-                    // window captures pointer events over its full extent.
-                    // An empty region is required for true click-through.
-                    let empty_region = cairo::Region::create();
-                    gtk_window.input_shape_combine_region(Some(&empty_region));
+    /// Installs (or refreshes) and enables the bundled GNOME pill extension.
+    #[tauri::command]
+    pub async fn install_gnome_pill<R: tauri::Runtime>(
+        app: AppHandle<R>,
+    ) -> Result<DictationPillStatusDto, VoxIpcError> {
+        let resource_dir = app
+            .path()
+            .resource_dir()
+            .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
+        let surface = crate::halo_surface::resolve().as_str().to_string();
+        let dto = tokio::task::spawn_blocking(move || {
+            crate::gnome_extension::ensure_installed(&surface, &resource_dir)
+        })
+        .await
+        .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
+        Ok(dto)
+    }
+
+    /// Expands or collapses the pill panel: bridge frame on GNOME Wayland,
+    /// window resize elsewhere. Outside the capsule footprint every click
+    /// still passes through at the OS level.
+    #[tauri::command]
+    pub async fn set_pill_expanded<R: tauri::Runtime>(
+        app: AppHandle<R>,
+        expanded: bool,
+    ) -> Result<(), VoxIpcError> {
+        if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
+            if let Some(shell_state) = app.try_state::<crate::ShellState>() {
+                if let Some(bridge) = &shell_state.pill_bridge {
+                    bridge.set_expanded(expanded);
                 }
-            } else if window == "halo" {
-                setup_linux_virtual_layer(&app, "halo");
             }
+            return Ok(());
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            if let Err(e) = target_window.set_ignore_cursor_events(enabled) {
-                log::warn!(
-                    "[Halo] Failed to set ignore cursor events on '{}': {}",
-                    window,
-                    e
-                );
-            }
+        if let Some(window) = app.get_webview_window(AppWindow::Halo.as_str()) {
+            let (width, height) = if expanded {
+                (420.0, 140.0)
+            } else {
+                (420.0, 52.0)
+            };
+            window
+                .set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }))
+                .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
+            crate::halo_surface::set_expanded_region(&window, expanded);
+            crate::halo_surface::position(&window);
         }
         Ok(())
     }
@@ -177,7 +197,6 @@ pub use desktop::*;
 #[cfg(not(desktop))]
 mod stub {
     use tauri::AppHandle;
-
     use vox_core::core::error::VoxIpcError;
 
     pub async fn toggle_halo_visibility_internal<R: tauri::Runtime>(_app: AppHandle<R>) {}
@@ -186,10 +205,27 @@ mod stub {
     pub async fn hide_halo_window<R: tauri::Runtime>(_app: AppHandle<R>) {}
 
     #[tauri::command]
-    pub fn set_window_click_through<R: tauri::Runtime>(
+    pub async fn get_dictation_pill_status<R: tauri::Runtime>(
         _app: AppHandle<R>,
-        _window: String,
-        _enabled: bool,
+    ) -> Result<crate::gnome_extension::DictationPillStatusDto, VoxIpcError> {
+        Ok(crate::gnome_extension::status(
+            crate::halo_surface::resolve().as_str(),
+        ))
+    }
+
+    #[tauri::command]
+    pub async fn install_gnome_pill<R: tauri::Runtime>(
+        _app: AppHandle<R>,
+    ) -> Result<crate::gnome_extension::DictationPillStatusDto, VoxIpcError> {
+        Ok(crate::gnome_extension::status(
+            crate::halo_surface::resolve().as_str(),
+        ))
+    }
+
+    #[tauri::command]
+    pub async fn set_pill_expanded<R: tauri::Runtime>(
+        _app: AppHandle<R>,
+        _expanded: bool,
     ) -> Result<(), VoxIpcError> {
         Ok(())
     }

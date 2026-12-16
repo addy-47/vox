@@ -6,7 +6,10 @@ use std::sync::{
 use anyhow::{anyhow, Result};
 use ringbuf::{traits::*, HeapCons};
 use sonora::{
-    config::{Config, EchoCanceller, HighPassFilter},
+    config::{
+        AdaptiveDigital, Config, EchoCanceller, FixedDigital, GainController2, HighPassFilter,
+        NoiseSuppression, NoiseSuppressionLevel, TransparentModeType,
+    },
     AudioProcessing, StreamConfig,
 };
 
@@ -53,11 +56,7 @@ pub struct AecProcessor {
 impl AecProcessor {
     /// Creates a new AEC processor for 16kHz mono audio with an optional render reference consumer.
     pub fn new(render_consumer: Option<HeapCons<f32>>) -> Result<Self> {
-        let config = Config {
-            echo_canceller: Some(EchoCanceller::default()),
-            high_pass_filter: Some(HighPassFilter::default()),
-            ..Default::default()
-        };
+        let config = build_apm_config();
 
         let stream_config = StreamConfig::new(AEC_SAMPLE_RATE, 1);
         let mut apm = AudioProcessing::builder()
@@ -215,6 +214,30 @@ impl AecProcessor {
     }
 }
 
+/// Builds the single-owner WebRTC APM configuration: HMM transparent AEC,
+/// high-pass filter, moderate noise suppression, and AGC2 adaptive digital gain.
+fn build_apm_config() -> Config {
+    Config {
+        echo_canceller: Some(EchoCanceller {
+            transparent_mode: TransparentModeType::Hmm,
+            ..Default::default()
+        }),
+        high_pass_filter: Some(HighPassFilter {
+            apply_in_full_band: true,
+        }),
+        noise_suppression: Some(NoiseSuppression {
+            level: NoiseSuppressionLevel::Moderate,
+            analyze_linear_aec_output_when_available: true,
+        }),
+        gain_controller2: Some(GainController2 {
+            adaptive_digital: Some(AdaptiveDigital::default()),
+            input_volume_controller: false,
+            fixed_digital: FixedDigital::default(),
+        }),
+        ..Default::default()
+    }
+}
+
 /// Spawns the dedicated, synchronous AEC worker thread on an elevated OS thread.
 pub fn spawn_aec_worker<CapC, CleanP>(
     mut aec: AecProcessor,
@@ -285,4 +308,31 @@ where
             log::info!("[Audio::AEC] AEC worker loop stopped");
         })
         .map_err(|e| anyhow!("Failed to spawn AEC worker thread: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apm_config_enables_hmm_aec_noise_suppression_and_agc2() {
+        let config = build_apm_config();
+        let aec = config.echo_canceller.expect("AEC3 must be enabled");
+        assert_eq!(aec.transparent_mode, TransparentModeType::Hmm);
+        assert!(
+            config
+                .high_pass_filter
+                .expect("high-pass filter must be enabled")
+                .apply_in_full_band
+        );
+        let ns = config
+            .noise_suppression
+            .expect("noise suppression must be enabled");
+        assert_eq!(ns.level, NoiseSuppressionLevel::Moderate);
+        assert!(ns.analyze_linear_aec_output_when_available);
+        let agc = config.gain_controller2.expect("AGC2 must be enabled");
+        assert!(!agc.input_volume_controller);
+        assert!(agc.adaptive_digital.is_some());
+        assert_eq!(agc.fixed_digital.gain_db, 0.0);
+    }
 }

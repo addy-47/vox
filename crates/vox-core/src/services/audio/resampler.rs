@@ -48,13 +48,32 @@ impl AudioResampler {
         })
     }
 
+    /// Resamples an input slice of f32 samples into a caller-owned output buffer.
+    ///
+    /// The output buffer is cleared and appended to; its capacity is retained so
+    /// repeated calls on the audio hot path allocate nothing after warmup.
+    pub fn process_f32_into(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<()> {
+        output.clear();
+        self.input_buf.extend_from_slice(input);
+        self.drain_resampled(output)
+    }
+
     /// Resamples an input slice of 16-bit PCM integer samples and returns the converted buffer.
     pub fn process_i16(&mut self, input: &[i16]) -> Result<Vec<i16>> {
-        let f32_samples = input.iter().map(|&s| s as f32 / PCM_S16_SCALE);
-        self.input_buf.extend(f32_samples);
+        self.input_buf
+            .extend(input.iter().map(|&s| s as f32 / PCM_S16_SCALE));
 
-        let mut output_samples = Vec::new();
+        let mut float_output = Vec::new();
+        self.drain_resampled(&mut float_output)?;
 
+        Ok(float_output
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * PCM_I16_SCALE) as i16)
+            .collect())
+    }
+
+    /// Drains complete resampler frames from the input buffer into `output`.
+    fn drain_resampled(&mut self, output: &mut Vec<f32>) -> Result<()> {
         while self.input_buf.len() >= self.nbr_frames_needed {
             self.resampler_in_buf[0].clear();
             self.resampler_in_buf[0].extend_from_slice(&self.input_buf[..self.nbr_frames_needed]);
@@ -74,16 +93,12 @@ impl AudioResampler {
                 .process_into_buffer(&input_adapter, &mut output_adapter, None)
                 .map_err(|e| anyhow!("Resampling processing failed: {:?}", e))?;
 
-            let converted = self.resampler_out_buf[0][..out_frames]
-                .iter()
-                .map(|&s| (s.clamp(-1.0, 1.0) * PCM_I16_SCALE) as i16);
-            output_samples.extend(converted);
+            output.extend_from_slice(&self.resampler_out_buf[0][..out_frames]);
 
             self.input_buf.drain(..self.nbr_frames_needed);
             self.nbr_frames_needed = self.inner.input_frames_next();
         }
-
-        Ok(output_samples)
+        Ok(())
     }
 }
 

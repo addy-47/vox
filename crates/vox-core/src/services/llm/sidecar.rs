@@ -29,7 +29,12 @@ pub struct SidecarLlmProvider {
 }
 
 impl SidecarLlmProvider {
-    pub fn new(model_path: &Path, ctx_size: u32, n_threads: u32, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<Self, LlmError> {
+    pub fn new(
+        model_path: &Path,
+        ctx_size: u32,
+        n_threads: u32,
+        paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+    ) -> Result<Self, LlmError> {
         let capabilities = ProviderCapabilities {
             temperature: Support::Supported,
             top_p: Support::Supported,

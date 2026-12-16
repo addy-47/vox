@@ -31,7 +31,10 @@ async fn cancel_mid_transfer_retains_the_partial_tmp() {
 
     let config = ServeConfig::honour_range().with_drip(256, Duration::from_millis(30));
     let server = TestHttpServer::start(payload.clone(), config).await;
-    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
+    let manager = ModelManager::new(
+        Arc::new(common::harness::MockEventSink::new()),
+        common::harness::test_runtime_handle(),
+    );
 
     let base_url = server.base_url();
     let setup = manager.setup_model(&entry, &base_url, models_dir);
@@ -129,7 +132,10 @@ async fn dropped_connection_retains_the_partial_tmp() {
     let dropped = 512usize;
     let config = ServeConfig::honour_range().with_truncate_after(dropped);
     let server = TestHttpServer::start(payload.clone(), config).await;
-    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
+    let manager = ModelManager::new(
+        Arc::new(common::harness::MockEventSink::new()),
+        common::harness::test_runtime_handle(),
+    );
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -205,7 +211,10 @@ async fn hash_mismatch_deletes_the_partial_tmp() {
     seed_partial_tmp(models_dir, &expected, PREFIX_LEN);
 
     let server = TestHttpServer::start(served, ServeConfig::honour_range()).await;
-    let manager = ModelManager::new(Arc::new(common::harness::MockEventSink::new()), common::harness::test_runtime_handle());
+    let manager = ModelManager::new(
+        Arc::new(common::harness::MockEventSink::new()),
+        common::harness::test_runtime_handle(),
+    );
 
     let result = tokio::time::timeout(
         NET_TIMEOUT,
@@ -234,4 +243,3 @@ async fn hash_mismatch_deletes_the_partial_tmp() {
         "a hash-mismatched download MUST NOT write a .verified marker"
     );
 }
-

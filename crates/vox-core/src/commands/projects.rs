@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-
 use crate::core::{error::VoxIpcError, state::AppState};
 use crate::persistence::projects::{
-        create_project as db_create_project, delete_project as db_delete_project,
-        get_projects as db_get_projects, rename_project as db_rename_project, ProjectRow,
-    };
-
+    create_project as db_create_project, delete_project as db_delete_project,
+    get_projects as db_get_projects, rename_project as db_rename_project, ProjectRow,
+};
 
 /// Returns all workspace projects ordered newest first.
 pub async fn get_projects(state: &Arc<AppState>) -> Result<Vec<ProjectRow>, VoxIpcError> {
@@ -62,10 +60,7 @@ pub async fn rename_project(
 }
 
 /// Permanently deletes an empty project.
-pub async fn delete_project(
-    state: &Arc<AppState>,
-    project_id: String,
-) -> Result<(), VoxIpcError> {
+pub async fn delete_project(state: &Arc<AppState>, project_id: String) -> Result<(), VoxIpcError> {
     let conn = state
         .db
         .connect()

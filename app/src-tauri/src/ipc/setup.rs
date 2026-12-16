@@ -1,11 +1,11 @@
 use std::sync::{atomic::Ordering, Arc};
 
 use tauri::{AppHandle, Manager, State};
-
-use vox_core::core::{error::VoxIpcError, state::AppState};
-use vox_core::setup::{manifest::VoxManifest, runtime_check::RuntimeReport};
-
 pub use vox_core::commands::setup::{ManageModelsPayload, ManageModelsResult, UnifiedUpdateReport};
+use vox_core::{
+    core::{error::VoxIpcError, state::AppState},
+    setup::{manifest::VoxManifest, runtime_check::RuntimeReport},
+};
 
 #[tauri::command]
 pub async fn complete_setup_wizard(
@@ -80,7 +80,10 @@ pub async fn reveal_wizard<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), V
 }
 
 #[tauri::command]
-pub async fn check_updates(scope: Option<String>, state: State<'_, Arc<AppState>>) -> Result<UnifiedUpdateReport, VoxIpcError> {
+pub async fn check_updates(
+    scope: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<UnifiedUpdateReport, VoxIpcError> {
     vox_core::commands::setup::check_updates(scope, state.inner()).await
 }
 
@@ -90,7 +93,9 @@ pub async fn fetch_manifest(state: State<'_, Arc<AppState>>) -> Result<VoxManife
 }
 
 #[tauri::command]
-pub async fn get_runtime_report(state: State<'_, Arc<AppState>>) -> Result<RuntimeReport, VoxIpcError> {
+pub async fn get_runtime_report(
+    state: State<'_, Arc<AppState>>,
+) -> Result<RuntimeReport, VoxIpcError> {
     vox_core::commands::setup::get_runtime_report(state.inner()).await
 }
 
@@ -100,7 +105,9 @@ pub async fn get_onboarding_status(state: State<'_, Arc<AppState>>) -> Result<bo
 }
 
 #[tauri::command]
-pub async fn manage_models(state: State<'_, Arc<AppState>>, payload: ManageModelsPayload) -> Result<ManageModelsResult, VoxIpcError> {
+pub async fn manage_models(
+    state: State<'_, Arc<AppState>>,
+    payload: ManageModelsPayload,
+) -> Result<ManageModelsResult, VoxIpcError> {
     vox_core::commands::setup::manage_models(state.inner(), payload).await
 }
-

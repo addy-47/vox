@@ -53,7 +53,8 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
     if let Some(e) = dir_error {
         log::error!(
             "[Logging] Failed to create log directory {}: {}",
-            log_dir_display, e
+            log_dir_display,
+            e
         );
     }
 

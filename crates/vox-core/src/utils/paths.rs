@@ -317,15 +317,15 @@ impl VoxPaths {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&self.data_db, std::fs::Permissions::from_mode(0o700));
             let _ = std::fs::set_permissions(&self.run, std::fs::Permissions::from_mode(0o700));
-            let _ = std::fs::set_permissions(&self.runtime_dir, std::fs::Permissions::from_mode(0o700));
+            let _ =
+                std::fs::set_permissions(&self.runtime_dir, std::fs::Permissions::from_mode(0o700));
             let _ = std::fs::set_permissions(&self.brain, std::fs::Permissions::from_mode(0o700));
         }
 
         #[cfg(target_os = "linux")]
         {
             if !self.icon.exists() {
-                static VOX_ICON_BYTES: &[u8] =
-                    include_bytes!("../../assets/128x128.png");
+                static VOX_ICON_BYTES: &[u8] = include_bytes!("../../assets/128x128.png");
                 let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
@@ -363,7 +363,9 @@ impl VoxPaths {
 
     /// Returns the durable artifact directory for a session: `brain/artifacts/<session_id>/`.
     pub fn brain_artifacts_dir(&self, session_id: i64) -> PathBuf {
-        self.brain_dir().join("artifacts").join(session_id.to_string())
+        self.brain_dir()
+            .join("artifacts")
+            .join(session_id.to_string())
     }
 
     pub fn tool_outputs_dir(&self) -> PathBuf {
@@ -427,8 +429,7 @@ impl VoxPaths {
         #[cfg(target_os = "linux")]
         {
             if !self.icon.exists() {
-                static VOX_ICON_BYTES: &[u8] =
-                    include_bytes!("../../assets/128x128.png");
+                static VOX_ICON_BYTES: &[u8] = include_bytes!("../../assets/128x128.png");
                 let _ = std::fs::write(&self.icon, VOX_ICON_BYTES);
             }
         }
@@ -583,8 +584,7 @@ mod tests {
     #[test]
     fn empty_runtime_env_falls_through_to_root_run() {
         let default = root("/home/user/.vox");
-        let resolved =
-            resolve_runtime_dir_with(&default, &default, Some(""), None, false);
+        let resolved = resolve_runtime_dir_with(&default, &default, Some(""), None, false);
         assert_eq!(resolved, root("/home/user/.vox/run"));
     }
 
@@ -604,13 +604,8 @@ mod tests {
     #[test]
     fn default_root_with_xdg_uses_shared_xdg_dir_on_linux() {
         let default = root("/home/user/.vox");
-        let resolved = resolve_runtime_dir_with(
-            &default,
-            &default,
-            None,
-            Some("/run/user/1000"),
-            false,
-        );
+        let resolved =
+            resolve_runtime_dir_with(&default, &default, None, Some("/run/user/1000"), false);
         assert_eq!(resolved, root("/run/user/1000/vox"));
     }
 
@@ -640,4 +635,3 @@ mod tests {
         assert!(suffix.chars().all(|ch| ch.is_ascii_hexdigit()));
     }
 }
-

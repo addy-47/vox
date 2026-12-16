@@ -2,8 +2,6 @@
 mod desktop {
     use std::sync::{atomic::Ordering, Arc};
 
-    #[cfg(target_os = "linux")]
-    use gtk::prelude::WidgetExt;
     use tauri::{
         menu::{
             CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItem, MenuItemBuilder,
@@ -11,13 +9,10 @@ mod desktop {
         },
         AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     };
-
     use vox_core::core::state::{AppState, AppWindow};
 
-
-    const HALO_HUD_WIDTH_LOGICAL: f64 = 520.0;
-    const HALO_HUD_HEIGHT_LOGICAL: f64 = 180.0;
-    const HALO_PADDING_Y_LOGICAL: f64 = 16.0;
+    const HALO_PILL_WIDTH_LOGICAL: f64 = 420.0;
+    const HALO_PILL_HEIGHT_LOGICAL: f64 = 52.0;
 
     /// Ensures the "halo" WebviewWindow exists, lazily constructing it if it was closed to save RAM.
     pub fn ensure_halo_window<R: tauri::Runtime>(
@@ -27,19 +22,7 @@ mod desktop {
             return Ok(existing);
         }
 
-        log::info!("[Halo] Lazily constructing 'halo' HUD webview window...");
-
-        #[cfg(target_os = "linux")]
-        let (init_w, init_h) = {
-            let mon = app.primary_monitor().ok().flatten();
-            if let Some(m) = mon {
-                (m.size().width as f64, m.size().height as f64)
-            } else {
-                (1920.0, 1080.0)
-            }
-        };
-        #[cfg(not(target_os = "linux"))]
-        let (init_w, init_h) = (520.0, 180.0);
+        log::info!("[Halo] Lazily constructing 'halo' pill webview window...");
 
         let window = WebviewWindowBuilder::new(
             app,
@@ -47,7 +30,7 @@ mod desktop {
             WebviewUrl::App("/halo".into()),
         )
         .title("vox-live")
-        .inner_size(init_w, init_h)
+        .inner_size(HALO_PILL_WIDTH_LOGICAL, HALO_PILL_HEIGHT_LOGICAL)
         .transparent(true)
         .decorations(false)
         .always_on_top(true)
@@ -57,10 +40,7 @@ mod desktop {
         .build()
         .map_err(|e| format!("Failed to build halo window: {}", e))?;
 
-        let win_clone = window.clone();
-        tauri::async_runtime::spawn(async move {
-            position_halo_window(&win_clone).await;
-        });
+        crate::halo_surface::apply(&window, crate::halo_surface::resolve());
 
         Ok(window)
     }
@@ -173,87 +153,11 @@ mod desktop {
         update_tray_menu_state(&app.state::<crate::ShellState>(), state.inner());
     }
 
-    /// Positions the halo window at the top-center of the screen.
-    ///
-    /// On Linux, this triggers the "virtual layer" setup for click-through support.
+    /// Positions the pill window at the top-center edge for the resolved
+    /// surface (layer-shell and GNOME surfaces are compositor-placed).
     pub async fn position_halo_window<R: tauri::Runtime>(window: &WebviewWindow<R>) {
-        #[cfg(target_os = "linux")]
-        {
-            setup_linux_virtual_layer(window.app_handle(), AppWindow::Halo.as_str());
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            use tauri_plugin_positioner::{Position, WindowExt};
-            if let Err(e) = window.move_window(Position::TopCenter) {
-                log::debug!("[Halo] Failed to position window: {}", e);
-            }
-        }
+        crate::halo_surface::position(window);
     }
-
-    /// Configures a fullscreen transparent "Virtual Layer" on Linux Wayland/X11.
-    ///
-    /// This creates a click-through region for the HUD while allowing it to appear
-    /// correctly above other windows despite compositor restrictions.
-    #[cfg(target_os = "linux")]
-    pub fn setup_linux_virtual_layer<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) {
-        let window = match app.get_webview_window(label) {
-            Some(w) => w,
-            None => return,
-        };
-
-        let mon = window
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .or_else(|| window.current_monitor().ok().flatten())
-            .or_else(|| window.app_handle().primary_monitor().ok().flatten());
-
-        if let Some(mon) = mon {
-            let size = mon.size();
-            let cur_size = window.outer_size().unwrap_or_default();
-
-            // RCA: Making the window fullscreen is what prevents dragging on Linux/Wayland.
-            if cur_size.width != size.width || cur_size.height != size.height {
-                if let Err(e) = window.set_size(tauri::Size::Physical(*size)) {
-                    log::debug!("[Halo] Failed to set window size: {}", e);
-                }
-                if let Err(e) = window.set_position(tauri::Position::Physical(*mon.position())) {
-                    log::debug!("[Halo] Failed to set window position: {}", e);
-                }
-                if let Err(e) = window.set_always_on_top(true) {
-                    log::debug!("[Halo] Failed to set window always on top: {}", e);
-                }
-            }
-
-            if let Ok(gtk_window) = window.gtk_window() {
-                let scale_factor = window.scale_factor().unwrap_or(1.0);
-
-                // Logical units from CSS/React (Sync with HaloApp.tsx and index.css)
-                let hud_w_logical = HALO_HUD_WIDTH_LOGICAL;
-                let hud_h_logical = HALO_HUD_HEIGHT_LOGICAL;
-                let padding_y_logical = HALO_PADDING_Y_LOGICAL;
-
-                // Convert to physical pixels for region math
-                let hud_w = (hud_w_logical * scale_factor) as i32;
-                let hud_h = (hud_h_logical * scale_factor) as i32;
-                let padding_y = (padding_y_logical * scale_factor) as i32;
-
-                let screen_w = size.width as i32;
-
-                let x = (screen_w - hud_w) / 2;
-                let y = padding_y;
-
-                let rect = cairo::RectangleInt::new(x, y, hud_w, hud_h);
-                let region = cairo::Region::create_rectangle(&rect);
-                gtk_window.input_shape_combine_region(Some(&region));
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    #[inline]
-    pub fn setup_linux_virtual_layer<R: tauri::Runtime>(_app: &AppHandle<R>, _label: &str) {}
 
     /// Syncs the live tray check item and the "Restart Vox" item state.
     ///
@@ -312,7 +216,6 @@ pub use desktop::*;
 #[cfg(not(desktop))]
 mod stub {
     use tauri::{AppHandle, WebviewWindow};
-
     use vox_core::core::state::AppState;
 
     pub fn ensure_halo_window<R: tauri::Runtime>(
@@ -328,8 +231,6 @@ mod stub {
     pub async fn position_halo_window<R: tauri::Runtime>(_window: &WebviewWindow<R>) {}
 
     pub fn update_tray_menu_state(_shell_state: &crate::ShellState, _state: &AppState) {}
-
-    pub fn setup_linux_virtual_layer<R: tauri::Runtime>(_app: &AppHandle<R>, _label: &str) {}
 }
 
 #[cfg(not(desktop))]

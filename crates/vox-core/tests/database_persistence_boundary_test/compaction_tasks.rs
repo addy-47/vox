@@ -14,7 +14,9 @@ async fn second_in_progress_compaction_is_rejected_by_partial_index() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         let session_id = 20301i64;
         create_session_with_id(&conn, session_id, Some("default"))
@@ -275,4 +277,3 @@ async fn session_tasks_persist_canonical_call_id_from_promotion_writer() {
     .await
     .expect("test timed out");
 }
-

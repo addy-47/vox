@@ -380,4 +380,3 @@ async fn integrated_facts_leave_no_active_personal_fact() {
     .await
     .expect("integrated_facts_leave_no_active_personal_fact timed out");
 }
-

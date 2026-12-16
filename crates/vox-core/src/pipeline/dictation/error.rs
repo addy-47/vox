@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::{
         error::{PipelineError, PipelineImpact},
@@ -87,7 +86,10 @@ pub fn on_error(err: PipelineError, state: &Arc<AppState>, session: &mut Option<
             metadata: None,
             duration_ms: None,
         };
-        if let Err(e) = services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params).await {
+        if let Err(e) =
+            services::notifications::notify(&notify_event_sink, &notify_alert_sink, &db, params)
+                .await
+        {
             log::warn!("[Dictation::Error] Failed to dispatch notification: {}", e);
         }
     });

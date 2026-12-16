@@ -573,7 +573,9 @@ async fn expired_session_cache_is_purged_on_provider_creation() {
         let _guard = TempPathsGuard::new();
         let (_app, state) = get_test_app_and_state().await;
 
-        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        let cache_file = common::paths::resolve_env_paths()
+            .cache_dir()
+            .join(SESSION_CACHE_FILENAME);
         std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let past_ms = chrono::Utc::now().timestamp_millis() as u64 - (3 * 3600 * 1000);
@@ -620,7 +622,9 @@ async fn unexpired_session_cache_is_retained_on_provider_creation() {
         let _guard = TempPathsGuard::new();
         let (_app, state) = get_test_app_and_state().await;
 
-        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        let cache_file = common::paths::resolve_env_paths()
+            .cache_dir()
+            .join(SESSION_CACHE_FILENAME);
         std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let future_ms = chrono::Utc::now().timestamp_millis() as u64 + (3600 * 1000);
@@ -665,7 +669,9 @@ async fn purge_session_cache_removes_the_cache_file() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let _guard = TempPathsGuard::new();
 
-        let cache_file = common::paths::resolve_env_paths().cache_dir().join(SESSION_CACHE_FILENAME);
+        let cache_file = common::paths::resolve_env_paths()
+            .cache_dir()
+            .join(SESSION_CACHE_FILENAME);
         std::fs::create_dir_all(common::paths::resolve_env_paths().cache_dir()).unwrap();
 
         let future_ms = chrono::Utc::now().timestamp_millis() as u64 + (3600 * 1000);

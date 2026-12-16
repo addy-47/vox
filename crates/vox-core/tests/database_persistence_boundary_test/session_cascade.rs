@@ -18,7 +18,9 @@ async fn project_delete_is_restricted_while_sessions_exist() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         create_session_with_id(&conn, 20201, Some("default"))
             .await
@@ -152,7 +154,9 @@ async fn session_delete_preserves_fact_and_its_vector() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -247,7 +251,9 @@ async fn fact_delete_cascades_to_its_vector() {
 
         let db = VoxDb::open(&db_path).await.expect("Failed to open VoxDb");
         let conn = db.connect().expect("Failed to vend connection");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("Failed migrations");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("Failed migrations");
 
         let source_session_id = 20200i64;
         create_session_with_id(&conn, source_session_id, Some("default"))
@@ -467,7 +473,14 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
         let rate = Arc::new(AtomicU32::new(0));
         let private_mode = Arc::new(AtomicBool::new(false));
 
-        let persist_tx = spawn_persistence_worker(tokio::runtime::Handle::current(), _paths.paths(), Arc::new(db), is_healthy, rate, private_mode);
+        let persist_tx = spawn_persistence_worker(
+            tokio::runtime::Handle::current(),
+            _paths.paths(),
+            Arc::new(db),
+            is_healthy,
+            rate,
+            private_mode,
+        );
 
         let _ = persist_tx.send(PersistenceEvent::Shutdown);
 

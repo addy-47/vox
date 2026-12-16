@@ -112,4 +112,3 @@ async fn event_forwarder_coalesces_tokens_and_rate_caps_telemetry() {
         .expect("recv 3");
     assert!(matches!(msg3, ControlMessage::Event(ref ev) if ev.event_name == "state_changed"));
 }
-

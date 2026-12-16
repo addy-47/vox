@@ -280,4 +280,3 @@ async fn session_end_cancels_the_in_flight_turn() {
     .await
     .expect("session_end_cancels_the_in_flight_turn timed out");
 }
-

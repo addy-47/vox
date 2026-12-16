@@ -33,7 +33,10 @@ impl ArtifactTool {
         paths.brain_artifacts_dir(session_id)
     }
 
-    async fn ensure_dir(session_id: i64, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf, ToolError> {
+    async fn ensure_dir(
+        session_id: i64,
+        paths: &crate::utils::paths::VoxPaths,
+    ) -> Result<PathBuf, ToolError> {
         let dir = Self::artifact_dir(session_id, paths);
         tokio::fs::create_dir_all(&dir).await.map_err(io_error)?;
         #[cfg(unix)]
@@ -169,7 +172,8 @@ impl ArtifactTool {
             .map_err(|error| ToolError::ExecutionFailed(error.to_string()))?;
         let summary = Self::load_owned(&conn, artifact_id, ctx.session_id).await?;
 
-        let artifact_path = Self::artifact_dir(ctx.session_id, &ctx.app_state.paths).join(&summary.filename);
+        let artifact_path =
+            Self::artifact_dir(ctx.session_id, &ctx.app_state.paths).join(&summary.filename);
         let _guard = ctx.app_state.file_locks.read_lock(&artifact_path).await;
         let content = tokio::fs::read_to_string(&artifact_path)
             .await

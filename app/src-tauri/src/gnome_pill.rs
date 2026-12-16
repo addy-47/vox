@@ -1,0 +1,294 @@
+//! Unix-socket bridge to the bundled GNOME Shell pill extension.
+//!
+//! The shell owns a `halo.sock` UDS listener in the runtime directory. The
+//! extension connects as a client and renders native Clutter frames; this
+//! bridge forwards dictation feedback plus gated mic-level frames (~20 Hz,
+//! suppressed once tail text is active) as newline-delimited JSON.
+
+/// Resolves (background, accent) hex colors for the current theme mode.
+pub fn resolve_theme_colors(
+    theme: &str,
+    dark_bg: &str,
+    light_bg: &str,
+    dark_accent: &str,
+    light_accent: &str,
+) -> (String, String) {
+    if theme.to_lowercase().contains("light") {
+        (light_bg.to_string(), light_accent.to_string())
+    } else {
+        (dark_bg.to_string(), dark_accent.to_string())
+    }
+}
+
+#[cfg(desktop)]
+mod desktop {
+    #[cfg(target_os = "linux")]
+    pub use linux_impl::{socket_path, PillBridge};
+
+    #[cfg(target_os = "linux")]
+    mod linux_impl {
+        use std::{
+            io::Write,
+            os::unix::{fs::PermissionsExt, net::UnixListener},
+            path::PathBuf,
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                mpsc, Arc, Mutex,
+            },
+            time::{Duration, Instant},
+        };
+
+        use vox_core::core::events::{DictationFeedbackPayload, DictationFeedbackPhase};
+
+        const LEVEL_MIN_INTERVAL: Duration = Duration::from_millis(50);
+
+        struct BridgeState {
+            tail_active: bool,
+            last_level_at: Instant,
+        }
+
+        /// Forwards pill frames to the connected GNOME Shell extension.
+        pub struct PillBridge {
+            tx: mpsc::Sender<String>,
+            state: Arc<Mutex<BridgeState>>,
+            connected: Arc<AtomicBool>,
+            theme: Arc<Mutex<(String, String)>>,
+        }
+
+        /// Resolves the UDS path: `VOX_HALO_SOCK` override, else
+        /// `$XDG_RUNTIME_DIR/vox/halo.sock`, else `~/.vox/run/halo.sock`.
+        pub fn socket_path() -> PathBuf {
+            if let Ok(override_path) = std::env::var("VOX_HALO_SOCK") {
+                if !override_path.is_empty() {
+                    return PathBuf::from(override_path);
+                }
+            }
+            if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+                if !runtime_dir.is_empty() {
+                    return PathBuf::from(runtime_dir).join("vox").join("halo.sock");
+                }
+            }
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+            PathBuf::from(home).join(".vox/run/halo.sock")
+        }
+
+        impl PillBridge {
+            /// Binds the listener and spawns the writer thread. Returns
+            /// `None` when the socket cannot be bound.
+            pub fn start() -> Option<Arc<Self>> {
+                let path = socket_path();
+                if let Some(parent) = path.parent() {
+                    if std::fs::create_dir_all(parent).is_err() {
+                        return None;
+                    }
+                    let _ =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
+                let _ = std::fs::remove_file(&path);
+                let listener = UnixListener::bind(&path).ok()?;
+                let (tx, rx) = mpsc::channel::<String>();
+                let connected = Arc::new(AtomicBool::new(false));
+                let connected_writer = Arc::clone(&connected);
+                std::thread::Builder::new()
+                    .name("vox-halo-bridge".to_string())
+                    .spawn(move || {
+                        loop {
+                            // Drop anything queued while no client was
+                            // connected: stale frames must never replay
+                            // into a fresh extension session.
+                            while rx.try_recv().is_ok() {}
+                            let Ok((mut stream, _)) = listener.accept() else {
+                                continue;
+                            };
+                            connected_writer.store(true, Ordering::Relaxed);
+                            let mut disconnected = false;
+                            while let Ok(line) = rx.recv() {
+                                if stream.write_all(line.as_bytes()).is_err()
+                                    || stream.write_all(b"\n").is_err()
+                                {
+                                    disconnected = true;
+                                    break;
+                                }
+                            }
+                            connected_writer.store(false, Ordering::Relaxed);
+                            if !disconnected {
+                                // All senders dropped; the bridge is gone.
+                                break;
+                            }
+                            // Client went away; keep accepting the next one.
+                        }
+                    })
+                    .ok()?;
+                Some(Arc::new(Self {
+                    tx,
+                    state: Arc::new(Mutex::new(BridgeState {
+                        tail_active: false,
+                        last_level_at: Instant::now() - LEVEL_MIN_INTERVAL,
+                    })),
+                    connected,
+                    theme: Arc::new(Mutex::new(("#131315".to_string(), "#00dbe9".to_string()))),
+                }))
+            }
+
+            fn send(&self, value: serde_json::Value) {
+                if !self.connected.load(Ordering::Relaxed) {
+                    return;
+                }
+                let _ = self.tx.send(value.to_string());
+            }
+
+            fn theme_frame(&self) -> serde_json::Value {
+                let (background, accent) = self
+                    .theme
+                    .lock()
+                    .map(|theme| theme.clone())
+                    .unwrap_or_else(|_| ("#131315".to_string(), "#00dbe9".to_string()));
+                serde_json::json!({
+                    "background": background,
+                    "accent": accent,
+                })
+            }
+
+            /// Updates the pill theme colors and pushes them to the extension.
+            pub fn set_theme(&self, background: String, accent: String) {
+                if let Ok(mut theme) = self.theme.lock() {
+                    *theme = (background, accent);
+                }
+                self.send(serde_json::json!({"theme": self.theme_frame()}));
+            }
+
+            /// Toggles the expanded pill panel in the extension.
+            pub fn set_expanded(&self, expanded: bool) {
+                self.send(serde_json::json!({"expanded": expanded}));
+            }
+
+            /// Shows the pill with the silent energy meter (session start).
+            pub fn show(&self) {
+                self.send(serde_json::json!({
+                    "visible": true,
+                    "phase": "listening",
+                    "theme": self.theme_frame(),
+                }));
+            }
+
+            /// Hides the pill immediately.
+            pub fn hide(&self) {
+                if let Ok(mut state) = self.state.lock() {
+                    state.tail_active = false;
+                }
+                self.send(serde_json::json!({
+                    "visible": false,
+                    "phase": "idle",
+                }));
+            }
+
+            /// Forwards one canonical dictation-feedback payload.
+            pub fn feedback(&self, payload: &DictationFeedbackPayload) {
+                let phase = match payload.phase {
+                    DictationFeedbackPhase::Listening => "listening",
+                    DictationFeedbackPhase::Speaking => "speaking",
+                    DictationFeedbackPhase::Finalizing => "finalizing",
+                    DictationFeedbackPhase::Idle => "idle",
+                };
+                let tail_active = payload.tail_text.is_some();
+                if let Ok(mut state) = self.state.lock() {
+                    state.tail_active = tail_active;
+                }
+                let visible =
+                    payload.phase != DictationFeedbackPhase::Idle || payload.terminal.is_some();
+                self.send(serde_json::json!({
+                    "visible": visible,
+                    "phase": phase,
+                    "tailText": payload.tail_text,
+                    "terminal": payload.terminal,
+                    "theme": self.theme_frame(),
+                }));
+            }
+
+            /// Forwards a mic-energy level frame, gated to ~20 Hz and fully
+            /// suppressed while tail text is on screen.
+            pub fn level(&self, level: f32) {
+                {
+                    let mut state = match self.state.lock() {
+                        Ok(state) => state,
+                        Err(_) => return,
+                    };
+                    if state.tail_active || state.last_level_at.elapsed() < LEVEL_MIN_INTERVAL {
+                        return;
+                    }
+                    state.last_level_at = Instant::now();
+                }
+                self.send(serde_json::json!({
+                    "visible": true,
+                    "phase": "listening",
+                    "level": level,
+                    "theme": self.theme_frame(),
+                }));
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    mod stub_impl {
+        use std::{path::PathBuf, sync::Arc};
+
+        use vox_core::core::events::DictationFeedbackPayload;
+
+        /// No-op bridge on non-Linux desktops (the webview pill renders there).
+        pub struct PillBridge {
+            _private: (),
+        }
+
+        pub fn socket_path() -> PathBuf {
+            PathBuf::new()
+        }
+
+        impl PillBridge {
+            pub fn start() -> Option<Arc<Self>> {
+                None
+            }
+
+            pub fn show(&self) {}
+            pub fn hide(&self) {}
+            pub fn feedback(&self, _payload: &DictationFeedbackPayload) {}
+            pub fn level(&self, _level: f32) {}
+            pub fn set_theme(&self, _background: String, _accent: String) {}
+            pub fn set_expanded(&self, _expanded: bool) {}
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub use stub_impl::{socket_path, PillBridge};
+}
+
+#[cfg(desktop)]
+pub use desktop::*;
+
+#[cfg(not(desktop))]
+mod stub {
+    use std::{path::PathBuf, sync::Arc};
+
+    pub struct PillBridge {
+        _private: (),
+    }
+
+    pub fn socket_path() -> PathBuf {
+        PathBuf::new()
+    }
+
+    impl PillBridge {
+        pub fn start() -> Option<Arc<Self>> {
+            None
+        }
+
+        pub fn show(&self) {}
+        pub fn hide(&self) {}
+        pub fn feedback(&self, _payload: &vox_core::core::events::DictationFeedbackPayload) {}
+        pub fn level(&self, _level: f32) {}
+        pub fn set_theme(&self, _background: String, _accent: String) {}
+        pub fn set_expanded(&self, _expanded: bool) {}
+    }
+}
+
+#[cfg(not(desktop))]
+pub use stub::*;

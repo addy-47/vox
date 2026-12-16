@@ -9,6 +9,7 @@ use crate::services::{
     stt::{
         MODEL_FILE_ASR_DECODER, MODEL_FILE_ASR_ENCODER, MODEL_FILE_ASR_FRONTEND,
         MODEL_FILE_ASR_TOKENIZER, QWEN_MAX_NEW_TOKENS, QWEN_MAX_TOTAL_LEN,
+        QWEN_TRAILING_SILENCE_SAMPLES,
     },
 };
 
@@ -97,8 +98,12 @@ impl SttEngineTrait for SttEngine {
 
         let start = Instant::now();
 
+        let mut padded = Vec::with_capacity(audio.len() + QWEN_TRAILING_SILENCE_SAMPLES);
+        padded.extend_from_slice(audio);
+        padded.resize(audio.len() + QWEN_TRAILING_SILENCE_SAMPLES, 0.0);
+
         let stream = self.recognizer.create_stream();
-        stream.accept_waveform(SAMPLE_RATE as i32, audio);
+        stream.accept_waveform(SAMPLE_RATE as i32, &padded);
 
         self.recognizer.decode(&stream);
 

@@ -40,7 +40,10 @@ fn platform_key() -> &'static str {
     "unsupported"
 }
 
-pub fn get_sidecar_binary_path(kind: SidecarKind, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf> {
+pub fn get_sidecar_binary_path(
+    kind: SidecarKind,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<PathBuf> {
     // 1. Check local environment variable override
     let env_var = format!(
         "VOX_SIDECAR_BIN_OVERRIDE_{}",
@@ -114,14 +117,8 @@ fn dev_fallback_candidates(
     if let Some(dir) = target_dir_env {
         if !dir.is_empty() {
             let target_dir = Path::new(dir);
-            push_unique(
-                &mut candidates,
-                target_dir.join("release").join(bin_name),
-            );
-            push_unique(
-                &mut candidates,
-                target_dir.join("debug").join(bin_name),
-            );
+            push_unique(&mut candidates, target_dir.join("release").join(bin_name));
+            push_unique(&mut candidates, target_dir.join("debug").join(bin_name));
         }
     }
 
@@ -184,9 +181,7 @@ async fn fetch_manifest() -> Result<SidecarsManifest> {
         .context("Failed to fetch sidecars manifest")?;
     let status = response.status();
     let response = response.error_for_status().with_context(|| {
-        format!(
-            "Failed to fetch sidecars manifest from {SIDECARS_MANIFEST_URL}: HTTP {status}"
-        )
+        format!("Failed to fetch sidecars manifest from {SIDECARS_MANIFEST_URL}: HTTP {status}")
     })?;
 
     let manifest: SidecarsManifest = response
@@ -196,7 +191,10 @@ async fn fetch_manifest() -> Result<SidecarsManifest> {
     Ok(manifest)
 }
 
-pub async fn ensure_sidecar_binary(kind: SidecarKind, paths: &crate::utils::paths::VoxPaths) -> Result<PathBuf> {
+pub async fn ensure_sidecar_binary(
+    kind: SidecarKind,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<PathBuf> {
     let bin_dir = paths.root.join("bin");
     create_dir_all(&bin_dir)?;
     let bin_name = if cfg!(windows) {
@@ -355,8 +353,7 @@ mod tests {
     #[test]
     fn exe_under_target_release_deps_finds_release_sibling() {
         let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
-        let candidates =
-            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        let candidates = dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
         assert_eq!(
             candidates.first().map(PathBuf::as_path),
             Some(Path::new("/ws/target/release/vox-llm"))
@@ -366,8 +363,7 @@ mod tests {
     #[test]
     fn exe_under_package_target_release_finds_sibling() {
         let exe = Path::new("/ws/crates/vox-core/target/release/vox_core-libtest");
-        let candidates =
-            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        let candidates = dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
         let sibling = Path::new("/ws/crates/vox-core/target/release/vox-llm");
         assert_eq!(candidates.first().map(PathBuf::as_path), Some(sibling));
     }
@@ -390,8 +386,7 @@ mod tests {
             Some(Path::new("/custom/target/debug/vox-llm"))
         );
 
-        let empty_env =
-            dev_fallback_candidates(exe, Some(""), Path::new("/elsewhere"), "vox-llm");
+        let empty_env = dev_fallback_candidates(exe, Some(""), Path::new("/elsewhere"), "vox-llm");
         assert!(!empty_env
             .iter()
             .any(|c| c.starts_with("/custom") || c.as_path() == Path::new("release/vox-llm")));
@@ -400,8 +395,7 @@ mod tests {
     #[test]
     fn workspace_root_ancestor_finds_workspace_target() {
         let exe = Path::new("/ws/crates/vox-core/target/release/deps/vox_core-libtest");
-        let candidates =
-            dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
+        let candidates = dev_fallback_candidates(exe, None, Path::new("/elsewhere"), "vox-llm");
         let exe_relative = Path::new("/ws/crates/vox-core/target/release/vox-llm");
         let workspace = Path::new("/ws/target/release/vox-llm");
         let exe_idx = index_of(&candidates, exe_relative).expect("exe-relative candidate");
@@ -412,8 +406,7 @@ mod tests {
     #[test]
     fn cwd_candidates_come_after_exe_and_workspace() {
         let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
-        let candidates =
-            dev_fallback_candidates(exe, None, Path::new("/cwdws"), "vox-llm");
+        let candidates = dev_fallback_candidates(exe, None, Path::new("/cwdws"), "vox-llm");
         let cwd_release = Path::new("/cwdws/target/release/vox-llm");
         let cwd_debug = Path::new("/cwdws/target/debug/vox-llm");
         let cwd_idx = index_of(&candidates, cwd_release).expect("cwd release candidate");
@@ -428,10 +421,7 @@ mod tests {
         let exe = Path::new("/ws/target/release/deps/vox_core-libtest");
         let candidates = dev_fallback_candidates(exe, None, Path::new("/ws"), "vox-llm");
         let dup = Path::new("/ws/target/release/vox-llm");
-        assert_eq!(
-            candidates.iter().filter(|c| c.as_path() == dup).count(),
-            1
-        );
+        assert_eq!(candidates.iter().filter(|c| c.as_path() == dup).count(), 1);
         assert_eq!(candidates.first().map(PathBuf::as_path), Some(dup));
     }
 }

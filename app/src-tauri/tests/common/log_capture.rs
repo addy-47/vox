@@ -47,4 +47,3 @@ pub fn install() {
         log::set_max_level(log::LevelFilter::Trace);
     });
 }
-

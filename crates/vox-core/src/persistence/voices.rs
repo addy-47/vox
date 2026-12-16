@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use turso::{params, Connection};
 
-use crate::{services::tts::voice::ManifestVoiceEntry};
+use crate::services::tts::voice::ManifestVoiceEntry;
 
 /// Declared voice origin. Serializes to the exact `source_kind` strings stored
 /// in the `voices` table, so the mapping is compiler-checked instead of an
@@ -319,7 +319,10 @@ pub async fn record_recent(conn: &Connection, voice_id: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn seed_packaged_voices(conn: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
+pub async fn seed_packaged_voices(
+    conn: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<()> {
     let models_dir = paths.models.clone();
     let packaged_voices_dir = models_dir.join("tts").join("chatterbox").join("voices");
     if !packaged_voices_dir.exists() {
@@ -395,7 +398,10 @@ async fn seed_single_voice(conn: &Connection, name_str: &str, path: &Path) -> Re
     Ok(())
 }
 
-pub async fn seed_zipvoice_voices(conn: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<()> {
+pub async fn seed_zipvoice_voices(
+    conn: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<()> {
     let models_dir = paths.models.clone();
     let packaged_voices_dir = models_dir.join("tts").join("zipvoice").join("voices");
     if !packaged_voices_dir.exists() {

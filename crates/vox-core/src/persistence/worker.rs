@@ -17,10 +17,7 @@ use super::{
     PersistenceEvent, PERSISTENCE_CHANNEL_CAPACITY, PERSISTENCE_RATE_INTERVAL,
     WORKER_EVENT_POLL_TIMEOUT,
 };
-use crate::{
-    core::error::PersistenceError,
-    persistence::VoxDb,
-};
+use crate::{core::error::PersistenceError, persistence::VoxDb};
 
 pub const MAX_TOOL_OUTPUTS_CACHE_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_TOOL_OUTPUT_FILE_AGE_SECS: u64 = 7 * 24 * 3600;
@@ -95,7 +92,11 @@ pub fn spawn_persistence_worker_with_handle(
     (tx, handle)
 }
 
-fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle, paths: &crate::utils::paths::VoxPaths) {
+fn run_startup_sweeps(
+    db: &Connection,
+    rt_handle: &tokio::runtime::Handle,
+    paths: &crate::utils::paths::VoxPaths,
+) {
     // Brain orphan sweep runs before zero-turn cleanup: a zero-turn session cannot own
     // artifacts, and running it first prevents deleting a session that still has them.
     if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db, paths)) {
@@ -134,7 +135,10 @@ fn run_startup_sweeps(db: &Connection, rt_handle: &tokio::runtime::Handle, paths
     }
 }
 
-async fn sweep_tool_outputs_cache(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+async fn sweep_tool_outputs_cache(
+    db: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<(), PersistenceError> {
     let outputs_dir = paths.tool_outputs_dir();
     if !outputs_dir.exists() {
         return Ok(());
@@ -272,7 +276,10 @@ async fn sweep_tool_outputs_cache(db: &Connection, paths: &crate::utils::paths::
     Ok(())
 }
 
-async fn sweep_tasks_cache(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+async fn sweep_tasks_cache(
+    db: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<(), PersistenceError> {
     let tasks_dir = paths.tasks_dir();
     if !tasks_dir.exists() {
         return Ok(());
@@ -400,7 +407,10 @@ async fn sweep_tasks_cache(db: &Connection, paths: &crate::utils::paths::VoxPath
 ///
 /// Soft-deleted sessions keep their row (`deleted_at` set) and are preserved
 /// (`RULE-STORAGE-14`); only missing or hard-deleted sessions are swept.
-async fn sweep_brain_artifacts(db: &Connection, paths: &crate::utils::paths::VoxPaths) -> Result<(), PersistenceError> {
+async fn sweep_brain_artifacts(
+    db: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<(), PersistenceError> {
     let artifacts_dir = paths.brain_dir().join("artifacts");
     if !artifacts_dir.exists() {
         return Ok(());

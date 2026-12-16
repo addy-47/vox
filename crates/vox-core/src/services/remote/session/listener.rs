@@ -12,10 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-
 use crate::{
     core::{
-        events::{IpcEvent},
+        events::IpcEvent,
         state::{AppState, InteractionState, PendingPairingState},
     },
     persistence::{
@@ -204,10 +203,7 @@ async fn run_host_listener_loop(state: Arc<AppState>) {
     }
 }
 
-async fn handle_inbound_connection(
-    ws_link: WsLink,
-    state: Arc<AppState>,
-) {
+async fn handle_inbound_connection(ws_link: WsLink, state: Arc<AppState>) {
     let initial_bytes =
         match tokio::time::timeout(Duration::from_secs(10), ws_link.recv_handshake_message()).await
         {
@@ -740,21 +736,16 @@ async fn settle_pairing_coordinator(
                 .await;
 
             let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
-                    PairingState::Denied {
-                        reason: "Rejected or timed out".into(),
-                    }
-                    .to_dto(),
-                ),
-            );
+                PairingState::Denied {
+                    reason: "Rejected or timed out".into(),
+                }
+                .to_dto(),
+            ));
         }
     }
 }
 
-async fn handle_inbound_pairing(
-    ws_link: WsLink,
-    claimed_req: PairRequest,
-    state: Arc<AppState>,
-) {
+async fn handle_inbound_pairing(ws_link: WsLink, claimed_req: PairRequest, state: Arc<AppState>) {
     let device_key = match KeyStore::default_path(&state.paths).and_then(|ks| ks.load_or_create()) {
         Ok(k) => k,
         Err(e) => {
@@ -817,14 +808,13 @@ async fn handle_inbound_pairing(
             .as_millis() as i64;
 
     let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
-            PairingState::AwaitingApproval {
-                device_id: claimed_req.device_id.clone(),
-                display_name: claimed_req.display_name.clone(),
-                expires_at_ms,
-            }
-            .to_dto(),
-        ),
-    );
+        PairingState::AwaitingApproval {
+            device_id: claimed_req.device_id.clone(),
+            display_name: claimed_req.display_name.clone(),
+            expires_at_ms,
+        }
+        .to_dto(),
+    ));
 
     let _ = ws_link.send_control(ControlMessage::PairPrompting).await;
 
@@ -895,12 +885,11 @@ async fn complete_pairing(
 
     // Emit PairingState::Approved (spec §5.5)
     let _ = state.event_sink.emit(IpcEvent::RemotePairingStateChanged(
-            PairingState::Approved {
-                device_id: claimed_req.device_id.clone(),
-            }
-            .to_dto(),
-        ),
-    );
+        PairingState::Approved {
+            device_id: claimed_req.device_id.clone(),
+        }
+        .to_dto(),
+    ));
 
     log::info!(
         "[Remote] Pairing complete for controller {}. Tier 1 socket closed. \

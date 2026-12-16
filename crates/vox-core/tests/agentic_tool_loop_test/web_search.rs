@@ -184,7 +184,6 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
         state.pipeline.set_state(InteractionState::Thinking);
 
         common::harness::attach_mock_engine_with_pipeline_tx_to_state(
-
             &state,
             stt_tx,
             vad_tx,
@@ -291,4 +290,3 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
     .await
     .expect("web_search_flows_through_the_harness_turn_without_network timed out");
 }
-

@@ -22,7 +22,8 @@ async fn stage2_cosine_dedup_inserts_the_new_fact_and_deactivates_the_old_one() 
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths())
+            .expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -33,7 +34,9 @@ async fn stage2_cosine_dedup_inserts_the_new_fact_and_deactivates_the_old_one() 
 
         seed_semantic_duplicate_pair(&conn, &duplicate_pair).await;
 
-        let summary = run_stage2_cosine_dedup(&conn, _guard.paths()).await.unwrap();
+        let summary = run_stage2_cosine_dedup(&conn, _guard.paths())
+            .await
+            .unwrap();
         assert_eq!(summary.processed, 1, "Must process 1 item in Stage 2");
         assert_eq!(summary.inserted, 1, "Must insert 1 new active fact");
         assert_eq!(
@@ -76,7 +79,8 @@ async fn stage2_cosine_dedup_stores_a_384_dimension_vector_for_the_new_fact() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths())
+            .expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -87,7 +91,9 @@ async fn stage2_cosine_dedup_stores_a_384_dimension_vector_for_the_new_fact() {
 
         seed_semantic_duplicate_pair(&conn, &duplicate_pair).await;
 
-        run_stage2_cosine_dedup(&conn, _guard.paths()).await.unwrap();
+        run_stage2_cosine_dedup(&conn, _guard.paths())
+            .await
+            .unwrap();
 
         let active_facts = fetch_active_observations_by_type(&conn, "personal")
             .await
@@ -130,7 +136,8 @@ async fn stage2_cosine_dedup_marks_the_queue_item_completed() {
             .expect("Failed to connect to test database");
 
         unload_embedder();
-        let loaded = ensure_embedder_loaded(true, &_guard.paths()).expect("Failed to ensure embedder loaded");
+        let loaded = ensure_embedder_loaded(true, &_guard.paths())
+            .expect("Failed to ensure embedder loaded");
         assert!(loaded, "MiniLM ONNX embedder model must load successfully");
 
         let pairs = load_dedup_pairs();
@@ -141,7 +148,9 @@ async fn stage2_cosine_dedup_marks_the_queue_item_completed() {
 
         let q_id = seed_semantic_duplicate_pair(&conn, &duplicate_pair).await;
 
-        run_stage2_cosine_dedup(&conn, _guard.paths()).await.unwrap();
+        run_stage2_cosine_dedup(&conn, _guard.paths())
+            .await
+            .unwrap();
 
         let mut rows = conn
             .query(
@@ -161,4 +170,3 @@ async fn stage2_cosine_dedup_marks_the_queue_item_completed() {
     .await
     .expect("stage2_cosine_dedup_marks_the_queue_item_completed timed out");
 }
-

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use vox_core::core::{
     events::{AlertSink, EventSink, HotkeyDriver},
-    runtime::{VoxPorts, VoxRuntime},
+    runtime::{DictationFeedbackSurface, VoxPorts, VoxRuntime},
 };
 
 use super::{MockAlertSink, MockEventSink, MockHotkeyDriver};
@@ -44,30 +44,34 @@ pub struct TestPorts {
     pub hotkey_driver: Arc<MockHotkeyDriver>,
     pub runtime_handle: tokio::runtime::Handle,
     pub runtime: Option<VoxRuntime>,
+    pub dictation_surface: DictationFeedbackSurface,
 }
 
 impl TestPorts {
     pub fn new() -> Self {
+        Self::new_with_surface(DictationFeedbackSurface::OsCard)
+    }
+
+    pub fn new_with_surface(dictation_surface: DictationFeedbackSurface) -> Self {
         Self {
             event_sink: Arc::new(MockEventSink::new()),
             alert_sink: Arc::new(MockAlertSink::new()),
             hotkey_driver: Arc::new(MockHotkeyDriver::new()),
             runtime_handle: test_runtime_handle(),
             runtime: None,
+            dictation_surface,
         }
     }
 
     /// Builds the production `VoxPorts` value from these test doubles.
-    pub fn to_vox_ports(
-        &self,
-        paths: Arc<vox_core::utils::paths::VoxPaths>,
-    ) -> VoxPorts {
+    pub fn to_vox_ports(&self, paths: Arc<vox_core::utils::paths::VoxPaths>) -> VoxPorts {
         VoxPorts {
             event_sink: Arc::clone(&self.event_sink) as Arc<dyn EventSink>,
             alert_sink: Arc::clone(&self.alert_sink) as Arc<dyn AlertSink>,
             runtime_handle: self.runtime_handle.clone(),
             hotkey_driver: Arc::clone(&self.hotkey_driver) as Arc<dyn HotkeyDriver>,
             paths,
+            dictation_surface: self.dictation_surface,
         }
     }
 }

@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::{
         events::InteractionMode,
@@ -10,10 +9,7 @@ use crate::{
 };
 
 /// Handles user speech onset for passive domains, evaluating barge-in vs continuation vs direct onset.
-pub fn on_speech_start(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_speech_start(state: &Arc<AppState>, ctx: &RoutingContext) {
     state.pipeline.record_user_activity();
     if ctx.interaction_mode == InteractionMode::PTT {
         log::debug!("[Pipeline::Speech] SpeechStart ignored in PTT mode");
@@ -64,7 +60,13 @@ pub fn on_speech_start(
             }
         }
 
-        transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Listening,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
+        );
         state.turn_metrics.start_turn(new_turn_id);
         new_turn_id
     } else {
@@ -79,10 +81,7 @@ pub fn on_speech_start(
 }
 
 /// Handles user speech completion boundary for passive domains, transitioning to Thinking.
-pub fn on_speech_end(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_speech_end(state: &Arc<AppState>, ctx: &RoutingContext) {
     if ctx.interaction_mode == InteractionMode::PTT {
         log::debug!("[Pipeline::Speech] SpeechEnd ignored in PTT mode");
         return;
@@ -102,7 +101,13 @@ pub fn on_speech_end(
     }
 
     state.turn_metrics.record_speech_end();
-    transition(InteractionState::Thinking, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Thinking,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
 
     log::info!(
         "[Pipeline::Speech] Speech end processed (turn: {})",

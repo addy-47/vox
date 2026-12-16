@@ -13,7 +13,6 @@ pub mod transcript;
 
 use std::mem::take;
 
-
 use crate::{
     core::{
         events::{
@@ -177,11 +176,7 @@ impl TurnAccumulator {
 }
 
 /// Main event dispatcher for the assistant domain.
-pub fn handle_event(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-    event: VoxEvent,
-) {
+pub fn handle_event(state: &Arc<AppState>, ctx: &RoutingContext, event: VoxEvent) {
     match event {
         VoxEvent::SessionStart { owner, session_id } => {
             session::on_session_start(owner, session_id, state, ctx);
@@ -294,7 +289,8 @@ fn on_question_prompted(
     *state.pipeline.pending_question.lock() = Some(pending);
     state.pipeline.pending_question_notify.notify_waiters();
 
-    emit_activity(&state.event_sink,
+    emit_activity(
+        &state.event_sink,
         ctx,
         ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
             turn_id,
@@ -304,7 +300,13 @@ fn on_question_prompted(
     );
 
     dispatch_prompt_tts(state, turn_id, &questions);
-    transition(InteractionState::AwaitingInput, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::AwaitingInput,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
 }
 
 /// Speaks a concise prompt so playback drives `AwaitingInput -> Speaking -> AwaitingInput`.
@@ -390,7 +392,8 @@ fn on_user_answer_submitted(
     }
 
     let status = if skipped { "skipped" } else { "answered" };
-    emit_activity(&state.event_sink,
+    emit_activity(
+        &state.event_sink,
         ctx,
         ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
             turn_id,
@@ -401,7 +404,13 @@ fn on_user_answer_submitted(
     );
 
     if accepts && current != InteractionState::Working {
-        transition(InteractionState::Working, None, ctx, &state.event_sink, state);
+        transition(
+            InteractionState::Working,
+            None,
+            ctx,
+            &state.event_sink,
+            state,
+        );
     }
 
     let resolution = if skipped {
@@ -413,14 +422,12 @@ fn on_user_answer_submitted(
 }
 
 /// Dismisses any pending question, emitting a dismissed resolution.
-pub(crate) fn mod_dismiss_pending_question(
-    ctx: &RoutingContext,
-    state: &Arc<AppState>,
-) {
+pub(crate) fn mod_dismiss_pending_question(ctx: &RoutingContext, state: &Arc<AppState>) {
     let pending = state.pipeline.pending_question.lock().take();
     state.pipeline.pending_question_notify.notify_waiters();
     if let Some(pending) = pending {
-        emit_activity(&state.event_sink,
+        emit_activity(
+            &state.event_sink,
             ctx,
             ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
                 turn_id: pending.turn_id,
@@ -439,10 +446,7 @@ fn emit_activity(
     ctx: &RoutingContext,
     payload: ToolActivityPayload,
 ) {
-    if let Err(e) = event_sink.emit_to(
-        target_window(ctx.owner),
-        IpcEvent::ToolActivity(payload),
-    ) {
+    if let Err(e) = event_sink.emit_to(target_window(ctx.owner), IpcEvent::ToolActivity(payload)) {
         log::warn!("[Pipeline::Assistant] Failed to emit tool_activity: {}", e);
     }
 }

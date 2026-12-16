@@ -25,7 +25,9 @@ fn remote_connected(state: &AppState) -> bool {
 /// Hold-key press / IPC `ptt_start` (dictation owner).
 pub fn on_ptt_start(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     if remote_connected(state) {
-        log::info!("[Dictation] PttStart dropped while remote controller is Connected (RULE-OWN-13)");
+        log::info!(
+            "[Dictation] PttStart dropped while remote controller is Connected (RULE-OWN-13)"
+        );
         return;
     }
     if session.is_some() {
@@ -69,7 +71,9 @@ pub fn on_ptt_stop(state: &Arc<AppState>, session: &mut Option<DictationSession>
 /// Thinking marks closing (RULE-DICT-03, RULE-OWN-08).
 pub fn on_ptt_toggle(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     if remote_connected(state) {
-        log::info!("[Dictation] PttToggle dropped while remote controller is Connected (RULE-OWN-13)");
+        log::info!(
+            "[Dictation] PttToggle dropped while remote controller is Connected (RULE-OWN-13)"
+        );
         return;
     }
     if session.is_none() {
@@ -117,10 +121,7 @@ pub fn on_idle_timeout(
         .as_ref()
         .is_some_and(|active| active.matches_turn(turn_id));
     if !matches {
-        log::debug!(
-            "[Dictation] Dropping stale idle timeout (turn {})",
-            turn_id
-        );
+        log::debug!("[Dictation] Dropping stale idle timeout (turn {})", turn_id);
         return;
     }
     match state.pipeline.dictation_state() {
@@ -184,7 +185,9 @@ pub(crate) fn after_utterance_finalized(
     let closed_by_idle = active.closed_by_idle;
     let ended = take_session(session);
     if let Some(ended_session) = ended {
-        state.dictation_feedback.session_ended(ended_session.turn_id);
+        state
+            .dictation_feedback
+            .session_ended(ended_session.turn_id);
     }
     transition_dictation(close_target(state), state);
     if closed_by_idle {
@@ -221,7 +224,9 @@ fn cancel_active_session(state: &Arc<AppState>, session: &mut Option<DictationSe
             );
             let ended = take_session(session);
             if let Some(ended_session) = ended {
-                state.dictation_feedback.session_ended(ended_session.turn_id);
+                state
+                    .dictation_feedback
+                    .session_ended(ended_session.turn_id);
             }
             transition_dictation(close_target(state), state);
         }
@@ -339,7 +344,10 @@ fn arm_ptt_window(state: &Arc<AppState>, turn_id: u32, utterance_id: u32) {
                 stream_partials: true,
                 owner: InteractionOwner::Dictation,
             }) {
-                log::warn!("[Dictation::Trace] Failed to start window validation: {}", e);
+                log::warn!(
+                    "[Dictation::Trace] Failed to start window validation: {}",
+                    e
+                );
             } else {
                 log::info!(
                     "[Dictation::Trace] VAD window validation started (turn: {}, utterance: {})",
@@ -462,7 +470,9 @@ fn finalize_listening_window(
     if closing {
         let ended = take_session(session);
         if let Some(ended_session) = ended {
-            state.dictation_feedback.session_ended(ended_session.turn_id);
+            state
+                .dictation_feedback
+                .session_ended(ended_session.turn_id);
         }
         if origin != FinalizeOrigin::IdleTimeout {
             feedback_terminal(
@@ -498,7 +508,9 @@ fn finalize_listening_window(
 fn close_after_failed_dispatch(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     let ended = take_session(session);
     if let Some(ended_session) = ended {
-        state.dictation_feedback.session_ended(ended_session.turn_id);
+        state
+            .dictation_feedback
+            .session_ended(ended_session.turn_id);
     }
     transition_dictation(close_target(state), state);
 }

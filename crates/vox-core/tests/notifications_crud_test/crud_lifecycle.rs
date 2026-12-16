@@ -394,4 +394,3 @@ async fn dismiss_interactive_by_entity_clears_the_group() {
     .await
     .expect("dismiss_interactive_by_entity_clears_the_group timed out");
 }
-

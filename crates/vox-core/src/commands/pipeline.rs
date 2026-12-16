@@ -3,23 +3,21 @@ use std::sync::{atomic::Ordering, Arc};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{
-        engine::{start_audio_engine, stop_audio_engine},
-        error::VoxIpcError,
-        events::{
-            ActivityCallSummary, ActivityStepGroup, IpcEvent,
-            SessionArtifactSummary, SessionTimelineResult, StateChangedPayload, TaskDto,
-            UserQuestionAnswer, VoxEvent,
-        },
-        state::{AppState, AppWindow, InteractionOwner, InteractionState},
-    };
+    engine::{start_audio_engine, stop_audio_engine},
+    error::VoxIpcError,
+    events::{
+        ActivityCallSummary, ActivityStepGroup, IpcEvent, SessionArtifactSummary,
+        SessionTimelineResult, StateChangedPayload, TaskDto, UserQuestionAnswer, VoxEvent,
+    },
+    state::{AppState, AppWindow, InteractionOwner, InteractionState},
+};
 use crate::harness::stages::persistence::flush_pending;
 use crate::persistence::{
-        artifacts::fetch_session_artifacts,
-        sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
-        tasks::fetch_task_log_path,
-        tool_calls::fetch_session_activity_groups,
-    };
-
+    artifacts::fetch_session_artifacts,
+    sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
+    tasks::fetch_task_log_path,
+    tool_calls::fetch_session_activity_groups,
+};
 
 const SUBMIT_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -36,14 +34,12 @@ pub struct ContinueSessionResult {
 }
 
 /// Launches and initializes the 3-tier audio engine.
-pub async fn launch_engine(state: &Arc<AppState>, ) -> Result<(), VoxIpcError> {
-    start_audio_engine(state)
-        .await
-        .map_err(VoxIpcError::Engine)
+pub async fn launch_engine(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
+    start_audio_engine(state).await.map_err(VoxIpcError::Engine)
 }
 
 /// Shuts down the 3-tier audio engine and unloads models.
-pub async fn stop_engine(state: &Arc<AppState>, ) -> Result<(), VoxIpcError> {
+pub async fn stop_engine(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     stop_audio_engine(state).await.map_err(VoxIpcError::Engine)
 }
 
@@ -92,10 +88,7 @@ pub async fn start_session(
 }
 
 /// Ends the active voice assistant session by routing EndSession to the pipeline router.
-pub async fn end_session(
-    state: &Arc<AppState>,
-    force: Option<bool>,
-) -> Result<(), VoxIpcError> {
+pub async fn end_session(state: &Arc<AppState>, force: Option<bool>) -> Result<(), VoxIpcError> {
     let force = force.unwrap_or(false);
     let session_id = state.conversation_id.load(Ordering::Relaxed) as i64;
     if !force && state.tasks.active_tasks_count(session_id) > 0 {
@@ -150,9 +143,7 @@ pub async fn list_tasks(
 }
 
 /// Aborts the active turn to Ready state without ending the session.
-pub async fn stop_turn(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn stop_turn(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let event_tx = state
         .event_tx
         .lock()
@@ -167,9 +158,7 @@ pub async fn stop_turn(
 }
 
 /// Pauses the active voice assistant pipeline.
-pub async fn pause_session(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn pause_session(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let event_tx = state
         .event_tx
         .lock()
@@ -184,12 +173,8 @@ pub async fn pause_session(
 }
 
 /// Resumes a paused voice assistant pipeline.
-pub async fn resume_session(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
-    if state.event_tx.lock().is_none()
-        && state.pipeline.state() == InteractionState::Sleeping
-    {
+pub async fn resume_session(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
+    if state.event_tx.lock().is_none() && state.pipeline.state() == InteractionState::Sleeping {
         start_audio_engine(state)
             .await
             .map_err(VoxIpcError::Engine)?;
@@ -215,9 +200,7 @@ fn dictation_session_active(state: &AppState) -> bool {
 }
 
 /// Initiates Push-To-Talk speech recording.
-pub async fn ptt_start(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn ptt_start(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
 
     if owner == InteractionOwner::Dictation {
@@ -254,9 +237,7 @@ pub async fn ptt_start(
 }
 
 /// Finalizes Push-To-Talk speech recording.
-pub async fn ptt_stop(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn ptt_stop(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
 
     if owner == InteractionOwner::Dictation || dictation_session_active(state) {
@@ -287,9 +268,7 @@ pub async fn ptt_stop(
 }
 
 /// Cancels an in-progress Push-To-Talk recording.
-pub async fn ptt_cancel(
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn ptt_cancel(state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let owner = InteractionOwner::from(state.owner.load(std::sync::atomic::Ordering::Relaxed));
 
     if owner == InteractionOwner::Dictation || dictation_session_active(state) {
@@ -319,10 +298,7 @@ pub async fn ptt_cancel(
 }
 
 /// Submits a typed user query into the assistant conversational pipeline.
-pub async fn submit_text_input(
-    query: String,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn submit_text_input(query: String, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     let current_state = state.pipeline.state();
     if current_state == InteractionState::Idle {
         return Err(VoxIpcError::InvalidState(
@@ -354,10 +330,7 @@ pub async fn submit_text_input(
 }
 
 /// Toggles speaker audio output muting at the CPAL output sink layer.
-pub async fn set_playback_muted(
-    muted: bool,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn set_playback_muted(muted: bool, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     state
         .pipeline
         .is_playback_muted
@@ -367,10 +340,7 @@ pub async fn set_playback_muted(
 }
 
 /// Toggles microphone audio input gating at the CPAL ingestion layer.
-pub async fn set_mic_muted(
-    muted: bool,
-    state: &Arc<AppState>,
-) -> Result<(), VoxIpcError> {
+pub async fn set_mic_muted(muted: bool, state: &Arc<AppState>) -> Result<(), VoxIpcError> {
     state.pipeline.is_mic_muted.store(muted, Ordering::Relaxed);
     state.pipeline.update_ingestion_gate();
     log::info!("[IPC::Pipeline] Mic mute set to: {}", muted);

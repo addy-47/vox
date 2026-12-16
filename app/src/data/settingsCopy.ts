@@ -71,7 +71,7 @@ export const SETTINGS_SCOPE_KEYS: Partial<Record<SettingsScope, readonly string[
   // (`config::mutation::supported_keys_for_domain`), the SSOT for the keys a
   // scope accepts. Without them the dirty check fell back to a whole-scope
   // compare, so any backend-side field change flagged the owning card.
-  vad: ["threshold", "ptt_noise_gate", "silence_duration_ms", "speech_onset_ms", "vad_backend"],
+  vad: ["threshold", "silence_duration_ms", "speech_onset_ms", "vad_backend"],
   stt: ["active", "last_selected", "transliterate_enabled"],
   llm: ["active", "last_selected", "servers", "cloud_keys"],
   // The TTS scope carries three real keys (active, last_selected, active_voice_id)
@@ -108,8 +108,8 @@ export interface DomainDirtyKey {
 }
 
 /**
- * The VAD keys a user can edit. `ptt_noise_gate` (removed from the UI) and
- * `vad_backend` (engine-owned) are excluded on purpose: a card that owns the
+ * The VAD keys a user can edit. `vad_backend` (engine-owned) is excluded on
+ * purpose: a card that owns the
  * vad scope must never report dirty for them.
  */
 const VAD_USER_FACING_KEYS = [
@@ -252,6 +252,14 @@ export const DICTATION_COPY = {
   deliveryActive: (label: string) => `${label} Delivery Active`,
   pttActive: (hotkey: string) => `Push-to-Talk active (${hotkey})`,
   continuousActive: (hotkey: string) => `Continuous / Passive active (${hotkey})`,
+  pillTitle: "Dictation Pill (GNOME)",
+  pillPendingRestart: "Vox Pill is installed and enabled. Log out and back in once to activate it in GNOME Shell.",
+  pillInstalledDisabled: "The Vox Pill extension is installed but disabled. Re-enable it to show dictation feedback.",
+  pillNotInstalled: "The Vox Pill extension is not installed yet. Enable it to show dictation feedback in GNOME Shell.",
+  pillUnsupported: "Your GNOME Shell version is not supported by the Vox Pill extension.",
+  pillError: "The Vox Pill extension could not be set up.",
+  pillRepair: "Enable / Repair",
+  pillOpenExtensionsHint: "After logging back in, open Extensions (gnome-extensions prefs) if the pill does not appear.",
 };
 
 export const PERSONA_COPY = {

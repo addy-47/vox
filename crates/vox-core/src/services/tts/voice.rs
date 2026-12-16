@@ -291,7 +291,11 @@ pub fn write_pcm_to_wav(
 }
 
 /// Pre-bake Chatterbox speaker embedding tensors from a source reference WAV.
-pub fn pre_bake_speaker_tensors(source_wav: &Path, baked_dir: &Path, paths: &crate::utils::paths::VoxPaths) -> Result<(), String> {
+pub fn pre_bake_speaker_tensors(
+    source_wav: &Path,
+    baked_dir: &Path,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<(), String> {
     create_dir_all(baked_dir)
         .map_err(|e| format!("Failed to create baked voice directory: {}", e))?;
 
@@ -1265,7 +1269,9 @@ pub async fn sync_azure_tts_voices_to_db(
 }
 
 /// Queries Google `voices:list` for streaming-capable Chirp 3: HD English voices via the sidecar.
-pub async fn fetch_remote_google_voices(paths: &crate::utils::paths::VoxPaths) -> Result<Vec<EdgeTtsVoiceEntry>, String> {
+pub async fn fetch_remote_google_voices(
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<Vec<EdgeTtsVoiceEntry>, String> {
     let sidecar_endpoint = sidecar::global_sidecar_supervisor()
         .ensure_ready(sidecar::SidecarKind::TtsCloud, &[], paths)
         .await
@@ -1310,7 +1316,10 @@ pub async fn fetch_remote_google_voices(paths: &crate::utils::paths::VoxPaths) -
 }
 
 /// Syncs live Google voices into the Turso voices table in a single transaction.
-pub async fn sync_google_tts_voices_to_db(conn: &turso::Connection, paths: &crate::utils::paths::VoxPaths) -> anyhow::Result<usize> {
+pub async fn sync_google_tts_voices_to_db(
+    conn: &turso::Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> anyhow::Result<usize> {
     let voices = fetch_remote_google_voices(paths)
         .await
         .map_err(|e| anyhow::anyhow!(e))?;

@@ -43,10 +43,7 @@ pub fn list() -> i32 {
         for group in &groups {
             let id = group.get("id").and_then(|v| v.as_str()).unwrap_or("?");
             let name = group.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let category = group
-                .get("category")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
+            let category = group.get("category").and_then(|v| v.as_str()).unwrap_or("");
             let installed = group_is_installed(group, &paths.models);
             let state_label = if installed { "installed" } else { "missing" };
             anstream::println!("{id:<28} {name:<24} {category:<10} {state_label}");
@@ -117,11 +114,7 @@ fn group_is_installed(group: &serde_json::Value, models_dir: &std::path::Path) -
     })
 }
 
-fn model_exists(
-    handle: &tokio::runtime::Handle,
-    state: &Arc<AppState>,
-    model_id: &str,
-) -> bool {
+fn model_exists(handle: &tokio::runtime::Handle, state: &Arc<AppState>, model_id: &str) -> bool {
     let args = json!({
         "payload": { "action": "exists", "model_id": model_id }
     });
@@ -135,7 +128,11 @@ fn model_exists(
 /// runs the closure against its state, then shuts the runtime down.
 fn with_client_state<F>(action: F) -> i32
 where
-    F: FnOnce(&tokio::runtime::Handle, &Arc<AppState>, &Arc<vox_core::utils::paths::VoxPaths>) -> i32,
+    F: FnOnce(
+        &tokio::runtime::Handle,
+        &Arc<AppState>,
+        &Arc<vox_core::utils::paths::VoxPaths>,
+    ) -> i32,
 {
     let paths = resolve_paths();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -155,6 +152,7 @@ where
         hotkey_driver: Arc::new(CliHotkeyDriver::new()),
         runtime_handle: handle.clone(),
         paths: Arc::clone(&paths),
+        dictation_surface: vox_core::core::runtime::DictationFeedbackSurface::OsCard,
     };
     let boot = handle.block_on(handle.spawn_blocking(move || {
         VoxRuntime::boot(

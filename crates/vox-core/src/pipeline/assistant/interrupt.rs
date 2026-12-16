@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-
 use crate::{
     core::{
         events::{InteractionMode, PipelineMode},
@@ -10,10 +9,7 @@ use crate::{
 };
 
 /// Executes Stage 1 of the two-stage interruption protocol (RULE-EVT-08 §1).
-pub fn on_interrupt(
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) -> u32 {
+pub fn on_interrupt(state: &Arc<AppState>, ctx: &RoutingContext) -> u32 {
     let prior_state = state.pipeline.state();
     let interrupted_turn_id = state.pipeline.peek_turn_id();
 
@@ -72,7 +68,13 @@ pub fn on_interrupt(
         }
     }
 
-    transition(InteractionState::Listening, None, ctx, &state.event_sink, state);
+    transition(
+        InteractionState::Listening,
+        None,
+        ctx,
+        &state.event_sink,
+        state,
+    );
     log::info!(
         "[Pipeline::Interrupt] Stage 1 acoustic pause from {:?}: turn {}, utterance {}",
         prior_state,

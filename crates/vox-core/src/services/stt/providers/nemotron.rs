@@ -157,18 +157,12 @@ impl SttEngineTrait for SttEngine {
         let start = Instant::now();
         let mut inner = self.inner.lock();
 
-        // Only reuse the active online stream if `fed_samples` matches `audio.len()` (or is within
-        // a single trailing chunk). If a reset occurred mid-utterance (`fed_samples < audio.len()`
-        // by a pre-roll margin), slicing `&audio[inner.fed_samples..]` would duplicate the tail
-        // while missing the head. In that case, rebuild a fresh stream over the complete `audio` slice.
+        // Reuse the active online stream only on an exact sample-count match.
+        // Any divergence means the fed stream cannot be reconciled with the
+        // final utterance by slicing an approximate margin; rebuild over the
+        // complete audio instead (RULE-DICT-11).
         let stream = match inner.stream.take() {
             Some(existing_stream) if inner.fed_samples == audio.len() => existing_stream,
-            Some(existing_stream)
-                if inner.fed_samples < audio.len() && (audio.len() - inner.fed_samples) <= 1024 =>
-            {
-                existing_stream.accept_waveform(SAMPLE_RATE as i32, &audio[inner.fed_samples..]);
-                existing_stream
-            }
             Some(_) => {
                 log::debug!(
                     "[STT-Nemotron] Stream sample count ({}) diverged from final utterance ({}); performing full utterance decode to prevent clipping/duplication.",

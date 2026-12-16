@@ -290,4 +290,3 @@ async fn duplicate_session_start_while_ready_is_ignored() {
     .await
     .expect("duplicate_session_start_while_ready_is_ignored timed out");
 }
-

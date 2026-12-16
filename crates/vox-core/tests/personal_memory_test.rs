@@ -182,4 +182,3 @@ async fn revision_base_version(conn: &turso::Connection, id: &str) -> i64 {
     row.get(0)
         .expect("base_memory_version column must be readable")
 }
-

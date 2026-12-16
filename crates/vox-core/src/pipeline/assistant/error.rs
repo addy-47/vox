@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use std::sync::atomic::Ordering;
 
-
 use crate::{
     core::{
         error::{PipelineError, PipelineImpact},
@@ -16,11 +15,7 @@ use crate::{
 };
 
 /// Handles pipeline subsystem errors according to the 2D Error Classification Matrix.
-pub fn on_error(
-    err: PipelineError,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_error(err: PipelineError, state: &Arc<AppState>, ctx: &RoutingContext) {
     log::error!(
         "[Pipeline::Error] Error on turn {} (source: {}, impact: {:?}): {}",
         err.turn_id,
@@ -179,11 +174,7 @@ pub fn on_error(
 }
 
 /// Handles turn cancellation by clearing accumulator state, resetting synthesis jobs, and returning to Ready.
-pub fn on_cancelled(
-    turn_id: u32,
-    state: &Arc<AppState>,
-    ctx: &RoutingContext,
-) {
+pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
     let current_turn = state.pipeline.peek_turn_id();
     if turn_id != current_turn {
         log::debug!(

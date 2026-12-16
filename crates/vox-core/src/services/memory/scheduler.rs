@@ -19,7 +19,7 @@ use crate::{
         memory::personal::{consolidate_personal_memory, ConsolidateOutcome, ConsolidationRequest},
         notifications::{notify, Action, ActionPayload, NotificationCategory, NotificationParams},
     },
-    };
+};
 
 const DAY_SECS: u64 = 86_400;
 
@@ -58,9 +58,7 @@ fn resolve_provider(state: &Arc<AppState>) -> Option<Arc<dyn LlmProvider>> {
 }
 
 /// Runs one consolidation pass and mirrors the IPC post-steps (prompt refresh + event).
-pub async fn run_consolidation_once(
-    state: &Arc<AppState>,
-) -> Result<()> {
+pub async fn run_consolidation_once(state: &Arc<AppState>) -> Result<()> {
     let current = state.pipeline.state();
     if current != InteractionState::Ready
         && current != InteractionState::Paused
@@ -98,7 +96,10 @@ pub async fn run_consolidation_once(
         return Ok(());
     };
 
-    if let Err(e) = state.event_sink.emit(IpcEvent::PersonalMemoryUpdated(record)) {
+    if let Err(e) = state
+        .event_sink
+        .emit(IpcEvent::PersonalMemoryUpdated(record))
+    {
         log::warn!(
             "[Memory::Scheduler] Failed to emit PersonalMemoryUpdated: {}",
             e
@@ -148,9 +149,7 @@ fn is_deferral(err: &anyhow::Error) -> bool {
 }
 
 /// Boot check for daily runs missed while the app was down. Never runs silently.
-pub async fn check_missed_consolidation_on_boot(
-    state: &Arc<AppState>,
-) {
+pub async fn check_missed_consolidation_on_boot(state: &Arc<AppState>) {
     let (cadence, time_str) = state
         .settings
         .read()
@@ -233,9 +232,7 @@ fn duration_until_next(hour: u32, minute: u32) -> Duration {
 
 /// Spawns the daily consolidation timer. Checks cadence before spawning, sleeps until the
 /// next scheduled time, and records its JoinHandle in AppState for lifecycle management.
-pub fn start_consolidation_scheduler(
-    state: Arc<AppState>,
-) {
+pub fn start_consolidation_scheduler(state: Arc<AppState>) {
     stop_consolidation_scheduler(&state);
 
     let (cadence, time_str) = match state.settings.read() {
@@ -365,8 +362,6 @@ pub fn stop_consolidation_scheduler(state: &AppState) {
 }
 
 /// Backward-compatible alias for `start_consolidation_scheduler`.
-pub fn spawn_consolidation_scheduler(
-    state: Arc<AppState>,
-) {
+pub fn spawn_consolidation_scheduler(state: Arc<AppState>) {
     start_consolidation_scheduler(state);
 }

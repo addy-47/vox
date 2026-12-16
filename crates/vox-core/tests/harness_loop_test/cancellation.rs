@@ -526,4 +526,3 @@ async fn stop_turn_aborts_active_turn_and_transitions_to_ready_without_ending_se
     .await
     .expect("test timed out");
 }
-

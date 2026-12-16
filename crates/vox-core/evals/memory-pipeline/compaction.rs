@@ -106,7 +106,8 @@ pub async fn run_slices_and_persist(
                 if let Some(personal) = doc.get_mut("personal").and_then(|v| v.as_array_mut()) {
                     for fact in personal.iter_mut() {
                         if let Some(text) = fact.as_str() {
-                            let clean = vox_core::services::memory::compaction::strip_citation(text);
+                            let clean =
+                                vox_core::services::memory::compaction::strip_citation(text);
                             *fact = serde_json::Value::String(clean);
                         }
                     }

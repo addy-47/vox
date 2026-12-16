@@ -334,7 +334,8 @@ async fn devanagari_transcript_is_transliterated_when_enabled() {
     rig.set_transliteration(true);
     rig.thinking();
 
-    let engine_available = vox_core::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
+    let engine_available =
+        vox_core::services::translit::init_transliteration_engine(&rig.state.paths).is_ok();
 
     rig.deliver("नमस्ते वोक्स").await;
 

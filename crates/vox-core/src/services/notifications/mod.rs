@@ -4,10 +4,10 @@ pub mod lifecycle;
 pub mod service;
 pub mod transient;
 
+pub use crate::core::events::{DeliveryOutcome, TransientAlert};
 pub use actions::execute_notification_action;
 use serde::{Deserialize, Serialize};
 pub use service::notify;
-pub use crate::core::events::{DeliveryOutcome, TransientAlert};
 pub use transient::PermissionStatus;
 
 use crate::core::{error::PipelineImpact, events::Severity};

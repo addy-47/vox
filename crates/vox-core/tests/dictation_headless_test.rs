@@ -25,7 +25,7 @@ use std::{
 use vox_core::{
     config::{AudioOutputMode, VoxSettings},
     core::{
-        events::{HotkeyAction, InteractionMode, IpcEvent, HaloWindowAction, VoxEvent},
+        events::{HaloWindowAction, HotkeyAction, InteractionMode, IpcEvent, VoxEvent},
         runtime::{BootOverride, HostMode, RuntimeProfile},
         state::{InteractionOwner, InteractionState},
     },
@@ -51,7 +51,10 @@ fn real_models_dir() -> PathBuf {
     if let Ok(m) = std::env::var("VOX_MODELS_DIR") {
         return PathBuf::from(m);
     }
-    dirs::home_dir().expect("home dir").join(".vox").join("models")
+    dirs::home_dir()
+        .expect("home dir")
+        .join(".vox")
+        .join("models")
 }
 
 /// Seeds a settings file into the temp root before boot: dictation enabled,
@@ -99,9 +102,7 @@ fn seed_dictation_settings(
 #[tokio::test]
 async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_settings(&paths, DictationOutputMode::Stdout);
@@ -148,9 +149,7 @@ async fn voicehost_exclusive_boot_registers_seeded_dictation_hotkey() {
 #[tokio::test]
 async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_settings(&paths, DictationOutputMode::Stdout);
@@ -200,7 +199,6 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     let vad_config = VadActorConfig {
         paths: Arc::clone(&state.paths),
         initial_threshold: vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
-        initial_noise_gate: vox_core::core::defaults::DEFAULT_VAD_PTT_NOISE_GATE,
         initial_silence_duration_ms: vox_core::core::defaults::DEFAULT_VAD_SILENCE_DURATION_MS,
         initial_speech_onset_ms: vox_core::core::defaults::DEFAULT_VAD_SPEECH_ONSET_MS,
         initial_mode: InteractionMode::PTT,
@@ -209,7 +207,7 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     let vad_shutdown = Arc::new(AtomicBool::new(false));
     let (vad_cmd_tx, mut producer, vad_join) = common::harness::setup_vad_actor(
         common::harness::create_test_vad_backend(
-            vox_core::services::vad::VadBackendOption::Earshot,
+            vox_core::services::vad::VadBackendOption::SileroVad,
             vox_core::core::defaults::DEFAULT_VAD_THRESHOLD,
         ),
         stt_tx.clone(),
@@ -249,12 +247,8 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
         .send(HotkeyAction::Toggle)
         .expect("press via captured mock driver sender");
     assert!(
-        common::harness::wait_for_dictation_state(
-            &state,
-            InteractionState::Listening,
-            DEADLINE,
-        )
-        .await,
+        common::harness::wait_for_dictation_state(&state, InteractionState::Listening, DEADLINE,)
+            .await,
         "dictation must reach Listening after press, saw {:?}",
         state.pipeline.dictation_state()
     );
@@ -338,9 +332,7 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
 #[tokio::test]
 async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     let empty_models = dir.path().join("empty-models");
     std::fs::create_dir_all(&empty_models).expect("create empty models dir");
     paths.models = empty_models;
@@ -473,9 +465,7 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
 #[tokio::test]
 async fn enabled_seeded_boot_leaves_dictation_ready_without_press() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_dictation_settings(
@@ -521,9 +511,7 @@ async fn enabled_seeded_boot_leaves_dictation_ready_without_press() {
 #[tokio::test]
 async fn disabled_seeded_boot_leaves_dictation_idle() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_dictation_settings(
@@ -572,9 +560,7 @@ async fn disabled_seeded_boot_leaves_dictation_idle() {
 #[tokio::test]
 async fn override_arm_true_on_disabled_seed_leaves_dictation_ready() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_dictation_settings(
@@ -627,9 +613,7 @@ async fn override_arm_true_on_disabled_seed_leaves_dictation_ready() {
 #[tokio::test]
 async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_dictation_settings(
@@ -673,9 +657,7 @@ async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
 /// Stands in for a manual session end followed by standby inactivity.
 async fn standby_unload_phase(sleeping_phase: bool) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(
-        dir.path().to_path_buf(),
-    ));
+    let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
     paths.models = real_models_dir();
     let paths = Arc::new(paths);
     seed_settings(&paths, DictationOutputMode::Paste);
@@ -710,12 +692,8 @@ async fn standby_unload_phase(sleeping_phase: bool) {
         .send(HotkeyAction::Toggle)
         .expect("press 1 via captured mock driver sender");
     assert!(
-        common::harness::wait_for_dictation_state(
-            &state,
-            InteractionState::Listening,
-            DEADLINE,
-        )
-        .await,
+        common::harness::wait_for_dictation_state(&state, InteractionState::Listening, DEADLINE,)
+            .await,
         "press 1 must reach Listening, saw {:?}",
         state.pipeline.dictation_state()
     );
@@ -736,12 +714,7 @@ async fn standby_unload_phase(sleeping_phase: bool) {
         .send(HotkeyAction::Toggle)
         .expect("press 2 via captured mock driver sender");
     assert!(
-        common::harness::wait_for_dictation_state(
-            &state,
-            InteractionState::Ready,
-            DEADLINE,
-        )
-        .await,
+        common::harness::wait_for_dictation_state(&state, InteractionState::Ready, DEADLINE,).await,
         "press 2 must return dictation to Ready, saw {:?}",
         state.pipeline.dictation_state()
     );

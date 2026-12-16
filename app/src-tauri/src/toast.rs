@@ -3,7 +3,6 @@
 //! G2 so every shell delivers OS-native toasts identically).
 
 use tauri::AppHandle;
-
 use vox_core::{
     core::events::{DeliveryOutcome, Severity},
     services::notifications::desktop_toast,
@@ -77,5 +76,12 @@ pub fn update_replaceable_toast(
     duration_ms: u64,
     paths: &VoxPaths,
 ) {
-    desktop_toast::update_desktop_replaceable(server_id, title, message, severity, duration_ms, paths);
+    desktop_toast::update_desktop_replaceable(
+        server_id,
+        title,
+        message,
+        severity,
+        duration_ms,
+        paths,
+    );
 }

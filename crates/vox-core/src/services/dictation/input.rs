@@ -178,7 +178,6 @@ impl AtspiLibrary {
         }
         // SAFETY: Function pointers were validated during initialization and null-pointers are passed for unused parameters.
         unsafe {
-
             let press_ctrl = (self.generate_keyboard_event)(
                 KEYSYM_CONTROL_L,
                 std::ptr::null(),
@@ -206,7 +205,6 @@ impl AtspiLibrary {
             press_ctrl != 0 && click_v != 0 && release_ctrl != 0
         }
     }
-
 }
 
 /// Linux Wayland implementation using the AT-SPI accessibility bus for reliable Ctrl+V keystroke injection.
@@ -266,15 +264,12 @@ impl SystemInputAdapter for WaylandInputAdapter {
     /// full text is preflight-mapped before anything is emitted, so an
     /// unmappable char fails with zero partial output.
     fn type_text(&self, text: &str) -> Result<(), DictationError> {
-        let plan = plan_uinput_typing(text).map_err(|ch| {
-            DictationError::InputSimulationFailed {
+        let plan =
+            plan_uinput_typing(text).map_err(|ch| DictationError::InputSimulationFailed {
                 message: format!("character {ch:?} has no US-layout uinput mapping"),
-            }
-        })?;
+            })?;
         type_via_uinput(&plan).map_err(|e| match e {
-            UinputError::Open(io_err)
-                if io_err.kind() == std::io::ErrorKind::PermissionDenied =>
-            {
+            UinputError::Open(io_err) if io_err.kind() == std::io::ErrorKind::PermissionDenied => {
                 DictationError::InputSimulationFailed {
                     message: format!("{UINPUT_PERMISSION_MARKER}: {io_err}"),
                 }
@@ -373,8 +368,8 @@ fn acquire_uinput_device(
 ) -> Result<std::sync::MutexGuard<'static, evdev::uinput::VirtualDevice>, UinputError> {
     if UINPUT_DEVICE.get().is_none() {
         let device = create_uinput_keyboard()?;
-        let ready_at = std::time::Instant::now()
-            + std::time::Duration::from_millis(UINPUT_SETTLE_MS);
+        let ready_at =
+            std::time::Instant::now() + std::time::Duration::from_millis(UINPUT_SETTLE_MS);
         // Lost races drop the just-built duplicate device; the winner's
         // cell (and its ready instant) is the one consulted below.
         let _ = UINPUT_DEVICE.set((ready_at, std::sync::Mutex::new(device)));
@@ -382,9 +377,7 @@ fn acquire_uinput_device(
     let (ready_at, cell) = UINPUT_DEVICE
         .get()
         .expect("device cell set by this or a racing creator");
-    let guard = cell
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = std::time::Instant::now();
     if *ready_at > now {
         std::thread::sleep(*ready_at - now);
@@ -401,11 +394,12 @@ fn type_via_uinput(plan: &[(KeyCode, bool)]) -> Result<(), UinputError> {
 
     let mut device = acquire_uinput_device()?;
 
-    let emit_key = |device: &mut VirtualDevice, key: KeyCode, value: i32| -> Result<(), UinputError> {
-        device
-            .emit(&[InputEvent::new(EventType::KEY.0, key.code(), value)])
-            .map_err(UinputError::Emit)
-    };
+    let emit_key =
+        |device: &mut VirtualDevice, key: KeyCode, value: i32| -> Result<(), UinputError> {
+            device
+                .emit(&[InputEvent::new(EventType::KEY.0, key.code(), value)])
+                .map_err(UinputError::Emit)
+        };
 
     let mut shift_held = false;
     for (key, shifted) in plan {
@@ -430,20 +424,50 @@ fn type_via_uinput(plan: &[(KeyCode, bool)]) -> Result<(), UinputError> {
 /// unmappable char fails the whole plan before anything is typed.
 #[cfg(target_os = "linux")]
 fn plan_uinput_typing(text: &str) -> Result<Vec<(KeyCode, bool)>, char> {
-    text.chars()
-        .map(|ch| us_layout_key(ch).ok_or(ch))
-        .collect()
+    text.chars().map(|ch| us_layout_key(ch).ok_or(ch)).collect()
 }
 
 #[cfg(target_os = "linux")]
 fn us_layout_key(ch: char) -> Option<(KeyCode, bool)> {
     const LETTER_KEYS: [KeyCode; 26] = [
-        KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C, KeyCode::KEY_D, KeyCode::KEY_E, KeyCode::KEY_F, KeyCode::KEY_G, KeyCode::KEY_H, KeyCode::KEY_I, KeyCode::KEY_J, KeyCode::KEY_K, KeyCode::KEY_L,
-        KeyCode::KEY_M, KeyCode::KEY_N, KeyCode::KEY_O, KeyCode::KEY_P, KeyCode::KEY_Q, KeyCode::KEY_R, KeyCode::KEY_S, KeyCode::KEY_T, KeyCode::KEY_U, KeyCode::KEY_V, KeyCode::KEY_W, KeyCode::KEY_X,
-        KeyCode::KEY_Y, KeyCode::KEY_Z,
+        KeyCode::KEY_A,
+        KeyCode::KEY_B,
+        KeyCode::KEY_C,
+        KeyCode::KEY_D,
+        KeyCode::KEY_E,
+        KeyCode::KEY_F,
+        KeyCode::KEY_G,
+        KeyCode::KEY_H,
+        KeyCode::KEY_I,
+        KeyCode::KEY_J,
+        KeyCode::KEY_K,
+        KeyCode::KEY_L,
+        KeyCode::KEY_M,
+        KeyCode::KEY_N,
+        KeyCode::KEY_O,
+        KeyCode::KEY_P,
+        KeyCode::KEY_Q,
+        KeyCode::KEY_R,
+        KeyCode::KEY_S,
+        KeyCode::KEY_T,
+        KeyCode::KEY_U,
+        KeyCode::KEY_V,
+        KeyCode::KEY_W,
+        KeyCode::KEY_X,
+        KeyCode::KEY_Y,
+        KeyCode::KEY_Z,
     ];
     const DIGIT_KEYS: [KeyCode; 10] = [
-        KeyCode::KEY_0, KeyCode::KEY_1, KeyCode::KEY_2, KeyCode::KEY_3, KeyCode::KEY_4, KeyCode::KEY_5, KeyCode::KEY_6, KeyCode::KEY_7, KeyCode::KEY_8, KeyCode::KEY_9,
+        KeyCode::KEY_0,
+        KeyCode::KEY_1,
+        KeyCode::KEY_2,
+        KeyCode::KEY_3,
+        KeyCode::KEY_4,
+        KeyCode::KEY_5,
+        KeyCode::KEY_6,
+        KeyCode::KEY_7,
+        KeyCode::KEY_8,
+        KeyCode::KEY_9,
     ];
     Some(match ch {
         'a'..='z' => (LETTER_KEYS[ch as usize - 'a' as usize], false),

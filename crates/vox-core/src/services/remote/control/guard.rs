@@ -54,7 +54,9 @@ const PERMITTED_DESKTOP_READS: &[&str] = &[
     // Window chrome
     "show_main_window",
     "hide_halo_window",
-    "set_window_click_through",
+    "get_dictation_pill_status",
+    "install_gnome_pill",
+    "set_pill_expanded",
     // Remote Admin
     "disconnect_device",
     "revoke_device",

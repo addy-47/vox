@@ -6,7 +6,7 @@ use super::{
     nemotron::SttEngine as NemotronEngine, qwen::SttEngine as QwenEngine, SttEngine, SttProvider,
     SttProviderKind,
 };
-use crate::services::stt::{itn::apply_tier1_refinement, stitcher::stitch_transcripts};
+use crate::services::stt::{itn::apply_tier1_refinement, NEMOTRON_WARMUP_SILENCE_SAMPLES};
 
 struct EmbeddedSttProviderInner {
     model_path: PathBuf,
@@ -15,6 +15,8 @@ struct EmbeddedSttProviderInner {
     nemotron_engine: Option<NemotronEngine>,
     qwen_engine: Option<QwenEngine>,
     stitched_transcript: String,
+    /// Qwen3-ASR is offline-only: buffer stream chunks and decode once at finalization.
+    qwen_buffer: Vec<f32>,
 }
 
 impl EmbeddedSttProviderInner {
@@ -58,6 +60,7 @@ impl EmbeddedSttProvider {
                 nemotron_engine: None,
                 qwen_engine: None,
                 stitched_transcript: String::new(),
+                qwen_buffer: Vec::new(),
             }),
         })
     }
@@ -69,46 +72,47 @@ impl SttProvider for EmbeddedSttProvider {
         let mut inner = self.inner.lock();
         inner.ensure_loaded()?;
 
-        if is_final {
-            let transcript = if let Some(ref engine) = inner.nemotron_engine {
-                if chunk.is_empty() {
+        if let Some(ref engine) = inner.nemotron_engine {
+            if is_final {
+                let transcript = if chunk.is_empty() {
                     engine.finalize_stream()?
                 } else {
                     engine.transcribe(chunk)?
-                }
-            } else if let Some(ref engine) = inner.qwen_engine {
-                engine.transcribe(chunk)?
-            } else {
-                anyhow::bail!("No STT engine initialized");
-            };
-
-            inner.stitched_transcript.clear();
-            let refined = apply_tier1_refinement(&transcript);
-            Ok(refined)
-        } else if let Some(ref engine) = inner.nemotron_engine {
+                };
+                inner.stitched_transcript.clear();
+                return Ok(apply_tier1_refinement(&transcript));
+            }
             engine.accept_audio_chunk(chunk)?;
             let partial = engine.get_partial_result()?;
             inner.stitched_transcript = partial.clone();
-            Ok(partial)
-        } else if let Some(ref engine) = inner.qwen_engine {
-            let transcript = engine.transcribe(chunk)?;
-            if !transcript.is_empty() {
-                inner.stitched_transcript = if inner.stitched_transcript.is_empty() {
-                    transcript
-                } else {
-                    stitch_transcripts(&inner.stitched_transcript, &transcript)
-                };
-            }
-            Ok(inner.stitched_transcript.clone())
-        } else {
-            anyhow::bail!("No STT engine initialized");
+            return Ok(partial);
         }
+
+        if inner.qwen_engine.is_some() {
+            if !chunk.is_empty() {
+                inner.qwen_buffer.extend_from_slice(chunk);
+            }
+            if is_final {
+                let buffered = std::mem::take(&mut inner.qwen_buffer);
+                if let Some(ref engine) = inner.qwen_engine {
+                    let transcript = engine.transcribe(&buffered)?;
+                    inner.stitched_transcript.clear();
+                    return Ok(apply_tier1_refinement(&transcript));
+                }
+            }
+            // Offline engine has no true partials; the pill shows the energy meter
+            // until finalization instead of decoding every 16 ms chunk.
+            return Ok(inner.stitched_transcript.clone());
+        }
+
+        anyhow::bail!("No STT engine initialized")
     }
 
     /// Clears internal accumulated stitched transcripts and resets active online stream.
     fn reset_state(&self) -> anyhow::Result<()> {
         let mut inner = self.inner.lock();
         inner.stitched_transcript.clear();
+        inner.qwen_buffer.clear();
         if let Some(ref engine) = inner.nemotron_engine {
             engine.reset_stream()?;
         }
@@ -129,6 +133,17 @@ impl SttProvider for EmbeddedSttProvider {
     /// Pre-loads ONNX speech recognition weights into memory during session initialization.
     fn warmup(&self) -> anyhow::Result<()> {
         let mut inner = self.inner.lock();
-        inner.ensure_loaded()
+        inner.ensure_loaded()?;
+
+        // One silent pass primes the onnxruntime graph before the first real utterance.
+        let silence = vec![0.0f32; NEMOTRON_WARMUP_SILENCE_SAMPLES];
+        if let Some(ref engine) = inner.nemotron_engine {
+            engine.accept_audio_chunk(&silence)?;
+            let _ = engine.get_partial_result()?;
+            engine.reset_stream()?;
+        } else if let Some(ref engine) = inner.qwen_engine {
+            let _ = engine.transcribe(&silence)?;
+        }
+        Ok(())
     }
 }

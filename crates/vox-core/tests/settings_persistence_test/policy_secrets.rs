@@ -22,7 +22,6 @@ fn worker_command_policy_keys_have_dispatch_arms() {
         ("tts", "voice_id"),
         ("tts", "voice"),
         ("vad", "threshold"),
-        ("vad", "ptt_noise_gate"),
         ("vad", "silence_duration_ms"),
         ("vad", "speech_onset_ms"),
     ];

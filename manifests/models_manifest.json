@@ -1,11 +1,11 @@
 {
-  "models_version": "1.7.0",
+  "models_version": "1.7.1",
   "release_notes": [
     "Stable short group ids: id is the single internal key (kokoro, supertonic, chatterbox, minilm_l12, zipvoice).",
     "Short user-facing names: name is display-only, description carries detail.",
     "Rule: version bumps never rename an id."
   ],
-  "total_size_bytes": 9853525622,
+  "total_size_bytes": 9855209292,
   "model_groups": [
     {
       "id": "earshot",
@@ -27,11 +27,11 @@
       "name": "silero-vad",
       "category": "vad",
       "subcategory": "vad",
-      "description": "High-precision voice activity detector. 100% MIT licensed with superior noise immunity against keyboard clicks and background sound.",
-      "parameters": "ONNX INT8",
-      "ram_usage": "~2 MB",
+      "description": "Silero VAD v6.2.3. MIT-licensed neural voice activity detector with superior quiet-speech and noise-only rejection.",
+      "parameters": "ONNX",
+      "ram_usage": "~3 MB",
       "tradeoffs": "Standard Vox VAD, superior noise immunity, zero commercial restrictions",
-      "version": "5.0.0",
+      "version": "6.2.3",
       "is_built_in": false,
       "is_cloud": false,
       "is_remote": false,
@@ -39,8 +39,8 @@
         {
           "id": "silero_vad_onnx",
           "path": "vad/silero_vad.onnx",
-          "size": 643854,
-          "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+          "size": 2327524,
+          "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
           "required": true
         }
       ],

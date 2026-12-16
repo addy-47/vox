@@ -196,7 +196,10 @@ where
 }
 
 /// Executes a complete deduplication cycle: drains Stage 1 and Stage 2 batches to completion.
-pub async fn run_ingestion_cycle(conn: &Connection, paths: std::sync::Arc<crate::utils::paths::VoxPaths>) -> Result<IngestionCycleSummary> {
+pub async fn run_ingestion_cycle(
+    conn: &Connection,
+    paths: std::sync::Arc<crate::utils::paths::VoxPaths>,
+) -> Result<IngestionCycleSummary> {
     drain_ingestion_queue(conn, None, paths).await
 }
 

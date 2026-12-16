@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod catalog;
+pub mod halo;
 pub mod memory;
 pub mod monitoring;
 pub mod notifications;
@@ -9,5 +10,4 @@ pub mod projects;
 pub mod remote;
 pub mod settings;
 pub mod setup;
-pub mod halo;
 pub mod voices;

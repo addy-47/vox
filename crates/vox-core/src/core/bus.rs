@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     core::{
-        events::{is_pipeline_event, EventSink, IpcEvent, HaloWindowAction},
+        events::{is_pipeline_event, EventSink, HaloWindowAction, IpcEvent},
         state::AppWindow,
     },
     services::remote::session::{RemoteLinkState, RemoteSessionManager},
@@ -39,7 +39,10 @@ impl EventSink for CoreEventBus {
 
 impl CoreEventBus {
     pub fn new(sink: Arc<dyn EventSink>, remote_manager: Arc<RemoteSessionManager>) -> Self {
-        Self { sink, remote_manager }
+        Self {
+            sink,
+            remote_manager,
+        }
     }
 
     fn should_suppress_and_forward(&self, event: &IpcEvent) -> bool {
@@ -77,5 +80,6 @@ fn event_to_value(event: &IpcEvent) -> Option<serde_json::Value> {
         IpcEvent::ToolActivity(payload) => serde_json::to_value(payload).ok(),
         IpcEvent::ShowHalo => None,
         IpcEvent::HideHalo => None,
+        IpcEvent::DictationFeedback(payload) => serde_json::to_value(payload).ok(),
     }
 }

@@ -123,7 +123,6 @@ async fn voice_switch_does_not_restart_the_tts_worker() {
         } = common::harness::setup_pipeline_channels();
 
         common::harness::attach_mock_engine_with_llm_tts_to_state(
-
             &state,
             stt_tx,
             vad_tx,

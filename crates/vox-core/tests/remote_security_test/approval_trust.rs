@@ -197,4 +197,3 @@ fn device_key_path_is_isolated_from_database_directory() {
     assert!(!key_path.starts_with(database_directory));
     assert!(key_path.is_absolute());
 }
-
