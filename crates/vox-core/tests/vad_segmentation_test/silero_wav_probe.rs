@@ -233,7 +233,7 @@ fn apm_near_end_speech_preserves_silero_detections() {
 
     let mut cleaned = Vec::with_capacity(speech.len());
     let mut frame_out = [0.0f32; AEC_FRAME_SAMPLES];
-    for frame in speech.chunks_exact(AEC_FRAME_SAMPLES) {
+    for frame in speech.as_chunks::<AEC_FRAME_SAMPLES>().0 {
         apm.process_frame(frame, &mut frame_out)
             .expect("production AecProcessor must process 160-sample frames");
         cleaned.extend_from_slice(&frame_out);
