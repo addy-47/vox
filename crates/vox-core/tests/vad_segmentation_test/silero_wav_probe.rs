@@ -1,23 +1,20 @@
-//! ============================================================================
-//! silero_wav_probe_test.rs — Silero VAD WAV probe (dc241bd regression hunt)
-//! ============================================================================
-//! Category  : Component (production VAD factory -> predict() on real speech)
-//! Component : services/vad/{factory,providers/silero_onnx}.rs
-//! Binary    : silero_wav_probe_test
-//! Prereqs   : silero_vad.onnx under the resolved models root (VOX_MODELS_DIR)
-//! Run       : cargo nextest run --test silero_wav_probe_test --release --test-threads=1
-//! ============================================================================
-
-mod common;
+//! silero_wav_probe.rs — Silero WAV probe + stage probes, folded as a
+//! submodule of the vad_segmentation_test binary.
+//! Binary    : vad_segmentation_test
+//! Prereqs   : VOX_MODELS_DIR (or ~/.vox/models) with vad/silero_vad.onnx
+//!             (host binary already requires Silero + Nemotron models).
 
 use ringbuf::{traits::Split, HeapRb};
-use vox_core::services::audio::{
-    AecProcessor, AudioResampler, AEC_FRAME_SAMPLES, AEC_REFERENCE_BUFFER_SAMPLES,
-    INGESTION_BUFFER_CAPACITY_SAMPLES,
-};
-use vox_core::services::vad::{
-    create_vad_instance_from_settings, VadBackend, VadBackendOption, VadEngine, VadSettings,
-    VAD_CHUNK_SIZE,
+
+use vox_core::services::{
+    audio::{
+        AecProcessor, AudioResampler, AEC_FRAME_SAMPLES, AEC_REFERENCE_BUFFER_SAMPLES,
+        INGESTION_BUFFER_CAPACITY_SAMPLES,
+    },
+    vad::{
+        create_vad_instance_from_settings, VadBackend, VadBackendOption, VadEngine,
+        VadSettings, VAD_CHUNK_SIZE,
+    },
 };
 
 /// PURPOSE:  Catch a Silero provider that silently stops classifying real
@@ -42,23 +39,23 @@ use vox_core::services::vad::{
 // MUTANT:   Remove `self.detector.accept_waveform(...)` in silero_onnx.rs predict
 #[test]
 fn silero_engine_flags_known_speech_and_suppresses_silence() {
-    let asset = common::paths::get_asset_path(common::ASSET_EDGETTS_01_EN_FILENAME);
-    let (_native, native_rate) = common::audio::decode_wav_to_mono_native(&asset)
+    let asset = crate::common::paths::get_asset_path(crate::common::ASSET_EDGETTS_01_EN_FILENAME);
+    let (_native, native_rate) = crate::common::audio::decode_wav_to_mono_native(&asset)
         .expect("decode edgetts_01_en_briefing.wav at native rate");
     assert_eq!(
         native_rate, 24_000,
         "probe asset must stay the 24 kHz fixture so the 16 kHz path is exercised"
     );
 
-    let speech = common::audio::decode_wav_to_mono_16k(&asset)
+    let speech = crate::common::audio::decode_wav_to_mono_16k(&asset)
         .expect("decode edgetts_01_en_briefing.wav to 16 kHz mono");
-    let speech_rms = common::audio::rms(&speech);
+    let speech_rms = crate::common::audio::rms(&speech);
     assert!(
         speech_rms > 0.01,
         "probe asset must carry real speech energy, got RMS {speech_rms}"
     );
 
-    let models_dir = common::paths::resolve_env_paths().models.clone();
+    let models_dir = crate::common::paths::resolve_env_paths().models.clone();
     let settings = VadSettings {
         vad_backend: VadBackendOption::SileroVad,
         ..VadSettings::default()
@@ -79,7 +76,7 @@ fn silero_engine_flags_known_speech_and_suppresses_silence() {
     let total_chunks = speech.len().div_ceil(VAD_CHUNK_SIZE);
     eprintln!(
         "[silero-probe] asset={} samples16k={} chunks={} detections={} rms={speech_rms:.4}",
-        common::ASSET_EDGETTS_01_EN_FILENAME,
+        crate::common::ASSET_EDGETTS_01_EN_FILENAME,
         speech.len(),
         total_chunks,
         detections
@@ -143,7 +140,7 @@ const STAGE_CALLBACK_BLOCK_FRAMES: usize = 512;
 /// Fresh production Silero backend per stage measurement (same factory seam
 /// the baseline probe above uses). No file-level state.
 fn stage_make_silero() -> VadBackend {
-    let models_dir = common::paths::resolve_env_paths().models.clone();
+    let models_dir = crate::common::paths::resolve_env_paths().models.clone();
     let settings = VadSettings {
         vad_backend: VadBackendOption::SileroVad,
         ..VadSettings::default()
@@ -172,7 +169,7 @@ fn stage_measure(backend: &mut VadBackend, samples: &[f32]) -> (usize, usize, f3
     (
         count_speech_chunks(backend, samples),
         samples.len().div_ceil(VAD_CHUNK_SIZE),
-        common::audio::rms(samples),
+        crate::common::audio::rms(samples),
         stage_peak(samples),
     )
 }
@@ -195,10 +192,10 @@ fn stage_resample_blocks(samples: &[f32], from_hz: u32, to_hz: u32) -> Vec<f32> 
 }
 
 fn stage_load_speech_16k() -> Vec<f32> {
-    let asset = common::paths::get_asset_path(common::ASSET_EDGETTS_01_EN_FILENAME);
-    let speech = common::audio::decode_wav_to_mono_16k(&asset)
+    let asset = crate::common::paths::get_asset_path(crate::common::ASSET_EDGETTS_01_EN_FILENAME);
+    let speech = crate::common::audio::decode_wav_to_mono_16k(&asset)
         .expect("decode edgetts_01_en_briefing.wav to 16 kHz mono");
-    let rms_in = common::audio::rms(&speech);
+    let rms_in = crate::common::audio::rms(&speech);
     assert!(
         rms_in > 0.01,
         "probe asset must carry real speech energy, got RMS {rms_in}"
@@ -224,7 +221,7 @@ fn stage_load_speech_16k() -> Vec<f32> {
 #[test]
 fn apm_near_end_speech_preserves_silero_detections() {
     let speech = stage_load_speech_16k();
-    let rms_in = common::audio::rms(&speech);
+    let rms_in = crate::common::audio::rms(&speech);
 
     // Production near-end-only wiring: render consumer present, queue empty
     // (engine.rs:312-317). drain_render_reference then feeds silence render
@@ -313,8 +310,8 @@ fn apm_digital_silence_produces_no_silero_detections() {
 /// `left_only` selects the stereo rendering: dual-mono duplication vs
 /// left-channel-only (production downmix picks the loudest channel there).
 fn stage_resampler_44k1_roundtrip(left_only: bool) -> Vec<f32> {
-    let asset = common::paths::get_asset_path(common::ASSET_EDGETTS_01_EN_FILENAME);
-    let (native, native_rate) = common::audio::decode_wav_to_mono_native(&asset)
+    let asset = crate::common::paths::get_asset_path(crate::common::ASSET_EDGETTS_01_EN_FILENAME);
+    let (native, native_rate) = crate::common::audio::decode_wav_to_mono_native(&asset)
         .expect("decode edgetts_01_en_briefing.wav at native rate");
     assert_eq!(native_rate, 24_000, "probe asset must stay the 24 kHz fixture");
 
@@ -360,7 +357,7 @@ fn stage_resampler_44k1_roundtrip(left_only: bool) -> Vec<f32> {
 /// MUTANT:   AudioResampler::new: ratio = from_hz/to_hz (inverted).
 #[test]
 fn resampler_44100_dual_mono_rendering_preserves_silero_detections() {
-    let rms_ref = common::audio::rms(&stage_load_speech_16k());
+    let rms_ref = crate::common::audio::rms(&stage_load_speech_16k());
     let out16 = stage_resampler_44k1_roundtrip(false);
 
     let mut backend = stage_make_silero();
@@ -398,7 +395,7 @@ fn resampler_44100_dual_mono_rendering_preserves_silero_detections() {
 /// MUTANT:   device.rs: loudest index chosen by min_by instead of max_by.
 #[test]
 fn resampler_44100_left_only_rendering_preserves_silero_detections() {
-    let rms_ref = common::audio::rms(&stage_load_speech_16k());
+    let rms_ref = crate::common::audio::rms(&stage_load_speech_16k());
     let out16 = stage_resampler_44k1_roundtrip(true);
 
     let mut backend = stage_make_silero();

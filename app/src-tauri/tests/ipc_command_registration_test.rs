@@ -4,7 +4,10 @@
 //! Category  : Integration (Seam 00 — source invariant)
 //! Component : src/lib.rs, src/ipc/**/*.rs
 //! Binary    : ipc_command_registration_test
-//! Prereqs   : none
+//! Prereqs   : none for the registration subtests; folded halo
+//!             submodule subtests require Linux + GNOME Shell 46-49
+//!             (explicit precondition) and restore the developer
+//!             dconf enabled-extensions value.
 //! Run       : cargo nextest run --test ipc_command_registration_test --release --test-threads=1
 //! ============================================================================
 //!
@@ -31,6 +34,9 @@
 //! has an arm whose predicate textually negates that — which is exactly the
 //! stub-loss regression. It cannot prove the predicate compiles to the right
 //! thing.
+
+#[path = "ipc_command_registration_test/halo_provisioning.rs"]
+mod halo_provisioning;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -1,21 +1,16 @@
-//! ============================================================================
-//! halo_socket_sweep_test.rs — stale-socket sweep exemptions (b96d9d0aa)
-//! ============================================================================
-//! Category  : Component (VoxPaths public API)
-//! Component : utils/paths.rs (sweep_stale_sockets, HALO_SOCKET_FILENAME)
-//! Binary    : halo_socket_sweep_test
+//! halo_socket_sweep.rs — stale-socket sweep exemption, folded as a
+//! submodule of the host_lifecycle_test binary.
+//! Binary    : host_lifecycle_test
 //! Prereqs   : none (unix socket bind in a temp runtime dir)
-//! Run       : cargo nextest run --test halo_socket_sweep_test --release --test-threads=1
-//! ============================================================================
 
-#![cfg(unix)]
-
+#[cfg(unix)]
 use std::{
     fs,
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
 };
 
+#[cfg(unix)]
 use vox_core::utils::paths::{HostPathsConfig, VoxPaths, HALO_SOCKET_FILENAME};
 
 /// PURPOSE:  A sweep that unlinks halo.sock kills the live GNOME pill

@@ -9,6 +9,8 @@
 //! ============================================================================
 
 mod common;
+#[path = "vad_segmentation_test/silero_wav_probe.rs"]
+mod silero_wav_probe;
 
 use std::{
     sync::{

@@ -1,22 +1,21 @@
-//! ============================================================================
-//! halo_provisioning_test.rs — halo.sock bridge + GNOME provisioning seams
-//! ============================================================================
-//! Category  : Integration (Seam — PillBridge bind, gnome_extension status/install)
-//! Component : gnome_pill.rs (PillBridge), gnome_extension.rs (status, ensure_installed)
-//! Binary    : halo_provisioning_test
-//! Prereqs   : Linux desktop cfg; GNOME Shell 46-49 on PATH for the status and
-//!             staging subtests. ensure_installed enables the extension via the
-//!             real gsettings backend (idempotent; the UUID is the app's own).
-//! Run       : cargo nextest run --test halo_provisioning_test --release --test-threads=1
-//! ============================================================================
+//! halo_provisioning.rs — halo.sock bridge + GNOME provisioning seams,
+//! folded as a submodule of the ipc_command_registration_test binary.
+//! Binary    : ipc_command_registration_test
+//! Prereqs   : Linux desktop cfg; GNOME Shell 46-49 on PATH for the status
+//!             and staging subtests (explicit precondition assert).
+//!             ensure_installed enables the extension via the real
+//!             gsettings backend; the prior enabled-extensions value is
+//!             saved under ENV_LOCK and restored on drop (incl. panic).
 
 use std::{
     fs,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
+
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
 
 use vox_lib::gnome_extension::{ensure_installed, status, GNOME_EXTENSION_UUID};
 #[cfg(target_os = "linux")]
@@ -79,23 +78,53 @@ fn extensions_dir(data_home: &Path) -> PathBuf {
         .join(GNOME_EXTENSION_UUID)
 }
 
-/// Production status() refuses versions outside 46-49; assert the host
-/// precondition loudly instead of misreading an unsupported_shell as a defect.
-fn assert_supported_host_shell() {
-    let output = std::process::Command::new("gnome-shell")
-        .arg("--version")
-        .output()
-        .expect("gnome-shell must be on PATH for this seam");
-    let text = String::from_utf8_lossy(&output.stdout);
-    let major = text
-        .split_whitespace()
-        .filter_map(|token| token.split('.').next())
-        .find_map(|head| head.parse::<u32>().ok())
-        .unwrap_or_else(|| panic!("cannot parse gnome-shell version from {text:?}"));
-    assert!(
-        (46..=49).contains(&major),
-        "host GNOME Shell {major} outside the supported 46-49 window"
-    );
+/// Saves the developer dconf `enabled-extensions` value and restores it on
+/// drop (including panic unwind), so `ensure_installed`'s real
+/// `gsettings set` does not permanently add the Vox UUID to the developer
+/// host. Construct only while holding `ENV_LOCK` so the prior-value read
+/// is serialized with the other gsettings-touching subtests.
+/// `GSETTINGS_BACKEND=memory` is deliberately NOT used: verified that each
+/// `gsettings` child process gets a fresh in-memory store (a `set` in one
+/// child reads back as `@as []` in the next), so it cannot persist the
+/// production write this seam must exercise.
+struct EnabledExtensionsGuard {
+    prior_value: String,
+}
+
+impl EnabledExtensionsGuard {
+    fn new() -> Self {
+        let output = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.shell", "enabled-extensions"])
+            .output()
+            .expect("gsettings get enabled-extensions must succeed to save prior value");
+        assert!(
+            output.status.success(),
+            "gsettings get enabled-extensions failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        Self {
+            prior_value: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        }
+    }
+}
+
+impl Drop for EnabledExtensionsGuard {
+    fn drop(&mut self) {
+        let restored = std::process::Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.shell",
+                "enabled-extensions",
+                &self.prior_value,
+            ])
+            .status();
+        if !matches!(restored, Ok(status) if status.success()) {
+            eprintln!(
+                "[halo-provisioning] FAILED to restore enabled-extensions to {:?}: {:?}",
+                self.prior_value, restored
+            );
+        }
+    }
 }
 
 /// PURPOSE:  When PillBridge::start cannot bind halo.sock, the GNOME pill has
@@ -160,7 +189,27 @@ fn pill_bridge_start_binds_connectable_halo_socket() {
 #[test]
 fn ensure_installed_stages_outside_extensions_dir_and_lands_bundle() {
     let _serial = ENV_LOCK.lock().expect("env lock");
-    assert_supported_host_shell();
+    // Precondition (single explicit assert, first in this subtest):
+    // production refuses GNOME Shell outside 46-49, so fail legibly here
+    // instead of misreading unsupported_shell mid-binary as a defect.
+    let shell_version_output = std::process::Command::new("gnome-shell")
+        .arg("--version")
+        .output()
+        .expect("precondition: gnome-shell must be on PATH (GNOME Shell 46-49 required)");
+    let shell_version_text = String::from_utf8_lossy(&shell_version_output.stdout);
+    let host_shell_major = shell_version_text
+        .split_whitespace()
+        .filter_map(|token| token.split('.').next())
+        .find_map(|head| head.parse::<u32>().ok())
+        .unwrap_or_else(|| {
+            panic!("precondition: cannot parse GNOME Shell version (46-49 required) from {shell_version_text:?}")
+        });
+    assert!(
+        (46..=49).contains(&host_shell_major),
+        "precondition failed: host GNOME Shell {host_shell_major} is outside the required GNOME Shell 46-49 window"
+    );
+    // M4: capture prior dconf value under ENV_LOCK, restore on drop/panic.
+    let _enabled_extensions_guard = EnabledExtensionsGuard::new();
 
     let dir = tempfile::tempdir().expect("tempdir");
     let data_home = dir.path().join("data-home");
@@ -219,7 +268,27 @@ fn ensure_installed_stages_outside_extensions_dir_and_lands_bundle() {
 #[test]
 fn status_marker_without_connection_reports_pending_restart_not_active() {
     let _serial = ENV_LOCK.lock().expect("env lock");
-    assert_supported_host_shell();
+    // Precondition (single explicit assert, first in this subtest):
+    // production refuses GNOME Shell outside 46-49, so fail legibly here
+    // instead of misreading unsupported_shell mid-binary as a defect.
+    let shell_version_output = std::process::Command::new("gnome-shell")
+        .arg("--version")
+        .output()
+        .expect("precondition: gnome-shell must be on PATH (GNOME Shell 46-49 required)");
+    let shell_version_text = String::from_utf8_lossy(&shell_version_output.stdout);
+    let host_shell_major = shell_version_text
+        .split_whitespace()
+        .filter_map(|token| token.split('.').next())
+        .find_map(|head| head.parse::<u32>().ok())
+        .unwrap_or_else(|| {
+            panic!("precondition: cannot parse GNOME Shell version (46-49 required) from {shell_version_text:?}")
+        });
+    assert!(
+        (46..=49).contains(&host_shell_major),
+        "precondition failed: host GNOME Shell {host_shell_major} is outside the required GNOME Shell 46-49 window"
+    );
+    // M4: capture prior dconf value under ENV_LOCK, restore on drop/panic.
+    let _enabled_extensions_guard = EnabledExtensionsGuard::new();
 
     let dir = tempfile::tempdir().expect("tempdir");
     let data_home = dir.path().join("data-home");

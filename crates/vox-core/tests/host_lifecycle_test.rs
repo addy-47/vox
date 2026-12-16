@@ -10,6 +10,8 @@
 //! ============================================================================
 
 mod common;
+#[path = "host_lifecycle_test/halo_socket_sweep.rs"]
+mod halo_socket_sweep;
 
 use std::{path::PathBuf, sync::Arc};
 
