@@ -130,6 +130,11 @@ mod desktop {
                 }))
             }
 
+            /// True only while a GNOME Shell extension client is connected.
+            pub fn is_connected(&self) -> bool {
+                self.connected.load(Ordering::Relaxed)
+            }
+
             fn send(&self, value: serde_json::Value) {
                 if !self.connected.load(Ordering::Relaxed) {
                     return;
@@ -248,6 +253,10 @@ mod desktop {
                 None
             }
 
+            pub fn is_connected(&self) -> bool {
+                false
+            }
+
             pub fn show(&self) {}
             pub fn hide(&self) {}
             pub fn feedback(&self, _payload: &DictationFeedbackPayload) {}
@@ -279,6 +288,10 @@ mod stub {
     impl PillBridge {
         pub fn start() -> Option<Arc<Self>> {
             None
+        }
+
+        pub fn is_connected(&self) -> bool {
+            false
         }
 
         pub fn show(&self) {}

@@ -664,21 +664,16 @@ pub fn run() {
             // builds adapters/ports and keeps the runtime alive in managed
             // state for the app lifetime.
             let runtime_handle = tauri::async_runtime::handle().inner().clone();
-            #[cfg(desktop)]
-            let pill_bridge = if crate::halo_surface::resolve()
-                == crate::halo_surface::HaloSurface::GnomePill
-            {
-                crate::gnome_pill::PillBridge::start()
-            } else {
-                None
-            };
-            #[cfg(not(desktop))]
-            let pill_bridge: Option<Arc<crate::gnome_pill::PillBridge>> = None;
-            let pill_bridge_handle = pill_bridge.clone();
-            let event_sink: Arc<dyn vox_core::core::events::EventSink> = Arc::new(
-                crate::adapters::TauriEventSink::new(app.handle().clone(), runtime_handle.clone())
-                    .with_pill_bridge(pill_bridge),
-            );
+            // The pill bridge binds AFTER `VoxRuntime::boot` below: boot
+            // runs the stale-socket sweep under the exclusive lock, and
+            // binding `halo.sock` first would let the sweep unlink the
+            // live listener (bind-after-sweep, mirroring `vox.sock`).
+            let event_sink_arc = Arc::new(crate::adapters::TauriEventSink::new(
+                app.handle().clone(),
+                runtime_handle.clone(),
+            ));
+            let event_sink: Arc<dyn vox_core::core::events::EventSink> =
+                Arc::clone(&event_sink_arc) as Arc<dyn vox_core::core::events::EventSink>;
             let alert_sink: Arc<dyn vox_core::core::events::AlertSink> =
                 Arc::new(crate::adapters::TauriAlertSink::new(app.handle().clone(), Arc::clone(&vox_paths)));
             let hotkey_driver: Arc<dyn vox_core::core::events::HotkeyDriver> = {
@@ -722,8 +717,21 @@ pub fn run() {
             let state_arc = runtime.state().clone();
             app.manage(state_arc.clone());
             app.manage(runtime);
+            // Boot (and its stale-socket sweep) is complete: bind
+            // `halo.sock` now and attach it to the already-booted sink.
             #[cfg(desktop)]
-            let pill_bridge_field = pill_bridge_handle.clone();
+            let pill_bridge = if crate::halo_surface::resolve()
+                == crate::halo_surface::HaloSurface::GnomePill
+            {
+                crate::gnome_pill::PillBridge::start()
+            } else {
+                None
+            };
+            #[cfg(not(desktop))]
+            let pill_bridge: Option<Arc<crate::gnome_pill::PillBridge>> = None;
+            event_sink_arc.set_pill_bridge(pill_bridge.clone());
+            #[cfg(desktop)]
+            let pill_bridge_field = pill_bridge.clone();
             #[cfg(not(desktop))]
             let pill_bridge_field: Option<()> = None;
             app.manage(ShellState {
@@ -731,7 +739,7 @@ pub fn run() {
                 restart_menu_item: parking_lot::Mutex::new(None),
                 pill_bridge: pill_bridge_field,
             });
-            if let Some(bridge) = &pill_bridge_handle {
+            if let Some(bridge) = &pill_bridge {
                 if let Ok(settings) = state_arc.settings.read() {
                     let (background, accent) = crate::gnome_pill::resolve_theme_colors(
                         &settings.appearance.theme,
@@ -750,12 +758,16 @@ pub fn run() {
             #[cfg(desktop)]
             if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
                 if let Ok(resource_dir) = app.path().resource_dir() {
+                    let pill_connected = pill_bridge
+                        .as_ref()
+                        .is_some_and(|bridge| bridge.is_connected());
                     std::thread::Builder::new()
                         .name("vox-gnome-pill-provision".to_string())
                         .spawn(move || {
                             let dto = crate::gnome_extension::ensure_installed(
                                 "gnome_pill",
                                 &resource_dir,
+                                pill_connected,
                             );
                             log::info!(
                                 "[Halo::GNOME] Extension provisioning status={} error={:?}",

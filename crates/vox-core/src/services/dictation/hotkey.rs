@@ -94,8 +94,35 @@ pub fn init_dictation_hotkey_listener(
         }
     });
 
-    hotkey_driver.register(shortcut_str, tx.clone())?;
+    // On GNOME Wayland the in-process global-shortcut registration is
+    // dead: the media-keys binding registered above routes through
+    // `vox-trigger` to the control server, which feeds this same
+    // channel. Registering in-process there only adds a failing/no-op
+    // grab. Every other platform keeps the existing registration.
+    #[cfg(target_os = "linux")]
+    let gnome_wayland_media_keys = is_gnome_wayland_session();
+    #[cfg(not(target_os = "linux"))]
+    let gnome_wayland_media_keys = false;
+    if gnome_wayland_media_keys {
+        log::info!(
+            "[Dictation::Wayland] Skipping in-process global-shortcut registration; \
+             GNOME media-keys binding via vox-trigger owns the shortcut"
+        );
+    } else {
+        hotkey_driver.register(shortcut_str, tx.clone())?;
+    }
     Ok(tx)
+}
+
+/// True on a GNOME-family Wayland session, where the media-keys binding
+/// (see [`init_linux_wayland_hotkey_daemon`]) owns the dictation shortcut.
+#[cfg(target_os = "linux")]
+fn is_gnome_wayland_session() -> bool {
+    let wayland = std::env::var("XDG_SESSION_TYPE")
+        .map(|value| value.eq_ignore_ascii_case("wayland"))
+        .unwrap_or(false)
+        || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    wayland && is_gnome_session()
 }
 
 /// Wayland has no in-process global-shortcut registration: the GNOME

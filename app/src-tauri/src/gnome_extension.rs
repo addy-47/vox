@@ -5,8 +5,9 @@
 //! into `$XDG_DATA_HOME/gnome-shell/extensions/<uuid>/`, then enabled via
 //! `gsettings`. GNOME Shell scans local extension directories only at
 //! session startup, so a first install reports `PendingRestart` until one
-//! logout/login; the extension writes an active marker on load, which the
-//! status probe reads to report `Active`. The extension is a Shell JS
+//! logout/login; the extension writes an active marker on load, and the
+//! status probe reports `Active` only when the marker exists AND the
+//! bridge has a live `halo.sock` connection. The extension is a Shell JS
 //! module, never a Vox sidecar (RULE-SIDECAR-12).
 
 #[cfg(desktop)]
@@ -83,19 +84,27 @@ mod desktop {
         }
     }
 
-    fn enabled_extensions() -> Vec<String> {
-        let Ok(output) = Command::new("gsettings")
+    /// Reads the enabled-extension UUID list. Any command failure is an
+    /// error: callers must never treat a failed read as an empty list
+    /// (that would clobber the user's enabled set on the next write).
+    fn enabled_extensions() -> Result<Vec<String>, String> {
+        let output = Command::new("gsettings")
             .args(["get", "org.gnome.shell", "enabled-extensions"])
             .output()
-        else {
-            return Vec::new();
-        };
+            .map_err(|e| format!("failed to run gsettings: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "gsettings get enabled-extensions failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
         let text = String::from_utf8_lossy(&output.stdout);
-        text.split('\'')
+        Ok(text
+            .split('\'')
             .skip(1)
             .step_by(2)
             .map(str::to_string)
-            .collect()
+            .collect())
     }
 
     fn set_enabled_extensions(list: &[String]) -> Result<(), String> {
@@ -130,7 +139,12 @@ mod desktop {
     }
 
     /// Reports the canonical extension status for the resolved surface.
-    pub fn status(surface: &str) -> DictationPillStatusDto {
+    /// `pill_connected` is the live `halo.sock` bridge connection state:
+    /// `Active` requires both the extension's active marker and a live
+    /// connection; a marker without a connection reports
+    /// `PendingRestart` (the extension may be loaded in a stale session
+    /// whose socket this process does not serve, or not loaded at all).
+    pub fn status(surface: &str, pill_connected: bool) -> DictationPillStatusDto {
         if !is_gnome_wayland() {
             return dto(surface, "not_gnome_wayland", None);
         }
@@ -141,13 +155,14 @@ mod desktop {
         if !installed {
             return dto(surface, "not_installed", None);
         }
-        let enabled = enabled_extensions()
-            .iter()
-            .any(|uuid| uuid == GNOME_EXTENSION_UUID);
+        let enabled = match enabled_extensions() {
+            Ok(list) => list.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID),
+            Err(error) => return dto(surface, "error", Some(error)),
+        };
         if !enabled {
             return dto(surface, "installed_disabled", None);
         }
-        if marker_path().exists() {
+        if marker_path().exists() && pill_connected {
             return dto(surface, "active", None);
         }
         dto(surface, "pending_restart", None)
@@ -156,15 +171,19 @@ mod desktop {
     /// Atomically installs (or refreshes) the bundle and enables it.
     /// Idempotent: safe to call on every GNOME Wayland GUI boot and from the
     /// Settings repair action. First install lands in `PendingRestart`.
-    pub fn ensure_installed(surface: &str, resource_dir: &Path) -> DictationPillStatusDto {
+    pub fn ensure_installed(
+        surface: &str,
+        resource_dir: &Path,
+        pill_connected: bool,
+    ) -> DictationPillStatusDto {
         if !is_gnome_wayland() {
-            return status(surface);
+            return status(surface, pill_connected);
         }
         if let Err(error) = shell_supported() {
             return dto(surface, "unsupported_shell", Some(error));
         }
         match install_bundle(resource_dir).and_then(|()| enable_extension()) {
-            Ok(()) => status(surface),
+            Ok(()) => status(surface, pill_connected),
             Err(error) => dto(surface, "error", Some(error)),
         }
     }
@@ -205,17 +224,31 @@ mod desktop {
             )
         })?;
         let dest = extensions_dir();
+        // Stage OUTSIDE the extensions directory: GNOME Shell scans every
+        // entry under extensions/ at startup, so an in-tree staging dir
+        // surfaces as a phantom broken extension. The staging dir is a
+        // sibling of extensions/ (same filesystem, atomic rename still
+        // holds); stale staging from an interrupted install is cleaned
+        // at install start.
+        let staging = dest
+            .parent()
+            .and_then(|extensions| extensions.parent())
+            .map(|shell_dir| shell_dir.join(".vox-halo-staging"))
+            .ok_or_else(|| "extension dest has no grandparent dir".to_string())?;
+        let _ = std::fs::remove_dir_all(&staging);
+        // Legacy in-tree staging dir from the pre-fix layout; remove so
+        // the shell stops reporting a phantom load error.
+        let _ = std::fs::remove_dir_all(dest.with_extension("vox-halo-tmp"));
         if bundle_matches(&src_dir, &dest) {
             log::debug!("[Halo::GNOME] Bundled extension already current; keeping install");
             return Ok(());
         }
-        let staging = dest.with_extension("vox-halo-tmp");
-        let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging)
             .map_err(|e| format!("failed to create extension staging dir: {e}"))?;
         for file in ["metadata.json", "extension.js", "stylesheet.css"] {
             let from = src_dir.join(file);
             if !from.exists() {
+                let _ = std::fs::remove_dir_all(&staging);
                 return Err(format!(
                     "bundled extension file missing: {}",
                     from.display()
@@ -240,7 +273,9 @@ mod desktop {
     }
 
     fn enable_extension() -> Result<(), String> {
-        let mut list = enabled_extensions();
+        // Propagate read failures: never write on a failed parse, or a
+        // transient gsettings error would clobber the enabled set.
+        let mut list = enabled_extensions()?;
         if !list.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID) {
             list.push(GNOME_EXTENSION_UUID.to_string());
             set_enabled_extensions(&list)?;
@@ -267,7 +302,7 @@ mod stub {
         pub gnome_error: Option<String>,
     }
 
-    pub fn status(surface: &str) -> DictationPillStatusDto {
+    pub fn status(surface: &str, _pill_connected: bool) -> DictationPillStatusDto {
         DictationPillStatusDto {
             surface: surface.to_string(),
             gnome_status: "not_gnome_wayland".to_string(),
@@ -275,8 +310,12 @@ mod stub {
         }
     }
 
-    pub fn ensure_installed(surface: &str, _resource_dir: &Path) -> DictationPillStatusDto {
-        status(surface)
+    pub fn ensure_installed(
+        surface: &str,
+        _resource_dir: &Path,
+        pill_connected: bool,
+    ) -> DictationPillStatusDto {
+        status(surface, pill_connected)
     }
 }
 

@@ -152,8 +152,8 @@ sequenceDiagram
 | `set_session_private_mode`| `enabled: boolean` | `void` | Enables incognito mode; suppresses database logging for current session. |
 | `list_audio_devices` | None | `Array<AudioDevice>` | Enumerates available host microphones and sample rates. |
 | `get_runtime_snapshot` | None | `RuntimeSnapshot \| null` | Returns current engine/pipeline runtime status, active states, and telemetry snapshot (shared by GUI monitoring and `vox status` over `vox.sock`). |
-| `get_dictation_pill_status` | None | `DictationPillStatusDto` | Returns the injected pill surface and, for GNOME Wayland, the canonical `GnomeHaloStatus` (`NotGnomeWayland`, `UnsupportedShell`, `NotInstalled`, `InstalledDisabled`, `PendingRestart`, `Active`, `Error`). Read-only; drives the Settings status card. |
-| `install_gnome_pill` | None | `DictationPillStatusDto` | Idempotently copies the bundled GNOME Shell extension into the per-user extensions directory and enables it. Returns the resulting status. No OS toast fallback; first install reports `PendingRestart`. |
+| `get_dictation_pill_status` | None | `DictationPillStatusDto` | Returns the injected pill surface and, for GNOME Wayland, the canonical `GnomeHaloStatus` (`NotGnomeWayland`, `UnsupportedShell`, `NotInstalled`, `InstalledDisabled`, `PendingRestart`, `Active`, `Error`). `Active` requires both the extension active marker and a live `halo.sock` bridge connection; a marker without a live connection reports `PendingRestart`. Read-only; drives the Settings status card. |
+| `install_gnome_pill` | None | `DictationPillStatusDto` | Idempotently copies the bundled GNOME Shell extension into the per-user extensions directory (staged outside that directory, then atomically renamed into place) and enables it. Returns the resulting status. First install reports `PendingRestart`. When no live pill surface exists (`PendingRestart`, not connected, or not installed), dictation toggle feedback MUST reach the user via the existing alert/toast sink instead of silence. |
 
 ### 4.6 Settings & Model Management Domain
 Settings mutations trigger one of three reload policies returned to the frontend:

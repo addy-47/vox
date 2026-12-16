@@ -1,10 +1,18 @@
-use std::sync::{atomic::Ordering, Arc};
+use std::{
+    sync::{atomic::Ordering, Arc, Mutex, RwLock},
+    time::{Duration, Instant},
+};
 
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use vox_core::core::{
-    events::{EventSink, HaloWindowAction, IpcEvent},
+    events::{EventSink, HaloWindowAction, IpcEvent, Severity, TransientAlert},
     state::{AppState, AppWindow},
 };
+
+use vox_core::core::events::{DictationFeedbackPayload, DictationFeedbackPhase};
+
+/// Identical fallback alerts inside this window collapse to one toast.
+const FALLBACK_DEDUPE_WINDOW: Duration = Duration::from_secs(3);
 
 /// Tauri shell implementation of the core `EventSink` host port.
 ///
@@ -21,7 +29,11 @@ use vox_core::core::{
 pub struct TauriEventSink<R: Runtime> {
     app: AppHandle<R>,
     runtime_handle: tokio::runtime::Handle,
-    pill_bridge: Option<Arc<crate::gnome_pill::PillBridge>>,
+    // Interior slot: the bridge binds AFTER `VoxRuntime::boot` (which runs
+    // the stale-socket sweep), so the sink is built first and the bridge
+    // is attached by setter once boot completes.
+    pill_bridge: Arc<RwLock<Option<Arc<crate::gnome_pill::PillBridge>>>>,
+    last_fallback: Arc<Mutex<Option<(String, Instant)>>>,
 }
 
 impl<R: Runtime> TauriEventSink<R> {
@@ -29,20 +41,98 @@ impl<R: Runtime> TauriEventSink<R> {
         Self {
             app,
             runtime_handle,
-            pill_bridge: None,
+            pill_bridge: Arc::new(RwLock::new(None)),
+            last_fallback: Arc::new(Mutex::new(None)),
         }
     }
 
-    /// Attaches the GNOME pill UDS bridge (GNOME Wayland GUI only).
-    pub fn with_pill_bridge(mut self, bridge: Option<Arc<crate::gnome_pill::PillBridge>>) -> Self {
-        self.pill_bridge = bridge;
-        self
+    /// Attaches (or replaces) the GNOME pill UDS bridge after boot
+    /// (GNOME Wayland GUI only).
+    pub fn set_pill_bridge(&self, bridge: Option<Arc<crate::gnome_pill::PillBridge>>) {
+        if let Ok(mut slot) = self.pill_bridge.write() {
+            *slot = bridge;
+        }
+    }
+
+    fn pill_bridge(&self) -> Option<Arc<crate::gnome_pill::PillBridge>> {
+        self.pill_bridge
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    /// True when the GNOME surface is selected and an extension client is
+    /// connected to the bridge.
+    fn gnome_pill_live(&self) -> bool {
+        crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill
+            && self.pill_bridge().is_some_and(|b| b.is_connected())
+    }
+
+    /// Routes one no-live-pill feedback message to the wired alert/toast
+    /// sink so a dictation toggle is never silent on GNOME Wayland.
+    fn deliver_fallback(&self, message: String) {
+        let app = self.app.clone();
+        let dedupe = Arc::clone(&self.last_fallback);
+        self.runtime_handle.spawn(async move {
+            deliver_fallback_alert(&app, &dedupe, &message);
+        });
+    }
+}
+
+/// Delivers one fallback alert via the managed state's `AlertSink`
+/// (desktop: native OS toast). Identical repeats inside
+/// [`FALLBACK_DEDUPE_WINDOW`] collapse to a single toast.
+fn deliver_fallback_alert<R: Runtime>(
+    app: &AppHandle<R>,
+    dedupe: &Arc<Mutex<Option<(String, Instant)>>>,
+    message: &str,
+) {
+    if let Ok(mut last) = dedupe.lock() {
+        let duplicate = last
+            .as_ref()
+            .is_some_and(|(prev, at)| prev == message && at.elapsed() < FALLBACK_DEDUPE_WINDOW);
+        if duplicate {
+            return;
+        }
+        *last = Some((message.to_string(), Instant::now()));
+    }
+    if let Some(state) = app.try_state::<Arc<AppState>>() {
+        state.alert_sink.deliver_transient(&TransientAlert {
+            title: "Dictation",
+            message,
+            severity: Severity::Info,
+            duration_ms: Some(3000),
+        });
+    } else {
+        log::warn!(
+            "[EventSink::Halo] No live GNOME pill and no alert sink available; feedback dropped: {message}"
+        );
+    }
+}
+
+/// The fallback message for one dictation-feedback payload, if any.
+/// Only toggle-relevant beats alert: listening start and terminal
+/// receipt. Partial/speaking beats never toast (they would flood).
+fn fallback_message(payload: &DictationFeedbackPayload) -> Option<String> {
+    match payload.phase {
+        DictationFeedbackPhase::Listening => Some("Listening...".to_string()),
+        DictationFeedbackPhase::Idle => payload.terminal.clone(),
+        DictationFeedbackPhase::Speaking | DictationFeedbackPhase::Finalizing => None,
     }
 }
 
 impl<R: Runtime> EventSink for TauriEventSink<R> {
     fn emit(&self, event: IpcEvent) -> Result<(), String> {
-        if let Some(bridge) = &self.pill_bridge {
+        if let IpcEvent::DictationFeedback(payload) = &event {
+            if !self.gnome_pill_live()
+                && crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill
+            {
+                if let Some(message) = fallback_message(payload) {
+                    self.deliver_fallback(message);
+                }
+            }
+        }
+        if let Some(bridge) = self.pill_bridge() {
             match &event {
                 IpcEvent::DictationFeedback(payload) => bridge.feedback(payload),
                 IpcEvent::Telemetry(payload) => bridge.level(payload.energy),
@@ -73,7 +163,8 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
 
     fn halo_window_action(&self, action: HaloWindowAction) {
         let app = self.app.clone();
-        let bridge = self.pill_bridge.clone();
+        let bridge = self.pill_bridge();
+        let last_fallback = Arc::clone(&self.last_fallback);
         self.runtime_handle.spawn(async move {
             match action {
                 HaloWindowAction::Ensure => {
@@ -89,7 +180,13 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                             state.hud_visible.store(true, Ordering::Relaxed);
                         }
                         if let Some(bridge) = &bridge {
-                            bridge.show();
+                            if bridge.is_connected() {
+                                bridge.show();
+                            } else {
+                                deliver_fallback_alert(&app, &last_fallback, "Listening...");
+                            }
+                        } else {
+                            deliver_fallback_alert(&app, &last_fallback, "Listening...");
                         }
                         if let Err(e) = dispatch_targeted(&app, AppWindow::Halo, IpcEvent::ShowHalo)
                         {

@@ -131,13 +131,23 @@ mod desktop {
         }
     }
 
+    /// Live `halo.sock` connection state from the shell-owned bridge
+    /// (false when no bridge exists, e.g. pre-boot or bind failure).
+    fn pill_connected<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+        app.try_state::<crate::ShellState>()
+            .and_then(|shell_state| shell_state.pill_bridge.clone())
+            .is_some_and(|bridge| bridge.is_connected())
+    }
+
     /// Returns the dictation pill surface and GNOME extension status.
     #[tauri::command]
     pub async fn get_dictation_pill_status<R: tauri::Runtime>(
-        _app: AppHandle<R>,
+        app: AppHandle<R>,
     ) -> Result<DictationPillStatusDto, VoxIpcError> {
+        let connected = pill_connected(&app);
         Ok(crate::gnome_extension::status(
             crate::halo_surface::resolve().as_str(),
+            connected,
         ))
     }
 
@@ -151,8 +161,9 @@ mod desktop {
             .resource_dir()
             .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
         let surface = crate::halo_surface::resolve().as_str().to_string();
+        let connected = pill_connected(&app);
         let dto = tokio::task::spawn_blocking(move || {
-            crate::gnome_extension::ensure_installed(&surface, &resource_dir)
+            crate::gnome_extension::ensure_installed(&surface, &resource_dir, connected)
         })
         .await
         .map_err(|e| VoxIpcError::Internal(e.to_string()))?;
@@ -210,6 +221,7 @@ mod stub {
     ) -> Result<crate::gnome_extension::DictationPillStatusDto, VoxIpcError> {
         Ok(crate::gnome_extension::status(
             crate::halo_surface::resolve().as_str(),
+            false,
         ))
     }
 
@@ -219,6 +231,7 @@ mod stub {
     ) -> Result<crate::gnome_extension::DictationPillStatusDto, VoxIpcError> {
         Ok(crate::gnome_extension::status(
             crate::halo_surface::resolve().as_str(),
+            false,
         ))
     }
 

@@ -11,6 +11,10 @@ pub const PROVIDERS_FILENAME: &str = "providers.jsonc";
 pub const AGENT_FILENAME: &str = "agent.jsonc";
 pub const DICTATION_HISTORY_FILENAME: &str = "dictation.jsonl";
 pub const ICON_FILENAME: &str = "vox.png";
+/// Filename of the GNOME dictation-pill UDS listener socket. Exempt from
+/// the stale-socket sweep by filename (RULE-STORAGE-16): the shell binds
+/// it after boot, and the sweep must never unlink a live listener path.
+pub const HALO_SOCKET_FILENAME: &str = "halo.sock";
 /// The file the device's private key half lives in.
 ///
 /// The key is never in the database: the database is exported and backed up.
@@ -276,11 +280,15 @@ impl VoxPaths {
 
     /// Removes stale unix sockets from the runtime dir plus the legacy
     /// root `vox.sock`. Called only from Exclusive-mode boot (E4), after
-    /// instance-lock acquisition; Client mode never sweeps.
+    /// instance-lock acquisition; Client mode never sweeps. `halo.sock`
+    /// is exempt by filename (RULE-STORAGE-16) and is never swept.
     pub fn sweep_stale_sockets(&self) {
         if let Ok(entries) = read_dir(&self.runtime_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
+                if path.file_name().and_then(|n| n.to_str()) == Some(HALO_SOCKET_FILENAME) {
+                    continue;
+                }
                 if path.extension().and_then(|e| e.to_str()) == Some("sock") {
                     let _ = remove_file(&path);
                     log::debug!("[Storage] Swept stale socket {:?}", path);
