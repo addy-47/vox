@@ -7,15 +7,14 @@
 //!             gsettings backend; the prior enabled-extensions value is
 //!             saved under ENV_LOCK and restored on drop (incl. panic).
 
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
-
-#[cfg(target_os = "linux")]
-use std::os::unix::net::UnixStream;
 
 use vox_lib::gnome_extension::{ensure_installed, status, GNOME_EXTENSION_UUID};
 #[cfg(target_os = "linux")]

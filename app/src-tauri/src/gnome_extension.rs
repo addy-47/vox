@@ -111,9 +111,7 @@ mod desktop {
         let inner = trimmed
             .strip_prefix('[')
             .and_then(|rest| rest.strip_suffix(']'))
-            .ok_or_else(|| {
-                format!("unparseable enabled-extensions output: {trimmed:?}")
-            })?;
+            .ok_or_else(|| format!("unparseable enabled-extensions output: {trimmed:?}"))?;
         if inner.trim().is_empty() {
             return Ok(Vec::new());
         }

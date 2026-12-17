@@ -15,6 +15,13 @@ pub trait SystemInputAdapter: Send + Sync {
             message: "Direct text typing unsupported on this platform".to_string(),
         })
     }
+
+    /// Returns `Some(false)` when the platform confirms no text-capable
+    /// window/control has keyboard focus, `Some(true)` when focus is confirmed,
+    /// or `None` when focus cannot be queried reliably (e.g. Wayland).
+    fn has_focused_text_input(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -572,6 +579,54 @@ pub struct WindowsInputAdapter;
 
 #[cfg(target_os = "windows")]
 impl SystemInputAdapter for WindowsInputAdapter {
+    fn has_focused_text_input(&self) -> Option<bool> {
+        #[repr(C)]
+        struct Rect {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        #[repr(C)]
+        struct GuiThreadInfo {
+            cb_size: u32,
+            flags: u32,
+            hwnd_active: isize,
+            hwnd_focus: isize,
+            hwnd_capture: isize,
+            hwnd_menu_owner: isize,
+            hwnd_move_size: isize,
+            hwnd_caret: isize,
+            rc_caret: Rect,
+        }
+        extern "system" {
+            fn GetGUIThreadInfo(id_thread: u32, lpgui: *mut GuiThreadInfo) -> i32;
+        }
+        let mut info = GuiThreadInfo {
+            cb_size: std::mem::size_of::<GuiThreadInfo>() as u32,
+            flags: 0,
+            hwnd_active: 0,
+            hwnd_focus: 0,
+            hwnd_capture: 0,
+            hwnd_menu_owner: 0,
+            hwnd_move_size: 0,
+            hwnd_caret: 0,
+            rc_caret: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+        };
+        // SAFETY: `cb_size` is set to the exact struct size per Win32 contract.
+        let ok = unsafe { GetGUIThreadInfo(0, &mut info) };
+        if ok != 0 {
+            Some(info.hwnd_focus != 0)
+        } else {
+            None
+        }
+    }
+
     /// Simulates Ctrl+V keystroke injection on Windows.
     fn simulate_paste(&self) -> Result<(), DictationError> {
         let mut enigo = Enigo::new(&Settings::default()).map_err(|e| {

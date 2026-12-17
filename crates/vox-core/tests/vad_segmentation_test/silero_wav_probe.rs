@@ -12,8 +12,8 @@ use vox_core::services::{
         INGESTION_BUFFER_CAPACITY_SAMPLES,
     },
     vad::{
-        create_vad_instance_from_settings, VadBackend, VadBackendOption, VadEngine,
-        VadSettings, VAD_CHUNK_SIZE,
+        create_vad_instance_from_settings, VadBackend, VadBackendOption, VadEngine, VadSettings,
+        VAD_CHUNK_SIZE,
     },
 };
 
@@ -313,7 +313,10 @@ fn stage_resampler_44k1_roundtrip(left_only: bool) -> Vec<f32> {
     let asset = crate::common::paths::get_asset_path(crate::common::ASSET_EDGETTS_01_EN_FILENAME);
     let (native, native_rate) = crate::common::audio::decode_wav_to_mono_native(&asset)
         .expect("decode edgetts_01_en_briefing.wav at native rate");
-    assert_eq!(native_rate, 24_000, "probe asset must stay the 24 kHz fixture");
+    assert_eq!(
+        native_rate, 24_000,
+        "probe asset must stay the 24 kHz fixture"
+    );
 
     let at_44k1 = stage_resample_blocks(&native, native_rate, STAGE_DEVICE_RATE);
 

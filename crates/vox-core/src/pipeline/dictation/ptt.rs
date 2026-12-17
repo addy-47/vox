@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 
 use crate::{
     core::{
@@ -68,7 +71,9 @@ pub fn on_ptt_stop(state: &Arc<AppState>, session: &mut Option<DictationSession>
 }
 
 /// Toggle resolved atomically on the router: Ready starts, Listening stops,
-/// Thinking marks closing (RULE-DICT-03, RULE-OWN-08).
+/// Thinking marks closing (RULE-DICT-03, RULE-OWN-08). When the pill is already
+/// open in `Ready` state (after a manual pill Mic pause), pressing the hotkey
+/// closes the pill instead of re-opening a listening session.
 pub fn on_ptt_toggle(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     if remote_connected(state) {
         log::info!(
@@ -76,7 +81,16 @@ pub fn on_ptt_toggle(state: &Arc<AppState>, session: &mut Option<DictationSessio
         );
         return;
     }
+    state.hud_pinned_by_pill.store(false, Ordering::Relaxed);
     if session.is_none() {
+        if state.hud_visible.swap(false, Ordering::Relaxed) {
+            state.local_agreement.lock().reset_session();
+            state
+                .event_sink
+                .halo_window_action(HaloWindowAction::Destroy);
+            log::info!("[Dictation] PttToggle closed paused Halo pill");
+            return;
+        }
         open_session(state, session);
         return;
     }
@@ -174,6 +188,9 @@ pub(crate) fn after_utterance_finalized(
         let turn_id = active.turn_id;
         let utterance_id = state.pipeline.next_utterance_id();
         active.utterance_id = utterance_id;
+        state.local_agreement.lock().reset_session();
+        state.hud_pinned_by_pill.store(false, Ordering::Relaxed);
+        state.hud_visible.store(true, Ordering::Relaxed);
         transition_dictation(InteractionState::Listening, state);
         state.event_sink.halo_window_action(HaloWindowAction::Show);
         state.dictation_feedback.show_listening(turn_id);
@@ -190,6 +207,7 @@ pub(crate) fn after_utterance_finalized(
             .session_ended(ended_session.turn_id);
     }
     transition_dictation(close_target(state), state);
+    close_pill_if_unpinned(state);
     if closed_by_idle {
         unload_idle_engine(state);
     }
@@ -229,6 +247,8 @@ fn cancel_active_session(state: &Arc<AppState>, session: &mut Option<DictationSe
                     .session_ended(ended_session.turn_id);
             }
             transition_dictation(close_target(state), state);
+            state.hud_pinned_by_pill.store(false, Ordering::Relaxed);
+            close_pill_if_unpinned(state);
         }
         InteractionState::Thinking => {
             active.closing = true;
@@ -313,6 +333,9 @@ fn open_session(state: &Arc<AppState>, session: &mut Option<DictationSession>) {
     if let Some(active) = session.as_mut() {
         reset_idle_timer(state, active);
     }
+    state.local_agreement.lock().reset_session();
+    state.hud_pinned_by_pill.store(false, Ordering::Relaxed);
+    state.hud_visible.store(true, Ordering::Relaxed);
     transition_dictation(InteractionState::Listening, state);
     state.event_sink.halo_window_action(HaloWindowAction::Show);
     state.dictation_feedback.show_listening(turn_id);
@@ -485,6 +508,7 @@ fn finalize_listening_window(
             );
         }
         transition_dictation(close_target(state), state);
+        close_pill_if_unpinned(state);
         if closed_by_idle || origin == FinalizeOrigin::IdleTimeout {
             unload_idle_engine(state);
         }
@@ -513,6 +537,17 @@ fn close_after_failed_dispatch(state: &Arc<AppState>, session: &mut Option<Dicta
             .session_ended(ended_session.turn_id);
     }
     transition_dictation(close_target(state), state);
+    close_pill_if_unpinned(state);
+}
+
+fn close_pill_if_unpinned(state: &AppState) {
+    state.local_agreement.lock().reset_session();
+    if !state.hud_pinned_by_pill.load(Ordering::Relaxed) {
+        state.hud_visible.store(false, Ordering::Relaxed);
+        state
+            .event_sink
+            .halo_window_action(HaloWindowAction::Destroy);
+    }
 }
 
 fn take_session(session: &mut Option<DictationSession>) -> Option<DictationSession> {

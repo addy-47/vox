@@ -289,8 +289,8 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
     );
     assert_eq!(
         ports.event_sink.halo_actions.lock().clone(),
-        vec![HaloWindowAction::Show],
-        "Halo output must record exactly the press Show action"
+        vec![HaloWindowAction::Show, HaloWindowAction::Destroy],
+        "Halo output must record Show on open and Destroy on session close"
     );
 
     // Teardown: router, VAD, STT joins are all expected, never swallowed.
@@ -442,8 +442,8 @@ async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
     );
     assert_eq!(
         ports.event_sink.halo_actions.lock().clone(),
-        vec![HaloWindowAction::Show],
-        "Paste output must record exactly the press Show halo action (feedback is always-on)"
+        vec![HaloWindowAction::Show, HaloWindowAction::Destroy],
+        "Paste output must record Show on open and Destroy on session close (feedback is always-on)"
     );
 
     drop(runtime);
@@ -864,8 +864,7 @@ async fn hotkey_registration_under_session(
     wayland_display: Option<&str>,
 ) -> Vec<String> {
     use vox_core::{
-        core::events::HotkeyDriver,
-        services::dictation::hotkey::init_dictation_hotkey_listener,
+        core::events::HotkeyDriver, services::dictation::hotkey::init_dictation_hotkey_listener,
     };
 
     let _env = SessionEnvGuard::new(&[
@@ -883,8 +882,7 @@ async fn hotkey_registration_under_session(
     std::env::set_var("GSETTINGS_BACKEND", "memory");
 
     let (_guard, ports, state) = common::harness::setup_isolated_app_state().await;
-    let driver: Arc<dyn HotkeyDriver> =
-        Arc::clone(&ports.hotkey_driver) as Arc<dyn HotkeyDriver>;
+    let driver: Arc<dyn HotkeyDriver> = Arc::clone(&ports.hotkey_driver) as Arc<dyn HotkeyDriver>;
     let _tx = init_dictation_hotkey_listener(
         state,
         SEEDED_HOTKEY,

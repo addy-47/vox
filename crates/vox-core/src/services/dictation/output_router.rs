@@ -184,6 +184,14 @@ pub async fn dispatch_to_paste_with_adapter(
     text: &str,
     input_adapter: &dyn SystemInputAdapter,
 ) -> Result<(), DictationError> {
+    if input_adapter.has_focused_text_input() == Some(false) {
+        log::info!(
+            "[Dictation::Trace] OutputRouter: No focused text input detected; retaining transcript on clipboard without 350ms restore."
+        );
+        clipboard::set_text(text)?;
+        notify_saved_to_clipboard(feedback, turn_id, text, false);
+        return Ok(());
+    }
     log::info!(
         "[Dictation::Trace] OutputRouter: Starting simulated paste for {} chars...",
         text.len()

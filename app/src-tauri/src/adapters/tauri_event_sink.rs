@@ -6,13 +6,11 @@ use std::{
 use tauri::{AppHandle, Emitter, Runtime};
 use vox_core::core::{
     events::{
-        AlertSink, DeliveryOutcome, EventSink, HaloWindowAction, IpcEvent, Severity,
-        TransientAlert,
+        AlertSink, DeliveryOutcome, DictationFeedbackPayload, DictationFeedbackPhase, EventSink,
+        HaloWindowAction, IpcEvent, Severity, TransientAlert,
     },
     state::{AppState, AppWindow},
 };
-
-use vox_core::core::events::{DictationFeedbackPayload, DictationFeedbackPhase};
 
 /// Identical fallback alerts inside this window collapse to one toast.
 const FALLBACK_DEDUPE_WINDOW: Duration = Duration::from_secs(3);
@@ -76,10 +74,7 @@ impl<R: Runtime> TauriEventSink<R> {
     }
 
     fn pill_bridge(&self) -> Option<Arc<crate::gnome_pill::PillBridge>> {
-        self.pill_bridge
-            .read()
-            .ok()
-            .and_then(|slot| slot.clone())
+        self.pill_bridge.read().ok().and_then(|slot| slot.clone())
     }
 
     /// True when the GNOME surface is selected and an extension client is
@@ -136,9 +131,7 @@ fn deliver_fallback_alert(
             }
         }
         DeliveryOutcome::Failed => {
-            log::warn!(
-                "[EventSink::Halo] Fallback alert delivery failed (not deduped): {message}"
-            );
+            log::warn!("[EventSink::Halo] Fallback alert delivery failed (not deduped): {message}");
         }
     }
 }
@@ -168,7 +161,9 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
         if let Some(bridge) = self.pill_bridge() {
             match &event {
                 IpcEvent::DictationFeedback(payload) => bridge.feedback(payload),
-                IpcEvent::Telemetry(payload) => bridge.level(payload.energy),
+                IpcEvent::Telemetry(payload) => {
+                    bridge.level(payload.energy, payload.low, payload.mid, payload.high);
+                }
                 IpcEvent::SettingsUpdated => {
                     use tauri::Manager;
                     if let Some(state) = self.app.try_state::<Arc<AppState>>() {
@@ -191,6 +186,13 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
     }
 
     fn emit_to(&self, target: AppWindow, event: IpcEvent) -> Result<(), String> {
+        if target == AppWindow::Halo {
+            if let IpcEvent::Telemetry(payload) = &event {
+                if let Some(bridge) = self.pill_bridge() {
+                    bridge.level(payload.energy, payload.low, payload.mid, payload.high);
+                }
+            }
+        }
         dispatch_targeted(&self.app, target, event).map_err(|e| e.to_string())
     }
 
@@ -261,6 +263,7 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
                     if let Some(bridge) = &bridge {
                         bridge.hide();
                     }
+                    let _ = dispatch_targeted(&app, AppWindow::Halo, IpcEvent::HideHalo);
                     crate::halo::destroy_halo_window(&app);
                     use tauri::Manager;
 

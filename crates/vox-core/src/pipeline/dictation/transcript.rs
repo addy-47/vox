@@ -114,29 +114,59 @@ pub fn on_transcript_final(
     let alert_sink = std::sync::Arc::clone(&state.alert_sink);
     let feedback = Arc::clone(&state.dictation_feedback);
     let db_handle = state.db.clone();
-    let text_clone = processed_text.clone();
+    #[cfg(desktop)]
+    let (route_text, skip_empty_route) = {
+        use crate::services::dictation::session::{paste_transport, PasteTransport};
+        if output_mode == DictationOutputMode::Paste
+            && !transliterate_enabled
+            && paste_transport() == PasteTransport::UinputTyping
+        {
+            let (tail, used_prefix) = state
+                .local_agreement
+                .lock()
+                .finish_utterance(turn_id, &processed_text);
+            (tail.clone(), used_prefix && tail.is_empty())
+        } else {
+            (processed_text.clone(), false)
+        }
+    };
+    #[cfg(not(desktop))]
+    let (route_text, skip_empty_route) = (processed_text.clone(), false);
 
     // Async completion (RULE-DICT-03.3): routing runs off-router and reports
     // back via DictationOutputComplete; dictation stays Thinking until then.
     let completion_state = std::sync::Arc::clone(state);
+    let flash_text = processed_text.clone();
     state.runtime_handle.clone().spawn(async move {
-        log::info!(
-            "[Dictation::Trace] Spawning output router task for mode: {:?}",
-            output_mode
-        );
-        if let Err(e) = route_transcript(RouteTranscriptRequest {
-            settings: &settings_handle,
-            event_sink: &event_sink,
-            alert_sink: &alert_sink,
-            db: &db_handle,
-            feedback: &feedback,
-            turn_id,
-            text: &text_clone,
-            output_mode,
-        })
-        .await
-        {
-            log::warn!("[Dictation::Trace] Output routing failed: {}", e);
+        if skip_empty_route {
+            feedback.show_terminal(
+                turn_id,
+                FeedbackCard {
+                    title: "Pasted".to_string(),
+                    message: format!("“{}”", flash_text),
+                    severity: Severity::Info,
+                    duration_ms: 3000,
+                },
+            );
+        } else {
+            log::info!(
+                "[Dictation::Trace] Spawning output router task for mode: {:?}",
+                output_mode
+            );
+            if let Err(e) = route_transcript(RouteTranscriptRequest {
+                settings: &settings_handle,
+                event_sink: &event_sink,
+                alert_sink: &alert_sink,
+                db: &db_handle,
+                feedback: &feedback,
+                turn_id,
+                text: &route_text,
+                output_mode,
+            })
+            .await
+            {
+                log::warn!("[Dictation::Trace] Output routing failed: {}", e);
+            }
         }
         match completion_state.event_tx.lock().clone() {
             Some(event_tx) => {

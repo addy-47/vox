@@ -381,6 +381,12 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let partial_feedback = Arc::clone(&state.dictation_feedback);
     let partial_event_tx = vox_event_tx.clone();
     let partial_dictation_atomic = Arc::clone(&state.pipeline.dictation_state_atomic);
+    #[cfg(desktop)]
+    let partial_settings = Arc::clone(&state.settings);
+    #[cfg(desktop)]
+    let partial_agreement = Arc::clone(&state.local_agreement);
+    #[cfg(desktop)]
+    let partial_handle = state.runtime_handle.clone();
     let partial_emitter = Some(Arc::new(
         move |turn_id: u32, owner: InteractionOwner, text: String| {
             let target = target_window(owner);
@@ -407,7 +413,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
             if owner == InteractionOwner::Dictation {
                 // FIFO feedback actor enqueue only (RULE-NOTIF-08): the STT
                 // worker thread never spawns notification subprocesses.
-                partial_feedback.update_partial(turn_id, text);
+                partial_feedback.update_partial(turn_id, text.clone());
                 // Rolling idle refresh (RULE-DICT-03): speech activity re-enters
                 // the router as SpeechStart only while Listening. The PTT session
                 // branch resets the idle timer; the passive Listening branch
@@ -420,6 +426,35 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
                         owner: InteractionOwner::Dictation,
                     }) {
                         log::warn!("[Core::Engine] Failed to emit partial SpeechStart: {}", e);
+                    }
+                    #[cfg(desktop)]
+                    {
+                        use crate::pipeline::dictation::DictationOutputMode;
+                        use crate::services::dictation::{
+                            input::create_input_adapter,
+                            session::{paste_transport, PasteTransport},
+                        };
+                        let stream_uinput = partial_settings
+                            .read()
+                            .map(|s| {
+                                s.dictation.output_mode == DictationOutputMode::Paste
+                                    && !s.stt.transliterate_enabled
+                            })
+                            .unwrap_or(false)
+                            && paste_transport() == PasteTransport::UinputTyping;
+                        if stream_uinput {
+                            if let Some(delta) = partial_agreement.lock().next_delta(turn_id, &text)
+                            {
+                                partial_handle.spawn_blocking(move || {
+                                    if let Err(e) = create_input_adapter().type_text(&delta) {
+                                        log::debug!(
+                                            "[Dictation::LocalAgreement] Live delta type skipped: {:?}",
+                                            e
+                                        );
+                                    }
+                                });
+                            }
+                        }
                     }
                 }
             }

@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod hotkey;
 #[cfg(desktop)]
 pub mod input;
+pub mod local_agreement;
 #[cfg(desktop)]
 pub mod output_router;
 #[cfg(desktop)]

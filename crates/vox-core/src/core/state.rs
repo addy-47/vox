@@ -193,6 +193,11 @@ pub struct AppState {
     pub realtime_engine: TokioMutex<Option<RealtimeActor>>,
     pub owner: Arc<AtomicU32>,
     pub hud_visible: Arc<AtomicBool>,
+    /// True when the user manually paused the mic via the pill's Mic button so
+    /// `PttStop` keeps the pill open until `PttToggle` or explicit close.
+    pub hud_pinned_by_pill: Arc<AtomicBool>,
+    pub local_agreement:
+        Arc<ParkingMutex<crate::services::dictation::local_agreement::LocalAgreementTracker>>,
     pub memory: MemoryAppState,
     pub settings: Arc<std::sync::RwLock<VoxSettings>>,
     pub pipeline: PipelineAtomics,
@@ -292,6 +297,10 @@ impl AppState {
             realtime_engine: TokioMutex::new(None),
             owner: Arc::new(AtomicU32::new(InteractionOwner::Dictation as u32)),
             hud_visible: Arc::new(AtomicBool::new(false)),
+            hud_pinned_by_pill: Arc::new(AtomicBool::new(false)),
+            local_agreement: Arc::new(ParkingMutex::new(
+                crate::services::dictation::local_agreement::LocalAgreementTracker::default(),
+            )),
             memory: MemoryAppState::new(),
             settings: settings_arc,
             pipeline: PipelineAtomics::new(settings.dictation.enabled),

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Mic } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Copy, Mic, MicOff } from "lucide-react";
 import {
   onDictationFeedback,
   onHideHalo,
@@ -8,11 +8,14 @@ import {
   type DictationFeedbackPayload,
 } from "@/services/eventsService";
 import { setPillExpanded } from "@/services/haloService";
+import { pttStart, pttStop } from "@/services/pipelineService";
 import { useSettingsStore } from "@/store/settingsStore";
+import { StreamingText } from "./components/streaming-text";
 
 const BAR_COUNT = 7;
-const TERMINAL_FLASH_MS = 1500;
-const LEVEL_MIN_INTERVAL_MS = 50;
+const TERMINAL_FLASH_MS = 1200;
+const LEVEL_MIN_INTERVAL_MS = 33;
+const CHAR_STEP_MS = 24;
 const MAX_HISTORY = 15;
 
 type PillPhase = DictationFeedbackPayload["phase"];
@@ -30,10 +33,10 @@ function hexToRgba(hex: string, alpha: number): string {
 
 /**
  * Minimal OS dictation pill (dictation-spec §5.3, RULE-DICT-05).
- * Two beats: seven GPU scaleY energy bars while waiting for speech, then
- * one single-line accent-colored tail of live text on the user's theme
- * background. Clicking the capsule expands a mic/history panel; clicks
- * outside the capsule footprint pass through at the OS window level.
+ * Collapsed: accent sphere + 7 GPU-scaled bars driven by 3-band telemetry.
+ * Expanded (click capsule): unified container with wrapped auto-scrolling
+ * character-by-character StreamingText (no sphere), Mic Start/Stop, Copy,
+ * and History chevrons.
  */
 export const HaloApp: React.FC = () => {
   const appearance = useSettingsStore((s) => s.settings?.appearance);
@@ -41,13 +44,19 @@ export const HaloApp: React.FC = () => {
   const [tail, setTail] = useState("");
   const [terminal, setTerminal] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [micActive, setMicActive] = useState(true);
+  const [copied, setCopied] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
+  const [shownChars, setShownChars] = useState(0);
 
-  const levelRef = useRef(0);
+  const bandsRef = useRef({ energy: 0, low: 0, mid: 0, high: 0 });
+  const barValuesRef = useRef<number[]>(new Array(BAR_COUNT).fill(0.2));
   const barRefs = useRef<Array<HTMLDivElement | null>>([]);
   const lastBarPaintRef = useRef(0);
   const terminalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const tailRef = useRef("");
   const lastPushedRef = useRef("");
   const expandedRef = useRef(false);
@@ -55,6 +64,7 @@ export const HaloApp: React.FC = () => {
   useEffect(() => {
     return () => {
       if (terminalTimerRef.current) clearTimeout(terminalTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -67,20 +77,6 @@ export const HaloApp: React.FC = () => {
   };
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && expandedRef.current) {
-        expandedRef.current = false;
-        setExpanded(false);
-        setPillExpanded(false).catch((err) => {
-          console.warn("[HaloApp] Failed to collapse pill window:", err);
-        });
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  useEffect(() => {
     let active = true;
     const unlisteners: Array<() => void> = [];
 
@@ -90,6 +86,7 @@ export const HaloApp: React.FC = () => {
       terminalTimerRef.current = setTimeout(() => {
         if (!active) return;
         setTerminal(null);
+        setPhase("idle");
       }, TERMINAL_FLASH_MS);
     };
 
@@ -105,10 +102,18 @@ export const HaloApp: React.FC = () => {
       onDictationFeedback((payload) => {
         if (!active) return;
         setPhase(payload.phase);
+        if (payload.phase === "listening" || payload.phase === "speaking") {
+          setMicActive(true);
+        }
         if (payload.phase === "listening") {
           setTail("");
           tailRef.current = "";
+          setShownChars(0);
           setTerminal(null);
+          if (terminalTimerRef.current) {
+            clearTimeout(terminalTimerRef.current);
+            terminalTimerRef.current = null;
+          }
         }
         if (payload.tailText !== undefined) {
           setTail(payload.tailText);
@@ -126,6 +131,7 @@ export const HaloApp: React.FC = () => {
     unlisteners.push(
       onShowHalo(() => {
         if (!active) return;
+        setMicActive(true);
         setPhase((current) => (current === "idle" ? "listening" : current));
       }),
     );
@@ -133,9 +139,11 @@ export const HaloApp: React.FC = () => {
     unlisteners.push(
       onHideHalo(() => {
         if (!active) return;
+        if (terminalTimerRef.current) return;
         setPhase("idle");
         setTail("");
         tailRef.current = "";
+        setShownChars(0);
         setTerminal(null);
         if (expandedRef.current) {
           expandedRef.current = false;
@@ -147,7 +155,12 @@ export const HaloApp: React.FC = () => {
     unlisteners.push(
       onTelemetry((payload) => {
         if (!active) return;
-        levelRef.current = payload.energy;
+        bandsRef.current = {
+          energy: payload.energy ?? 0,
+          low: payload.low ?? payload.energy ?? 0,
+          mid: payload.mid ?? payload.energy ?? 0,
+          high: payload.high ?? payload.energy ?? 0,
+        };
       }),
     );
 
@@ -156,12 +169,25 @@ export const HaloApp: React.FC = () => {
       raf = requestAnimationFrame(paintBars);
       if (now - lastBarPaintRef.current < LEVEL_MIN_INTERVAL_MS) return;
       lastBarPaintRef.current = now;
-      const level = Math.max(0, Math.min(1, levelRef.current));
+      const { energy, low, mid, high } = bandsRef.current;
+      const targets = [
+        Math.max(0.2, low * 0.75 + energy * 0.15),
+        Math.max(0.2, low * 0.95 + energy * 0.15),
+        Math.max(0.2, mid * 0.85 + energy * 0.15),
+        Math.max(0.2, mid * 1.0 + energy * 0.15),
+        Math.max(0.2, mid * 0.9 + energy * 0.15),
+        Math.max(0.2, high * 0.95 + energy * 0.15),
+        Math.max(0.2, high * 0.75 + energy * 0.15),
+      ];
       for (let i = 0; i < BAR_COUNT; i++) {
         const bar = barRefs.current[i];
         if (!bar) continue;
-        const frac = Math.max(0, Math.min(1, level * 1.4 - i * 0.12));
-        bar.style.transform = `scaleY(${(0.2 + frac * 0.8).toFixed(3)})`;
+        const target = Math.min(1, targets[i]);
+        const prev = barValuesRef.current[i];
+        const alpha = target > prev ? 0.68 : 0.28;
+        const next = prev + (target - prev) * alpha;
+        barValuesRef.current[i] = next;
+        bar.style.transform = `scaleY(${next.toFixed(3)})`;
       }
     };
     if (typeof requestAnimationFrame !== "undefined") {
@@ -175,10 +201,40 @@ export const HaloApp: React.FC = () => {
     };
   }, []);
 
-  const visible = phase !== "idle" || terminal !== null;
-  const showingText = terminal !== null || tail.length > 0;
-  const displayText = terminal ?? tail;
+  const activeText =
+    historyIndex >= 0
+      ? (history[historyIndex] ?? "")
+      : terminal ?? (tail || history[history.length - 1] || "");
 
+  useEffect(() => {
+    if (!expanded || historyIndex >= 0) {
+      setShownChars(activeText.length);
+      return;
+    }
+    if (shownChars >= activeText.length) return;
+    const timer = setInterval(() => {
+      setShownChars((prev) => {
+        if (prev >= activeText.length) return prev;
+        const rem = activeText.length - prev;
+        const step = rem > 24 ? 3 : rem > 10 ? 2 : 1;
+        return Math.min(activeText.length, prev + step);
+      });
+    }, CHAR_STEP_MS);
+    return () => clearInterval(timer);
+  }, [activeText, expanded, historyIndex, shownChars]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [shownChars, activeText, expanded]);
+
+  const segments = useMemo(
+    () => (activeText ? [{ text: activeText }] : []),
+    [activeText],
+  );
+
+  const visible = phase !== "idle" || terminal !== null;
   const isLight = (appearance?.theme ?? "dark").toLowerCase().includes("light");
   const backgroundHex = appearance
     ? isLight
@@ -186,20 +242,36 @@ export const HaloApp: React.FC = () => {
       : appearance.dark_bg
     : null;
   const pillBackground = backgroundHex
-    ? hexToRgba(backgroundHex, 0.92)
-    : "rgba(var(--background), 0.92)";
+    ? hexToRgba(backgroundHex, 0.9)
+    : "rgba(var(--background), 0.9)";
   const accentColor = "rgb(var(--accent))";
-  const historyText =
-    historyIndex >= 0
-      ? (history[historyIndex] ?? "")
-      : tail || history[history.length - 1] || "";
 
   const cycleHistory = (delta: number) => {
     if (history.length === 0) return;
     setHistoryIndex((current) => {
-      const base = current < 0 ? history.length - 1 : current;
-      return Math.max(0, Math.min(history.length - 1, base + delta));
+      const base = current < 0 ? history.length - 1 : current + delta;
+      if (base >= history.length) return -1;
+      return Math.max(0, base);
     });
+  };
+
+  const handleToggleMic = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    const next = !micActive;
+    setMicActive(next);
+    const call = next ? pttStart() : pttStop();
+    call.catch((err) => {
+      console.warn("[HaloApp] Failed to toggle mic:", err);
+    });
+  };
+
+  const handleCopy = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!activeText) return;
+    navigator.clipboard?.writeText(activeText).catch(() => {});
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1200);
   };
 
   if (!visible) return null;
@@ -211,97 +283,117 @@ export const HaloApp: React.FC = () => {
         role="status"
         aria-live="polite"
         onClick={() => applyExpanded(!expanded)}
-        className="vox-pill mt-[6px] flex h-[38px] max-w-[400px] cursor-pointer items-center gap-2 overflow-hidden rounded-full px-4"
+        className={`vox-pill mt-[6px] flex flex-col cursor-pointer overflow-hidden transition-all duration-200 ${
+          expanded ? "rounded-2xl max-w-[380px]" : "h-[36px] rounded-full"
+        }`}
         style={{
           backgroundColor: pillBackground,
           border: "1px solid rgba(var(--foreground), 0.14)",
-          boxShadow: "0 2px 10px rgba(0, 0, 0, 0.45)",
+          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.42)",
+          backdropFilter: "blur(16px)",
           pointerEvents: "auto",
         }}
       >
-        <span
-          className="h-[6px] w-[6px] shrink-0 rounded-full"
-          style={{ backgroundColor: accentColor }}
-        />
-        {showingText ? (
-          <span
-            data-slot="pill-tail"
-            className="min-w-0 flex-1 truncate text-left text-[13px] leading-none"
-            style={{
-              color: accentColor,
-              maskImage: "linear-gradient(90deg, transparent, black 20px)",
-              WebkitMaskImage: "linear-gradient(90deg, transparent, black 20px)",
-            }}
-          >
-            {displayText}
-          </span>
-        ) : (
-          <div data-slot="pill-bars" className="flex items-center">
-            {Array.from({ length: BAR_COUNT }, (_, index) => (
-              <div
-                key={index}
-                ref={(el) => {
-                  barRefs.current[index] = el;
-                }}
-                className="mx-[1px] h-[14px] w-[2px] origin-bottom rounded-full"
-                style={{
-                  backgroundColor: accentColor,
-                  transform: "scaleY(0.2)",
-                }}
-              />
-            ))}
+        {!expanded ? (
+          <div className="flex h-full items-center gap-2.5 px-3.5">
+            <span
+              className={`h-[7px] w-[7px] shrink-0 rounded-full ${
+                micActive ? "animate-pulse" : "opacity-40"
+              }`}
+              style={{ backgroundColor: accentColor }}
+            />
+            <div data-slot="pill-bars" className="flex items-center gap-[3px]">
+              {Array.from({ length: BAR_COUNT }, (_, index) => (
+                <div
+                  key={index}
+                  ref={(el) => {
+                    barRefs.current[index] = el;
+                  }}
+                  className="h-[16px] w-[2.5px] origin-center rounded-full"
+                  style={{
+                    backgroundColor: accentColor,
+                    transform: "scaleY(0.2)",
+                  }}
+                />
+              ))}
+            </div>
           </div>
+        ) : (
+          <>
+            <div
+              ref={scrollRef}
+              className="max-h-[58px] min-w-[240px] max-w-[360px] overflow-y-auto px-3.5 pt-2.5 pb-2"
+            >
+              {activeText ? (
+                <StreamingText
+                  segments={segments}
+                  count={shownChars}
+                  streaming={historyIndex < 0 && micActive && terminal === null}
+                />
+              ) : (
+                <span className="text-[13px] text-[rgba(var(--foreground),0.55)]">
+                  {micActive ? "Listening..." : "Mic paused"}
+                </span>
+              )}
+            </div>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-2 border-t border-[rgba(var(--foreground),0.1)] px-2.5 py-1.5 text-[11px]"
+            >
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleMic}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[rgba(var(--foreground),0.12)] bg-[rgba(var(--foreground),0.06)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.12)]"
+                >
+                  {micActive ? (
+                    <Mic size={13} style={{ color: accentColor }} aria-hidden="true" />
+                  ) : (
+                    <MicOff size={13} className="opacity-60" aria-hidden="true" />
+                  )}
+                  <span>{micActive ? "Stop Mic" : "Start Mic"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="flex cursor-pointer items-center gap-1 rounded-full border border-[rgba(var(--foreground),0.12)] bg-[rgba(var(--foreground),0.06)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.12)]"
+                >
+                  {copied ? (
+                    <Check size={12} style={{ color: accentColor }} aria-hidden="true" />
+                  ) : (
+                    <Copy size={12} aria-hidden="true" />
+                  )}
+                  <span>{copied ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-0.5 text-[rgba(var(--foreground),0.7)]">
+                <button
+                  type="button"
+                  aria-label="Previous transcription"
+                  onClick={() => cycleHistory(-1)}
+                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.1)]"
+                >
+                  <ChevronLeft size={14} aria-hidden="true" />
+                </button>
+                <span className="min-w-[32px] text-center font-mono text-[11px] tabular-nums">
+                  {historyIndex >= 0 ? `${historyIndex + 1}/${history.length}` : "Live"}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next transcription"
+                  onClick={() => cycleHistory(1)}
+                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.1)]"
+                >
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
-
-      {expanded && (
-        <div
-          data-slot="pill-panel"
-          className="mt-[6px] w-[400px] max-w-[400px] rounded-2xl px-4 py-3"
-          style={{
-            backgroundColor: pillBackground,
-            border: "1px solid rgba(var(--foreground), 0.14)",
-            boxShadow: "0 2px 10px rgba(0, 0, 0, 0.45)",
-            pointerEvents: "auto",
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <span style={{ color: accentColor }} className="flex shrink-0 items-center">
-              <Mic size={16} aria-hidden="true" />
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate text-left text-[12px] leading-snug"
-              style={{ color: accentColor }}
-            >
-              {historyText}
-            </span>
-            <button
-              type="button"
-              aria-label="Previous transcription"
-              onClick={() => cycleHistory(-1)}
-              className="flex shrink-0 cursor-pointer items-center rounded-full p-1 transition-opacity hover:opacity-70"
-              style={{ color: accentColor }}
-            >
-              <ChevronLeft size={16} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="Next transcription"
-              onClick={() => cycleHistory(1)}
-              className="flex shrink-0 cursor-pointer items-center rounded-full p-1 transition-opacity hover:opacity-70"
-              style={{ color: accentColor }}
-            >
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
-          </div>
-          <p
-            className="mt-1 text-left text-[10px] leading-none"
-            style={{ color: "rgba(var(--foreground), 0.55)" }}
-          >
-            Press Escape to close
-          </p>
-        </div>
-      )}
     </div>
   );
 };

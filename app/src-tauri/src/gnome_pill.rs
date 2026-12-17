@@ -23,12 +23,12 @@ pub fn resolve_theme_colors(
 #[cfg(desktop)]
 mod desktop {
     #[cfg(target_os = "linux")]
-    pub use linux_impl::{socket_path, PillBridge};
+    pub use linux_impl::{socket_path, PillBridge, PillCommand};
 
     #[cfg(target_os = "linux")]
     mod linux_impl {
         use std::{
-            io::Write,
+            io::{BufRead, BufReader, Write},
             os::unix::{fs::PermissionsExt, net::UnixListener},
             path::PathBuf,
             sync::{
@@ -38,14 +38,25 @@ mod desktop {
             time::{Duration, Instant},
         };
 
-        use vox_core::core::events::{DictationFeedbackPayload, DictationFeedbackPhase};
-        use vox_core::utils::paths::HALO_SOCKET_FILENAME;
+        use vox_core::{
+            core::events::{DictationFeedbackPayload, DictationFeedbackPhase},
+            utils::paths::HALO_SOCKET_FILENAME,
+        };
 
-        const LEVEL_MIN_INTERVAL: Duration = Duration::from_millis(50);
+        const LEVEL_MIN_INTERVAL: Duration = Duration::from_millis(33);
+
+        /// Inbound commands sent by the GNOME Shell extension over `halo.sock`.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum PillCommand {
+            MicStart,
+            MicStop,
+            ClosePill,
+            CopyText(String),
+        }
 
         struct BridgeState {
-            tail_active: bool,
             last_level_at: Instant,
+            last_was_zero: bool,
         }
 
         /// Forwards pill frames to the connected GNOME Shell extension.
@@ -72,13 +83,23 @@ mod desktop {
                 }
             }
             let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-            PathBuf::from(home).join(".vox/run").join(HALO_SOCKET_FILENAME)
+            PathBuf::from(home)
+                .join(".vox/run")
+                .join(HALO_SOCKET_FILENAME)
         }
 
         impl PillBridge {
             /// Binds the listener and spawns the writer thread. Returns
             /// `None` when the socket cannot be bound.
             pub fn start() -> Option<Arc<Self>> {
+                Self::start_with_handler(Arc::new(|_| {}))
+            }
+
+            /// Binds the listener with an inbound command handler for two-way
+            /// `halo.sock` control (`mic_start`, `mic_stop`, `close`, `copy`).
+            pub fn start_with_handler(
+                on_command: Arc<dyn Fn(PillCommand) + Send + Sync>,
+            ) -> Option<Arc<Self>> {
                 let path = socket_path();
                 if let Some(parent) = path.parent() {
                     if std::fs::create_dir_all(parent).is_err() {
@@ -104,6 +125,19 @@ mod desktop {
                                 continue;
                             };
                             connected_writer.store(true, Ordering::Relaxed);
+                            if let Ok(read_stream) = stream.try_clone() {
+                                let handler = Arc::clone(&on_command);
+                                let _ = std::thread::Builder::new()
+                                    .name("vox-halo-reader".to_string())
+                                    .spawn(move || {
+                                        let reader = BufReader::new(read_stream);
+                                        for line in reader.lines().map_while(Result::ok) {
+                                            if let Some(cmd) = parse_pill_command(&line) {
+                                                handler(cmd);
+                                            }
+                                        }
+                                    });
+                            }
                             let mut disconnected = false;
                             while let Ok(line) = rx.recv() {
                                 if stream.write_all(line.as_bytes()).is_err()
@@ -125,8 +159,8 @@ mod desktop {
                 Some(Arc::new(Self {
                     tx,
                     state: Arc::new(Mutex::new(BridgeState {
-                        tail_active: false,
                         last_level_at: Instant::now() - LEVEL_MIN_INTERVAL,
+                        last_was_zero: false,
                     })),
                     connected,
                     theme: Arc::new(Mutex::new(("#131315".to_string(), "#00dbe9".to_string()))),
@@ -179,11 +213,8 @@ mod desktop {
                 }));
             }
 
-            /// Hides the pill immediately.
+            /// Hides the pill immediately (unless a brief terminal flash is active).
             pub fn hide(&self) {
-                if let Ok(mut state) = self.state.lock() {
-                    state.tail_active = false;
-                }
                 self.send(serde_json::json!({
                     "visible": false,
                     "phase": "idle",
@@ -198,10 +229,6 @@ mod desktop {
                     DictationFeedbackPhase::Finalizing => "finalizing",
                     DictationFeedbackPhase::Idle => "idle",
                 };
-                let tail_active = payload.tail_text.is_some();
-                if let Ok(mut state) = self.state.lock() {
-                    state.tail_active = tail_active;
-                }
                 let visible =
                     payload.phase != DictationFeedbackPhase::Idle || payload.terminal.is_some();
                 self.send(serde_json::json!({
@@ -209,29 +236,44 @@ mod desktop {
                     "phase": phase,
                     "tailText": payload.tail_text,
                     "terminal": payload.terminal,
-                    "theme": self.theme_frame(),
                 }));
             }
 
-            /// Forwards a mic-energy level frame, gated to ~20 Hz and fully
-            /// suppressed while tail text is on screen.
-            pub fn level(&self, level: f32) {
+            /// Forwards 3-band mic-energy levels at ~30 Hz for GPU bar scaling.
+            pub fn level(&self, energy: f32, low: f32, mid: f32, high: f32) {
+                let is_zero = energy <= 0.001 && low <= 0.001 && mid <= 0.001 && high <= 0.001;
                 {
                     let mut state = match self.state.lock() {
                         Ok(state) => state,
                         Err(_) => return,
                     };
-                    if state.tail_active || state.last_level_at.elapsed() < LEVEL_MIN_INTERVAL {
+                    if state.last_level_at.elapsed() < LEVEL_MIN_INTERVAL {
+                        return;
+                    }
+                    if is_zero && state.last_was_zero {
                         return;
                     }
                     state.last_level_at = Instant::now();
+                    state.last_was_zero = is_zero;
                 }
+                let round3 = |v: f32| (v.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
                 self.send(serde_json::json!({
-                    "visible": true,
-                    "phase": "listening",
-                    "level": level,
-                    "theme": self.theme_frame(),
+                    "b": [round3(low), round3(mid), round3(high), round3(energy)],
                 }));
+            }
+        }
+
+        fn parse_pill_command(line: &str) -> Option<PillCommand> {
+            let value: serde_json::Value = serde_json::from_str(line).ok()?;
+            match value.get("cmd")?.as_str()? {
+                "mic_start" => Some(PillCommand::MicStart),
+                "mic_stop" => Some(PillCommand::MicStop),
+                "close" => Some(PillCommand::ClosePill),
+                "copy" => {
+                    let text = value.get("text")?.as_str()?.to_string();
+                    Some(PillCommand::CopyText(text))
+                }
+                _ => None,
             }
         }
     }
@@ -263,7 +305,7 @@ mod desktop {
             pub fn show(&self) {}
             pub fn hide(&self) {}
             pub fn feedback(&self, _payload: &DictationFeedbackPayload) {}
-            pub fn level(&self, _level: f32) {}
+            pub fn level(&self, _energy: f32, _low: f32, _mid: f32, _high: f32) {}
             pub fn set_theme(&self, _background: String, _accent: String) {}
             pub fn set_expanded(&self, _expanded: bool) {}
         }
@@ -300,7 +342,7 @@ mod stub {
         pub fn show(&self) {}
         pub fn hide(&self) {}
         pub fn feedback(&self, _payload: &vox_core::core::events::DictationFeedbackPayload) {}
-        pub fn level(&self, _level: f32) {}
+        pub fn level(&self, _energy: f32, _low: f32, _mid: f32, _high: f32) {}
         pub fn set_theme(&self, _background: String, _accent: String) {}
         pub fn set_expanded(&self, _expanded: bool) {}
     }

@@ -722,7 +722,69 @@ pub fn run() {
             app.manage(runtime);
             // Boot (and its stale-socket sweep) is complete: bind
             // `halo.sock` now and attach it to the already-booted sink.
-            #[cfg(desktop)]
+            #[cfg(all(desktop, target_os = "linux"))]
+            let pill_bridge = if crate::halo_surface::resolve()
+                == crate::halo_surface::HaloSurface::GnomePill
+            {
+                let pill_state = Arc::clone(&state_arc);
+                crate::gnome_pill::PillBridge::start_with_handler(Arc::new(move |cmd| {
+                    use std::sync::atomic::Ordering;
+                    use vox_core::core::events::{HaloWindowAction, VoxEvent};
+                    use vox_core::core::state::InteractionOwner;
+                    match cmd {
+                        crate::gnome_pill::PillCommand::MicStop => {
+                            pill_state.hud_pinned_by_pill.store(true, Ordering::Relaxed);
+                            if let Some(tx) = pill_state.event_tx.lock().clone() {
+                                let _ = tx.send(VoxEvent::PttStop {
+                                    owner: InteractionOwner::Dictation,
+                                });
+                            }
+                        }
+                        crate::gnome_pill::PillCommand::MicStart => {
+                            pill_state
+                                .hud_pinned_by_pill
+                                .store(false, Ordering::Relaxed);
+                            let st = Arc::clone(&pill_state);
+                            st.runtime_handle.clone().spawn(async move {
+                                if st.event_tx.lock().is_none() {
+                                    let _ =
+                                        vox_core::core::engine::start_audio_engine(&st).await;
+                                }
+                                if let Some(tx) = st.event_tx.lock().clone() {
+                                    let _ = tx.send(VoxEvent::PttStart {
+                                        owner: InteractionOwner::Dictation,
+                                    });
+                                }
+                            });
+                        }
+                        crate::gnome_pill::PillCommand::ClosePill => {
+                            pill_state
+                                .hud_pinned_by_pill
+                                .store(false, Ordering::Relaxed);
+                            if let Some(tx) = pill_state.event_tx.lock().clone() {
+                                let _ = tx.send(VoxEvent::PttToggle {
+                                    owner: InteractionOwner::Dictation,
+                                });
+                            } else {
+                                pill_state.hud_visible.store(false, Ordering::Relaxed);
+                                pill_state
+                                    .event_sink
+                                    .halo_window_action(HaloWindowAction::Destroy);
+                            }
+                        }
+                        crate::gnome_pill::PillCommand::CopyText(text) => {
+                            if let Err(e) =
+                                vox_core::services::dictation::clipboard::set_text(&text)
+                            {
+                                log::warn!("[Halo] Pill clipboard copy failed: {:?}", e);
+                            }
+                        }
+                    }
+                }))
+            } else {
+                None
+            };
+            #[cfg(all(desktop, not(target_os = "linux")))]
             let pill_bridge = if crate::halo_surface::resolve()
                 == crate::halo_surface::HaloSurface::GnomePill
             {
