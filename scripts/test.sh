@@ -20,6 +20,7 @@ cd "${REPO_DIR}"
 
 SHELL_TESTS="${REPO_DIR}/app/src-tauri/tests"
 CORE_TESTS="${REPO_DIR}/crates/vox-core/tests"
+CLI_TESTS="${REPO_DIR}/cli/vox-cli/tests"
 
 TIER="${1:-all}"
 SEAM="${2:-}"
@@ -37,15 +38,29 @@ if [ -z "${VOX_HOME:-}" ]; then
   trap cleanup_test_sandbox EXIT
 fi
 
+# Canonical package selection: identical to the pre-warm step in
+# scripts/verify-targets.sh, so feature unification (and therefore dep
+# fingerprints) match. A bare workspace-wide run would unify sidecar/CLI
+# dependency features into shared crates and rebuild several hundred units
+# that the verify gate already built under a different fingerprint.
 run() {
-  cargo nextest run "$@" --release --test-threads=1 --no-fail-fast
+  cargo nextest run -p vox-core -p Vox -p vox-cli "$@" --release --test-threads=1 --no-fail-fast
+}
+
+build_trigger() {
+  # cli_e2e_test spawns the real vox-trigger binary located in the target
+  # dir; CARGO_BIN_EXE_vox only builds vox-cli's own bins, so the trigger
+  # must be built explicitly. Cheap no-op when fresh.
+  cargo build -p vox-trigger --release --no-default-features
 }
 
 binaries() {
-  # Seam binaries live in two trees since the B3 migration (shell-bound
-  # seams stay in app/src-tauri/tests; pure seams moved to vox-core).
+  # Seam binaries live in three trees since the B3 migration (shell-bound
+  # seams stay in app/src-tauri/tests; pure seams moved to vox-core;
+  # cli_e2e_test lives with vox-cli).
   { find "${SHELL_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n';
-    find "${CORE_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n'; } \
+    find "${CORE_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n';
+    find "${CLI_TESTS}" -maxdepth 1 -name '*_test.rs' -printf '%f\n'; } \
     | sed 's/\.rs$//' | sort -u
 }
 
@@ -69,9 +84,11 @@ case "$TIER" in
       echo "usage: $0 seam <binary>" >&2
       exit 2
     fi
+    [ "$SEAM" = cli_e2e_test ] && build_trigger
     run --test "$SEAM"
     ;;
   default)
+    build_trigger
     run --lib
     while IFS= read -r t; do
       [ -z "$t" ] && continue
@@ -83,6 +100,7 @@ case "$TIER" in
     # Every non-remote binary, with model weights reachable. Default-tier binaries are
     # included on purpose: some of them have a model-dependent branch (for example the
     # transliteration fallback) that only runs when the weights are present.
+    build_trigger
     run --lib
     while IFS= read -r t; do
       is_remote "$t" && continue
@@ -91,6 +109,7 @@ case "$TIER" in
     ;;
   all)
     # Every binary, including the remote control seams. `all` means all.
+    build_trigger
     run --lib
     while IFS= read -r t; do
       run --test "$t"

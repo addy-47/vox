@@ -310,7 +310,7 @@ Some tests call external services. They are marked `#[ignore]` and run only on r
 
 | Document | Contents |
 | :--- | :--- |
-| [`docs/vision.md`](docs/vision.md) | Where Vox is going and why |
+| [`PRODUCT.md`](PRODUCT.md) | Product purpose, positioning, and principles |
 | [`docs/backend.md`](docs/backend.md) | Backend architecture |
 | [`docs/frontend.md`](docs/frontend.md) | Frontend architecture |
 | [`docs/specs/`](docs/specs/) | Behavior contracts for every subsystem |

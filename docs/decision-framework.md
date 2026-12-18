@@ -5,7 +5,7 @@ last_updated: 2026-08-21
 owners: "system-architect role"
 related_docs:
   - "docs/backend.md — Resulting architecture"
-  - "docs/vision.md — Product intent"
+  - "PRODUCT.md — Product intent"
   - "docs/frontend.md — Frontend constraints"
   - "docs/models.md — Model choices"
 ---

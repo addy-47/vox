@@ -15,6 +15,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 
 | Path | Rules |
 | ---- | ----- |
+| `PRODUCT.md` | Authoritative product purpose, users, positioning, and principles (SSOT). |
 | `app/src-tauri/src/` | No test logic. No benchmarks. Rust grammar order: `backend-style-guide.md §2.1`. |
 | `app/src-tauri/tests/` | Named `<feature>_test.rs`. Public `vox_lib` API only. |
 | `scripts/verify-targets.sh` | **The compile gate.** Always use this — never bare `cargo check` on a cross target. |

@@ -16,3 +16,4 @@ agentic_tool_loop_test
 harness_loop_test
 remote_link_test
 remote_security_test
+cli_e2e_test

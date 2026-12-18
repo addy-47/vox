@@ -95,6 +95,7 @@ rounded:
   last_updated: 2026-08-20
   owners: "frontend-engineer role"
   related_docs:
+    - "PRODUCT.md — Product purpose, positioning, and principles"
     - "docs/frontend.md — Consumes these tokens"
     - "docs/backend.md — Pipeline mood source"
     - "docs/features/performance-memory-optimizations.md — UI perf invariants"
@@ -114,7 +115,7 @@ frontend architecture doc and the impeccable design rules.
 - **Audience:** any UI contributor, designer, or frontend agent.
 - **Scope:** the authoritative design system — tokens, type roles, elevation, motion, accessibility.
 - **Convention:** tokens are declared as CSS variables in `app/src/index.css` and mirrored in this file's frontmatter; implementation lives in `app/src/`.
-- **Non-goals:** not the frontend architecture (→ `docs/frontend.md`); not backend (→ `docs/backend.md`).
+- **Non-goals:** not product truth (→ `PRODUCT.md`); not the frontend architecture (→ `docs/frontend.md`); not backend (→ `docs/backend.md`).
 - **SSOT:** the frontmatter token maps are what the `impeccable` design detector enforces.
 
 ## 1. Design Principles

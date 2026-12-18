@@ -50,6 +50,13 @@ cargo build --release --no-default-features -p vox-llm -p vox-tts-clone -p vox-t
 echo "==> desktop build (CLI binaries)"
 cargo build --release --no-default-features -p vox-cli -p vox-trigger
 
+# Pre-warm the test graph with the exact package selection scripts/test.sh
+# uses, so a test.sh run right after this gate reuses the cached test
+# artifacts instead of recompiling several hundred units under a different
+# feature-unification fingerprint. Builds test binaries only; runs nothing.
+echo "==> desktop test-graph pre-warm (nextest --no-run, same selection as scripts/test.sh)"
+cargo nextest run -p vox-core -p Vox -p vox-cli --release --no-run
+
 if [[ "$MODE" == "desktop" ]]; then
     echo
     echo "OK: desktop compiles with 0 warnings / 0 errors."
