@@ -52,24 +52,24 @@ Depends on: Batch A.
 
 Depends on: Batch B (JSON logging from Batch A).
 
-- [ ] `services/llm/provider.rs`: `LlmStreamEvent::Usage { prompt_tokens,
+- [x] `services/llm/provider.rs`: `LlmStreamEvent::Usage { prompt_tokens,
       completion_tokens }` (+ shared `TokenUsage` type if warranted).
-- [ ] `services/llm/provider.rs`: provider model identifier accessor, OR the
+- [x] `services/llm/provider.rs`: provider model identifier accessor, OR the
       narrower equivalent chosen after tracing (must name the model per dispatch).
-- [ ] `services/llm/actor.rs`: forward `LlmResponse::Usage`; log provider +
+- [x] `services/llm/actor.rs`: forward `LlmResponse::Usage`; log provider +
       model on every generation dispatch.
-- [ ] `transport/chat_completions.rs`: chunk `usage` field parsed; final
+- [x] `transport/chat_completions.rs`: chunk `usage` field parsed; final
       usage-only chunk (empty choices) emits Usage.
-- [ ] `transport/responses.rs`: parse provider usage where present.
-- [ ] `transport/ollama.rs`: `prompt_eval_count` / `eval_count` on done.
-- [ ] Sidecar path: parse only if its upstream supplies usage (traced).
-- [ ] `harness/stages/streaming/router.rs`: `LlmResponse::Usage` arm stores
+- [x] `transport/responses.rs`: parse provider usage where present.
+- [x] `transport/ollama.rs`: `prompt_eval_count` / `eval_count` on done.
+- [x] Sidecar path: parse only if its upstream supplies usage (traced).
+- [x] `harness/stages/streaming/router.rs`: `LlmResponse::Usage` arm stores
       last-wins in the existing accumulator/handle path (no new global).
-- [ ] `harness/steps.rs`: `[StepAudit]` and `persist_step_and_tools` prefer
+- [x] `harness/steps.rs`: `[StepAudit]` and `persist_step_and_tools` prefer
       real usage; estimates only when absent (never mixed).
-- [ ] `harness/loop.rs`: `assistant_turn` span with `session_id` + `turn_id`
+- [x] `harness/loop.rs`: `assistant_turn` span with `session_id` + `turn_id`
       (recording fields, `tracing::Instrument`).
-- [ ] Unit test: SSE chunk with usage parses into the Usage event.
-- [ ] Gates: `./scripts/verify-targets.sh` exit 0; `harness_loop_test` whole
+- [x] Unit test: SSE chunk with usage parses into the Usage event.
+- [x] Gates: `./scripts/verify-targets.sh` exit 0; `harness_loop_test` whole
       binary once; new unit test once.
-- [ ] Commits: usage plumbing, then harness preference + span.
+- [x] Commits: usage plumbing, then harness preference + span.
