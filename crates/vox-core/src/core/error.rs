@@ -182,7 +182,7 @@ pub enum DictationError {
 
 /// Unified IPC error type serialized across Tauri command boundary.
 #[derive(Error, Debug, serde::Serialize)]
-#[serde(tag = "error_type", content = "message")]
+#[serde(tag = "code", content = "message")]
 pub enum VoxIpcError {
     #[error("Internal error: {0}")]
     Internal(String),
