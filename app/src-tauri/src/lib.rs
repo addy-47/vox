@@ -305,7 +305,9 @@ fn route_intercepted_invoke(
                         }
                         resolver.resolve(val)
                     }
-                    Err(err) => resolver.reject(err.to_string()),
+                    Err(err) => resolver.respond(Err::<serde_json::Value, _>(
+                        tauri::ipc::InvokeError::from(VoxIpcError::Network(err.to_string())),
+                    )),
                 }
             });
             return Some(true);
@@ -335,7 +337,9 @@ fn route_intercepted_invoke(
                 tauri::async_runtime::spawn(async move {
                     match manager.call_remote(&cmd_str, args).await {
                         Ok(val) => resolver.resolve(val),
-                        Err(err) => resolver.reject(err.to_string()),
+                        Err(err) => resolver.respond(Err::<serde_json::Value, _>(
+                            tauri::ipc::InvokeError::from(VoxIpcError::Network(err.to_string())),
+                        )),
                     }
                 });
                 Some(true)

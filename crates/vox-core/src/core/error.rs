@@ -247,3 +247,20 @@ impl From<serde_json::Error> for VoxIpcError {
         VoxIpcError::InvalidArgument(e.to_string())
     }
 }
+
+impl VoxIpcError {
+    /// Closed wire category for this error (`ipc-spec.md` RULE-IPC-04).
+    pub fn category(&self) -> &'static str {
+        match self {
+            Self::Internal(_) => "Internal",
+            Self::InvalidArgument(_) => "InvalidArgument",
+            Self::InvalidState(_) => "InvalidState",
+            Self::NotFound(_) => "NotFound",
+            Self::Database(_) => "Database",
+            Self::Engine(_) => "Engine",
+            Self::Network(_) => "Network",
+            Self::Conflict(_) => "Conflict",
+            Self::Pipeline(_) => "Pipeline",
+        }
+    }
+}

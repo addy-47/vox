@@ -1,10 +1,13 @@
-use std::sync::{atomic::Ordering, Arc};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Instant,
+};
 
 use crate::{
     commands::{
         catalog,
         memory::{self, ResolveRevisionsRequest},
-        monitoring, notifications, persistence, pipeline, projects, settings,
+        monitoring, notifications, observability, persistence, pipeline, projects, settings,
         setup::{self, ManageModelsPayload},
         voices,
     },
@@ -20,6 +23,17 @@ pub struct CommandGateway;
 
 impl CommandGateway {
     pub async fn dispatch(
+        state: &Arc<AppState>,
+        command: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, VoxIpcError> {
+        let started = Instant::now();
+        let outcome = Self::dispatch_inner(state, command, args).await;
+        observability::log_dispatch(command, started.elapsed(), &outcome, args);
+        outcome
+    }
+
+    async fn dispatch_inner(
         state: &Arc<AppState>,
         command: &str,
         args: &serde_json::Value,

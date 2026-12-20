@@ -4,6 +4,7 @@ pub mod gateway;
 pub mod memory;
 pub mod monitoring;
 pub mod notifications;
+pub mod observability;
 pub mod persistence;
 pub mod pipeline;
 pub mod projects;
