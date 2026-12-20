@@ -81,9 +81,12 @@ blocker; it never weakens the gate.
 **Goal:** Land tickets 01–04 in `vox-core`, the shell, and the frontend
 error surface.
 
-- Phase 1.1 — Batch A: T1-01 + T1-02. **Detailed below.**
-- Phase 1.2 — Batch B: T1-03 + T1-04. Coarse until 1.1 lands.
-- Phase 1.3 — Track 1 evidence: `verify-targets.sh`; `ipc_command_registration`,
+- Phase 1.1 — Batch A: T1-01 + T1-02. **Complete:** `04277dad0`, `197e17648`.
+- Phase 1.2 — Batch B: T1-03. **Detailed in §10.**
+- Phase 1.3 — Batch C: T1-04. Coarse in §11 until Batch B lands. Split from
+  Batch B because it changes the provider event contract, the actor, the
+  streaming router, step auditing, and the turn loop.
+- Phase 1.4 — Track 1 evidence: `verify-targets.sh`; `ipc_command_registration`,
   `remote_security`, `harness_loop`; JSONL boot proof; redaction proof.
 - **SG1:** Test Engineer. Fail → repeat the owning batch.
 
@@ -255,3 +258,62 @@ one compile gate. Each ticket still gets its own commit.
   re-read as "remove from the normal dependency set".
 - T1-02: all checklist items land in Batch A except the Tauri surface
   breadth, which is resolved as a recorded coverage limit (item 3).
+
+---
+
+## 10. Layer 1 Phase 2 Detail — Batch B (T1-03)
+
+### 10.1 Target end-state
+
+One wire discriminator: `{ "code": "<VoxIpcError category>", "message": "..." }`.
+Rust serde, the TypeScript guard, and the regression seeds agree. Docs are
+already aligned (`RULE-IPC-04`). No compatibility alias.
+
+### 10.2 Grill resolutions
+
+1. **Who consumes the discriminator?** Exactly one production TS site:
+   `app/src/services/pipelineService.ts` (`VoxIpcError` shape, the `in` guard,
+   and the `InvalidState` check). `ipcError.ts` reads only `message`; its
+   comment is stale. No other `error_type` reference exists outside docs.
+2. **Do Rust tests assert the wire field?** No. `rg error_type` at HEAD shows
+   only the serde attribute in `core/error.rs`. No Test Engineer relay.
+3. **Keep `content = "message"`.** Only the tag changes. This yields the exact
+   spec shape for all 9 newtype variants.
+4. **Frontend test seeds are mechanical.** Six literal seed objects in
+   `pipelineService.regression.test.ts` rename the field; assertions stay.
+
+### 10.3 Blast radius and batching
+
+- Backend: `crates/vox-core/src/core/error.rs` (one attribute line).
+- Frontend: `app/src/services/pipelineService.ts`,
+  `app/src/shared/lib/ipcError.ts`,
+  `app/src/test/pipelineService.regression.test.ts`.
+- Expected build state: green throughout. The Rust and TS trees do not share a
+  compile unit.
+- Done means:
+  - `./scripts/verify-targets.sh` exit 0.
+  - `pnpm --dir app build && pnpm --dir app lint:arch && pnpm --dir app test -- --run`
+    green.
+  - `rg error_type crates app/src docs/specs` = 0.
+
+### 10.4 Risks
+
+- A runtime rejection shape mismatch would surface only in the GUI. The Tauri
+  `InvokeError` serializes the `VoxIpcError` value, so the tag change is the
+  whole wire change. UI review in Layer 4 covers it.
+
+---
+
+## 11. Layer 1 Phase 3 Detail — Batch C (T1-04, coarse until Batch B lands)
+
+- Provider event gains a usage payload; the actor forwards it; the streaming
+  router accumulates it per step; `steps.rs` prefers it over estimates;
+  transports parse provider usage where supplied; the turn loop gets a
+  `session_id`/`turn_id` span; generation dispatch logs provider and model.
+- Blast radius is wide (provider contract → actor → router → steps → loop).
+  It gets its own compile gate and `harness_loop` run.
+- Grill questions still open for that batch: which transports actually
+  supply usage; where the router can carry the accumulator without a new
+  shared mutable global; whether the sidecar path reports usage at all.
+  Resolve by tracing before writing.
+

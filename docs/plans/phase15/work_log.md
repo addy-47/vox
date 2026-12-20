@@ -479,4 +479,15 @@
   - Consolidated `docs/specs/tools-specs/` (`lld.md`, `search-memory.md`, `set-title.md`, `web-search.md`) into single `docs/specs/tools-spec.md` (condensed `web_search` to Vox-side contract only, linked `docs/features/nexus-web-scraper.md`, dropped stale `set_session_title` / `respond_and_set_title` drift). Deleted `docs/specs/tools-specs/` and updated active links.
   - Replaced `set_title` tool with background async session titling (`harness-spec.md RULE-HARN-21`, `tools-spec.md` now **6 core tools**): parallel on Cloud (Tier 2B, `ReasoningMode::Disabled`, `max_tokens: 20`); deferred to `Ready` reusing the session system-prompt prefix on Local/Server (Tier 1A/1B/2A) to avoid single-slot KV-cache thrashing. Updated `PRODUCT.md` and `harness-realignment-0-8-94/01`.
 
+## 2026-12-20 — `0.8.94` Realignment Loop Opened; Layer 0 Baseline Green (Lead Orchestrator)
+
+- **Role:** Lead Orchestrator (`/create-loop`, `/orchestrate`, `/create-plan`).
+- **HITL decisions:** serial main tree (no worktree); real GUI capture via `grim` for UI review; no mid-loop smoke gate (HITL-2 final acceptance only).
+- **Baseline at `ee620a885` (clean tree):** `./scripts/verify-targets.sh` → `OK: both targets compile with 0 warnings / 0 errors`; `pnpm --dir app build && lint:arch && test -- --run` → build OK, lint OK, 292/292. Root gate path is authoritative; ticket text still says `cd app/src-tauri` (stale after `285c392`).
+- **Loop artifacts:** `docs/plans/phase15/realignment-loop.md` + `realignment-loop-checklist.md` (`05c078c7b`). Scope = Phase One only; Phase Two (evals/hill climbing) opens a new loop after HITL.
+- **Batch A launched (Track 1: T1-01 + T1-02):** Backend Engineer session `ses_d6c1abd6cffeQz9Wbx7fEcXrYC`; whitelist logging/gateway/observability/error + `route_intercepted_invoke`; blacklist tests/benches/evals/frontend/docs. Adversarial check-in `aut_293e542b4001A3pLKgL4FTBkeP` every 30 min.
+- **Plan resolutions recorded:** `env_logger` is used by dev targets → move to `[dev-dependencies]`, not delete; Tauri IPC wrappers bypass `CommandGateway::dispatch` → middleware covers dispatch callers only (coverage limit logged, no reroute); dispatch signature unchanged (no caller-surface param).
+- **Batch A COMPLETE (`04277dad0`, `197e17648`):** JSONL file layer (thread IDs verified in output), console stderr unchanged; gateway timing/redaction middleware with 4 unit tests; `VoxIpcError::category()`; both `route_intercepted_invoke` remote rejections now structured `Network` errors. Gates: `verify-targets.sh` exit 0; runtime JSONL proof (14/14 lines parse, threadId present, `vox models list`); lib unit 260 pass / 3 fail = the pre-existing VAD set recorded 2026-12-16 (zero new). Print-macro grep: 2 pre-existing `#[test]`-only hits, lint-exempt.
+- **Batch B detailed and launched (T1-03):** serde tag `error_type`→`code` + 3 frontend files. Split from T1-04 after tracing: T1-04 changes provider event contract, actor, router, steps, and turn loop, so it gets its own gate (§11 of the loop plan).
+
 
