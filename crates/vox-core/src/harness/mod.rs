@@ -22,12 +22,14 @@ use crate::{
 };
 
 pub mod chassis;
+pub mod headless;
 pub mod r#loop;
 pub mod stages;
 pub mod steps;
 pub mod tools;
 
 pub use chassis::{Harness, LlmExecutionParams};
+pub use headless::{run_text_turn, SessionSelection, TextTurnOutcome};
 pub use r#loop::execute_turn;
 pub use stages::{
     budget::{ContextBudgetStage, ContextStatus},

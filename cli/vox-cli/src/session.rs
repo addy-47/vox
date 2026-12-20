@@ -6,13 +6,13 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use vox_core::{commands::gateway::CommandGateway, core::state::AppState};
 
-use crate::{boot::with_client_state, SessionFormat};
+use crate::{boot::with_client_state, ports::CliEventSink, SessionFormat};
 
 const SESSION_CONTEXT: &str = "vox session";
 
 /// Lists active (non-deleted) sessions, pinned first then newest.
 pub fn list(format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, |handle, state, _paths| {
+    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
         let sessions = match dispatch(handle, state, "get_sessions", &json!({})) {
             Ok(sessions) => sessions,
             Err(message) => return report_failure(&message),
@@ -27,7 +27,7 @@ pub fn list(format: SessionFormat) -> i32 {
 
 /// Prints one session's metadata and its finalized turns.
 pub fn show(id: i64, format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, |handle, state, _paths| {
+    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
         let sessions = match dispatch(handle, state, "get_sessions", &json!({})) {
             Ok(sessions) => sessions,
             Err(message) => return report_failure(&message),
@@ -49,7 +49,7 @@ pub fn show(id: i64, format: SessionFormat) -> i32 {
 
 /// Soft-deletes a session by default; `hard` permanently deletes it.
 pub fn delete(id: i64, hard: bool, format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, |handle, state, _paths| {
+    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
         let args = json!({ "session_id": id, "hard": hard });
         if let Err(message) = dispatch(handle, state, "delete_session", &args) {
             return report_failure(&message);

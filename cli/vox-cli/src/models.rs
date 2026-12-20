@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 use serde_json::json;
 use vox_core::{commands::gateway::CommandGateway, core::state::AppState};
 
-use crate::boot::with_client_state;
+use crate::{boot::with_client_state, ports::CliEventSink};
 
 /// Pull completion bound: model archives run to multiple GB on slow
 /// links; the poll gives up loudly past this instead of hanging forever.
@@ -15,7 +15,10 @@ const PULL_TIMEOUT_SECS: u64 = 900;
 const PULL_POLL_INTERVAL_SECS: u64 = 1;
 
 pub fn list() -> i32 {
-    with_client_state("vox models", |handle, state, paths| {
+    with_client_state(
+        "vox models",
+        Arc::new(CliEventSink::new(false)),
+        |handle, state, paths| {
         let payload = match handle.block_on(CommandGateway::dispatch(
             state,
             "get_model_catalog",
@@ -45,7 +48,10 @@ pub fn list() -> i32 {
 }
 
 pub fn pull(model_id: &str) -> i32 {
-    with_client_state("vox models", |handle, state, _paths| {
+    with_client_state(
+        "vox models",
+        Arc::new(CliEventSink::new(false)),
+        |handle, state, _paths| {
         if model_exists(handle, state, model_id) {
             anstream::println!("vox models: {model_id} already installed");
             return 0;

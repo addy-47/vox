@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use vox_core::{
     core::{
+        events::EventSink,
         runtime::{BootOverride, HostMode, RuntimeProfile, VoxPorts, VoxRuntime},
         state::AppState,
     },
@@ -12,14 +13,18 @@ use vox_core::{
 };
 
 use crate::{
-    ports::{CliAlertSink, CliEventSink, CliHotkeyDriver},
+    ports::{CliAlertSink, CliHotkeyDriver},
     resolve_paths,
 };
 
 /// Boots Client+HeadlessTextAgent on a throwaway multi-thread runtime,
 /// runs the closure against its state, then shuts the runtime down.
 /// `context` prefixes boot diagnostics (for example `vox models`).
-pub(crate) fn with_client_state<F>(context: &str, action: F) -> i32
+pub(crate) fn with_client_state<F>(
+    context: &str,
+    event_sink: Arc<dyn EventSink>,
+    action: F,
+) -> i32
 where
     F: FnOnce(&tokio::runtime::Handle, &Arc<AppState>, &Arc<VoxPaths>) -> i32,
 {
@@ -36,7 +41,7 @@ where
     };
     let handle = runtime.handle().clone();
     let ports = VoxPorts {
-        event_sink: Arc::new(CliEventSink::new(false)),
+        event_sink,
         alert_sink: Arc::new(CliAlertSink::new(Arc::clone(&paths))),
         hotkey_driver: Arc::new(CliHotkeyDriver::new()),
         runtime_handle: handle.clone(),

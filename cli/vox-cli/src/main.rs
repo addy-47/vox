@@ -6,6 +6,7 @@ mod boot;
 mod client;
 mod models;
 mod ports;
+mod run;
 mod serve;
 mod service;
 mod session;
@@ -43,6 +44,8 @@ enum Command {
         #[command(subcommand)]
         action: ModelsAction,
     },
+    /// Execute one headless agent turn.
+    Run(RunArgs),
     /// List, show, or delete persisted sessions.
     Session {
         /// Output format.
@@ -93,6 +96,36 @@ enum SessionAction {
         #[arg(long)]
         hard: bool,
     },
+}
+
+#[derive(Clone, Debug, clap::Args)]
+pub struct RunArgs {
+    /// Continue the most recently updated session.
+    #[arg(short = 'c', long = "continue")]
+    pub continue_session: bool,
+    /// Run in an explicit session id.
+    #[arg(short = 's', long = "session")]
+    pub session: Option<i64>,
+    /// Ephemeral model override for this run (never persisted).
+    #[arg(short = 'm', long = "model")]
+    pub model: Option<String>,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = RunFormat::Text)]
+    pub format: RunFormat,
+    /// Never prompt; skip `ask_user` questions immediately.
+    #[arg(long = "non-interactive")]
+    pub non_interactive: bool,
+    /// Prompt text. Omitted reads piped stdin.
+    #[arg(trailing_var_arg = true)]
+    pub message: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum RunFormat {
+    #[default]
+    Text,
+    Json,
+    StreamJson,
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -182,6 +215,7 @@ fn main() -> ExitCode {
         Some(Command::Models {
             action: ModelsAction::Pull { model_id },
         }) => models::pull(&model_id),
+        Some(Command::Run(args)) => run::run(&args),
         Some(Command::Session { format, action }) => match action {
             SessionAction::List => session::list(format),
             SessionAction::Show { id } => session::show(id, format),
