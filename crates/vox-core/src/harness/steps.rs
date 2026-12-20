@@ -713,26 +713,44 @@ pub async fn step6_execute_tool_batch(
         }
     }
 
-    let completion_tokens =
-        ContextBudgetStage::estimate_step_completion_tokens(preamble_text, thinking_text, &calls);
+    let provider_usage = {
+        let mut accumulator = ctx.stream_handles.accumulator.lock();
+        accumulator.provider_usage.take()
+    };
 
-    let prompt_tokens = {
-        let guard = ctx.harness_arc.lock();
-        guard
-            .as_ref()
-            .and_then(|h| {
-                let filter = ToolFilter {
-                    mode: PipelineMode::Modular,
-                    title_is_unset: !h.title_set,
-                    memory_retrieval_enabled: h.memory_retrieval_enabled,
-                    web_search_enabled: h.web_search_enabled,
-                };
-                let active_tools = h.tool_registry.active_definitions(&filter);
-                h.budget.as_ref().map(|b| {
-                    b.estimate_step_prompt_tokens(h.history.messages(), Some(&active_tools))
-                })
-            })
-            .unwrap_or(0)
+    // Prefer provider-reported counts. Estimates are used only when the
+    // provider sent none, so the two sources are never mixed.
+    let (prompt_tokens, completion_tokens, token_source) = match provider_usage {
+        Some(usage) => (usage.prompt_tokens, usage.completion_tokens, "provider"),
+        None => {
+            let completion_tokens = ContextBudgetStage::estimate_step_completion_tokens(
+                preamble_text,
+                thinking_text,
+                &calls,
+            );
+            let prompt_tokens = {
+                let guard = ctx.harness_arc.lock();
+                guard
+                    .as_ref()
+                    .and_then(|h| {
+                        let filter = ToolFilter {
+                            mode: PipelineMode::Modular,
+                            title_is_unset: !h.title_set,
+                            memory_retrieval_enabled: h.memory_retrieval_enabled,
+                            web_search_enabled: h.web_search_enabled,
+                        };
+                        let active_tools = h.tool_registry.active_definitions(&filter);
+                        h.budget.as_ref().map(|b| {
+                            b.estimate_step_prompt_tokens(
+                                h.history.messages(),
+                                Some(&active_tools),
+                            )
+                        })
+                    })
+                    .unwrap_or(0)
+            };
+            (prompt_tokens, completion_tokens, "estimate")
+        }
     };
 
     // Always commit tool step to history, even if cancelled mid-batch
@@ -752,13 +770,14 @@ pub async fn step6_execute_tool_batch(
     let step_duration_ms = step_start.elapsed().as_millis() as u64;
 
     log::info!(
-        "[StepAudit] session_id={} turn_id={} step_index={} duration_ms={} prompt_tokens={} completion_tokens={} tool_count={} guardrail_strike={}",
+        "[StepAudit] session_id={} turn_id={} step_index={} duration_ms={} prompt_tokens={} completion_tokens={} token_source={} tool_count={} guardrail_strike={}",
         ctx.session_id,
         turn_id,
         step_index,
         step_duration_ms,
         prompt_tokens,
         completion_tokens,
+        token_source,
         outcomes.len(),
         strike_count
     );

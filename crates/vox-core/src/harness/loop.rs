@@ -6,6 +6,7 @@ use std::sync::{
 use parking_lot::Mutex;
 use tokio::spawn as spawn_task;
 use tokio_util::sync::CancellationToken;
+use tracing::{info_span, Instrument};
 
 use crate::harness::{
     chassis::Harness,
@@ -31,7 +32,33 @@ pub async fn execute_turn(
     harness_arc: &Arc<Mutex<Option<Harness>>>,
     req: TurnExecutionRequest,
 ) -> TurnOutcome {
+    let session_id = resolve_session_id(harness_arc, &req);
     let turn_id = req.turn_id;
+    let span = info_span!("assistant_turn", session_id, turn_id);
+    execute_turn_inner(harness_arc, req, session_id, turn_id)
+        .instrument(span)
+        .await
+}
+
+/// Resolves the session id used by turn logs and the turn span.
+fn resolve_session_id(
+    harness_arc: &Arc<Mutex<Option<Harness>>>,
+    req: &TurnExecutionRequest,
+) -> i64 {
+    let guard = harness_arc.lock();
+    guard
+        .as_ref()
+        .and_then(|h| h.session_id())
+        .unwrap_or_else(|| req.app_state.conversation_id.load(Relaxed) as i64)
+}
+
+/// Runs one turn inside the `assistant_turn` span.
+async fn execute_turn_inner(
+    harness_arc: &Arc<Mutex<Option<Harness>>>,
+    req: TurnExecutionRequest,
+    session_id: i64,
+    turn_id: u32,
+) -> TurnOutcome {
     log::info!(
         "[Harness::Loop] Turn {} started: session={} query_len={}",
         turn_id,
@@ -54,7 +81,7 @@ pub async fn execute_turn(
     }
 
     // === STEP 4 -> STEP 6: Reentrant Cognitive Generation & Tool Loop ===
-    run_cognitive_loop(harness_arc, req, stream_stage, turn_id).await
+    run_cognitive_loop(harness_arc, req, stream_stage, turn_id, session_id).await
 }
 
 /// Orchestrates Step 4 (Assembly), Step 5 (Dispatch), and Step 6 (Reentrant Loop).
@@ -63,6 +90,7 @@ async fn run_cognitive_loop(
     req: TurnExecutionRequest,
     stream_stage: StreamRoutingStage,
     turn_id: u32,
+    session_id: i64,
 ) -> TurnOutcome {
     let Some(ref pipeline_tx) = req.pipeline_tx else {
         return step7_handle_error(
@@ -95,13 +123,6 @@ async fn run_cognitive_loop(
         turn_metrics: Arc::clone(&req.app_state.turn_metrics),
     };
 
-    let session_id = {
-        let guard = harness_arc.lock();
-        guard
-            .as_ref()
-            .and_then(|h| h.session_id())
-            .unwrap_or_else(|| req.app_state.conversation_id.load(Relaxed) as i64)
-    };
     let (loop_ctx, supports_tools) = match TurnLoopContext::new(
         harness_arc,
         &req,

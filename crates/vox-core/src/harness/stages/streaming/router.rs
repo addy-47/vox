@@ -148,6 +148,7 @@ impl StreamRoutingStage {
         let mut last_activity = std::time::Instant::now();
         let mut pending_token_ipc = String::new();
         let mut pending_token_since: Option<std::time::Instant> = None;
+        handles.accumulator.lock().provider_usage = None;
 
         loop {
             if let Some(current) = self.superseded_turn(handles) {
@@ -285,6 +286,15 @@ impl StreamRoutingStage {
                         tool_calls_batch.len() + 1
                     );
                     tool_calls_batch.push(call);
+                }
+                LlmResponse::Usage(usage) => {
+                    log::debug!(
+                        "[Harness::Stream] Provider usage received (turn {}, prompt {}, completion {})",
+                        handles.turn_id,
+                        usage.prompt_tokens,
+                        usage.completion_tokens
+                    );
+                    handles.accumulator.lock().provider_usage = Some(usage);
                 }
                 LlmResponse::Finished => {
                     saw_finished = true;

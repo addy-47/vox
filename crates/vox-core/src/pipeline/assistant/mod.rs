@@ -24,7 +24,7 @@ use crate::{
     },
     harness::stages::{speech::dispatch_tts_response, streaming::ClauseChunker},
     pipeline::{router::RoutingContext, target_window, transition},
-    services::audio::aec::AecCommand,
+    services::{audio::aec::AecCommand, llm::TokenUsage},
 };
 
 /// Canonical turn-level textual accumulator and TTS clause chunker.
@@ -42,6 +42,8 @@ pub struct TurnAccumulator {
     pub awaiting_continuation: bool,
     /// Physical speech segment bound at Stage 1, used for utterance-based late-final detection.
     pub bound_utterance_id: Option<u32>,
+    /// Last provider-reported usage for the active stream pass.
+    pub provider_usage: Option<TokenUsage>,
     next_clause_seq: u32,
 }
 
@@ -61,6 +63,7 @@ impl TurnAccumulator {
             continuation_prefix: String::new(),
             awaiting_continuation: false,
             bound_utterance_id: None,
+            provider_usage: None,
             next_clause_seq: 0,
         }
     }
@@ -73,6 +76,7 @@ impl TurnAccumulator {
         self.continuation_prefix.clear();
         self.awaiting_continuation = false;
         self.bound_utterance_id = None;
+        self.provider_usage = None;
         self.next_clause_seq = 0;
     }
 
