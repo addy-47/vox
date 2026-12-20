@@ -1,0 +1,257 @@
+# Phase 15B — `0.8.94` Realignment Loop (Phase One)
+
+> Tool: `/create-loop`. This is the loop skeleton plus the detail for the active
+> phase only. Later layers stay coarse on purpose. Runtime steering:
+> `/orchestrate`. Specs are the source of truth at every gate.
+
+## 0. Overall Goal
+
+Resolve the 10 tickets across three tracks:
+
+- **Track 1 (Observability):** JSON file logging, gateway observability
+  middleware, IPC error envelope alignment, real LLM token usage + turn spans.
+- **Track 2 (CLI v1.1):** `vox run`, `vox session`.
+- **Track 3 (Harness realignment + UI):** tool pruning + `bash` contract,
+  skill catalog + `load_skill`, disk-only artifacts + TTS link stripping,
+  enriched wakeups + `ask_user` / timeline polish.
+
+Every gate stays green. At least two independent sub-agents run
+`/review-ui` themselves. The orchestrator also captures the real GUI and
+reviews screenshots. The loop ends at HITL-2, where the user tests basic
+functionality through the UI.
+
+**Phase Two (evals, hill climbing, full UI optimization) is out of scope.**
+It opens as a new loop after HITL-2 approval.
+
+## 1. Scope Boundary (strict)
+
+- **In:** the 10 tickets listed in the user brief, and only the spec rules
+  they name.
+- **Out:** Phase Two evals and harness scoring; UI redesign beyond review
+  findings; `vox serve --tray`, `vox pair`, `vox tui`, `vox mcp`;
+  `backlog.md` §6 (remote gateway parity) and §8 (gateway arg
+  normalization); any v2.0 live-session verbs.
+
+## 2. HITL Decisions (2026-12-20)
+
+| Decision | Choice |
+| :--- | :--- |
+| Topology | Everything serial in the main tree. No worktree. Order: Track 1 → Track 2 → Track 3. |
+| GUI capture | Real Tauri GUI + `grim` (installed during execution). Headless Chrome only for `/review-ui` scripts that already use it. |
+| Mid-loop smoke gate | None. HITL-2 is the only gate after HITL-1. |
+| Track 1/3 dependency | Serialized. They share `harness/**`, `commands/gateway.rs`, `core/events.rs`, `core/state.rs`. |
+
+Baseline at HITL-1 (HEAD `ee620a885`, clean tree):
+
+- `./scripts/verify-targets.sh` → `OK: both targets compile with 0 warnings / 0 errors.`
+- `pnpm --dir app build && pnpm --dir app lint:arch && pnpm --dir app test -- --run`
+  → build OK, lint-arch OK, 292/292 tests pass.
+
+The ticket text says `cd app/src-tauri && ./scripts/verify-targets.sh`.
+That path is stale after `285c392`; the root `./scripts/verify-targets.sh`
+is the gate.
+
+## 3. Correctness Directive
+
+Correctness beats speed. No compatibility shims, no duplicate seams, no
+"temporary" architecture that survives a batch. Each batch ends green on
+its stated gate before the next starts. Spec drift is a stop condition,
+not a silent adaptation. A sub-agent that cannot meet its gate reports the
+blocker; it never weakens the gate.
+
+## 4. Complexity Assessment
+
+- 10 tickets, three tracks, one shared workspace.
+- 6 persistent sub-agent roles plus 3 clean-room reviewers.
+- Long run (multiple `--release` gates). Scheduled check-ins every 30
+  minutes while implementation runs.
+- UI review needs a running GUI and browser scripts, not just unit tests.
+- Skeleton depth: full (6 layers, 2 HITL gates).
+
+## 5. Layers
+
+### Layer 0 — Recon & Contract Lock
+**Goal:** Freeze the baseline and lock file ownership.
+
+- Phase 0.1 — Baseline gate. **Done:** verify-targets OK; frontend
+  build/lint/test 292/292 at `ee620a885`.
+- Phase 0.2 — Ownership matrix + this plan/checklist. Type: research.
+
+### Layer 1 — Track 1: Observability
+**Goal:** Land tickets 01–04 in `vox-core`, the shell, and the frontend
+error surface.
+
+- Phase 1.1 — Batch A: T1-01 + T1-02. **Detailed below.**
+- Phase 1.2 — Batch B: T1-03 + T1-04. Coarse until 1.1 lands.
+- Phase 1.3 — Track 1 evidence: `verify-targets.sh`; `ipc_command_registration`,
+  `remote_security`, `harness_loop`; JSONL boot proof; redaction proof.
+- **SG1:** Test Engineer. Fail → repeat the owning batch.
+
+### Layer 2 — Track 2: CLI v1.1
+**Goal:** Land `vox run` and `vox session` in `cli/vox-cli`.
+
+- Phase 2.1 — T2-01 `vox run`.
+- Phase 2.2 — T2-02 `vox session`.
+- Phase 2.3 — Merge evidence: `verify-targets.sh`, `cli_e2e_test` once.
+- **SG2:** Test Engineer. Fail → repeat the owning ticket phase.
+
+### Layer 3 — Track 3: Harness Realignment & UI
+**Goal:** Land tickets 01–04 and reach `0.8.94`.
+
+- Phase 3.1 — T3-01 prune tools, `bash` contract, async titling.
+- Phase 3.2 — T3-02 skill catalog, `workspace_root`, `load_skill`.
+- Phase 3.3 — T3-03 disk artifacts, link interception, TTS stripping.
+- Phase 3.4 — T3-04 enriched wakeups, `ask_user` / timeline polish.
+- Phase 3.5 — Version bump + full frontend suite.
+- Phase 3.6 — Track 3 evidence: `verify-targets.sh`; `harness_loop`,
+  `database_persistence_boundary`, `remote_security`.
+- **SG3:** Test Engineer. Fail → repeat the owning ticket phase.
+
+### Layer 4 — UI Deep Review & Fix Loop
+**Goal:** Two independent UI reviews plus the orchestrator visual pass.
+
+- Phase 4.1 — Capture harness: install `grim`, build and launch the GUI,
+  seed data, script inputs, capture screenshots.
+- Phase 4.2 — UI Reviewer A runs `/review-ui` (clean-room, contract focus).
+- Phase 4.3 — UI Reviewer B runs `/review-ui` independently (clean-room,
+  `AskUserDrawer` / `ActivityTimeline` / artifacts / perf focus).
+- Phase 4.4 — Triage + fix batch.
+- Phase 4.5 — Re-review in the same persistent reviewer threads.
+- **SG4:** Reviewer A and Reviewer B both PASS. Fail → repeat 4.4.
+
+### Layer 5 — Phase One Acceptance
+**Goal:** Prove the whole thing, then hand it to the user.
+
+- Phase 5.1 — Clean-room backend review of the full diff.
+- Phase 5.2 — Full verification: `verify-targets.sh`, `scripts/test.sh`
+  tier `all`, frontend build/lint/test.
+- Phase 5.3 — Close-out: work log, checklists, version bump commit bundle.
+- **SG5:** Backend Reviewer PASS.
+- **HITL-2:** User tests the UI. Approval closes Phase One.
+
+## 6. Sub-Agents (persistent identities)
+
+| Name | Persists across | Grades against | Must report |
+| :--- | :--- | :--- | :--- |
+| Backend Engineer (Core/Harness) | Layers 1 & 3 | specs, plan, backend rules | Diff, gate output, deviations, unverified items |
+| Backend Engineer (CLI) | Layer 2 | `cli-spec.md` v1.1 | Diff, e2e output, deviations |
+| Frontend Engineer | Layers 3 & 4 | `DESIGN.md`, `/impeccable`, frontend rules | Diff, script results, UX trade-offs |
+| Test Engineer | Layers 1–3, 5 | `/create-test`, testing style guide | Per-binary pass/fail, root causes, no weakened assertions |
+| UI Reviewer A | Layer 4 rounds | `/review-ui`, `DESIGN.md`, `/impeccable` | Full tiered report + Backend Asks |
+| UI Reviewer B | Layer 4 rounds | Same, different focus | Full tiered report + screenshots |
+| Backend Reviewer | Layer 5 | `/review`, specs, rules | PASS/FAIL + blocking findings |
+
+Implementation agents never write tests. The Test Engineer never edits
+`src/**`. Reviewers never fix code.
+
+## 7. Gates
+
+| Gate | Owner | Pass condition | On fail |
+| :--- | :--- | :--- | :--- |
+| SG1 | Test Engineer | Track 1 named binaries green; JSONL + redaction proof | Repeat 1.1/1.2 |
+| SG2 | Test Engineer | `cli_e2e_test` green | Repeat 2.1/2.2 |
+| SG3 | Test Engineer | Track 3 seams + frontend suite green | Repeat owning ticket |
+| SG4 | UI Reviewer A + B | Both PASS; no unresolved 🔴 or unsigned T3 | Repeat 4.4 |
+| SG5 | Backend Reviewer | PASS, no blockers | Repeat owning track phase |
+
+Gates never approve scope. They approve only their named condition.
+
+## 8. Scheduled Check-Ins
+
+Every 30 minutes while Layers 1–3 run. Cancel at SG3. Adversarial prompt:
+"Did every ticket get a real compile/test, or is a gate assumed green? Is
+the current batch coasting on vague scope? Has any agent repeated a failed
+attempt without a new hypothesis? Is a cargo command running twice at
+once?" Check-ins never approve.
+
+---
+
+## 9. Layer 1 Phase 1 Detail — Batch A (T1-01 + T1-02)
+
+### 9.1 Target end-state
+
+- The daily rolling file log emits one valid JSON object per line, with
+  timestamp, level, target, thread ID, message, and span fields. The
+  console layer still writes ANSI text to `stderr`.
+- `env_logger` is no longer a normal dependency of `vox-core`. It stays
+  available to dev targets that use it.
+- Every `CommandGateway::dispatch` call logs command, duration, outcome,
+  and redacted args. High-frequency read-only commands log at `debug`.
+- Remote-forward rejection paths in the shell reject with a structured
+  `VoxIpcError`.
+
+### 9.2 Grill resolutions
+
+1. **Stale gate path.** Use root `./scripts/verify-targets.sh`. Ticket text
+   is stale. Do not edit the ticket; record it in the work log.
+2. **`env_logger` is not unused.** `rg` finds real users in
+   `crates/vox-core/tests/e2e_voice_pipeline_test.rs`,
+   `crates/vox-core/benches/pipeline_bench.rs`, and
+   `crates/vox-core/evals/agentic-tool/main.rs`. It is declared under
+   `[dependencies]`. Resolution: move it to `[dev-dependencies]`, do not
+   delete it. Deleting it breaks those targets.
+3. **Tauri IPC does not pass through `dispatch`.** Shell `#[tauri::command]`
+   wrappers call domain functions directly (example:
+   `ipc/pipeline.rs:29` → `vox_core::commands::pipeline::start_session`).
+   Only `vox.sock` (`core/control.rs:287`), the remote gateway
+   (`services/remote/control/gateway.rs:66`), and `vox-cli` (`models.rs`)
+   call `CommandGateway::dispatch`. Routing all Tauri commands through the
+   gateway is a large architectural change and a non-goal here.
+   **Decision:** the middleware covers every `dispatch` caller. The Tauri
+   wrapper surface remains unlogged at the gateway layer. This coverage
+   limit is recorded in the work log, not hidden.
+4. **Caller surface.** Keep the `dispatch` signature unchanged. The ticket
+   says "when available"; it is not available without touching every
+   caller and test. YAGNI. Revisit if a real need appears.
+5. **High-frequency commands.** Explicit const list, not a prefix
+   heuristic: `get_runtime_snapshot`, `get_settings`, `get_active_tasks_count`,
+   `list_tasks`, `get_sessions`, `get_turns`, `get_session_timeline`.
+   Unit-tested.
+6. **Redaction.** Recursive JSON walk. Redact a value when its key
+   (lowercased) contains any of: `api_key`, `apikey`, `token`, `secret`,
+   `password`, `authorization`, `credential`. Also redact all values under a
+   `cloud_keys` object. Replacement string is a fixed marker, never a
+   prefix of the secret.
+7. **JSON feature.** Workspace `tracing-subscriber` gains the `json`
+   feature. The installed 0.3 API is checked before writing (thread IDs in
+   JSON output must be proven, not assumed).
+8. **File naming.** Keep the existing `vox.log` rolling prefix. The spec's
+   `*.jsonl` wording describes content format; renaming is out of ticket
+   scope.
+
+### 9.3 Blast radius and batching
+
+Shared surface: logging initialization and the gateway dispatch entry
+point. Both tickets touch observability, so they ship as one batch with
+one compile gate. Each ticket still gets its own commit.
+
+**Batch A:** depends on Layer 0 baseline.
+
+- Expected build state: green throughout. The two changes are independent
+  and small.
+- Done means:
+  - `./scripts/verify-targets.sh` exit 0.
+  - A real `vox-cli` invocation with `VOX_HOME` in a temp dir writes
+    parseable JSONL with a thread ID.
+  - A dispatch with a fake secret logs the redaction marker, not the
+    secret.
+  - `rg 'println!|eprintln!' crates/vox-core/src` = 0.
+  - Redaction and high-frequency classification unit tests pass.
+
+### 9.4 Risks / inferred
+
+- JSON thread-ID support is version-dependent. Prove with the installed
+  crate source or a runtime sample.
+- `tracing-subscriber` `json` feature changes the dependency graph
+  (`serde_json` is already present). Lockfile may change.
+- The Tauri wrapper coverage gap (item 3) needs a work-log entry and a
+  reviewer note.
+- The shell rejection mapping uses `VoxIpcError::Network` for `LinkError`;
+  precise category mapping is deferred to the remote-parity backlog item.
+
+### 9.5 Requirement coverage
+
+- T1-01: all checklist items land in Batch A. `env_logger` removal is
+  re-read as "remove from the normal dependency set".
+- T1-02: all checklist items land in Batch A except the Tauri surface
+  breadth, which is resolved as a recorded coverage limit (item 3).
