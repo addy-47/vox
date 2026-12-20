@@ -73,3 +73,29 @@ Depends on: Batch B (JSON logging from Batch A).
 - [x] Gates: `./scripts/verify-targets.sh` exit 0; `harness_loop_test` whole
       binary once; new unit test once.
 - [x] Commits: usage plumbing, then harness preference + span.
+
+## Batch D (Layer 2 Phase 1) — T2-02: `vox session`
+
+Depends on: Track 1 closed.
+
+- [ ] `cli/vox-cli/src/main.rs`: `Session` subcommand
+      (`list`, `show { id }`, `delete { id, hard }`) + `--format text|json`.
+- [ ] `cli/vox-cli/src/session.rs` (new): gateway dispatch to `get_sessions`,
+      `get_turns` (+ timeline only if needed), `delete_session`.
+- [ ] Shared `with_client_state` boot helper extracted from `models.rs`
+      into a shared CLI module (move only, no duplication).
+- [ ] `stdout` clean (RULE-CLI-02); errors on `stderr`; exit `0`/`1`/`2`.
+- [ ] Gate: `./scripts/verify-targets.sh` exit 0 + manual temp-`VOX_HOME`
+      run proving list/show/soft-delete/hard-delete output and codes.
+- [ ] Test relay (Test Engineer): extend `cli_e2e_test`.
+
+## Batch E (Layer 2 Phase 2) — T2-01: `vox run` (coarse)
+
+Depends on: Batch D.
+
+- [ ] Core headless turn entry point (resolve the traced gap; no harness
+      wiring duplicated in the CLI).
+- [ ] `vox run` flags, piped stdin, TTY exit `2`, formats,
+      `--non-interactive` `ask_user` skip.
+- [ ] Test relay (Test Engineer): extend `cli_e2e_test` with a deterministic
+      fake provider.

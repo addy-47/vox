@@ -372,3 +372,64 @@ already aligned (`RULE-IPC-04`). No compatibility alias.
 - The model-id accessor must not duplicate model resolution.
 - The span must not be entered manually across awaits.
 
+---
+
+## 12. Layer 2 Phase 1 Detail — Batch D (T2-02 `vox session`)
+
+### 12.1 Target end-state
+
+`vox session list|show|delete` works in `cli/vox-cli`. It boots Client
+`HeadlessTextAgent` (same pattern as `vox models`, C0 ruling b), prints primary
+output on `stdout` (text table or `--format json`), errors on `stderr`, and
+exits `0`/`1`/`2`. Soft delete by default; `--hard` keeps existing core cascade
+and artifact-dir purge behavior.
+
+### 12.2 Grill resolutions (traced)
+
+1. The gateway is the only domain entry (RULE-ARCH-08). Commands:
+   `get_sessions {projectId?}`, `get_turns {sessionId}`,
+   `get_session_timeline {sessionId}`, `delete_session {sessionId, hard?}`.
+   The CLI calls the gateway directly, so it uses the gateway's snake_case arg
+   keys, exactly like `models.rs` (`model_id`).
+2. `models.rs` owns `with_client_state` privately. It now has two consumers →
+   move it to a shared CLI module. Do not duplicate boot code (ZBC, CSG-05).
+3. `session show` prints session metadata + turns. Use the timeline only if the
+   turn list lacks the needed fields. Trace first; never double-fetch.
+4. `--format` defaults to text. `json` prints one machine-readable object on
+   `stdout`. Logs stay off `stdout` (RULE-CLI-02).
+5. Exit codes: `0` success, `1` runtime/DB failure, `2` clap usage (automatic).
+6. Session CRUD needs no models. No model gate.
+
+### 12.3 Blast radius
+
+- `cli/vox-cli/src/main.rs`: `Session` subcommand + format enum.
+- `cli/vox-cli/src/session.rs` (new): list/show/delete.
+- `cli/vox-cli/src/models.rs`: extract the shared boot helper (move only).
+- `cli/vox-cli/src/client.rs` or a new `boot.rs`: shared `with_client_state`.
+- Tests: Test Engineer extends `cli_e2e_test` in a relay. The Backend Engineer
+  must not edit tests.
+
+Expected build state: green throughout.
+
+### 12.4 Done means
+
+- `./scripts/verify-targets.sh` exit 0.
+- Manual run against a temp `VOX_HOME`: create a session through the gateway,
+  then `list`, `show`, soft `delete`, `--hard` delete; correct output and exit
+  codes.
+- No incremental cargo loops.
+
+---
+
+## 13. Layer 2 Phase 2 Detail — Batch E (T2-01 `vox run`, coarse)
+
+- **Gap found during scoping:** `HeadlessTextAgent` has no production path to
+  execute a harness turn. `TurnExecutionRequest` is only constructed inside
+  `pipeline/assistant/transcript.rs`, and `submit_text_input` requires the
+  router, which the headless profile does not start.
+- **Resolution direction:** add the narrowest core entry point for a headless
+  text turn (core owns provider, LLM actor, and harness mount), then let the CLI
+  consume events and handle `ask_user` on `stderr`/`stdin`. Never duplicate
+  harness wiring in `vox-cli`.
+- Detailed only after Batch D lands.
+
