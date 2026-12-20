@@ -13,10 +13,10 @@ use crate::{
     core::{
         error::{PipelineError, PipelineImpact},
         events::{
-            ActivityEnvelope, ActivityKind, EventSink, InteractionOwner, IpcEvent, PipelineMode,
-            VoxEvent, ACTIVITY_COMPACTION,
+            ActivityEnvelope, ActivityKind, EventSink, InteractionOwner, PipelineMode, VoxEvent,
+            ACTIVITY_COMPACTION,
         },
-        state::{AppState, AppWindow, InteractionState},
+        state::{AppState, InteractionState},
     },
     harness::{
         chassis::Harness,
@@ -286,7 +286,6 @@ pub async fn step3_check_and_run_loop_budget(
                 let tools = if allow_tools && harness.supports_tools {
                     let filter = ToolFilter {
                         mode: PipelineMode::Modular,
-                        title_is_unset: !harness.title_set,
                         memory_retrieval_enabled: harness.memory_retrieval_enabled,
                         web_search_enabled: harness.web_search_enabled,
                     };
@@ -491,16 +490,14 @@ pub fn step4_assemble_request(
     let tools = if harness.supports_tools && allow_tools {
         let filter = ToolFilter {
             mode: PipelineMode::Modular,
-            title_is_unset: !harness.title_set,
             memory_retrieval_enabled: harness.memory_retrieval_enabled,
             web_search_enabled: harness.web_search_enabled,
         };
         let active = harness.tool_registry.active_definitions(&filter);
         if active.is_empty() {
             log::info!(
-                "[Harness::Assemble] Turn {}: tools omitted (none active; title_set={}, memory_enabled={}, web_search_enabled={})",
+                "[Harness::Assemble] Turn {}: tools omitted (none active; memory_enabled={}, web_search_enabled={})",
                 turn_id,
-                !filter.title_is_unset,
                 filter.memory_retrieval_enabled,
                 filter.web_search_enabled
             );
@@ -610,7 +607,6 @@ pub async fn step6_execute_tool_batch(
             if let Some(ref budget) = harness.budget {
                 let filter = ToolFilter {
                     mode: PipelineMode::Modular,
-                    title_is_unset: !harness.title_set,
                     memory_retrieval_enabled: harness.memory_retrieval_enabled,
                     web_search_enabled: harness.web_search_enabled,
                 };
@@ -624,21 +620,6 @@ pub async fn step6_execute_tool_batch(
         }
     };
 
-    let (auto_promote, foreground_hard) = {
-        let guard = ctx.harness_arc.lock();
-        if let Some(ref harness) = *guard {
-            (
-                harness.auto_promote_timeout,
-                harness.foreground_hard_timeout,
-            )
-        } else {
-            (
-                crate::harness::chassis::HARNESS_AUTO_PROMOTE_TIMEOUT,
-                crate::harness::chassis::HARNESS_FOREGROUND_HARD_TIMEOUT,
-            )
-        }
-    };
-
     let step_id = uuid::Uuid::new_v4().to_string();
 
     let tool_ctx = ToolExecutionContext::new(
@@ -646,11 +627,9 @@ pub async fn step6_execute_tool_batch(
         ctx.session_id,
         turn_id,
         ctx.req.cancel.clone(),
-        make_sessions_changed_callback(&ctx.req.emitter),
     )
     .with_step(step_id.clone(), step_index as u32)
     .with_observation_budget(max_observation_tokens)
-    .with_promotion_timeouts(auto_promote, foreground_hard)
     .with_emitter(ctx.req.emitter.clone());
 
     let non_terminal = if let Some(first_call) = calls.first() {
@@ -703,16 +682,6 @@ pub async fn step6_execute_tool_batch(
         }
     }
 
-    // Flip title_set flag on successful set_title execution
-    for outcome in &outcomes {
-        if outcome.tool_name == "set_title" && !outcome.is_error {
-            let mut guard = ctx.harness_arc.lock();
-            if let Some(ref mut harness) = *guard {
-                harness.title_set = true;
-            }
-        }
-    }
-
     let provider_usage = {
         let mut accumulator = ctx.stream_handles.accumulator.lock();
         accumulator.provider_usage.take()
@@ -735,16 +704,12 @@ pub async fn step6_execute_tool_batch(
                     .and_then(|h| {
                         let filter = ToolFilter {
                             mode: PipelineMode::Modular,
-                            title_is_unset: !h.title_set,
                             memory_retrieval_enabled: h.memory_retrieval_enabled,
                             web_search_enabled: h.web_search_enabled,
                         };
                         let active_tools = h.tool_registry.active_definitions(&filter);
                         h.budget.as_ref().map(|b| {
-                            b.estimate_step_prompt_tokens(
-                                h.history.messages(),
-                                Some(&active_tools),
-                            )
+                            b.estimate_step_prompt_tokens(h.history.messages(), Some(&active_tools))
                         })
                     })
                     .unwrap_or(0)
@@ -856,19 +821,6 @@ pub async fn step6_await_and_drain_inbox(
     } else {
         Ok(Vec::new())
     }
-}
-
-fn make_sessions_changed_callback(
-    emitter: &Arc<dyn EventSink>,
-) -> Option<Arc<dyn Fn() + Send + Sync>> {
-    let emitter_clone = Arc::clone(emitter);
-    Some(Arc::new(move || {
-        if let Err(e) = emitter_clone.emit_to(AppWindow::Main, IpcEvent::SessionsChanged) {
-            log::warn!("[Harness::Tools] Failed to emit SessionsChanged IPC: {}", e);
-        } else {
-            log::info!("[Harness::Tools] Emitted SessionsChanged IPC");
-        }
-    }) as Arc<dyn Fn() + Send + Sync>)
 }
 
 // =========================================================================

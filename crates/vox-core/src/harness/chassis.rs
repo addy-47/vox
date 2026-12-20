@@ -1,7 +1,4 @@
-use std::{
-    sync::{mpsc, Arc},
-    time::Duration,
-};
+use std::sync::{mpsc, Arc};
 
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -29,16 +26,13 @@ use crate::{
     },
     persistence::TurnRow,
     services::{
-        llm::{actor::LlmCommand, CanonicalToolCall, GenerationOptions, ReasoningMode},
+        llm::{
+            actor::LlmCommand, CanonicalToolCall, GenerationOptions, LlmRuntimeTarget,
+            ReasoningMode,
+        },
         memory::compaction::CompactionResult,
     },
 };
-
-/// Time to await tool completion synchronously before auto-promoting to background.
-pub const HARNESS_AUTO_PROMOTE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Hard safety ceiling for foreground execution when run_in_background is false.
-pub const HARNESS_FOREGROUND_HARD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The session-scoped conversational orchestrator and stage chassis.
 pub struct Harness {
@@ -64,8 +58,7 @@ pub struct Harness {
     pub(crate) guardrails_state: TurnGuardrailsState,
     pub(crate) inbox: Arc<StepInbox>,
     pub(crate) pending_user_query: Option<(u32, String)>,
-    pub auto_promote_timeout: Duration,
-    pub foreground_hard_timeout: Duration,
+    pub(crate) runtime_target: LlmRuntimeTarget,
 }
 
 /// Dynamic per-model execution parameters for interactive agent turns.
@@ -105,6 +98,7 @@ impl Harness {
     ) -> Self {
         let ctx_window = params.context_window;
         let max_share = settings.memory.max_context_share;
+        let runtime_target = settings.llm.runtime_target(Some(&settings.providers.llm));
 
         let mut prompt_stage = PromptBuilderStage::new(base_prompt, ctx_window, max_share);
         prompt_stage.set_personal_memory(personal_memory);
@@ -150,8 +144,7 @@ impl Harness {
             guardrails_state: TurnGuardrailsState::default(),
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
-            auto_promote_timeout: HARNESS_AUTO_PROMOTE_TIMEOUT,
-            foreground_hard_timeout: HARNESS_FOREGROUND_HARD_TIMEOUT,
+            runtime_target,
         }
     }
 
@@ -164,6 +157,7 @@ impl Harness {
     ) -> Self {
         let ctx_window = DEFAULT_LLM_CONTEXT_WINDOW as usize;
         let max_share = settings.memory.max_context_share;
+        let runtime_target = settings.llm.runtime_target(Some(&settings.providers.llm));
 
         let mut prompt_stage = PromptBuilderStage::new(base_prompt, ctx_window, max_share);
         prompt_stage.set_personal_memory(personal_memory);
@@ -194,8 +188,7 @@ impl Harness {
             guardrails_state: TurnGuardrailsState::default(),
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
-            auto_promote_timeout: HARNESS_AUTO_PROMOTE_TIMEOUT,
-            foreground_hard_timeout: HARNESS_FOREGROUND_HARD_TIMEOUT,
+            runtime_target,
         }
     }
 
@@ -230,7 +223,6 @@ impl Harness {
         let tools = if self.supports_tools {
             let filter = ToolFilter {
                 mode: PipelineMode::Modular,
-                title_is_unset: !self.title_set,
                 memory_retrieval_enabled: self.memory_retrieval_enabled,
                 web_search_enabled: self.web_search_enabled,
             };
@@ -438,6 +430,10 @@ impl Harness {
 
     pub fn title_set(&self) -> bool {
         self.title_set
+    }
+
+    pub fn runtime_target(&self) -> &LlmRuntimeTarget {
+        &self.runtime_target
     }
 
     pub fn memory_retrieval_enabled(&self) -> bool {

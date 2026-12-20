@@ -43,7 +43,7 @@ pub use steps::{
     CancelledTurnContext, NonTerminalContext, NonTerminalPhase, NonTerminalTrigger,
 };
 pub use tools::{
-    MemorySearchTool, SetTitleTool, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext,
+    MemorySearchTool, ToolDefinition, ToolDomain, ToolError, ToolExecutionContext,
     ToolExecutionOutcome, ToolExecutor, ToolFilter, ToolRegistry, ToolResult,
 };
 

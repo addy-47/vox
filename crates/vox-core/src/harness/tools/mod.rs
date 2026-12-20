@@ -11,39 +11,26 @@ use crate::{
     services::llm::CanonicalToolDefinition,
 };
 
-pub mod artifact;
 pub mod ask_user;
 pub mod bash;
-pub mod edit_file;
 pub mod executor;
-pub mod file_lock;
-pub mod file_ops;
 pub mod manage_task;
-pub mod read_file;
 pub mod registry;
 pub mod search_memory;
-pub mod set_title;
 pub mod web_search;
-pub mod write_file;
 
-pub use artifact::ArtifactTool;
 pub use ask_user::AskUserTool;
 pub use bash::BashTool;
-pub use edit_file::EditFileTool;
 pub use executor::{ToolExecutionOutcome, ToolExecutor};
-pub use file_lock::FileLockRegistry;
 pub use manage_task::ManageTaskTool;
-pub use read_file::ReadFileTool;
 pub use registry::{ToolFilter, ToolRegistry};
 pub use search_memory::MemorySearchTool;
-pub use set_title::SetTitleTool;
 pub use web_search::WebSearchTool;
-pub use write_file::WriteFileTool;
 
 /// Truncation policy declaring how oversized observations should be sliced and spilled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TruncationPolicy {
-    /// Never truncate (used by metadata tools like set_title).
+    /// Never truncate (used by tools whose observations are already bounded).
     None,
     /// Preserves head and tail slices based on head_ratio (e.g. 0.8 for search_memory and web_search).
     HeadTail { head_ratio: f32 },
@@ -80,10 +67,7 @@ pub struct ToolExecutionContext {
     pub step_id: String,
     pub step_index: u32,
     pub cancel: tokio_util::sync::CancellationToken,
-    pub on_sessions_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     pub max_observation_tokens: Option<usize>,
-    pub auto_promote_timeout: std::time::Duration,
-    pub foreground_hard_timeout: std::time::Duration,
     pub emitter: Option<Arc<dyn EventSink>>,
 }
 
@@ -94,7 +78,6 @@ impl ToolExecutionContext {
         session_id: i64,
         turn_id: u32,
         cancel: tokio_util::sync::CancellationToken,
-        on_sessions_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         Self {
             app_state,
@@ -104,23 +87,9 @@ impl ToolExecutionContext {
             step_id: String::new(),
             step_index: 0,
             cancel,
-            on_sessions_changed,
             max_observation_tokens: None,
-            auto_promote_timeout: crate::harness::chassis::HARNESS_AUTO_PROMOTE_TIMEOUT,
-            foreground_hard_timeout: crate::harness::chassis::HARNESS_FOREGROUND_HARD_TIMEOUT,
             emitter: None,
         }
-    }
-
-    /// Attaches promotion timeouts to the execution context.
-    pub fn with_promotion_timeouts(
-        mut self,
-        auto_promote: std::time::Duration,
-        hard_ceiling: std::time::Duration,
-    ) -> Self {
-        self.auto_promote_timeout = auto_promote;
-        self.foreground_hard_timeout = hard_ceiling;
-        self
     }
 
     /// Attaches step tracking metadata to the execution context.

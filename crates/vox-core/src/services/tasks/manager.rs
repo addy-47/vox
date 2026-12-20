@@ -71,11 +71,46 @@ pub fn resolve_shell_command(command: &str) -> (String, Vec<String>) {
     }
     #[cfg(windows)]
     {
-        (
-            "cmd".to_string(),
-            vec!["/C".to_string(), command.to_string()],
-        )
+        // Precedence per tools-spec §4: pwsh -> powershell.exe -> cmd /C.
+        if executable_on_path("pwsh") {
+            (
+                "pwsh".to_string(),
+                vec![
+                    "-NoProfile".to_string(),
+                    "-Command".to_string(),
+                    command.to_string(),
+                ],
+            )
+        } else if executable_on_path("powershell.exe") {
+            (
+                "powershell.exe".to_string(),
+                vec![
+                    "-NoProfile".to_string(),
+                    "-Command".to_string(),
+                    command.to_string(),
+                ],
+            )
+        } else {
+            (
+                "cmd".to_string(),
+                vec!["/C".to_string(), command.to_string()],
+            )
+        }
     }
+}
+
+/// Reports whether a Windows executable is reachable on `PATH`.
+#[cfg(windows)]
+fn executable_on_path(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| {
+        dir.join(name).is_file()
+            || ["exe", "cmd", "bat"]
+                .iter()
+                .any(|ext| dir.join(format!("{name}.{ext}")).is_file())
+    })
 }
 
 /// Sends SIGKILL to the entire process group identified by negative PGID.

@@ -76,7 +76,7 @@ impl TruncationStage {
 
         let char_budget = max_tokens * ESTIMATED_CHARS_PER_TOKEN;
         let marker = format!(
-            "\n\n[... Output truncated: showing {} of {} tokens. Full output saved to {}. Use read_file to view specific sections ...]\n\n",
+            "\n\n[... Output truncated: showing {} of {} tokens. Full output saved to {}. Open the saved file to view specific sections ...]\n\n",
             max_tokens, total_tokens, spillover_file.display()
         );
 

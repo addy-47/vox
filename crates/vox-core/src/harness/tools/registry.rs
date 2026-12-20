@@ -1,17 +1,17 @@
 use std::{collections::HashMap, sync::Arc};
 
 use super::{
-    artifact::ArtifactTool, ask_user::AskUserTool, bash::BashTool, edit_file::EditFileTool,
-    manage_task::ManageTaskTool, read_file::ReadFileTool, search_memory::MemorySearchTool,
-    set_title::SetTitleTool, web_search::WebSearchTool, write_file::WriteFileTool, ToolDefinition,
+    ask_user::AskUserTool, manage_task::ManageTaskTool, search_memory::MemorySearchTool,
+    web_search::WebSearchTool, ToolDefinition,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::bash::BashTool;
 use crate::{core::events::PipelineMode, services::llm::CanonicalToolDefinition};
 
 /// Contextual filters governing tool availability on a per-turn basis.
 #[derive(Debug, Clone, Default)]
 pub struct ToolFilter {
     pub mode: PipelineMode,
-    pub title_is_unset: bool,
     pub memory_retrieval_enabled: bool,
     pub web_search_enabled: bool,
 }
@@ -33,16 +33,12 @@ impl ToolRegistry {
     /// Initializes a tool registry populated with the canonical built-in tools.
     pub fn with_default_tools() -> Self {
         let mut reg = Self::new();
-        reg.register(Arc::new(SetTitleTool));
         reg.register(Arc::new(MemorySearchTool));
         reg.register(Arc::new(WebSearchTool));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         reg.register(Arc::new(BashTool));
         reg.register(Arc::new(ManageTaskTool));
-        reg.register(Arc::new(ReadFileTool));
-        reg.register(Arc::new(WriteFileTool));
-        reg.register(Arc::new(EditFileTool));
         reg.register(Arc::new(AskUserTool));
-        reg.register(Arc::new(ArtifactTool));
         reg
     }
 
@@ -61,10 +57,6 @@ impl ToolRegistry {
         let mut defs = Vec::new();
         for (name, tool) in &self.tools {
             if !tool.domain().matches(filter.mode) {
-                continue;
-            }
-            if name == "set_title" && !filter.title_is_unset {
-                log::info!("[Harness::Tools] '{}' excluded: title already set", name);
                 continue;
             }
             if name == "search_memory" && !filter.memory_retrieval_enabled {

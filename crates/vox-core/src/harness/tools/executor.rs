@@ -284,6 +284,21 @@ fn emit_step_group_started(
     );
 }
 
+/// Extracts the model-provided activity label from a tool call's arguments.
+pub(crate) fn tool_activity_description(
+    tool_name: &str,
+    args: &serde_json::Value,
+) -> Option<String> {
+    if tool_name != "bash" {
+        return None;
+    }
+    args.get("description")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|description| !description.is_empty())
+        .map(str::to_string)
+}
+
 /// Emits `CallStarted` for one tool call.
 fn emit_call_started(ctx: &ToolExecutionContext, group_id: &str, call: &CanonicalToolCall) {
     emit_activity(
@@ -295,6 +310,7 @@ fn emit_call_started(ctx: &ToolExecutionContext, group_id: &str, call: &Canonica
             call_id: call.id.clone(),
             tool_name: call.name.clone(),
             args: call.arguments.clone(),
+            description: tool_activity_description(&call.name, &call.arguments),
             started_at: crate::harness::current_timestamp_ms(),
         }),
     );
@@ -310,7 +326,7 @@ fn emit_call_finished(ctx: &ToolExecutionContext, outcome: &ToolExecutionOutcome
             call_id: outcome.call_id.clone(),
             status: outcome.status,
             duration_ms: outcome.duration_ms,
-            summary: None,
+            summary: tool_activity_description(&outcome.tool_name, &outcome.arguments),
             output_preview: Some(outcome.result.content.clone()),
             spillover_path: outcome.spillover_path.clone(),
             error: outcome.is_error.then(|| outcome.result.content.clone()),

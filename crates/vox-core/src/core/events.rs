@@ -477,6 +477,8 @@ pub struct CallStartedPayload {
     pub call_id: String,
     pub tool_name: String,
     pub args: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub description: Option<String>,
     pub started_at: u64,
 }
 

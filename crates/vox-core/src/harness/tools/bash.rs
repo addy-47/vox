@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use futures_util::future::{BoxFuture, FutureExt};
 use serde_json::{json, Value};
@@ -10,6 +10,15 @@ use crate::{
     core::events::{PipelineMode, TaskStatus},
     services::tasks::PromotionOutcome,
 };
+
+/// Wait before a running command is promoted to a managed background task.
+const DEFAULT_ASYNC_AFTER_MS: u64 = 5_000;
+const MIN_ASYNC_AFTER_MS: u64 = 200;
+const MAX_ASYNC_AFTER_MS: u64 = 120_000;
+
+/// Bounds for the 2-5 word activity-timeline label.
+const DESCRIPTION_MIN_WORDS: usize = 2;
+const DESCRIPTION_MAX_WORDS: usize = 5;
 
 /// Built-in tool that executes OS shell commands in an isolated process group.
 pub struct BashTool;
@@ -36,7 +45,7 @@ impl ToolDefinition for BashTool {
     }
 
     fn description(&self, _mode: PipelineMode) -> &str {
-        "Executes one shell command line in an isolated child process group and returns its combined output. Use for running programs, inspecting the system, and file operations that have no dedicated tool. Long-running commands promote to a managed background task unless run_in_background is false."
+        "Executes one shell command line in an isolated child process group and returns its combined output. Use for running programs, inspecting the system, and file operations that have no dedicated tool. Long-running commands promote to a managed background task after async_after_ms."
     }
 
     fn parameters_schema(&self, _mode: PipelineMode) -> Value {
@@ -47,12 +56,18 @@ impl ToolDefinition for BashTool {
                     "type": "string",
                     "description": "The exact shell command line string to execute."
                 },
-                "run_in_background": {
-                    "type": "boolean",
-                    "description": "Whether this command can run in the background if it takes longer than 5 seconds. Defaults to true. Set to false only when you strictly require the output before proceeding in this turn."
+                "description": {
+                    "type": "string",
+                    "description": "Short 2-5 word human-readable label for the activity timeline, such as 'Run workspace tests'."
+                },
+                "async_after_ms": {
+                    "type": "integer",
+                    "description": "Milliseconds to wait before promoting the command to a background task. Defaults to 5000; allowed range 200-120000.",
+                    "minimum": MIN_ASYNC_AFTER_MS,
+                    "maximum": MAX_ASYNC_AFTER_MS
                 }
             },
-            "required": ["command"]
+            "required": ["command", "description"]
         })
     }
 
@@ -76,10 +91,29 @@ impl ToolDefinition for BashTool {
                 ));
             }
 
-            let run_in_background = args
-                .get("run_in_background")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+            let description = args
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let description_words = description.split_whitespace().count();
+            if !(DESCRIPTION_MIN_WORDS..=DESCRIPTION_MAX_WORDS).contains(&description_words) {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Parameter 'description' must be {DESCRIPTION_MIN_WORDS}-{DESCRIPTION_MAX_WORDS} words describing the command (got {description_words})"
+                )));
+            }
+
+            let async_after_ms = match args.get("async_after_ms") {
+                None => DEFAULT_ASYNC_AFTER_MS,
+                Some(value) => match value.as_u64() {
+                    Some(ms) if (MIN_ASYNC_AFTER_MS..=MAX_ASYNC_AFTER_MS).contains(&ms) => ms,
+                    _ => {
+                        return Err(ToolError::InvalidArguments(format!(
+                            "Parameter 'async_after_ms' must be an integer in {MIN_ASYNC_AFTER_MS}..={MAX_ASYNC_AFTER_MS}"
+                        )))
+                    }
+                },
+            };
 
             let handle = ctx
                 .app_state
@@ -93,11 +127,7 @@ impl ToolDefinition for BashTool {
                 )
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to spawn task: {}", e)))?;
 
-            let timeout_duration = if run_in_background {
-                ctx.auto_promote_timeout
-            } else {
-                ctx.foreground_hard_timeout
-            };
+            let timeout_duration = Duration::from_millis(async_after_ms);
 
             let mut completion_rx = handle.completion_rx;
             let task_id = handle.task_id;
@@ -126,21 +156,12 @@ impl ToolDefinition for BashTool {
                     }
                 }
                 _ = tokio::time::sleep(timeout_duration) => {
-                    let message = if run_in_background {
-                        log::info!(
-                            "[BashTool] Exceeded {:?}; auto-promoting task {}",
-                            timeout_duration,
-                            task_id
-                        );
-                        "Process running in background. Use manage_task to monitor or kill."
-                    } else {
-                        log::warn!(
-                            "[BashTool] Exceeded {:?} foreground ceiling; promoting task {}",
-                            timeout_duration,
-                            task_id
-                        );
-                        "Process exceeded foreground ceiling and was promoted to background."
-                    };
+                    log::info!(
+                        "[BashTool] Exceeded {:?}; auto-promoting task {}",
+                        timeout_duration,
+                        task_id
+                    );
+                    let message = "Process running in background. Use manage_task to monitor or kill.";
 
                     match ctx.app_state.tasks.mark_promoted(&task_id).await {
                         PromotionOutcome::Promoted => {

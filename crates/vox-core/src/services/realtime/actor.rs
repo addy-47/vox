@@ -88,7 +88,6 @@ impl RealtimeActor {
         let loop_event_tx = event_tx.clone();
         let tool_registry = Arc::new(ToolRegistry::with_default_tools());
         let state_arc: Option<Arc<AppState>> = Some(state);
-        let sessions_callback = make_sessions_changed_callback(&event_sink);
         let event_sink_loop = Arc::clone(&event_sink);
         let event_loop_task = self.tokio_handle.spawn(async move {
             while let Some(event) = provider_event_rx.recv().await {
@@ -183,7 +182,6 @@ impl RealtimeActor {
                         let session_clone = session_arc.clone();
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
-                        let cb_clone = sessions_callback.clone();
                         tokio::spawn(async move {
                             log::info!(
                                 "[RealtimeActor] Processing inbound ToolCall: name={} id={}",
@@ -219,6 +217,7 @@ impl RealtimeActor {
                                     call_id: id.clone(),
                                     tool_name: name.clone(),
                                     args: args.clone(),
+                                    description: crate::harness::tools::executor::tool_activity_description(&name, &args),
                                     started_at: crate::harness::current_timestamp_ms(),
                                 }),
                             );
@@ -228,7 +227,6 @@ impl RealtimeActor {
                                 session_id,
                                 turn_id,
                                 cancel_clone,
-                                cb_clone,
                             )
                             .with_step(step_id.clone(), 0)
                             .with_emitter(Arc::clone(&app_state.event_sink));
@@ -297,7 +295,7 @@ impl RealtimeActor {
                                     call_id: id.clone(),
                                     status: outcome.status,
                                     duration_ms: outcome.duration_ms,
-                                    summary: None,
+                                    summary: crate::harness::tools::executor::tool_activity_description(&outcome.tool_name, &outcome.arguments),
                                     output_preview: Some(outcome.result.content.clone()),
                                     spillover_path: outcome.spillover_path.clone(),
                                     error: outcome.is_error.then(|| outcome.result.content.clone()),
@@ -409,22 +407,6 @@ fn emit_activity(event_sink: &Arc<dyn EventSink>, payload: ToolActivityPayload) 
     if let Err(e) = event_sink.emit_to(AppWindow::Main, IpcEvent::ToolActivity(payload)) {
         log::warn!("[RealtimeActor] Failed to emit tool_activity: {}", e);
     }
-}
-
-fn make_sessions_changed_callback(
-    event_sink: &Arc<dyn EventSink>,
-) -> Option<Arc<dyn Fn() + Send + Sync>> {
-    let sink_clone = Arc::clone(event_sink);
-    Some(Arc::new(move || {
-        if let Err(e) = sink_clone.emit_to(AppWindow::Main, IpcEvent::SessionsChanged) {
-            log::warn!(
-                "[RealtimeActor::Tools] Failed to emit SessionsChanged IPC: {}",
-                e
-            );
-        } else {
-            log::info!("[RealtimeActor::Tools] Emitted SessionsChanged IPC");
-        }
-    }))
 }
 
 /// Asynchronously saves the session resumption handle to disk without blocking the Tokio runtime.

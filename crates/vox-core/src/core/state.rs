@@ -21,7 +21,6 @@ use crate::{
     },
     harness::{
         tools::{
-            file_lock::FileLockRegistry,
             web_search::{default_engines, VoxEmbedder, DEFAULT_MIN_SCORE},
         },
         Harness,
@@ -244,7 +243,6 @@ pub struct AppState {
     pub pending_pairing: Arc<ParkingMutex<Option<PendingPairingState>>>,
     pub trust_store: Arc<TrustStore>,
     pub tasks: Arc<BackgroundTaskManager>,
-    pub file_locks: Arc<FileLockRegistry>,
     pub event_sink: Arc<dyn EventSink>,
     pub alert_sink: Arc<dyn AlertSink>,
     pub runtime_handle: tokio::runtime::Handle,
@@ -367,7 +365,6 @@ impl AppState {
             pending_pairing: Arc::new(ParkingMutex::new(None)),
             trust_store,
             tasks: Arc::new(BackgroundTaskManager::new(db.clone(), None)),
-            file_locks: Arc::new(FileLockRegistry::new()),
             event_sink,
             alert_sink,
             runtime_handle,
