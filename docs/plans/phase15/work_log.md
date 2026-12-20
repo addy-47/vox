@@ -499,5 +499,9 @@
   - **Finding (not fixed, core outside batch whitelist):** `delete_session --hard` on a nonexistent id exits 0 silently (no affected-row check).
   - **Test relay deferred:** `cli_e2e_test` extensions for Batches D+E land in one Test Engineer pass after `vox run`.
 - **Batch E detailed and launched (T2-01 `vox run`):** plan §14 records the core entry-point design (`harness/headless.rs`), ephemeral model override, gateway `submit_user_answer` for `ask_user`, and a main-thread event pump. Assigned to the CLI Backend session with an expanded whitelist; tests excluded.
+- **Batch E COMPLETE (`8fcefd8f8`):** `vox run` v1.1 in Client `HeadlessTextAgent`. Core `harness/headless.rs` owns session resolve/continue, provider + one LLM worker, harness mount, `TurnExecutionRequest` (`tts_tx=None`), teardown. CLI `run.rs` owns the event pump, `text|json|stream-json`, `ask_user` via gateway `submit_user_answer`, and non-interactive skip. Manual proof: piped prompt turn; pty TTY exit 2; stream-json purity under `RUST_LOG=debug` (2573 debug lines, all stderr); scripted `ask_user` skip within 90s; `-c`/`-s` continuation (turns 2/3 in DB); `-m` leaves `settings.jsonc` byte-identical.
+  - **Traced deviations:** `pipeline_tx` cannot be `None` (`loop.rs:95` errors immediately) → a per-run router channel is installed (also required by `ask_user`/`submit_user_answer`). `Harness::execute_turn` does not lazy-mount → explicit `Harness::new_modular` mount. `workspace_root` already resolves from process cwd → no change.
+  - **Process note:** the gate needed two reruns (RULE-ARCH-12 facade re-export; two compile errors), not the one authorized fix sweep. Final `verify-targets.sh` exit 0.
+  - **Limits:** `cli_e2e` relay pending; continuation does not re-seed the latest compaction summary; `-c` on an empty session table untested.
 
 

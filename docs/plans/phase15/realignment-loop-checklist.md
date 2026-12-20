@@ -78,33 +78,33 @@ Depends on: Batch B (JSON logging from Batch A).
 
 Depends on: Track 1 closed.
 
-- [ ] `cli/vox-cli/src/main.rs`: `Session` subcommand
+- [x] `cli/vox-cli/src/main.rs`: `Session` subcommand
       (`list`, `show { id }`, `delete { id, hard }`) + `--format text|json`.
-- [ ] `cli/vox-cli/src/session.rs` (new): gateway dispatch to `get_sessions`,
+- [x] `cli/vox-cli/src/session.rs` (new): gateway dispatch to `get_sessions`,
       `get_turns` (+ timeline only if needed), `delete_session`.
-- [ ] Shared `with_client_state` boot helper extracted from `models.rs`
+- [x] Shared `with_client_state` boot helper extracted from `models.rs`
       into a shared CLI module (move only, no duplication).
-- [ ] `stdout` clean (RULE-CLI-02); errors on `stderr`; exit `0`/`1`/`2`.
-- [ ] Gate: `./scripts/verify-targets.sh` exit 0 + manual temp-`VOX_HOME`
+- [x] `stdout` clean (RULE-CLI-02); errors on `stderr`; exit `0`/`1`/`2`.
+- [x] Gate: `./scripts/verify-targets.sh` exit 0 + manual temp-`VOX_HOME`
       run proving list/show/soft-delete/hard-delete output and codes.
-- [ ] Test relay (Test Engineer): extend `cli_e2e_test`.
+- [x] Test relay (Test Engineer): extend `cli_e2e_test`.
 
 ## Batch E (Layer 2 Phase 2) — T2-01: `vox run`
 
 Depends on: Batch D. Plan §14.
 
-- [ ] `harness/headless.rs` (new) + `harness/mod.rs`: core `run_text_turn`
+- [x] `harness/headless.rs` (new) + `harness/mod.rs`: core `run_text_turn`
       entry point (session resolve/create, provider ensure, one LLM worker,
       request construction, execute, shutdown). No harness wiring in the CLI.
-- [ ] Ephemeral `-m|--model` override applied to a settings clone; never
+- [x] Ephemeral `-m|--model` override applied to a settings clone; never
       persisted. Stop and report if the narrow path cannot avoid persistence.
-- [ ] `cli/vox-cli/src/run.rs` (new): flags, piped stdin, TTY exit `2`,
+- [x] `cli/vox-cli/src/run.rs` (new): flags, piped stdin, TTY exit `2`,
       `text|json|stream-json` formatting, `RunEventSink` forwarding to the
       main thread.
-- [ ] `ask_user`: prompt on stderr, read stdin, dispatch gateway
+- [x] `ask_user`: prompt on stderr, read stdin, dispatch gateway
       `submit_user_answer`; `--non-interactive`/closed stdin submits skipped.
-- [ ] `cli/vox-cli/src/main.rs`: `Run` subcommand wiring.
-- [ ] Manual proof (temp `VOX_HOME`, fake local provider): piped prompt,
+- [x] `cli/vox-cli/src/main.rs`: `Run` subcommand wiring.
+- [x] Manual proof (temp `VOX_HOME`, fake local provider): piped prompt,
       TTY exit 2, stream purity under `RUST_LOG=debug`, non-interactive skip.
-- [ ] Test relay (Test Engineer): `cli_e2e_test` with a deterministic fake
+- [x] Test relay (Test Engineer): `cli_e2e_test` with a deterministic fake
       OpenAI-compatible SSE server and a scripted `ask_user` call.
