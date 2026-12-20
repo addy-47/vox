@@ -26,6 +26,7 @@ pub mod headless;
 pub mod r#loop;
 pub mod stages;
 pub mod steps;
+pub mod titling;
 pub mod tools;
 
 pub use chassis::{Harness, LlmExecutionParams};

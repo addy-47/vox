@@ -17,6 +17,7 @@ use crate::harness::{
         step7_handle_cancelled, step7_handle_error, IntakeResult, StreamPassOutcome,
         StreamRoutingHandles, StreamRoutingStage, TurnLoopContext,
     },
+    titling::{spawn_title_generation, title_job_for_turn, TitleJob},
     TurnExecutionRequest, TurnOutcome,
 };
 
@@ -34,10 +35,18 @@ pub async fn execute_turn(
 ) -> TurnOutcome {
     let session_id = resolve_session_id(harness_arc, &req);
     let turn_id = req.turn_id;
+    let (immediate_title, deferred_title) = match title_job_for_turn(harness_arc, &req) {
+        Some(job) if job.is_cloud_immediate() => (Some(job), None),
+        other => (None, other),
+    };
     let span = info_span!("assistant_turn", session_id, turn_id);
-    execute_turn_inner(harness_arc, req, session_id, turn_id)
+    let outcome = execute_turn_inner(harness_arc, req, session_id, turn_id, immediate_title)
         .instrument(span)
-        .await
+        .await;
+    if let Some(job) = deferred_title {
+        spawn_title_generation(job);
+    }
+    outcome
 }
 
 /// Resolves the session id used by turn logs and the turn span.
@@ -58,6 +67,7 @@ async fn execute_turn_inner(
     req: TurnExecutionRequest,
     session_id: i64,
     turn_id: u32,
+    cloud_title_job: Option<TitleJob>,
 ) -> TurnOutcome {
     log::info!(
         "[Harness::Loop] Turn {} started: session={} query_len={}",
@@ -81,7 +91,15 @@ async fn execute_turn_inner(
     }
 
     // === STEP 4 -> STEP 6: Reentrant Cognitive Generation & Tool Loop ===
-    run_cognitive_loop(harness_arc, req, stream_stage, turn_id, session_id).await
+    run_cognitive_loop(
+        harness_arc,
+        req,
+        stream_stage,
+        turn_id,
+        session_id,
+        cloud_title_job,
+    )
+    .await
 }
 
 /// Orchestrates Step 4 (Assembly), Step 5 (Dispatch), and Step 6 (Reentrant Loop).
@@ -91,6 +109,7 @@ async fn run_cognitive_loop(
     stream_stage: StreamRoutingStage,
     turn_id: u32,
     session_id: i64,
+    cloud_title_job: Option<TitleJob>,
 ) -> TurnOutcome {
     let Some(ref pipeline_tx) = req.pipeline_tx else {
         return step7_handle_error(
@@ -143,7 +162,8 @@ async fn run_cognitive_loop(
         supports_tools,
     );
 
-    let outcome = execute_loop_iterations(&loop_ctx, supports_tools, &cancel_atomic).await;
+    let outcome =
+        execute_loop_iterations(&loop_ctx, supports_tools, &cancel_atomic, cloud_title_job).await;
     cancel_bridge.abort();
     outcome
 }
@@ -153,6 +173,7 @@ async fn execute_loop_iterations(
     ctx: &TurnLoopContext<'_>,
     supports_tools: bool,
     cancel_atomic: &Arc<AtomicBool>,
+    mut cloud_title_job: Option<TitleJob>,
 ) -> TurnOutcome {
     let turn_id = ctx.req.turn_id;
     let mut allow_tools = supports_tools;
@@ -235,6 +256,14 @@ async fn execute_loop_iterations(
                 .await;
             }
         };
+
+        // Cloud titling fires in parallel once Turn 0's generation is queued,
+        // so the title request can never run ahead of the user's answer.
+        if iteration == 0 {
+            if let Some(job) = cloud_title_job.take() {
+                spawn_title_generation(job);
+            }
+        }
 
         // === STEP 6: Stream Tokens & Intercept Tool Calls ===
         let stream_res =
