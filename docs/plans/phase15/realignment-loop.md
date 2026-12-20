@@ -433,3 +433,91 @@ Expected build state: green throughout.
   harness wiring in `vox-cli`.
 - Detailed only after Batch D lands.
 
+---
+
+## 14. Layer 2 Phase 2 Detail — Batch E (T2-01 `vox run`)
+
+### 14.1 Target end-state
+
+`vox run [-c|--continue] [-s|--session <id>] [-m|--model <id>]
+[--format text|json|stream-json] [--non-interactive] [<message...>]`
+executes one or more harness turns in Client `HeadlessTextAgent` mode:
+
+- Prompt from `<message...>` or piped `stdin`; interactive TTY with no prompt
+  exits `2` (RULE-CLI-09).
+- Assistant tokens and tool activity go to `stdout` in the requested format.
+  Diagnostics and `ask_user` prompts go to `stderr` only (RULE-CLI-02).
+- `ask_user`: interactive TTY prints questions on `stderr`, reads `stdin`, then
+  dispatches `submit_user_answer` through the gateway. `--non-interactive` or
+  closed `stdin` submits `{ skipped: true }` immediately.
+- Exit codes `0` success, `1` runtime/provider/DB failure, `2` usage.
+
+### 14.2 Traced anchors (orchestrator, HEAD `6a858b3e5`)
+
+- `TurnExecutionRequest` is built only at
+  `pipeline/assistant/transcript.rs:51`; `Harness::execute_turn` at
+  `harness/chassis.rs:537`.
+- `submit_text_input` (`commands/pipeline.rs:301`) needs an engaged pipeline and
+  the router; `HeadlessTextAgent` starts no router. It cannot drive `vox run`.
+- `dispatch_llm_generation` (`harness/stages/dispatch.rs:13`) errors without an
+  `LlmCommand` sender. `spawn_llm_worker(rx, provider)` (`actor.rs:129`) is the
+  reusable worker.
+- `PendingQuestion` is stored in `PipelineAtomics`
+  (`pipeline/assistant/mod.rs:284-294`) and resolved by
+  `submit_user_answer` (`commands/pipeline.rs:430`), which validates the active
+  session id.
+- `with_client_state` now lives in `cli/vox-cli/src/boot.rs` (Batch D).
+- `HeadlessTextAgent` keeps the harness `None` until the first turn
+  (`runtime.rs:34-39`).
+
+### 14.3 Design
+
+1. **Core entry point** in `crates/vox-core/src/harness/headless.rs`:
+   `run_text_turn(state, query, session: SessionSelection, model_override)`
+   returns the outcome plus the resolved session id.
+   - Resolve session: `-s`/`-c` → `continue_session`; otherwise create a session
+     row through the existing persistence/command path and set
+     `conversation_id`.
+   - Ensure a provider: create it from settings, with an ephemeral model
+     override applied to a clone (never persisted). Store it in
+     `state.llm_provider`.
+   - Spawn one `spawn_llm_worker` for the turn; send `Shutdown` after.
+   - Build the request with `tts_tx = None`, `pipeline_tx = None`, fresh
+     pending-job counter, the existing accumulator and cancel tokens,
+     `routing_ctx` for the Assistant owner, and `state.event_sink` as emitter.
+   - Execute `Harness::execute_turn`, then clean up.
+2. **CLI** in `cli/vox-cli/src/run.rs`: a `RunEventSink` that forwards events to
+   a main-thread channel. The turn runs on the tokio runtime; the main thread
+   consumes events, formats output, and answers questions by dispatching
+   `submit_user_answer`.
+3. **No harness wiring in the CLI.** All request construction stays in core.
+
+### 14.4 Blast radius
+
+- `crates/vox-core/src/harness/headless.rs` (new) + `harness/mod.rs`.
+- Possibly `services/llm/**` if the provider factory needs an ephemeral
+  override path (report first if so).
+- `cli/vox-cli/src/{main,run,ports}.rs`.
+- Test relay: `cli/vox-cli/tests/cli_e2e_test.rs` (Test Engineer), with a local
+  fake OpenAI-compatible SSE server for deterministic turns and a scripted
+  `ask_user` call.
+
+Expected build state: red until core + CLI land together (shared entry point).
+Marked atomic.
+
+### 14.5 Done means
+
+- `./scripts/verify-targets.sh` exit 0.
+- Manual proof on a temp `VOX_HOME` with a fake local provider:
+  piped prompt executes; TTY-no-prompt exits `2`; `--format stream-json`
+  yields parseable lines with zero log contamination under `RUST_LOG=debug`;
+  `--non-interactive` never hangs on `ask_user`.
+- Test relay green (`cli_e2e_test`).
+
+### 14.6 Risks
+
+- Session creation and model override are the least-traced parts; the Backend
+  must stop and report if the narrowest path would mutate persisted settings.
+- `ask_user` resolution depends on the active session id matching.
+- A fake provider server is new test infrastructure; the Test Engineer owns it.
+

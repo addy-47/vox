@@ -89,13 +89,22 @@ Depends on: Track 1 closed.
       run proving list/show/soft-delete/hard-delete output and codes.
 - [ ] Test relay (Test Engineer): extend `cli_e2e_test`.
 
-## Batch E (Layer 2 Phase 2) — T2-01: `vox run` (coarse)
+## Batch E (Layer 2 Phase 2) — T2-01: `vox run`
 
-Depends on: Batch D.
+Depends on: Batch D. Plan §14.
 
-- [ ] Core headless turn entry point (resolve the traced gap; no harness
-      wiring duplicated in the CLI).
-- [ ] `vox run` flags, piped stdin, TTY exit `2`, formats,
-      `--non-interactive` `ask_user` skip.
-- [ ] Test relay (Test Engineer): extend `cli_e2e_test` with a deterministic
-      fake provider.
+- [ ] `harness/headless.rs` (new) + `harness/mod.rs`: core `run_text_turn`
+      entry point (session resolve/create, provider ensure, one LLM worker,
+      request construction, execute, shutdown). No harness wiring in the CLI.
+- [ ] Ephemeral `-m|--model` override applied to a settings clone; never
+      persisted. Stop and report if the narrow path cannot avoid persistence.
+- [ ] `cli/vox-cli/src/run.rs` (new): flags, piped stdin, TTY exit `2`,
+      `text|json|stream-json` formatting, `RunEventSink` forwarding to the
+      main thread.
+- [ ] `ask_user`: prompt on stderr, read stdin, dispatch gateway
+      `submit_user_answer`; `--non-interactive`/closed stdin submits skipped.
+- [ ] `cli/vox-cli/src/main.rs`: `Run` subcommand wiring.
+- [ ] Manual proof (temp `VOX_HOME`, fake local provider): piped prompt,
+      TTY exit 2, stream purity under `RUST_LOG=debug`, non-interactive skip.
+- [ ] Test relay (Test Engineer): `cli_e2e_test` with a deterministic fake
+      OpenAI-compatible SSE server and a scripted `ask_user` call.
