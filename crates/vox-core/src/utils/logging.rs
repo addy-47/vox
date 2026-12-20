@@ -31,6 +31,7 @@ pub fn init(log_dir: PathBuf) -> WorkerGuard {
         .with(fmt::layer().with_writer(std::io::stderr).with_ansi(true).with_target(false))
         .with(
             fmt::layer()
+                .json()
                 .with_writer(non_blocking)
                 .with_ansi(false)
                 .with_target(true)

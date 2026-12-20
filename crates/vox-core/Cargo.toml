@@ -10,6 +10,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 # Benches/evals only: no clap usage in src/ (cargo::unused_dependencies).
 clap.workspace = true
+# Tests, benches, and evals install a terminal logger; production logging is tracing-based.
+env_logger = "0.11"
 
 [dependencies]
 # ─── Audio Capture, Playback & DSP ───────────────────────────────────────
@@ -55,7 +57,6 @@ turso = { version = "=0.9.0-pre.9" } # Embedded libSQL/SQLite database engine
 
 # ─── Observability & Logging ─────────────────────────────────────────────
 log.workspace = true
-env_logger = "0.11"                                            # Terminal logger backend
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender = "0.2"                                       # Non-blocking file logging with daily rotation
