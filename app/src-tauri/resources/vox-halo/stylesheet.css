@@ -1,8 +1,8 @@
 .vox-halo-pill {
-  background-color: rgba(20, 20, 23, 0.90);
+  background-color: rgba(18, 18, 22, 0.74);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 .vox-halo-pill-expanded {
@@ -10,78 +10,57 @@
 }
 
 .vox-halo-collapsed-row {
-  padding: 8px 14px;
-  spacing: 10px;
-}
-
-.vox-halo-dot {
-  background-color: #00dbe9;
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-}
-
-.vox-halo-dot-paused {
-  opacity: 0.4;
-}
-
-.vox-halo-bars {
-  spacing: 3px;
-}
-
-.vox-halo-bar {
-  background-color: #00dbe9;
-  width: 2.5px;
-  height: 16px;
-  border-radius: 9999px;
+  height: 34px;
+  padding: 0 13px;
 }
 
 .vox-halo-stream-scroll {
-  max-width: 360px;
-  min-width: 240px;
-  max-height: 58px;
-  padding: 10px 14px 8px 14px;
+  width: 360px;
+  max-height: 176px;
+  padding: 12px 16px 10px 16px;
 }
 
 .vox-halo-stream-label {
-  color: #eceae6;
+  color: #f4f4f5;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
 }
 
 .vox-halo-controls {
-  border-top: 1px solid rgba(255, 255, 255, 0.10);
-  padding: 6px 10px 8px 10px;
-  spacing: 10px;
+  border-top-width: 1px;
+  border-top-color: rgba(255, 255, 255, 0.10);
+  padding: 8px 12px;
+  spacing: 8px;
 }
 
 .vox-halo-btn {
-  background-color: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 9999px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   font-size: 11px;
-  color: #eceae6;
+  font-weight: 500;
+  color: #f4f4f5;
   spacing: 5px;
 }
 
 .vox-halo-btn:hover {
-  background-color: rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.14);
 }
 
 .vox-halo-chev {
   border-radius: 6px;
-  padding: 2px 6px;
+  padding: 3px 7px;
   font-size: 12px;
-  color: #eceae6;
+  color: rgba(244, 244, 245, 0.85);
 }
 
 .vox-halo-chev:hover {
-  background-color: rgba(255, 255, 255, 0.10);
+  background-color: rgba(255, 255, 255, 0.12);
 }
 
 .vox-halo-hist-idx {
-  color: rgba(236, 234, 230, 0.65);
+  color: rgba(244, 244, 245, 0.62);
   font-size: 11px;
   min-width: 34px;
   text-align: center;

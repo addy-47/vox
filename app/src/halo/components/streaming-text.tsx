@@ -76,7 +76,7 @@ export function StreamingText({
     <p
       data-slot="streaming-text"
       className={cn(
-        "max-w-[360px] text-[13px] leading-[18px] text-pretty break-words",
+        "max-w-[360px] whitespace-pre-wrap text-[13px] leading-[20px] text-pretty break-words",
         className,
       )}
       {...props}

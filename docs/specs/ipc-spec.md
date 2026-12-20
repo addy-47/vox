@@ -38,12 +38,16 @@ Vox separates the pure-Rust core runtime (`vox-core`) from its hosting shells (T
 - **RULE-IPC-03 (Case Serialization)**: Parameter contracts MUST accept parameters in `camelCase` from the frontend and serialize output payloads to `camelCase` JSON.
 
 ### 3.2 Error & Response Contracts
-- **RULE-IPC-04 (Explicit Error Categories)**: All commands MUST return strongly-typed results. Failures MUST map to one of the following closed error categories:
+- **RULE-IPC-04 (Explicit Error Categories & Wire Envelope)**: All commands MUST return strongly-typed results. Failures MUST serialize strictly as `{ "code": "<Category>", "message": "<string>" }` (`ZBC` — zero `error_type` compatibility alias), where `code` is one of the closed `VoxIpcError` categories:
+  - `Internal`: Unexpected internal failure.
   - `InvalidArgument`: Malformed input, unrecognised keys, or validation failure.
-  - `NotFound`: Target resource ID does not exist.
-  - `Conflict`: Optimistic concurrency version mismatch.
-  - `Pipeline`: Audio engine, VAD, or model runtime failure.
+  - `InvalidState`: Operation forbidden in the current lifecycle/interaction state.
+  - `NotFound`: Target resource ID or file does not exist.
   - `Database`: Underlying persistence engine error.
+  - `Engine`: Audio engine, VAD, or model runtime failure.
+  - `Network`: Network or remote-peer communication failure.
+  - `Conflict`: Optimistic concurrency version mismatch.
+  - `Pipeline`: Pipeline coordination or turn execution failure.
 - **RULE-IPC-05 (Unknown Setting Rejection)**: Submitting an unrecognised setting key MUST return `InvalidArgument`. It MUST NOT return a success response with an unapplied flag.
 - **RULE-IPC-06 (Backend-Owned Reload Policy)**: Setting mutation responses MUST return the determined reload policy (`Hot`, `WorkerCommand`, or `Restart`) and indicate whether a restart was scheduled. Restarts MUST be coalesced across concurrent mutations.
 
@@ -100,8 +104,8 @@ sequenceDiagram
 | `get_sessions` | `projectId?: string` | `Array<SessionRecord>` | Returns sessions where `deletedAt` is null, ordered pinned first then newest. Includes `turnCount` and `firstMessage`. |
 | `get_turns` | `sessionId: number` | `Array<TurnRecord>` | Returns finalized turns in sequential order (`turnId ASC`). |
 | `get_session_timeline` | `sessionId: number` | `{ activities, activityGroups, artifacts }` | Read-only hydration of persisted tool activities (`parallelGroupId`, `status`, `metadata`), pre-grouped `activityGroups` (each carrying real `turnId`/`stepIndex`), and session artifacts for History `DetailPanel` and refresh hydration where `continue_session` cannot engage audio. |
-| `read_artifact` | `artifactId: string` | `ArtifactDocument` | Reads durable Markdown content from `~/.vox/brain/artifacts/<session_id>/` with DB metadata. |
-| `list_session_artifacts` | `sessionId: number` | `Array<SessionArtifactSummary>` | Lists Markdown artifact summaries for a session ordered newest first. |
+| `read_artifact` | `sessionId: number, filename: string` | `ArtifactDocument` | Reads a durable Markdown file strictly inside `brain/artifacts/<session_id>/` using canonical path-traversal containment (`storage-spec.md RULE-STORAGE-14`). |
+| `list_session_artifacts` | `sessionId: number` | `Array<SessionArtifactSummary>` | Scans `*.md` files in `brain/artifacts/<session_id>/` on disk ordered newest first (title from first `# H1` or filename stem). No DB table dependency (`ZBC`). |
 | `update_session` | `sessionId: number`, `title?: string`, `isPinned?: boolean`, `projectId?: string` | `void` | Updates specified session fields. If any field changed, emits `sessions_changed` event. |
 | `delete_session` | `sessionId: number`, `hard?: boolean` | `void` | If `hard=true`, permanently deletes session and cascades to turns/compactions. If `hard=false`/omitted, soft-deletes via `deletedAt`. Emits `sessions_changed`. |
 | `get_transcript_history`| None | `Array<TranscriptTurn>`| Returns transient in-memory transcript deque for halo display without disk I/O. |
@@ -232,7 +236,7 @@ All backend events broadcast over the IPC bridge carry the following contracts:
 | Event Name | Payload Shape | Description |
 | :--- | :--- | :--- |
 | `state_changed` | `{ owner, state, turnId, activity? }` | Primary state machine event (`Idle`, `Ready`, `Listening`, `Thinking`, `Speaking`, `Paused`, `Error`, `Sleeping`, `Working`, `AwaitingInput`). |
-| `tool_activity` | `ToolActivityPayload` (`camelCase`) | Granular step-group and tool execution events (`step_group_started`, `call_started`, `call_finished`, `question_prompted`, `question_resolved`, `artifact_ready`). |
+| `tool_activity` | `ToolActivityPayload` (`camelCase`) | Granular step-group and tool execution events (`step_group_started`, `call_started`, `call_finished`, `question_prompted`, `question_resolved`). `artifact_ready` is removed under ZBC disk-only artifacts. |
 | `transcript_partial` | `{ turnId, text, owner? }` | Real-time streaming subtitle updates. |
 | `transcript_final` | `{ turnId, text, owner? }` | Finalized STT transcript. |
 | `llm_token` | `{ turnId, token }` | High-frequency assistant generation token stream. |
@@ -247,7 +251,7 @@ All backend events broadcast over the IPC bridge carry the following contracts:
 | `settings_updated` | `void` | Signals settings hot-reload completion. |
 | `show_halo` | `void` | Discrete verb instructing the Halo HUD window to reveal itself (cancels any active fade; never hides). |
 | `hide_halo` | `void` | Discrete verb instructing the Halo pill surface (webview or GNOME Shell extension) to dismiss itself immediately. |
-| `dictation_feedback` | `{ phase, level?, tailText?, terminal? }` | Canonical dictation lifecycle feedback pushed to the GUI pill only. `phase` is `Listening`, `Speaking`, `Finalizing`, or `Idle`. `telemetry` (`{ energy, low, mid, high }`) drives the collapsed seven-bar waveform continuously, while `tailText` feeds the expanded streaming transcript and `terminal` flashes a brief receipt or error. |
+| `dictation_feedback` | `{ phase, level?, tailText?, terminal? }` | Canonical dictation lifecycle feedback pushed to the GUI pill only. `phase` is `Listening`, `Speaking`, `Finalizing`, or `Idle`. `telemetry` (`{ energy, low, mid, high }`) drives the collapsed seven-bar waveform continuously, while `tailText` carries the untruncated live partial for the expanded streaming view and `terminal` flashes a brief receipt or error. |
 | `remote_state_changed` | `{ link: string, failure?: string, failureKind?: string, deviceId?: string, displayName?: string }` | The canonical remote link state changed. Emitted on every transition, on both the host and the controller. The single source of truth for remote pairing and transport state. When `link` is `Paired` or `Connected`, carries peer identity; when `Unpaired`, peer fields are null. |
 | `remote_pairing_state_changed` | `PairingStateDto` | Ephemeral pairing workflow state changed (`Idle`, `AwaitingApproval`, `Approved`, `Denied`). Drives setup and authorization modals on Host and Controller. Carries `deviceId`, `displayName`, and `expiresAtMs` when `AwaitingApproval`. |
 

@@ -109,10 +109,28 @@ describe("Halo pill unified contract", () => {
     expect(screen.getByLabelText("Next transcription")).toBeTruthy();
   });
 
+  it("accumulates multi-utterance speech on new lines until session closes", async () => {
+    const container = await renderPill();
+
+    emit("dictation_feedback", { phase: "listening" });
+    emit("dictation_feedback", { phase: "speaking", tailText: "first sentence" });
+    emit("dictation_feedback", { phase: "finalizing" });
+    emit("dictation_feedback", { phase: "listening" });
+    emit("dictation_feedback", { phase: "speaking", tailText: "second sentence" });
+
+    const capsule = container.querySelector('[data-slot="pill-capsule"]')!;
+    fireEvent.click(capsule);
+
+    await waitFor(() => {
+      const text = container.querySelector('[data-slot="streaming-text"]')?.textContent ?? "";
+      expect(text).toContain("first sentence");
+      expect(text).toContain("second sentence");
+    });
+  });
+
   it("flashes the terminal receipt, then auto-hides", async () => {
     const container = await renderPill();
 
-    emit("dictation_feedback", { phase: "speaking", tailText: "saved words" });
     emit("dictation_feedback", { phase: "idle", terminal: "Saved to Clipboard" });
 
     const capsule = container.querySelector('[data-slot="pill-capsule"]')!;

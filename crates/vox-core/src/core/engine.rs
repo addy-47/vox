@@ -387,6 +387,8 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
     let partial_agreement = Arc::clone(&state.local_agreement);
     #[cfg(desktop)]
     let partial_handle = state.runtime_handle.clone();
+    #[cfg(desktop)]
+    let partial_paths = Arc::clone(&state.paths);
     let partial_emitter = Some(Arc::new(
         move |turn_id: u32, owner: InteractionOwner, text: String| {
             let target = target_window(owner);
@@ -434,23 +436,33 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
                             input::create_input_adapter,
                             session::{paste_transport, PasteTransport},
                         };
-                        let stream_uinput = partial_settings
+                        let (stream_uinput, transliterate_enabled) = partial_settings
                             .read()
                             .map(|s| {
-                                s.dictation.output_mode == DictationOutputMode::Paste
-                                    && !s.stt.transliterate_enabled
+                                (
+                                    s.dictation.output_mode == DictationOutputMode::Paste,
+                                    s.stt.transliterate_enabled,
+                                )
                             })
-                            .unwrap_or(false)
-                            && paste_transport() == PasteTransport::UinputTyping;
-                        if stream_uinput {
+                            .unwrap_or((false, false));
+                        if stream_uinput && paste_transport() == PasteTransport::UinputTyping {
                             if let Some(delta) = partial_agreement.lock().next_delta(turn_id, &text)
                             {
+                                let paths_for_translit = Arc::clone(&partial_paths);
                                 partial_handle.spawn_blocking(move || {
-                                    if let Err(e) = create_input_adapter().type_text(&delta) {
-                                        log::debug!(
-                                            "[Dictation::LocalAgreement] Live delta type skipped: {:?}",
-                                            e
-                                        );
+                                    let typed = crate::services::translit::transliterate_if_hi(
+                                        &delta,
+                                        true,
+                                        transliterate_enabled,
+                                        &paths_for_translit,
+                                    );
+                                    if !typed.is_empty() {
+                                        if let Err(e) = create_input_adapter().type_text(&typed) {
+                                            log::debug!(
+                                                "[Dictation::LocalAgreement] Live delta type skipped: {:?}",
+                                                e
+                                            );
+                                        }
                                     }
                                 });
                             }

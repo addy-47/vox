@@ -118,7 +118,6 @@ pub fn on_transcript_final(
     let (route_text, skip_empty_route) = {
         use crate::services::dictation::session::{paste_transport, PasteTransport};
         if output_mode == DictationOutputMode::Paste
-            && !transliterate_enabled
             && paste_transport() == PasteTransport::UinputTyping
         {
             let (tail, used_prefix) = state

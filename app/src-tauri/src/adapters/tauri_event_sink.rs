@@ -1,5 +1,8 @@
 use std::{
-    sync::{atomic::Ordering, Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -39,6 +42,7 @@ pub struct TauriEventSink<R: Runtime> {
     // while boot arms the hotkey). Interior slot mirrors the bridge setter.
     alert_sink: RwLock<Option<Arc<dyn AlertSink>>>,
     last_fallback: Arc<Mutex<Option<(String, Instant)>>>,
+    fallback_listening_active: AtomicBool,
 }
 
 impl<R: Runtime> TauriEventSink<R> {
@@ -49,6 +53,7 @@ impl<R: Runtime> TauriEventSink<R> {
             pill_bridge: Arc::new(RwLock::new(None)),
             alert_sink: RwLock::new(None),
             last_fallback: Arc::new(Mutex::new(None)),
+            fallback_listening_active: AtomicBool::new(false),
         }
     }
 
@@ -137,12 +142,27 @@ fn deliver_fallback_alert(
 }
 
 /// The fallback message for one dictation-feedback payload, if any.
-/// Only toggle-relevant beats alert: listening start and terminal
-/// receipt. Partial/speaking beats never toast (they would flood).
-fn fallback_message(payload: &DictationFeedbackPayload) -> Option<String> {
+/// Only toggle-relevant beats alert: listening start, terminal receipt,
+/// or `"Dictation stopped"` when an active listening session ends silently.
+fn fallback_message(
+    payload: &DictationFeedbackPayload,
+    listening_active: &AtomicBool,
+) -> Option<String> {
     match payload.phase {
-        DictationFeedbackPhase::Listening => Some("Listening...".to_string()),
-        DictationFeedbackPhase::Idle => payload.terminal.clone(),
+        DictationFeedbackPhase::Listening => {
+            listening_active.store(true, Ordering::Relaxed);
+            Some("Listening...".to_string())
+        }
+        DictationFeedbackPhase::Idle => {
+            let was_active = listening_active.swap(false, Ordering::Relaxed);
+            payload.terminal.clone().or_else(|| {
+                if was_active {
+                    Some("Dictation stopped".to_string())
+                } else {
+                    None
+                }
+            })
+        }
         DictationFeedbackPhase::Speaking | DictationFeedbackPhase::Finalizing => None,
     }
 }
@@ -153,7 +173,7 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
             if !self.gnome_pill_live()
                 && crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill
             {
-                if let Some(message) = fallback_message(payload) {
+                if let Some(message) = fallback_message(payload, &self.fallback_listening_active) {
                     self.deliver_fallback(message);
                 }
             }

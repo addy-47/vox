@@ -1,18 +1,19 @@
 // Vox Dictation Pill — GNOME Shell extension (Shell 46-49).
 //
-// Renders one top-center glassmorphism capsule 6px below the GNOME top bar:
-// - Collapsed: accent sphere + 7 GPU-scaled bars driven by real 3-band audio
-//   telemetry (low, mid, high, energy).
+// Renders one top-center frosted-glass capsule 6px below the GNOME top bar:
+// - Collapsed: Cairo-drawn glowing accent sphere + 7 smooth 60fps rounded bars
+//   driven by real 3-band audio telemetry (low, mid, high, energy).
 // - Expanded (click capsule): wrapped, auto-scrolling character-by-character
-//   streaming text (newest characters in accent color settling to default
-//   foreground), plus Stop/Start Mic, Copy, and History chevrons.
+//   streaming text with newline-separated multi-utterance session persistence,
+//   plus Stop/Start Mic, Copy, and History chevrons.
 // - Two-way UDS over $XDG_RUNTIME_DIR/vox/halo.sock (VOX_HALO_SOCK override).
 
+import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Graphene from 'gi://Graphene';
 import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -21,8 +22,11 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 const BAR_COUNT = 7;
 const WATCHDOG_MS = 35_000;
 const TERMINAL_FLASH_MS = 1_200;
-const CHAR_STEP_MS = 24;
+const CHAR_STEP_MS = 22;
+const WAVE_FRAME_MS = 16;
 const ACCENT_TAIL_CHARS = 8;
+const MAX_STREAM_HEIGHT = 176;
+const STREAM_TEXT_WIDTH = 328;
 const RECONNECT_MS = 2_000;
 const MAX_HISTORY = 15;
 
@@ -38,15 +42,22 @@ function socketPath() {
     ]);
 }
 
-function isLightHex(hex) {
+function parseHexRgb(hex) {
     const m = /^#([0-9a-f]{6})$/i.exec((hex || '').trim());
     if (!m)
-        return false;
+        return [0, 219 / 255, 233 / 255];
     const val = parseInt(m[1], 16);
-    const r = (val >> 16) & 0xff;
-    const g = (val >> 8) & 0xff;
-    const b = val & 0xff;
-    return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+    return [((val >> 16) & 0xff) / 255, ((val >> 8) & 0xff) / 255, (val & 0xff) / 255];
+}
+
+function hexToRgbaCss(hex, alpha) {
+    const [r, g, b] = parseHexRgb(hex);
+    return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+}
+
+function isLightHex(hex) {
+    const [r, g, b] = parseHexRgb(hex);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 0.61;
 }
 
 export default class VoxHaloExtension extends Extension {
@@ -56,17 +67,21 @@ export default class VoxHaloExtension extends Extension {
         this._micActive = true;
         this._history = [];
         this._historyIndex = -1;
-        this._lastTail = '';
+        this._committedLines = [];
+        this._currentUtterance = '';
         this._targetText = '';
         this._shownChars = 0;
-        this._background = '#141417';
-        this._foreground = '#eceae6';
+        this._background = '#121216';
+        this._foreground = '#f4f4f5';
         this._accent = '#00dbe9';
+        this._accentRgb = parseHexRgb(this._accent);
         this._barValues = new Array(BAR_COUNT).fill(0.22);
+        this._barTargets = new Array(BAR_COUNT).fill(0.22);
 
         this._watchdogId = 0;
         this._terminalHideId = 0;
         this._charTimerId = 0;
+        this._waveTimerId = 0;
         this._copyResetId = 0;
         this._reconnectId = 0;
         this._cancellable = new Gio.Cancellable();
@@ -87,7 +102,18 @@ export default class VoxHaloExtension extends Extension {
             vertical: true,
             reactive: true,
             can_focus: false,
+            clip_to_allocation: true,
         });
+        try {
+            this._blurEffect = new Shell.BlurEffect({
+                brightness: 0.72,
+                sigma: 24,
+                mode: Shell.BlurMode.BACKGROUND,
+            });
+            this._pill.add_effect(this._blurEffect);
+        } catch (e) {
+            this._blurEffect = null;
+        }
         this._pill.connect('button-press-event', (_actor, event) => {
             if (event.get_button() !== 1)
                 return Clutter.EVENT_PROPAGATE;
@@ -95,44 +121,36 @@ export default class VoxHaloExtension extends Extension {
             return Clutter.EVENT_STOP;
         });
 
-        // Collapsed row: sphere + 7-bar GPU-scaled waveform
-        this._collapsedRow = new St.BoxLayout({
+        // Collapsed row: single Cairo DrawingArea for crisp glowing sphere + 7 rounded bars
+        this._collapsedRow = new St.Bin({
             style_class: 'vox-halo-collapsed-row',
-            vertical: false,
             reactive: false,
             can_focus: false,
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._dot = new St.Bin({style_class: 'vox-halo-dot', reactive: false});
-        this._collapsedRow.add_child(this._dot);
-
-        this._barsBox = new St.BoxLayout({
-            style_class: 'vox-halo-bars',
-            vertical: false,
+        this._waveCanvas = new St.DrawingArea({
+            width: 68,
+            height: 22,
             reactive: false,
-            can_focus: false,
-            y_align: Clutter.ActorAlign.CENTER,
         });
-        this._bars = [];
-        const pivot = new Graphene.Point({x: 0.5, y: 0.5});
-        for (let i = 0; i < BAR_COUNT; i++) {
-            const bar = new St.Bin({style_class: 'vox-halo-bar', reactive: false});
-            bar.set_pivot_point(pivot.x, pivot.y);
-            bar.set_scale(1, 0.22);
-            this._bars.push(bar);
-            this._barsBox.add_child(bar);
-        }
-        this._collapsedRow.add_child(this._barsBox);
+        this._waveCanvas.connect('repaint', (area) => this._drawWaveform(area));
+        this._collapsedRow.set_child(this._waveCanvas);
         this._pill.add_child(this._collapsedRow);
 
         // Expanded text area: wrapped + auto-scrolling character stream (no sphere)
         this._scrollView = new St.ScrollView({
             style_class: 'vox-halo-stream-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            vscrollbar_policy: St.PolicyType.NEVER,
             overlay_scrollbars: true,
-            reactive: false,
+            reactive: true,
             visible: false,
+        });
+        this._streamBox = new St.BoxLayout({
+            vertical: true,
+            reactive: false,
+            can_focus: false,
         });
         this._streamLabel = new St.Label({
             style_class: 'vox-halo-stream-label',
@@ -144,7 +162,8 @@ export default class VoxHaloExtension extends Extension {
         this._streamLabel.clutter_text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);
         this._streamLabel.clutter_text.set_single_line_mode(false);
         this._streamLabel.clutter_text.set_ellipsize(Pango.EllipsizeMode.NONE);
-        this._scrollView.set_child(this._streamLabel);
+        this._streamBox.add_child(this._streamLabel);
+        this._scrollView.set_child(this._streamBox);
         this._pill.add_child(this._scrollView);
 
         // Expanded controls row: Mic Start/Stop + Copy + History chevrons
@@ -288,21 +307,11 @@ export default class VoxHaloExtension extends Extension {
     }
 
     _clearTimers() {
-        if (this._watchdogId) {
-            GLib.Source.remove(this._watchdogId);
-            this._watchdogId = 0;
-        }
-        if (this._terminalHideId) {
-            GLib.Source.remove(this._terminalHideId);
-            this._terminalHideId = 0;
-        }
-        if (this._charTimerId) {
-            GLib.Source.remove(this._charTimerId);
-            this._charTimerId = 0;
-        }
-        if (this._copyResetId) {
-            GLib.Source.remove(this._copyResetId);
-            this._copyResetId = 0;
+        for (const key of ['_watchdogId', '_terminalHideId', '_charTimerId', '_waveTimerId', '_copyResetId']) {
+            if (this[key]) {
+                GLib.Source.remove(this[key]);
+                this[key] = 0;
+            }
         }
     }
 
@@ -328,7 +337,7 @@ export default class VoxHaloExtension extends Extension {
             GLib.file_set_contents(
                 GLib.build_filenamev([dir, 'active']), '1');
         } catch (e) {
-            // Marker is best-effort status signalling only.
+            // Best-effort status signalling only.
         }
     }
 
@@ -367,7 +376,7 @@ export default class VoxHaloExtension extends Extension {
             const bytes = new TextEncoder().encode(JSON.stringify(payload) + '\n');
             this._output.write_all(bytes, null);
         } catch (e) {
-            // Socket will reconnect via _readLine error path.
+            // Reconnect handles dropped sockets.
         }
     }
 
@@ -430,6 +439,16 @@ export default class VoxHaloExtension extends Extension {
             GLib.Source.remove(this._charTimerId);
             this._charTimerId = 0;
         }
+        if (this._waveTimerId) {
+            GLib.Source.remove(this._waveTimerId);
+            this._waveTimerId = 0;
+        }
+        this._commitCurrentUtterance();
+        this._rememberSession();
+        this._committedLines = [];
+        this._currentUtterance = '';
+        this._targetText = '';
+        this._shownChars = 0;
         this._expanded = false;
         this._syncExpandedVisibility();
         if (this._container)
@@ -456,24 +475,90 @@ export default class VoxHaloExtension extends Extension {
             theme.accent.startsWith('#') ? theme.accent : null;
         if (background) {
             this._background = background;
-            this._foreground = isLightHex(background) ? '#18181b' : '#eceae6';
+            this._foreground = isLightHex(background) ? '#18181b' : '#f4f4f5';
         }
-        if (accent)
+        if (accent) {
             this._accent = accent;
-
+            this._accentRgb = parseHexRgb(accent);
+        }
         this._pill.set_style(
-            `background-color: ${this._background}E6; ` +
+            `background-color: ${hexToRgbaCss(this._background, 0.74)}; ` +
             'border: 1px solid rgba(255, 255, 255, 0.14);');
-        this._dot.set_style(`background-color: ${this._accent};`);
-        for (const bar of this._bars)
-            bar.set_style(`background-color: ${this._accent};`);
         this._micIcon.set_style(
             `color: ${this._micActive ? this._accent : this._foreground};`);
+        this._waveCanvas.queue_repaint();
         this._renderStreamMarkup();
+    }
+
+    _ensureWaveLoop() {
+        if (this._waveTimerId || !this._wantVisible || this._expanded)
+            return;
+        this._waveTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            WAVE_FRAME_MS, () => {
+                if (!this._wantVisible || this._expanded) {
+                    this._waveTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                let moving = false;
+                for (let i = 0; i < BAR_COUNT; i++) {
+                    const target = this._micActive ? this._barTargets[i] : 0.18;
+                    const prev = this._barValues[i];
+                    const alpha = target > prev ? 0.38 : 0.18;
+                    const next = prev + (target - prev) * alpha;
+                    if (Math.abs(next - prev) > 0.004)
+                        moving = true;
+                    this._barValues[i] = next;
+                }
+                if (moving)
+                    this._waveCanvas.queue_repaint();
+                return GLib.SOURCE_CONTINUE;
+            });
+    }
+
+    _drawWaveform(area) {
+        const cr = area.get_context();
+        const [width, height] = area.get_surface_size();
+        const [r, g, b] = this._accentRgb;
+        const cy = height / 2;
+
+        // Soft glowing sphere on the left
+        const dotX = 5;
+        if (this._micActive) {
+            const glow = new Cairo.RadialGradient(dotX, cy, 1, dotX, cy, 6);
+            glow.addColorStopRGBA(0, r, g, b, 0.55);
+            glow.addColorStopRGBA(1, r, g, b, 0.0);
+            cr.setSource(glow);
+            cr.arc(dotX, cy, 6, 0, Math.PI * 2);
+            cr.fill();
+        }
+        cr.setSourceRGBA(r, g, b, this._micActive ? 1.0 : 0.35);
+        cr.arc(dotX, cy, 3.2, 0, Math.PI * 2);
+        cr.fill();
+
+        // 7 rounded-cap audio-reactive bars
+        const startX = 18;
+        const stepX = 6.5;
+        const maxHalfH = (height - 4) / 2;
+        cr.setLineWidth(2.6);
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        for (let i = 0; i < BAR_COUNT; i++) {
+            const x = startX + i * stepX;
+            const halfH = Math.max(1.5, this._barValues[i] * maxHalfH);
+            const alpha = this._micActive ? (0.65 + this._barValues[i] * 0.35) : 0.30;
+            cr.setSourceRGBA(r, g, b, alpha);
+            cr.moveTo(x, cy - halfH);
+            cr.lineTo(x, cy + halfH);
+            cr.stroke();
+        }
+        cr.$dispose();
     }
 
     _syncExpandedVisibility() {
         if (this._expanded) {
+            if (this._waveTimerId) {
+                GLib.Source.remove(this._waveTimerId);
+                this._waveTimerId = 0;
+            }
             this._pill.add_style_class_name('vox-halo-pill-expanded');
             this._collapsedRow.hide();
             this._scrollView.show();
@@ -484,6 +569,8 @@ export default class VoxHaloExtension extends Extension {
             this._scrollView.hide();
             this._controlsRow.hide();
             this._collapsedRow.show();
+            this._ensureWaveLoop();
+            this._waveCanvas.queue_repaint();
         }
         this._reposition();
     }
@@ -500,18 +587,41 @@ export default class VoxHaloExtension extends Extension {
             this._micActive ? 'microphone-symbolic' : 'microphone-disabled-symbolic');
         this._micIcon.set_style(
             `color: ${this._micActive ? this._accent : this._foreground};`);
-        if (this._micActive)
-            this._dot.remove_style_class_name('vox-halo-dot-paused');
-        else
-            this._dot.add_style_class_name('vox-halo-dot-paused');
-
+        this._waveCanvas.queue_repaint();
         this._sendCommand({cmd: this._micActive ? 'mic_start' : 'mic_stop'});
+    }
+
+    _sessionText() {
+        const parts = [...this._committedLines];
+        const live = this._currentUtterance.trim();
+        if (live)
+            parts.push(live);
+        return parts.join('\n');
+    }
+
+    _commitCurrentUtterance() {
+        const text = this._currentUtterance.trim();
+        if (text && this._committedLines[this._committedLines.length - 1] !== text)
+            this._committedLines.push(text);
+        this._currentUtterance = '';
+    }
+
+    _rememberSession() {
+        const full = this._sessionText().trim();
+        if (!full)
+            return;
+        if (this._history[this._history.length - 1] !== full) {
+            this._history.push(full);
+            if (this._history.length > MAX_HISTORY)
+                this._history.shift();
+        }
+        this._historyIndex = -1;
     }
 
     _copyActiveText() {
         const text = this._historyIndex >= 0
             ? (this._history[this._historyIndex] || '')
-            : (this._lastTail || this._history[this._history.length - 1] || '');
+            : (this._sessionText() || this._history[this._history.length - 1] || '');
         if (!text)
             return;
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
@@ -540,18 +650,6 @@ export default class VoxHaloExtension extends Extension {
             this._historyIndex = 0;
 
         this._refreshStreamText();
-    }
-
-    _rememberUtterance() {
-        const text = this._lastTail.trim();
-        if (!text)
-            return;
-        if (this._history[this._history.length - 1] !== text) {
-            this._history.push(text);
-            if (this._history.length > MAX_HISTORY)
-                this._history.shift();
-        }
-        this._historyIndex = -1;
     }
 
     _setTargetText(text, immediate) {
@@ -605,7 +703,18 @@ export default class VoxHaloExtension extends Extension {
             markup += `<span foreground="${this._accent}">|</span>`;
         this._streamLabel.clutter_text.set_markup(markup);
 
-        const vadj = this._scrollView.get_vscroll_bar()?.get_adjustment();
+        const [, natHeight] = this._streamLabel.clutter_text.get_preferred_height(STREAM_TEXT_WIDTH);
+        const contentHeight = Math.ceil(natHeight) + 22;
+        if (contentHeight <= MAX_STREAM_HEIGHT) {
+            this._scrollView.vscrollbar_policy = St.PolicyType.NEVER;
+            this._scrollView.set_height(Math.max(42, contentHeight));
+        } else {
+            this._scrollView.vscrollbar_policy = St.PolicyType.AUTOMATIC;
+            this._scrollView.set_height(MAX_STREAM_HEIGHT);
+        }
+
+        const vadj = this._scrollView.vadjustment ??
+            this._scrollView.get_vscroll_bar()?.get_adjustment();
         if (vadj)
             vadj.set_value(Math.max(0, vadj.upper - vadj.page_size));
     }
@@ -617,7 +726,7 @@ export default class VoxHaloExtension extends Extension {
             this._setTargetText(this._history[this._historyIndex], true);
         } else {
             this._histIdxLabel.set_text('Live');
-            this._setTargetText(this._lastTail, false);
+            this._setTargetText(this._sessionText(), false);
         }
     }
 
@@ -662,25 +771,25 @@ export default class VoxHaloExtension extends Extension {
             this._micLabel.set_text('Stop Mic');
             this._micIcon.set_icon_name('microphone-symbolic');
             this._micIcon.set_style(`color: ${this._accent};`);
-            this._dot.remove_style_class_name('vox-halo-dot-paused');
         }
 
         if (tail) {
-            this._lastTail = tail;
+            this._currentUtterance = tail;
             if (this._expanded && this._historyIndex < 0)
-                this._setTargetText(tail, false);
+                this._setTargetText(this._sessionText(), false);
         } else if (terminal) {
-            this._rememberUtterance();
-            if (this._expanded)
+            this._commitCurrentUtterance();
+            if (this._expanded && !this._sessionText())
                 this._setTargetText(terminal, true);
             if (frame.phase === 'idle')
                 this._scheduleTerminalHide();
         } else if (frame.phase === 'finalizing') {
-            this._rememberUtterance();
-        } else if (frame.phase === 'listening') {
-            this._lastTail = '';
-            this._shownChars = 0;
+            this._commitCurrentUtterance();
             if (this._expanded && this._historyIndex < 0)
+                this._setTargetText(this._sessionText(), true);
+        } else if (frame.phase === 'listening') {
+            this._commitCurrentUtterance();
+            if (this._expanded && this._historyIndex < 0 && !this._sessionText())
                 this._setTargetText('', true);
         }
 
@@ -690,6 +799,7 @@ export default class VoxHaloExtension extends Extension {
         if (!locked && !overviewOpen) {
             this._reposition();
             this._container.show();
+            this._ensureWaveLoop();
         } else {
             this._container.hide();
         }
@@ -698,22 +808,14 @@ export default class VoxHaloExtension extends Extension {
     _applyBands(low, mid, high, energy) {
         if (!this._wantVisible || this._expanded || !this._micActive)
             return;
-        const targets = [
-            Math.max(0.20, low * 0.75 + energy * 0.15),
-            Math.max(0.20, low * 0.95 + energy * 0.15),
-            Math.max(0.20, mid * 0.85 + energy * 0.15),
-            Math.max(0.20, mid * 1.00 + energy * 0.15),
-            Math.max(0.20, mid * 0.90 + energy * 0.15),
-            Math.max(0.20, high * 0.95 + energy * 0.15),
-            Math.max(0.20, high * 0.75 + energy * 0.15),
+        this._barTargets = [
+            Math.min(1.0, Math.max(0.20, low * 0.75 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, low * 0.95 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, mid * 0.85 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, mid * 1.00 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, mid * 0.90 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, high * 0.95 + energy * 0.15)),
+            Math.min(1.0, Math.max(0.20, high * 0.75 + energy * 0.15)),
         ];
-        for (let i = 0; i < BAR_COUNT; i++) {
-            const target = Math.min(1.0, targets[i]);
-            const prev = this._barValues[i];
-            const alpha = target > prev ? 0.68 : 0.28;
-            const next = prev + (target - prev) * alpha;
-            this._barValues[i] = next;
-            this._bars[i].set_scale(1, next);
-        }
     }
 }

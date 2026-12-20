@@ -21,8 +21,6 @@ const LIFECYCLE_RESIDENT_MS: u64 = 30_000;
 const LIFECYCLE_GROUP_KEY: &str = "dictation:lifecycle";
 /// Maximum characters of a live partial shown on the lifecycle card.
 const MAX_SNIPPET_CHARS: usize = 240;
-/// Maximum characters of the pill tail text (most recent characters kept).
-const MAX_TAIL_CHARS: usize = 110;
 
 /// Owned content of one Transient lifecycle card delivered through the front door.
 #[derive(Debug, Clone)]
@@ -256,7 +254,7 @@ async fn update_partial(turn_id: u32, text: &str, state: &mut WorkerState, deps:
         }
         state.last_partial = Some(text.to_string());
         let mut payload = feedback_payload(DictationFeedbackPhase::Speaking);
-        payload.tail_text = Some(tail_truncate(text));
+        payload.tail_text = Some(text.to_string());
         emit_feedback(deps, payload).await;
         return;
     }
@@ -395,16 +393,6 @@ async fn notify_transient(deps: &WorkerDeps, card: &FeedbackCard) {
             "[Notification::Lifecycle] Front-door dispatch failed: {}",
             e
         );
-    }
-}
-
-/// Keeps only the most recent tail characters for the single-line pill.
-fn tail_truncate(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= MAX_TAIL_CHARS {
-        text.to_string()
-    } else {
-        chars[chars.len() - MAX_TAIL_CHARS..].iter().collect()
     }
 }
 

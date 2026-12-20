@@ -14,8 +14,7 @@ import { StreamingText } from "./components/streaming-text";
 
 const BAR_COUNT = 7;
 const TERMINAL_FLASH_MS = 1200;
-const LEVEL_MIN_INTERVAL_MS = 33;
-const CHAR_STEP_MS = 24;
+const CHAR_STEP_MS = 22;
 const MAX_HISTORY = 15;
 
 type PillPhase = DictationFeedbackPayload["phase"];
@@ -32,16 +31,15 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
- * Minimal OS dictation pill (dictation-spec §5.3, RULE-DICT-05).
- * Collapsed: accent sphere + 7 GPU-scaled bars driven by 3-band telemetry.
- * Expanded (click capsule): unified container with wrapped auto-scrolling
- * character-by-character StreamingText (no sphere), Mic Start/Stop, Copy,
- * and History chevrons.
+ * Unified OS dictation pill (dictation-spec §5.3, RULE-DICT-05) matching the
+ * GNOME Shell extension visually and behaviorally across Windows, macOS,
+ * X11, and KDE/wlroots.
  */
 export const HaloApp: React.FC = () => {
   const appearance = useSettingsStore((s) => s.settings?.appearance);
   const [phase, setPhase] = useState<PillPhase>("idle");
-  const [tail, setTail] = useState("");
+  const [committedLines, setCommittedLines] = useState<string[]>([]);
+  const [currentUtterance, setCurrentUtterance] = useState("");
   const [terminal, setTerminal] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [micActive, setMicActive] = useState(true);
@@ -51,13 +49,13 @@ export const HaloApp: React.FC = () => {
   const [shownChars, setShownChars] = useState(0);
 
   const bandsRef = useRef({ energy: 0, low: 0, mid: 0, high: 0 });
-  const barValuesRef = useRef<number[]>(new Array(BAR_COUNT).fill(0.2));
+  const barValuesRef = useRef<number[]>(new Array(BAR_COUNT).fill(0.22));
   const barRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const lastBarPaintRef = useRef(0);
   const terminalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const tailRef = useRef("");
+  const committedRef = useRef<string[]>([]);
+  const currentRef = useRef("");
   const lastPushedRef = useRef("");
   const expandedRef = useRef(false);
 
@@ -80,22 +78,44 @@ export const HaloApp: React.FC = () => {
     let active = true;
     const unlisteners: Array<() => void> = [];
 
+    const commitCurrentUtterance = () => {
+      const done = currentRef.current.trim();
+      if (!done) return;
+      currentRef.current = "";
+      setCurrentUtterance("");
+      if (committedRef.current[committedRef.current.length - 1] !== done) {
+        committedRef.current = [...committedRef.current, done];
+        setCommittedLines(committedRef.current);
+      }
+    };
+
+    const rememberSession = () => {
+      commitCurrentUtterance();
+      const full = committedRef.current.join("\n").trim();
+      if (!full || full === lastPushedRef.current) return;
+      lastPushedRef.current = full;
+      setHistory((current) => [...current.slice(-(MAX_HISTORY - 1)), full]);
+      setHistoryIndex(-1);
+    };
+
+    const clearSessionText = () => {
+      committedRef.current = [];
+      currentRef.current = "";
+      setCommittedLines([]);
+      setCurrentUtterance("");
+      setShownChars(0);
+    };
+
     const flashTerminal = (message: string) => {
       setTerminal(message);
       if (terminalTimerRef.current) clearTimeout(terminalTimerRef.current);
       terminalTimerRef.current = setTimeout(() => {
         if (!active) return;
+        rememberSession();
+        clearSessionText();
         setTerminal(null);
         setPhase("idle");
       }, TERMINAL_FLASH_MS);
-    };
-
-    const rememberUtterance = () => {
-      const done = tailRef.current;
-      if (!done || done === lastPushedRef.current) return;
-      lastPushedRef.current = done;
-      setHistory((current) => [...current.slice(-(MAX_HISTORY - 1)), done]);
-      setHistoryIndex(-1);
     };
 
     unlisteners.push(
@@ -106,9 +126,7 @@ export const HaloApp: React.FC = () => {
           setMicActive(true);
         }
         if (payload.phase === "listening") {
-          setTail("");
-          tailRef.current = "";
-          setShownChars(0);
+          commitCurrentUtterance();
           setTerminal(null);
           if (terminalTimerRef.current) {
             clearTimeout(terminalTimerRef.current);
@@ -116,11 +134,15 @@ export const HaloApp: React.FC = () => {
           }
         }
         if (payload.tailText !== undefined) {
-          setTail(payload.tailText);
-          tailRef.current = payload.tailText;
+          currentRef.current = payload.tailText;
+          setCurrentUtterance(payload.tailText);
         }
-        if (payload.phase === "finalizing" || payload.phase === "idle") {
-          rememberUtterance();
+        if (payload.phase === "finalizing") {
+          commitCurrentUtterance();
+        }
+        if (payload.phase === "idle" && !payload.terminal) {
+          rememberSession();
+          clearSessionText();
         }
         if (payload.terminal) {
           flashTerminal(payload.terminal);
@@ -140,10 +162,9 @@ export const HaloApp: React.FC = () => {
       onHideHalo(() => {
         if (!active) return;
         if (terminalTimerRef.current) return;
+        rememberSession();
+        clearSessionText();
         setPhase("idle");
-        setTail("");
-        tailRef.current = "";
-        setShownChars(0);
         setTerminal(null);
         if (expandedRef.current) {
           expandedRef.current = false;
@@ -165,26 +186,24 @@ export const HaloApp: React.FC = () => {
     );
 
     let raf = 0;
-    const paintBars = (now: number) => {
+    const paintBars = () => {
       raf = requestAnimationFrame(paintBars);
-      if (now - lastBarPaintRef.current < LEVEL_MIN_INTERVAL_MS) return;
-      lastBarPaintRef.current = now;
       const { energy, low, mid, high } = bandsRef.current;
       const targets = [
-        Math.max(0.2, low * 0.75 + energy * 0.15),
-        Math.max(0.2, low * 0.95 + energy * 0.15),
-        Math.max(0.2, mid * 0.85 + energy * 0.15),
-        Math.max(0.2, mid * 1.0 + energy * 0.15),
-        Math.max(0.2, mid * 0.9 + energy * 0.15),
-        Math.max(0.2, high * 0.95 + energy * 0.15),
-        Math.max(0.2, high * 0.75 + energy * 0.15),
+        Math.min(1, Math.max(0.2, low * 0.75 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, low * 0.95 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, mid * 0.85 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, mid * 1.0 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, mid * 0.9 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, high * 0.95 + energy * 0.15)),
+        Math.min(1, Math.max(0.2, high * 0.75 + energy * 0.15)),
       ];
       for (let i = 0; i < BAR_COUNT; i++) {
         const bar = barRefs.current[i];
         if (!bar) continue;
-        const target = Math.min(1, targets[i]);
+        const target = targets[i];
         const prev = barValuesRef.current[i];
-        const alpha = target > prev ? 0.68 : 0.28;
+        const alpha = target > prev ? 0.38 : 0.18;
         const next = prev + (target - prev) * alpha;
         barValuesRef.current[i] = next;
         bar.style.transform = `scaleY(${next.toFixed(3)})`;
@@ -201,10 +220,17 @@ export const HaloApp: React.FC = () => {
     };
   }, []);
 
+  const sessionText = useMemo(() => {
+    const parts = [...committedLines];
+    const live = currentUtterance.trim();
+    if (live) parts.push(live);
+    return parts.join("\n");
+  }, [committedLines, currentUtterance]);
+
   const activeText =
     historyIndex >= 0
       ? (history[historyIndex] ?? "")
-      : terminal ?? (tail || history[history.length - 1] || "");
+      : sessionText || terminal || history[history.length - 1] || "";
 
   useEffect(() => {
     if (!expanded || historyIndex >= 0) {
@@ -242,8 +268,8 @@ export const HaloApp: React.FC = () => {
       : appearance.dark_bg
     : null;
   const pillBackground = backgroundHex
-    ? hexToRgba(backgroundHex, 0.9)
-    : "rgba(var(--background), 0.9)";
+    ? hexToRgba(backgroundHex, 0.74)
+    : "rgba(var(--background), 0.74)";
   const accentColor = "rgb(var(--accent))";
 
   const cycleHistory = (delta: number) => {
@@ -284,25 +310,29 @@ export const HaloApp: React.FC = () => {
         aria-live="polite"
         onClick={() => applyExpanded(!expanded)}
         className={`vox-pill mt-[6px] flex flex-col cursor-pointer overflow-hidden transition-all duration-200 ${
-          expanded ? "rounded-2xl max-w-[380px]" : "h-[36px] rounded-full"
+          expanded ? "rounded-2xl w-[360px]" : "h-[34px] rounded-full"
         }`}
         style={{
           backgroundColor: pillBackground,
           border: "1px solid rgba(var(--foreground), 0.14)",
-          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.42)",
-          backdropFilter: "blur(16px)",
+          boxShadow: "0 12px 32px rgba(0, 0, 0, 0.45)",
+          backdropFilter: "blur(24px) saturate(160%)",
+          WebkitBackdropFilter: "blur(24px) saturate(160%)",
           pointerEvents: "auto",
         }}
       >
         {!expanded ? (
-          <div className="flex h-full items-center gap-2.5 px-3.5">
+          <div className="flex h-full items-center gap-[9px] px-[13px]">
             <span
-              className={`h-[7px] w-[7px] shrink-0 rounded-full ${
-                micActive ? "animate-pulse" : "opacity-40"
+              className={`h-[6.5px] w-[6.5px] shrink-0 rounded-full ${
+                micActive ? "animate-pulse" : "opacity-35"
               }`}
-              style={{ backgroundColor: accentColor }}
+              style={{
+                backgroundColor: accentColor,
+                boxShadow: micActive ? `0 0 8px ${accentColor}` : "none",
+              }}
             />
-            <div data-slot="pill-bars" className="flex items-center gap-[3px]">
+            <div data-slot="pill-bars" className="flex items-center gap-[4px]">
               {Array.from({ length: BAR_COUNT }, (_, index) => (
                 <div
                   key={index}
@@ -312,7 +342,8 @@ export const HaloApp: React.FC = () => {
                   className="h-[16px] w-[2.5px] origin-center rounded-full"
                   style={{
                     backgroundColor: accentColor,
-                    transform: "scaleY(0.2)",
+                    opacity: micActive ? 0.92 : 0.3,
+                    transform: "scaleY(0.22)",
                   }}
                 />
               ))}
@@ -322,7 +353,7 @@ export const HaloApp: React.FC = () => {
           <>
             <div
               ref={scrollRef}
-              className="max-h-[58px] min-w-[240px] max-w-[360px] overflow-y-auto px-3.5 pt-2.5 pb-2"
+              className="min-h-[42px] max-h-[176px] w-full overflow-y-auto px-4 pt-3 pb-2.5"
             >
               {activeText ? (
                 <StreamingText
@@ -339,13 +370,13 @@ export const HaloApp: React.FC = () => {
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between gap-2 border-t border-[rgba(var(--foreground),0.1)] px-2.5 py-1.5 text-[11px]"
+              className="flex items-center justify-between gap-2 border-t border-[rgba(var(--foreground),0.1)] px-3 py-2 text-[11px]"
             >
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleToggleMic}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[rgba(var(--foreground),0.12)] bg-[rgba(var(--foreground),0.06)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.12)]"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[rgba(var(--foreground),0.11)] bg-[rgba(var(--foreground),0.07)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.14)]"
                 >
                   {micActive ? (
                     <Mic size={13} style={{ color: accentColor }} aria-hidden="true" />
@@ -358,7 +389,7 @@ export const HaloApp: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="flex cursor-pointer items-center gap-1 rounded-full border border-[rgba(var(--foreground),0.12)] bg-[rgba(var(--foreground),0.06)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.12)]"
+                  className="flex cursor-pointer items-center gap-1 rounded-full border border-[rgba(var(--foreground),0.11)] bg-[rgba(var(--foreground),0.07)] px-2.5 py-1 text-[rgb(var(--foreground))] hover:bg-[rgba(var(--foreground),0.14)]"
                 >
                   {copied ? (
                     <Check size={12} style={{ color: accentColor }} aria-hidden="true" />
@@ -374,18 +405,18 @@ export const HaloApp: React.FC = () => {
                   type="button"
                   aria-label="Previous transcription"
                   onClick={() => cycleHistory(-1)}
-                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.1)]"
+                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.12)]"
                 >
                   <ChevronLeft size={14} aria-hidden="true" />
                 </button>
-                <span className="min-w-[32px] text-center font-mono text-[11px] tabular-nums">
+                <span className="min-w-[34px] text-center font-mono text-[11px] tabular-nums">
                   {historyIndex >= 0 ? `${historyIndex + 1}/${history.length}` : "Live"}
                 </span>
                 <button
                   type="button"
                   aria-label="Next transcription"
                   onClick={() => cycleHistory(1)}
-                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.1)]"
+                  className="cursor-pointer rounded p-1 hover:bg-[rgba(var(--foreground),0.12)]"
                 >
                   <ChevronRight size={14} aria-hidden="true" />
                 </button>

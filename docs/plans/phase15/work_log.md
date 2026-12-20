@@ -396,3 +396,85 @@
 - **LocalAgreement-2 & Focus-Aware Paste (`crates/vox-core/src/services/dictation/local_agreement.rs`, `core/engine.rs`, `pipeline/dictation/transcript.rs`, `services/dictation/input.rs`, `output_router.rs`):** Added zero-backspace `LocalAgreementTracker` (`SAFETY_LAG_WORDS = 2`) for Nemotron + `UinputTyping` live batch cursor typing; added `SystemInputAdapter::has_focused_text_input()` (implemented via Win32 `GetGUIThreadInfo` on Windows) so `output_router` skips `Ctrl+V` and the 350ms clipboard restore when `Some(false)` is confirmed.
 - **Gates:** `pnpm --dir app build && pnpm --dir app lint:arch && pnpm --dir app test -- --run` -> `Test Files 40 passed (40), Tests 291 passed (291)` (`4` updated `haloPill.test.tsx` tests). `./scripts/verify-targets.sh` -> `OK: both targets compile with 0 warnings / 0 errors.` `cargo nextest run -p vox-core --release --no-default-features --test-threads=1 --no-fail-fast --test dictation_headless_test --test dictation_ptt_test --test dictation_output_test` -> exit 0. `local_agreement` unit tests -> `2 passed; 0 failed`.
 - **Unverified:** Live GNOME Shell 46-49 visual/pointer interaction and live `uinput` LocalAgreement-2 typing require a live desktop session; 3 pre-existing VAD unit tests (`vad::actor::tests::trim_window_*`, `vad::segmenter::tests::unvoiced_dropout_does_not_reset_onset_progress`) failed in `vox-core --lib` (unrelated to this change); Windows `GetGUIThreadInfo` focus check is compile-verified on Linux/Android only (not executed on a Windows host).
+- **2026-12-18 RCA & Fix (Extension `State: ERROR` + Fallback Stop Toast):** `gnome-extensions info` / `journalctl` / `gdbus` revealed `TypeError: Object is of type St.Label - cannot convert to StScrollable` at `extension.js:147` (`St.ScrollView.set_child` requires an `StScrollable` container, not `St.Label`). Wrapped `_streamLabel` in an `St.BoxLayout` (`_streamBox`), synced to `~/.local/share/gnome-shell/extensions/vox-halo@addy-47.github.io/`, and cleared `active` marker. Also added `fallback_listening_active` in `app/src-tauri/src/adapters/tauri_event_sink.rs` so silent session ends emit `"Dictation stopped"` without double-toasting after `"Pasted"` / `"No Speech Detected"`. Verified via `node --check` + `./scripts/verify-targets.sh` (`OK: both targets compile with 0 warnings / 0 errors`).
+- **2026-12-18 Polish & Multi-Sentence / LocalAgreement Fix:**
+  - `crates/vox-core/src/core/engine.rs` & `pipeline/dictation/transcript.rs`: Removed `!transliterate_enabled` gate blocking `LocalAgreement-2` live `uinput` typing when `stt.transliterate_enabled` is `true` (runs `transliterate_if_hi` per stable delta).
+  - `crates/vox-core/src/services/notifications/lifecycle.rs`: Removed `MAX_TAIL_CHARS` / `tail_truncate` so `dictation_feedback.tail_text` is never truncated (`docs/specs/ipc-spec.md` aligned).
+- **2026-12-18 Cross-OS Frosted Glass, Cairo Waveform, & Session Newline Accumulation:**
+  - `app/src-tauri/resources/vox-halo/{extension.js,stylesheet.css}`: Added `Shell.BlurEffect` (`BlurMode.BACKGROUND`, `sigma: 24`, `brightness: 0.72`) with `rgba(..., 0.74)` glass surface; replaced `St.Bin` dot/bars with a 60 fps `St.DrawingArea` Cairo canvas (radial-glow sphere + 7 rounded-cap bars); added newline-separated session transcript accumulation (`_committedLines` + `_currentUtterance`) so multi-utterance dictation persists and scrolls until session close. Synced to `~/.local/share/gnome-shell/extensions/vox-halo@addy-47.github.io/`.
+  - `app/src/halo/{HaloApp.tsx,components/streaming-text.tsx}` & `app/src/test/haloPill.test.tsx`: Aligned Windows/macOS/X11/KDE webview to identical `0.74` + `blur(24px) saturate(160%)` glassmorphism, glowing `6.5px` sphere, 60 fps `requestAnimationFrame` bars, and `whitespace-pre-wrap` newline-separated multi-utterance accumulation.
+  - Gates: `impeccable detect --json` -> `[]`; `pnpm --dir app build && lint:arch && test -- --run` -> `40` files / `292` tests PASS; `node --check extension.js` -> PASS; nested GNOME 46.4 Wayland E2E -> `CLIENT CONNECTED TO halo.sock!`.
+  - Vertical expansion fix: `extension.js` (`MAX_STREAM_HEIGHT = 176`, `clip_to_allocation: true`, dynamic `vscrollbar_policy` `NEVER` -> `AUTOMATIC` past 3-4 sentences) and `HaloApp.tsx` (`min-h-[42px] max-h-[176px]`) expand vertically with wrapped text before enabling internal scrolling.
+
+## 2026-12-17 — RCA: verify-targets / tauri dev cache reuse vs test.sh full rebuild
+
+- **Symptom:** After `scripts/verify-targets.sh`, `pnpm tauri dev --release` launches with only a minor compile, but `scripts/test.sh all` recompiles ~700/1200 units as if no cache existed.
+- **Confirmed (scripts/manifests read):** (1) `--no-default-features` is NOT the cause — no workspace package (`Vox`, `vox-core`, `vox-cli`, `vox-trigger`, 3 sidecars) defines a `[features]` table; the flag is a no-op for all of them. (2) Selection scope differs: verify/tauri build `-p Vox` / `-p vox-core -p Vox` in separate invocations; `test.sh` runs bare `cargo nextest run --release` (whole workspace, one invocation), so feature unification across all 7 packages (e.g. sidecars' `tokio-util/io`) changes shared-dep fingerprints. (3) Test graph ≠ bin graph: `test.sh` needs `--test` variants + dev-dep trees (`tokio/test-util`, `tempfile`, `tauri/test`) that bin builds never produce; verify's `--all-targets` clippy pass produces clippy-driver artifacts rustc cannot link (acknowledged at `verify-targets.sh:39-42`). Dev-feature changes cascade to dependents.
+- **Confirmed (probe, scratch crate mirroring workspace `[profile.*]`):** `cargo test --release` reuses release opt-level/codegen-units for dependencies — the test profile is not secretly the dev profile; only `--test`-cfg crates get new hashes.
+- **Confirmed (on disk):** `app/src-tauri/target/release/deps/` and `.fingerprint/` are absent (binaries + 9.6 GB `build/` remain, nothing written after 2026-12-17 09:56). With fingerprints gone, cargo must rebuild the full Rust graph regardless of flags. No repo script prunes them; agent unknown.
+- **Classification:** Systemic (script/graph mismatch) + environmental (pruned cache). No fix applied — diagnosis only, per user request. Candidate fix: align `test.sh` package/feature selection with verify-targets and stop pruning `deps`/`.fingerprint`.
+
+## 2026-12-17 — RCA follow-up: clean-target sequence cost (verify → tauri → test.sh)
+
+- **Question:** From a fully clean `target/`, do the scripts invalidate each other's cache?
+- **Confirmed:** No eviction — cargo artifacts are hash-addressed and variants coexist in `deps/`. Each script pays once per distinct graph: (1) verify clippy `-p vox-core -p Vox --all-targets` (deps + workspace under clippy-driver), (2) verify `cargo build` (deps fresh, workspace rebuilt under rustc — wrapper flip), (3) `tauri dev --release` (same `-p Vox` rustc bin graph as 2 → Fresh), (4) `test.sh` first nextest (workspace-wide unification + dev-deps + `--test` variants → parallel artifact set, several hundred units). Repeat runs of the same script with the same flags stay Fresh; there is no flip-flop cycle, only first-pay per graph plus disk.
+- **Side finding (confirmed):** `cli/vox-cli/tests/cli_e2e_test.rs` (9 tests) is never run by `test.sh` — `binaries()` scans only `app/src-tauri/tests` and `crates/vox-core/tests`. Sidecars have zero tests.
+- **Proposed fix (not applied, awaiting approval):** canonicalize selection to `-p vox-core -p Vox` in `test.sh`'s `run()` (matches verify; tests live only there today), and add a nextest pre-warm (`--no-run`, same args) step to `verify-targets.sh` so the gate leaves a warm test cache. Unavoidable residual: first-ever test build pays `--test` variants + dev-only deps once.
+
+## 2026-12-17 — Build-cache fix applied: canonical test selection + verify pre-warm + vox-cli tests in test.sh
+
+- **Fix 1 — `scripts/test.sh`:** `run()` now pins `-p vox-core -p Vox -p vox-cli` (canonical selection; sidecar/CLI features no longer unify into shared-dep fingerprints in the test graph). Probe confirmed `cargo test --lib` accepts a bin-only package (`vox-cli`) in a multi-`-p` selection. Added `build_trigger()` (`cargo build -p vox-trigger --release`) called in `default`/`models`/`all` tiers and for `seam cli_e2e_test` — the e2e spawns the real `vox-trigger` from the target dir, which `CARGO_BIN_EXE_vox` does not build.
+- **Fix 2 — `scripts/verify-targets.sh`:** after the desktop/CLI builds, added pre-warm `cargo nextest run -p vox-core -p Vox -p vox-cli --release --no-run` (same selection as `test.sh`), so the gate leaves a warm test cache.
+- **vox-cli tests included:** `binaries()` now also scans `cli/vox-cli/tests`; `cli_e2e_test` added to `app/src-tauri/tests/tier-default.txt` (dummy model files only — no weights/network/audio; fits the tier definition).
+- **Verification (confirmed):** `bash -n` both scripts OK. `./scripts/test.sh seam cli_e2e_test` → 9/9 PASS (first run paid the one-time test-graph build, 3m22s tail). Pre-warm command built clean (8m01s, incl. `tauri/test` variant). Immediate re-run of the seam: 4.75 s total, zero compilation — the verify→test recompilation is gone.
+- **Unverified:** full `test.sh default` / `all` tier execution (every seam binary now builds under the triple per pre-warm, but only `cli_e2e_test` was executed end-to-end through the new script paths); choosing `MODE=link`/Android unchanged.
+
+## 2026-12-17 — Product Vision & Harness Realignment (No Code Changes)
+
+- **Role:** Product Lead (`grill-me`, `impeccable/reference/init.md`).
+- **Scope:** Re-evaluated Vox's product identity and harness UX from first principles; retired `docs/vision.md` and replaced it with root `PRODUCT.md`. No backend, frontend, or technical spec edits performed.
+- **Files changed:**
+  - Created [`PRODUCT.md`](../../../PRODUCT.md) (`impeccable:product-schema 1`, `adaptive` platform, operator/orchestrator positioning).
+  - Deleted `docs/vision.md`; updated links in [`README.md`](../../../README.md), [`docs/decision-framework.md`](../../decision-framework.md), [`AGENTS.md`](../../../AGENTS.md), and [`DESIGN.md`](../../../DESIGN.md).
+  - Created [`docs/plans/phase15/product-harness-realignment.md`](./product-harness-realignment.md) summarizing locked decisions (6-tool core, `bash` with `description` + `async_after_ms`, desktop-only `bash`, state-safe proactive wakeups, disk-based artifact links) and open Option A/B mediation trade-off for the System Architect.
+
+## 2026-12-17 — POST duplicate-body investigation (read-only)
+
+- **Question:** Does a repeated POST with the same body get deduplicated (body hash / idempotency check) on the server side?
+- **Confirmed:** No endpoint literally named `filing` exists in this repo; the only HTTP POST routes are the three sidecars (`sidecars/vox-llm`, `sidecars/vox-tts-cloud`, `sidecars/vox-tts-clone`), all read in full. None computes a body hash, honours an idempotency key, or caches a prior identical request — `AppState` holds only model/provider state, and handlers go straight to generation/synthesis/upstream call (and `save_voice` overwrite for pre-bake). A byte-identical retry therefore re-runs the full work (fresh LLM generation, fresh TTS synthesis, fresh cloud call) and returns a fresh success response.
+- **Note:** The only dedup in the codebase is downstream and not request-level: memory ingestion Stage 1 (normalized word-Jaccard, `services/memory/ingestion/stage1_dedup.rs`) and Stage 2 (cosine) deactivate older matching observations after a queue item is already filed. No code changes made.
+
+## 2026-12-19 — Nemotron STT switched to Hinglish fine-tune (candidate v2)
+
+- **Confirmed before swap:** active model was the base `csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11` export (local hashes = manifest = `addyo07/vox-models` = upstream). Fine-tune `addyo07/nemotron-3.5-0.6b-hinglish` was never wired in.
+- **Local swap:** base preserved at `~/.vox/models/stt/nemotron-3.5-base/`; fine-tuned candidate v2 installed at the unchanged code path `~/.vox/models/stt/nemotron-3.5/` (encoder `6b7ff912…/657601456`, decoder `adc5e8b5…`, joiner `6f902ab8…`, tokens unchanged `729cc103…`); `.verified` files regenerated. No code change.
+- **Manifests:** all three (`manifests/`, `submodules/vox-models/`, `~/.vox/models/`) updated to `models_version 1.7.2`, nemotron group `1.1.0`, new hashes/sizes, `total_size_bytes +53`. Preserved pre-existing differences between the three files (only the nemotron block touched).
+- **HF push:** submodule `vox-models` rebased onto live `origin/main` (cfa373c, Silero v6 commits that existed only remotely), committed as `a753127`, pushed to `huggingface.co/addyo07/vox-models` (682 MB LFS). Base preserved on HF at `stt/nemotron-3.5-base/` as real LFS files (not symlinks — HF cannot serve a symlink into `~/.vox`).
+- **Verified live:** HF tree APIs for `stt/nemotron-3.5/` and `stt/nemotron-3.5-base/` return the expected LFS oids; live `models_manifest.json` matches all three local manifests for the nemotron group; local active/base encoder hashes re-checked with `sha256sum`.
+- **Unverified:** no STT inference run against the fine-tuned weights (no code changed; hash-level verification only).
+
+## 2026-12-20 — Observability, Logging & IPC Envelope Tickets Created (Backlog §11)
+
+- **Scope:** Verified post-decouple state against `crates/vox-core/`, `app/src-tauri/`, and `work_log.md`. Confirmed `logging.rs` already uses `.with_writer(std::io::stderr)` and `try_init()`, and `CommandGateway::dispatch` is unified. No production code modified.
+- **Tickets created (`.scratch/observability-and-ipc-envelope/issues/`):**
+  - `01-json-file-logging-and-cleanup.md`
+  - `02-command-gateway-observability-middleware.md`
+  - `03-align-ipc-error-envelope-contract.md` (blocked on `code` vs `error_type` decision)
+  - `04-real-llm-token-usage-and-turn-spans.md`
+- **Backlog updated:** Added §11 to `docs/plans/phase15/backlog.md`, cross-referencing §6 (Remote CommandGateway Parity) and §8 (Gateway Arg Convention Normalization) without duplicating them.
+
+## 2026-12-20 — `0.8.94` Scope Locked, Specs Updated & Tickets Created (System Architect)
+
+- **Scope locked with user (`grill-me`):** Close `0.8.94` with (1) full Backlog §11 observability (`code` error discriminator), (2) CLI `v1.1` (`vox run` + `vox session`), and (3) product-aligned harness (7 tools incl. `load_skill`, desktop-only `bash` with `description` + `async_after_ms` and **no hard kill timeout**, Option A `opencode run -s` continuation, disk-only artifacts under `brain/artifacts/<session_id>/`, TTS Markdown link stripping, enriched wakeups, and `ask_user` / `ActivityTimeline` polish). Defer CLI `v2.0` (`--tray`, `vox pair`) and all MCP (Server/Client).
+- **Specs updated (docs only, zero code edits):**
+  - `docs/specs/storage-spec.md`: Added §5.4 Operational Logging & Diagnostics Contract (`RULE-STORAGE-17`), updated Tier 8 / `RULE-STORAGE-14` for disk-only `*.md` artifacts + path-traversal containment.
+  - `docs/specs/ipc-spec.md`: Locked `RULE-IPC-04` to `{ "code", "message" }` across all 9 `VoxIpcError` variants (ZBC), updated `read_artifact`/`list_session_artifacts` for disk-only discovery, removed `artifact_ready` from `tool_activity`.
+  - `docs/specs/db-spec.md`: Removed `session_artifacts` from `RULE-DB-10` and deleted §5.15 table definition (ZBC).
+  - `docs/specs/harness-spec.md`: Updated `RULE-HARN-07`, `RULE-HARN-11`, `RULE-HARN-11D`; added `RULE-HARN-19` (progressive skill disclosure + Option A) and `RULE-HARN-20` (TTS Markdown link path stripping).
+  - `docs/specs/tools-specs/lld.md`: Removed `FileLockRegistry` and 4 coding/artifact tools; updated §4.2 & §7 to the 7-tool catalog (`bash` desktop-only, `description`, `async_after_ms` `200..=120_000`, no hard timeout, Windows `pwsh`→`powershell.exe`→`cmd /C`; `load_skill`).
+- **Tickets created/updated:**
+  - Updated `.scratch/observability-and-ipc-envelope/issues/03-align-ipc-error-envelope-contract.md` (`ready-for-agent`, `code` locked).
+  - Created `.scratch/cli-v1-1/issues/{01-vox-run-command,02-vox-session-command}.md`.
+  - Created `.scratch/harness-realignment-0-8-94/issues/{01-prune-tools-and-bash-contract,02-skill-catalog-and-load-skill,03-disk-artifacts-and-tts-link-stripping,04-enriched-wakeups-and-ui-polish}.md`.
+
+
