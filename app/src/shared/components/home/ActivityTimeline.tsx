@@ -1,4 +1,4 @@
-import { memo, useState, type ReactElement, type ReactNode } from "react";
+import { memo, useState, type ReactElement } from "react";
 import { Artifact, ChainOfThought, Tool } from "@/shared/components/ai-elements";
 import {
   useActivityTimelineStore,
@@ -14,13 +14,34 @@ import { PerfProfiler } from "@/shared/lib/voxPerf";
 
 const SUMMARY_MAX_CHARS = 120;
 
+/** Caps one line of text for an always-visible row label. */
+function truncateLabel(text: string): string {
+  return text.length > SUMMARY_MAX_CHARS ? `${text.slice(0, SUMMARY_MAX_CHARS)}…` : text;
+}
+
 /** First line of a tool result, capped, for the always-visible row summary. */
 function summarizeCall(call: TimelineCall): string | undefined {
   const firstLine = call.outputPreview?.split("\n", 1)[0]?.trim();
-  if (!firstLine) return undefined;
-  return firstLine.length > SUMMARY_MAX_CHARS
-    ? `${firstLine.slice(0, SUMMARY_MAX_CHARS)}…`
-    : firstLine;
+  return firstLine ? truncateLabel(firstLine) : undefined;
+}
+
+/** Reads a non-empty string argument from a call's dispatch arguments. */
+function stringArg(args: unknown, key: string): string | undefined {
+  if (typeof args !== "object" || args === null) return undefined;
+  const value = (args as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * Primary row label. `bash` shows the model's human description; rows without
+ * one (old persisted calls) fall back to the truncated command, then the name.
+ */
+function callLabel(call: TimelineCall): string {
+  if (call.toolName !== "bash") return call.toolName;
+  const description = call.description?.trim();
+  if (description) return description;
+  const command = stringArg(call.args, "command");
+  return command ? truncateLabel(command) : call.toolName;
 }
 
 /** Parses a call's persisted metadata JSON, tolerating absent or malformed values. */
@@ -87,85 +108,6 @@ function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
   );
 }
 
-/** Tool-specific expandable body: line bounds, unified diff, output preview. */
-function toolDetail(call: TimelineCall): ReactNode {
-  const args = (call.args ?? {}) as Record<string, unknown>;
-
-  if (call.toolName === "read_file") {
-    const offset = typeof args.offset === "number" ? args.offset : 1;
-    const limit = typeof args.limit === "number" ? args.limit : 500;
-    return (
-      <div className="flex flex-col gap-1 font-mono text-[11px]">
-        {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
-        <span className="text-[rgb(var(--foreground-muted))]">
-          {ACTIVITY_COPY.lineRange(offset, offset + limit - 1)}
-        </span>
-        {call.outputPreview && (
-          <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2">
-            {call.outputPreview}
-          </pre>
-        )}
-      </div>
-    );
-  }
-
-  if (call.toolName === "edit_file") {
-    const edits = Array.isArray(args.edits)
-      ? (args.edits as Array<{ old_text?: string; new_text?: string }>)
-      : [];
-    const persistedDiff = parseMetadata(call.metadata).diff;
-    return (
-      <div className="flex flex-col gap-1 font-mono text-[11px]">
-        {typeof args.path === "string" && <span className="truncate">{args.path}</span>}
-        {edits.map((edit, index) => (
-          <div key={index} className="flex flex-col">
-            <span className="whitespace-pre-wrap text-[rgb(var(--error))]">
-              - {edit.old_text ?? ""}
-            </span>
-            <span className="whitespace-pre-wrap text-[rgb(var(--success))]">
-              + {edit.new_text ?? ""}
-            </span>
-          </div>
-        ))}
-        {/* Hydrated calls carry no args; the backend persists the applied diff. */}
-        {edits.length === 0 && typeof persistedDiff === "string" && (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-[rgba(var(--foreground),0.05)] p-2 text-[rgb(var(--foreground-muted))]">
-            {persistedDiff}
-          </pre>
-        )}
-        {call.outputPreview && (
-          <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2">
-            {call.outputPreview}
-          </pre>
-        )}
-      </div>
-    );
-  }
-
-  return call.outputPreview ? (
-    <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px]">
-      {call.outputPreview}
-    </pre>
-  ) : null;
-}
-
-/**
- * Cheap predicate mirroring toolDetail's non-null cases, so the expensive
- * detail body (metadata parsing, diff rendering) is only built on expand.
- */
-function hasToolDetail(call: TimelineCall): boolean {
-  return (
-    call.toolName === "read_file" ||
-    call.toolName === "edit_file" ||
-    Boolean(call.outputPreview)
-  );
-}
-
-const ToolDetailBody = memo(({ call }: { call: TimelineCall }) => (
-  <>{toolDetail(call)}</>
-));
-ToolDetailBody.displayName = "ToolDetailBody";
-
 const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
   <ChainOfThought
     testId="activity-step-group"
@@ -180,7 +122,7 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
         <Tool
           key={call.callId}
           callId={call.callId}
-          name={call.toolName}
+          name={callLabel(call)}
           status={call.status}
           summary={summarizeCall(call)}
           error={call.error}
@@ -189,7 +131,13 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
               <TaskLogTail taskId={taskId} />
             ) : undefined
           }
-          detail={hasToolDetail(call) ? <ToolDetailBody call={call} /> : undefined}
+          detail={
+            call.outputPreview ? (
+              <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px]">
+                {call.outputPreview}
+              </pre>
+            ) : undefined
+          }
         />
       );
     })}
@@ -209,7 +157,7 @@ ActivityGroupList.displayName = "ActivityGroupList";
 
 /**
  * Frameless agent activity timeline: live step groups with parallel call
- * clusters, six statuses, tool-specific expanders, and clickable artifact
+ * clusters, six statuses, expandable output previews, and clickable artifact
  * links. Renders directly on the ambient field (no card bubble).
  */
 export const ActivityTimeline = memo(() => {

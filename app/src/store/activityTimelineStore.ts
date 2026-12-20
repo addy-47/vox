@@ -10,6 +10,8 @@ import type {
 /** A tool call held in the live timeline, enriched with dispatch arguments. */
 export interface TimelineCall extends ActivityCallSummary {
   args?: unknown;
+  /** Human label from `CallStarted` (`bash` description); absent on old rows. */
+  description?: string;
   startedAt?: number;
 }
 
@@ -185,6 +187,7 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
               toolName: payload.toolName,
               status: "running",
               args: payload.args,
+              description: payload.description,
               startedAt: payload.startedAt,
             }),
           };

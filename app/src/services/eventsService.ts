@@ -250,6 +250,8 @@ export interface CallStartedPayload {
   callId: string;
   toolName: string;
   args: unknown;
+  /** Human label supplied by tools that expose one (`bash`); absent on old rows. */
+  description?: string;
   startedAt: number;
 }
 

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { ActivityTimeline } from "@/shared/components/home/ActivityTimeline";
 import { DialogueBubble } from "@/shared/components/home/DialogueBubble";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
@@ -13,18 +12,22 @@ import type {
  * EVENT ACTIVITY TIMELINE DOM SEAM
  *
  * PURPOSE:  Catch the timeline dropping live tool events, splitting one parallel
- *           step group into separate groups, or re-introducing assistant bubble chrome.
+ *           step group into separate groups, re-introducing assistant bubble chrome,
+ *           or hiding the bash description behind the raw shell command.
  * SCENARIO: A StepGroupStarted carries two parallel calls; each call then starts and
- *           finishes out of order; user and assistant dialogue render beside the timeline.
+ *           finishes out of order; a bash call carries a human description, an old
+ *           bash call carries only its command, and a persisted row carries neither.
  * ASSERTS:  Both parallel calls live inside ONE step group, a call card flips
- *           running -> completed from the real CallFinished payload, and only the
- *           user message keeps card border/background chrome while the timeline and
- *           assistant prose stay frameless.
+ *           running -> completed from the real CallFinished payload, bash rows prefer
+ *           the description over the command and fall back to the truncated command,
+ *           and only the user message keeps card border/background chrome while the
+ *           timeline and assistant prose stay frameless.
  * CLASS:    concurrency
  * REQUIRES: none
  * MUTANT:   (Wiring) drop CallFinished in `activityTimelineStore.applyToolActivity`;
  *           (Behavioral) key step groups by callId instead of groupId so parallel
- *           calls split into separate groups.
+ *           calls split into separate groups; (Behavioral) label bash rows with the
+ *           tool name instead of `description`.
  */
 
 function callSummary(
@@ -65,60 +68,60 @@ describe("ActivityTimeline live group rendering", () => {
       stepIndex: 0,
       groupId: "group-1",
       calls: [
-        callSummary({ callId: "call-read", toolName: "read_file" }),
-        callSummary({ callId: "call-edit", toolName: "edit_file" }),
+        callSummary({ callId: "call-bash", toolName: "bash" }),
+        callSummary({ callId: "call-task", toolName: "manage_task" }),
       ],
     });
 
     const group = screen.getByTestId("activity-step-group");
-    expect(within(group).getByText("read_file")).toBeTruthy();
-    expect(within(group).getByText("edit_file")).toBeTruthy();
+    expect(within(group).getByText("bash")).toBeTruthy();
+    expect(within(group).getByText("manage_task")).toBeTruthy();
 
     apply({
       type: "call_started",
       turnId: 1,
       stepIndex: 0,
       groupId: "group-1",
-      callId: "call-edit",
-      toolName: "edit_file",
-      args: { path: "a.txt" },
+      callId: "call-task",
+      toolName: "manage_task",
+      args: { action: "list" },
       startedAt: 1,
     });
-    const editCard = screen.getByTestId("activity-call-call-edit");
-    expect(within(editCard).getByText(/running/i)).toBeTruthy();
+    const taskCard = screen.getByTestId("activity-call-call-task");
+    expect(within(taskCard).getByText(/running/i)).toBeTruthy();
 
     apply({
       type: "call_finished",
       turnId: 1,
       stepIndex: 0,
-      callId: "call-edit",
+      callId: "call-task",
       status: "completed",
       durationMs: 12,
-      summary: "edited a.txt",
+      summary: "listed tasks",
     });
-    expect(within(editCard).getByText(/completed/i)).toBeTruthy();
-    expect(within(editCard).queryByText(/running/i)).toBeNull();
+    expect(within(taskCard).getByText(/completed/i)).toBeTruthy();
+    expect(within(taskCard).queryByText(/running/i)).toBeNull();
 
     apply({
       type: "call_started",
       turnId: 1,
       stepIndex: 0,
       groupId: "group-1",
-      callId: "call-read",
-      toolName: "read_file",
-      args: { path: "a.txt" },
+      callId: "call-bash",
+      toolName: "bash",
+      args: { command: "ls" },
       startedAt: 2,
     });
     apply({
       type: "call_finished",
       turnId: 1,
       stepIndex: 0,
-      callId: "call-read",
+      callId: "call-bash",
       status: "failed",
       durationMs: 3,
       error: "permission denied",
     });
-    expect(within(screen.getByTestId("activity-call-call-read")).getByText(/failed/i)).toBeTruthy();
+    expect(within(screen.getByTestId("activity-call-call-bash")).getByText(/failed/i)).toBeTruthy();
 
     // One group, two parallel calls: the group identity is the payload groupId.
     expect(screen.getAllByTestId("activity-step-group")).toHaveLength(1);
@@ -147,38 +150,55 @@ describe("ActivityTimeline live group rendering", () => {
     expect(userBubble?.className).not.toContain("shadow-md");
   });
 
-  it("test_d6_19_hydrated_edit_file_renders_persisted_diff_without_args", async () => {
-    const user = userEvent.setup();
+  it("test_d6_19_bash_rows_show_description_and_fall_back_to_command", () => {
     render(<ActivityTimeline />);
+
+    const longCommand = `cargo test --release ${"x".repeat(200)}`;
 
     apply({
       type: "step_group_started",
-      turnId: 3,
+      turnId: 2,
       stepIndex: 0,
-      groupId: "g-edit",
+      groupId: "g-bash",
       calls: [
-        callSummary({
-          callId: "edit-hydrated",
-          toolName: "edit_file",
-          status: "completed",
-        }),
+        callSummary({ callId: "bash-described", toolName: "bash" }),
+        callSummary({ callId: "bash-command", toolName: "bash" }),
+        callSummary({ callId: "bash-persisted", toolName: "bash", status: "completed" }),
       ],
     });
-    // Hydrated history carries no args.edits; the backend persisted the applied diff.
+
     apply({
-      type: "call_finished",
-      turnId: 3,
+      type: "call_started",
+      turnId: 2,
       stepIndex: 0,
-      callId: "edit-hydrated",
-      status: "completed",
-      durationMs: 5,
-      metadata: { diff: "@@ -1 +1 @@\n-old line\n+new line" },
+      groupId: "g-bash",
+      callId: "bash-described",
+      toolName: "bash",
+      args: { command: "rm -rf build", description: "Cleaning build output" },
+      description: "Cleaning build output",
+      startedAt: 1,
+    });
+    apply({
+      type: "call_started",
+      turnId: 2,
+      stepIndex: 0,
+      groupId: "g-bash",
+      callId: "bash-command",
+      toolName: "bash",
+      args: { command: longCommand },
+      startedAt: 2,
     });
 
-    const card = screen.getByTestId("activity-call-edit-hydrated");
-    expect(within(card).queryByText(/@@ -1 \+1 @@/)).toBeNull();
-    await user.click(within(card).getByRole("button"));
-    expect(within(card).getByText(/@@ -1 \+1 @@/)).toBeTruthy();
-    expect(within(card).getByText(/\+new line/)).toBeTruthy();
+    // New rows: the human description is the primary label, not the raw command.
+    const described = screen.getByTestId("activity-call-bash-described");
+    expect(within(described).getByText("Cleaning build output")).toBeTruthy();
+    expect(within(described).queryByText("rm -rf build")).toBeNull();
+
+    // Old rows without a description fall back to the truncated command.
+    const legacy = screen.getByTestId("activity-call-bash-command");
+    expect(within(legacy).getByText(`${longCommand.slice(0, 120)}…`)).toBeTruthy();
+
+    // Persisted rows carry neither description nor args: the tool name remains.
+    expect(within(screen.getByTestId("activity-call-bash-persisted")).getByText("bash")).toBeTruthy();
   });
 });
