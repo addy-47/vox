@@ -4,7 +4,7 @@
 
 The `nexus-rs` crate (published as `nexus` in Cargo) is a standalone, stateless Rust library powering Vox's `web_search` tool. It handles the full stateless retrieval lifecycle from multi-engine query fanout through SSRF-hardened page extraction to tri-mode relevance ranking. The crate maintains zero conversational state, zero session scratchpads, and zero query caching / TTLs.
 
-This document focuses on the crate's internal module architecture and algorithmic responsibilities. The Vox-side application wiring (tool registration, session monotonic `tool_id` assignment, Harness scratchpad caching, context budget clamping, and XML evidence rendering) is specified in the [Web Search Tool Specification](file:///home/addy/projects/apps/vox/docs/specs/tools-specs/web-search.md) and [Agentic Tools LLD](file:///home/addy/projects/apps/vox/docs/specs/tools-specs/lld.md).
+This document focuses on the crate's internal module architecture and algorithmic responsibilities. The Vox-side application wiring (tool registration, session monotonic `tool_id` assignment, Harness scratchpad caching, context budget clamping, and XML evidence rendering) is specified in the [Agentic Tools Specification](file:///home/addy/projects/apps/vox/docs/specs/tools-spec.md).
 
 ---
 

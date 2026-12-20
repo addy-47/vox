@@ -121,7 +121,7 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
     └── manifest.json   # Downloaded sidecar verification manifest
 
 └── brain/              # Tier 8: Durable Agent Brain & Markdown Artifacts (0700)
-    └── artifacts/      # Per-session Markdown outputs (<session_id>/<artifact_id>.md)
+    └── artifacts/      # Per-session Markdown outputs (<session_id>/<filename>.md)
 ```
 
 ---
@@ -155,7 +155,9 @@ Vox organizes all on-disk artifacts under the root directory (`$VOX_HOME`, defau
   - When a session is deleted, its cache directory `cache/tool_outputs/<session_id>/` MUST be purged immediately.
   - On application boot, `run_startup_sweeps` MUST sweep `tool_outputs/`, purging directories for deleted/nonexistent sessions, deleting spillover files with `mtime > 7 days`, and enforcing a 100MB LRU directory ceiling.
 - **RULE-STORAGE-14 (Tier 8 Durable Brain Artifacts Lifecycle)**:
-  - Durable agent artifacts MUST reside under `brain/artifacts/<session_id>/<artifact_id>.md` resolved exclusively through `crate::utils::paths::brain_artifacts_dir(session_id)` (`0700` directory mode).
+  - Durable agent artifacts MUST reside under `brain/artifacts/<session_id>/<filename>.md` resolved exclusively through `crate::utils::paths::brain_artifacts_dir(session_id)` (`0700` directory mode).
+  - Artifact discovery is **disk-only** (`ZBC` — no `session_artifacts` DB table): directory scans include any `*.md` file inside `brain/artifacts/<session_id>/`, deriving display title from the first `# H1` heading (falling back to the filename stem).
+  - Reads via `read_artifact(session_id, filename)` MUST canonicalize both the directory and target path and reject any path escaping `brain/artifacts/<session_id>/`.
   - Wiping `cache/` (`RULE-STORAGE-02`) and user-facing session soft deletion (`RULE-DB-09`) MUST preserve `brain/artifacts/<session_id>/`.
   - Only permanent session hard deletion (`delete_session(..., hard=true)`) and startup orphan sweeps (when the session row no longer exists in Turso DB) purge `brain/artifacts/<session_id>/`.
 
@@ -179,6 +181,14 @@ The configuration is decomposed into three files according to domain volatility,
   3. If legacy `crash_reports/` directory exists, move contents into `diagnostics/crashes/` and remove the old directory.
   4. Sweep and purge abandoned temporary files (`config/*.tmp`, `config/*.corrupt.*`).
   5. Apply Zero Backward Compatibility: do not create legacy symlinks.
+
+### 5.4 Operational Logging & Diagnostics Contract
+- **RULE-STORAGE-17 (Dual-Layer Structured Logging)**:
+  - **File Layer (`diagnostics/logs/`)**: `vox-core` MUST emit daily rolling structured JSON Lines (`*.jsonl` / one valid JSON object per line with timestamp, level, target, thread ID, message, and active span fields) under `diagnostics/logs/` with 5-file retention and `EnvFilter` defaults.
+  - **Console Layer (`stderr`)**: Human-readable ANSI console logging MUST write exclusively to `std::io::stderr` (`cli-spec.md RULE-CLI-02`), keeping `stdout` strictly clean for CLI output and JSON streams.
+  - **Repeat-Boot Tolerance**: Logging initialization MUST use `try_init()` so multi-boot processes and test binaries never panic when a global subscriber is already installed.
+  - **Zero Print Macros**: `crates/vox-core/src` MUST contain zero `println!` or `eprintln!` calls (`architecture-spec.md RULE-ARCH-11`).
+  - **Secret Redaction & Audit Fields**: Logs MUST redact sensitive keys (API keys, auth tokens, `providers.jsonc` secrets per `RULE-STORAGE-05`). `CommandGateway::dispatch` logs `command`, `duration_ms`, and `outcome` (error variant on failure); LLM dispatches log `provider`, `model`, and real token usage when supplied; turn loops attach `tracing` spans carrying `session_id` and `turn_id`.
 
 ---
 
@@ -214,3 +224,4 @@ The configuration is decomposed into three files according to domain volatility,
 - **Turn-Hot Agent Reload**: Mutating the prompt in `config/agent.jsonc` during an active session is observed in the prompt sent to the LLM on the immediate subsequent turn without application restart.
 - **Migration Verification**: Creating mock legacy files (`~/.vox/vox.db`, `~/.vox/cache/dictation_history.jsonl`) triggers migration into `data/db/` and `data/history/` on boot with 0 legacy symlinks created.
 - **Voice Cache Boundary Verification**: Synthesizing previews beyond the 25 MB / 50 files limit confirms LRU eviction of the oldest preview audio files without impacting stored voice records.
+- **Structured Logging Verification**: Running `vox-core` emits parseable JSONL records (with `timestamp`, `level`, `target`, `fields`, and turn span IDs when inside a turn) to `diagnostics/logs/`, readable ANSI logs exclusively to `stderr`, and zero secret values from `providers.jsonc`.

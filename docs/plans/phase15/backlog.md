@@ -80,3 +80,14 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
 - **Closing-session timer rearm**: lagging partials during Thinking rearm idle timer (ignores `closing`), deferring idle-unload to standby path. Cosmetic/resource delay only.
 - **Sync finalize router stall**: `StopWindowValidation`+`recv_timeout(500ms)` (`dictation/ptt.rs`) blocks router ≤500ms per finalize — accepted per dictation-spec SSOT (RULE-DICT-04A.3 bans `try_lock`, not the sync channel); revisit only if cancel/takeover latency complaints arise.
 
+## 11. Observability, Structured Logging & IPC Envelope Alignment
+
+- **Problem**: `vox-core` extraction is complete (`logging.rs` already writes to `stderr` with `try_init()`, and `CommandGateway` is unified), but logs are still plain text with unused `env_logger`, `CommandGateway::dispatch` has no timing/redaction middleware, `VoxIpcError` (`error_type`) drifts from `ipc-spec.md`/`cli-spec.md` (`code`), remote-forwarded rejections in `app/src-tauri/src/lib.rs` still return plain strings, and LLM transports drop real provider `usage` token counts (`chat_completions.rs` sends `include_usage: true` without parsing `usage`).
+- **Tickets** (under `.scratch/observability-and-ipc-envelope/issues/`):
+  - `01-json-file-logging-and-cleanup.md` — Enable `tracing-subscriber` `json` feature for daily rolling file logs, keep `stderr` console layer, drop unused `env_logger`.
+  - `02-command-gateway-observability-middleware.md` — Add central timing/logging/redaction wrapper in `CommandGateway::dispatch` and return typed `VoxIpcError` on remote-forwarded rejections in `lib.rs`.
+  - `03-align-ipc-error-envelope-contract.md` — Align `ipc-spec.md`, `VoxIpcError`, and frontend consumers on one error discriminator (`code` vs `error_type`) — **blocked on owner decision**.
+  - `04-real-llm-token-usage-and-turn-spans.md` — Capture real provider `usage` tokens across LLM transports (`chat_completions`, `responses`, `ollama`, `sidecar`), log provider/model per call, prefer real tokens in `[StepAudit]`/`session_steps`, and attach `session_id`/`turn_id` tracing spans.
+- **Cross-references**: Does **not** duplicate §6 (*Remote CommandGateway Parity*) or §8 (*Gateway Arg Convention Normalization*).
+
+

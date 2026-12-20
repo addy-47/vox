@@ -1,11 +1,11 @@
 {
-  "models_version": "1.7.1",
+  "models_version": "1.7.2",
   "release_notes": [
     "Stable short group ids: id is the single internal key (kokoro, supertonic, chatterbox, minilm_l12, zipvoice).",
     "Short user-facing names: name is display-only, description carries detail.",
     "Rule: version bumps never rename an id."
   ],
-  "total_size_bytes": 9855209292,
+  "total_size_bytes": 9855209345,
   "model_groups": [
     {
       "id": "earshot",
@@ -143,11 +143,11 @@
       "name": "nemotron",
       "category": "stt",
       "subcategory": "main",
-      "description": "High-accuracy streaming speech recognition. Best for noisy background environments.",
+      "description": "High-accuracy streaming speech recognition, Hinglish fine-tuned (candidate v2). Best for noisy background environments.",
       "parameters": "0.6B INT8",
       "ram_usage": "~2.5 GB",
       "tradeoffs": "Top transcription accuracy; higher RAM usage",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "is_built_in": false,
       "is_cloud": false,
       "is_remote": false,
@@ -155,22 +155,22 @@
         {
           "id": "stt_nemotron_encoder",
           "path": "stt/nemotron-3.5/encoder.int8.onnx",
-          "size": 657601403,
-          "sha256": "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68",
+          "size": 657601456,
+          "sha256": "6b7ff9126913652c19a52efb986e608dabd6c7befb83efb0867d13ebeb073c43",
           "required": true
         },
         {
           "id": "stt_nemotron_decoder",
           "path": "stt/nemotron-3.5/decoder.int8.onnx",
           "size": 14978075,
-          "sha256": "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+          "sha256": "adc5e8b5e801eb84b6b84db421ff47bbcaaf6fee9f2084723494e8afeb751b61",
           "required": true
         },
         {
           "id": "stt_nemotron_joiner",
           "path": "stt/nemotron-3.5/joiner.int8.onnx",
           "size": 9504438,
-          "sha256": "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+          "sha256": "6f902ab82d16ce6be454f98ef332fad19452d5333d7b9c5371485ba5fa0c324f",
           "required": true
         },
         {

@@ -60,7 +60,7 @@ flowchart TD
     StreamDemux -- Finished --> EvaluatePass{"Tool Calls in Batch?"}
     
     EvaluatePass -- "Yes (1..N Tools)" --> TransWorking["transition_harness_phase(Working, Activity)"]
-    TransWorking --> ExecBatch["Execute Tool Batch: Pre-Scan ask_user + Parallel join_all + FileLockRegistry"]
+    TransWorking --> ExecBatch["Execute Tool Batch: Pre-Scan ask_user + Parallel join_all"]
     SoundCard -.-> ExecBatch
     ExecBatch --> CommitStep[Commit Step Boundary to History]
     CommitStep --> CheckSteps{"Step Index < 20?"}
@@ -137,11 +137,12 @@ flowchart TD
 
 ### 4.3 Prompt Structure & KV-Cache Stability
 - **RULE-HARN-07 (Fixed Prefix Order)**: To maximize KV-cache reuse across turns and reduce time-to-first-token, the root system prompt (Message 0) MUST enforce a strict fixed order:
-  1. Base Agentic Voice Persona instructions (static prefix: helpful voice-first agentic assistant; concise spoken/text replies; detailed reports/long outputs ALWAYS saved via `artifact`; brief incremental text updates during multi-step tool work; parallel tool execution encouraged).
-  2. Lightweight runtime environment anchor (OS, architecture, working directory).
-  3. `<user_identity>`: Personal memory facts (capped at 20% of context window).
-  4. `<session_context>`: Historical summary of compacted turns (if present).
-  5. Passive memory negative guard (instructions to not recite memory unprompted).
+  1. Base Agentic Voice Persona instructions (static prefix: helpful voice-first personal operator; concise spoken/text replies; detailed reports/long outputs written as Markdown files in the session artifact directory `~/.vox/brain/artifacts/<session_id>/` via `bash` and surfaced as clickable `[Title](path)` links; brief incremental text updates during multi-step tool work; parallel tool execution encouraged).
+  2. Lightweight runtime environment anchor (OS, architecture, explicit `workspace_root` when set — never a process-wide `OnceLock` CWD).
+  3. `<available_skills>`: Deterministic, alphabetically sorted Tier 1 skill index (`name`, `description`) parsed from `$VOX_HOME/skills/` and `<workspace_root>/.agents/skills/` (desktop-only skills filtered out on Android), budgeted to ≤5% of `usable_budget()`.
+  4. `<user_identity>`: Personal memory facts (capped at 20% of context window).
+  5. `<session_context>`: Historical summary of compacted turns (if present).
+  6. Passive memory negative guard (instructions to not recite memory unprompted).
 - **RULE-HARN-08 (No Tool Descriptions in Prompt Text)**: Available tools MUST be declared strictly via the structured API `tools` parameter with self-contained tool descriptions and parameter schemas. Tool descriptions MUST NEVER be duplicated into the system prompt; at most 1–2 concise behavioral rules (e.g., artifact reporting, parallel tool calls) MAY appear in `[Context Rules]`.
 
 ### 4.4 3-Stream Demuxing & Speech Delivery
@@ -177,8 +178,8 @@ flowchart TD
   - Cognitive tool definitions MUST NOT declare execution flow categories (`Terminal` vs `NonTerminal`), `ToolExecutionMode` barriers, or `ToolControlAction` flow enums.
   - Cognitive tool JSON schemas MUST NOT include synthetic speech parameters (`spoken_filler` or `spoken_response`) or JSON Schema `default` keywords incompatible with strict Gemini declarations.
   - All tools adhere to a single canonical contract: name, description, JSON schema, and asynchronous execution returning `ToolResult`.
-  - The legacy `respond_and_set_title` and `set_session_title` tools are replaced by the single universal `set_title` tool (`ToolDomain::All`) taking only `{"title": "..."}`.
-  - File mutations (`write_file`, `edit_file`, `artifact`) coordinate per canonical path via `FileLockRegistry` (`Weak`-backed `tokio::sync::RwLock`), while `read_file` acquires shared read locks. Disjoint paths execute 100% concurrently.
+  - The legacy `respond_and_set_title`, `set_session_title`, and `set_title` tools are removed (`ZBC`); session titling runs asynchronously outside `ToolRegistry` (`RULE-HARN-21`).
+  - The core tool surface is pruned (`ZBC`) to **6 tools**: `bash` (desktop-only), `manage_task`, `ask_user`, `search_memory`, `web_search`, and `load_skill`. File-manipulation tools (`read_file`, `write_file`, `edit_file`), `artifact`, `set_title`, and `FileLockRegistry` are removed.
 - **RULE-HARN-11A (Multi-Tool Batch Collection & Pre-Scanned `ask_user` Partition)**:
   - The streaming demuxer collects all tool call requests emitted during a generation pass into a single batch.
   - Before dispatching `futures_util::future::join_all`, `ToolExecutor::execute_batch` pre-scans for `ask_user` at `ask_idx`:
@@ -195,7 +196,7 @@ flowchart TD
   - If step 20 is reached without a terminal answer, the coordinator disables tools (`allow_tools = false`) and executes a mandatory final summary generation pass, producing a complete spoken summary. The coordinator MUST NOT abort with an unhandled error unless the summary pass itself fails.
 - **RULE-HARN-11D (Relational Trajectory SSOT in Turso DB)**:
   - Cognitive trajectories MUST be persisted relationally in the local Turso database engine under a 1:N hierarchy:
-    `sessions (1)` $\to$ `turns (N)` $\to$ `session_steps (M)` $\to$ `session_tool_calls (K)` and `session_artifacts (A)`.
+    `sessions (1)` $\to$ `turns (N)` $\to$ `session_steps (M)` $\to$ `session_tool_calls (K)`. Durable Markdown artifacts live strictly on disk under `brain/artifacts/<session_id>/` (`storage-spec.md RULE-STORAGE-14`, no `session_artifacts` DB table).
   - `PersistenceWorker` processes events in FIFO order. Both Modular `steps.rs` and `RealtimeActor` MUST dispatch `PersistenceEvent::StepCompleted` before `PersistenceEvent::ToolCallExecuted` events to guarantee the foreign key parent row exists before child rows are inserted.
 - **RULE-HARN-12 (Interruption, Cancellation & Non-Rollback Invariant)**:
   - Interruption and steering lifecycle transitions are governed authoritatively by `docs/specs/events-spec.md §4.3` (SSOT: `RULE-EVT-08`, `RULE-EVT-08A`, `RULE-EVT-08B`, `RULE-EVT-08C`).
@@ -247,6 +248,17 @@ flowchart TD
     - `Immediate` messages drain at step boundaries into `ConversationHistoryStage` via `step6_await_and_drain_inbox`.
     - `TurnBoundary` messages drain upon terminal turn completion to trigger the next conversational turn.
     - User voice or typed text barge-in creates standard dialogue turns in `turns` table and does NOT inject synthetic user messages into `StepInbox` or `session_steps`.
+- **RULE-HARN-19 (Progressive Skill Disclosure & Option A Delegation)**:
+  - **Discovery Roots**: `SkillCatalog` scans `$VOX_HOME/skills/<name>/SKILL.md` (user-global) and, when `workspace_root` is provided on the session/turn, `<workspace_root>/.agents/skills/<name>/SKILL.md` (workspace-local, higher priority on name collision).
+  - **Progressive Disclosure**: Tier 1 injects only frontmatter (`name`, `description`) in `<available_skills>` (`RULE-HARN-07`). Tier 2 loads full skill instructions on demand via `load_skill(name)` as a `Role::Tool` observation (`TruncationPolicy::None`), preserving Message 0 KV-cache stability. Tier 3 asset files (`references/`, `scripts/`) remain on disk for delegated harnesses.
+  - **Turn-Based Delegation (Option A)**: Complex multi-step work delegates via `bash` (e.g., `opencode run ...`) with `async_after_ms`. Follow-up questions from external harnesses exit with a `sessionID`, trigger `on_task_finished` (enriched with the task `description` and bounded log tail), resolve via `search_memory` or `ask_user`, and resume via `opencode run "<answer>" -s <sessionID>`. Live MCP callbacks (`Option B`) are deferred.
+- **RULE-HARN-20 (TTS Markdown Link Path Stripping)**:
+  - Before text enters TTS synthesis, Markdown links `[Title](target)` MUST be normalized to speak only `Title` (and raw local paths / URLs stripped), so Vox never reads `/home/...` or `file://` URLs aloud.
+- **RULE-HARN-21 (Background Async Session Titling)**:
+  - Session titles MUST be generated asynchronously on the **already-configured active LLM** (never booting an idle local SLM sidecar on Cloud/Remote tiers) when a session has no title and private mode is disabled.
+  - **Cloud API tiers (Tier 2B):** Fire-and-forget parallel request on Turn 0 using a concise 1-line instruction, `max_tokens: 20`, and `ReasoningMode::Disabled` (shared multi-prefix KV caches prevent eviction).
+  - **Local / Self-Hosted Server tiers (Tier 1A/1B/2A):** Defer titling until Turn 0 finishes (`Ready`) and reuse the active session's system prompt prefix (or set a truncated first-message placeholder if unavailable) to avoid single-slot KV-cache thrashing and compute contention.
+  - Writes use the existing compare-and-set guard (`WHERE title IS NULL`); failures never affect the active turn.
 
 ---
 

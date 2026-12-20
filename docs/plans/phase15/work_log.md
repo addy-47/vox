@@ -476,5 +476,7 @@
   - Updated `.scratch/observability-and-ipc-envelope/issues/03-align-ipc-error-envelope-contract.md` (`ready-for-agent`, `code` locked).
   - Created `.scratch/cli-v1-1/issues/{01-vox-run-command,02-vox-session-command}.md`.
   - Created `.scratch/harness-realignment-0-8-94/issues/{01-prune-tools-and-bash-contract,02-skill-catalog-and-load-skill,03-disk-artifacts-and-tts-link-stripping,04-enriched-wakeups-and-ui-polish}.md`.
+  - Consolidated `docs/specs/tools-specs/` (`lld.md`, `search-memory.md`, `set-title.md`, `web-search.md`) into single `docs/specs/tools-spec.md` (condensed `web_search` to Vox-side contract only, linked `docs/features/nexus-web-scraper.md`, dropped stale `set_session_title` / `respond_and_set_title` drift). Deleted `docs/specs/tools-specs/` and updated active links.
+  - Replaced `set_title` tool with background async session titling (`harness-spec.md RULE-HARN-21`, `tools-spec.md` now **6 core tools**): parallel on Cloud (Tier 2B, `ReasoningMode::Disabled`, `max_tokens: 20`); deferred to `Ready` reusing the session system-prompt prefix on Local/Server (Tier 1A/1B/2A) to avoid single-slot KV-cache thrashing. Updated `PRODUCT.md` and `harness-realignment-0-8-94/01`.
 
 

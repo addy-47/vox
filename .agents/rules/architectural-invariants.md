@@ -64,7 +64,7 @@ These invariants govern the entire Vox runtime across the shared pure-Rust core 
 | System Topology, `VoxRuntime` & Host Ports | `docs/specs/architecture-spec.md` |
 | CLI, Headless Server & `vox-trigger` | `docs/specs/cli-spec.md` |
 | Pipeline Lifecycle & Event Routing | `docs/specs/events-spec.md` |
-| LLM Agent Harness & Step Loop | `docs/specs/harness-spec.md` & `docs/specs/tools-specs/` |
+| LLM Agent Harness & Step Loop | `docs/specs/harness-spec.md` & `docs/specs/tools-spec.md` |
 | Tauri IPC Commands & Event Payloads | `docs/specs/ipc-spec.md` |
 | Remote Control & Thin-Client Protocol | `docs/specs/remote-control-spec.md` |
 | Turso Database Schemas & Migrations | `docs/specs/db-spec.md` |

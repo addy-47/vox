@@ -34,7 +34,7 @@ Rather than rebuilding coding-agent tools inside Vox, Vox sits *above* specializ
 
 ## Capabilities and Constraints
 
-- **Minimal Core Tool Surface:** `bash` (desktop-only, OS-aliased subshell, required `description`, `async_after_ms` promotion), `manage_task`, `ask_user`, `search_memory`, `web_search`, and `set_title`. File-manipulation tools (`read_file`, `write_file`, `edit_file`) and `artifact` are excluded to avoid coding-harness bloat.
+- **Minimal Core Tool Surface:** `bash` (desktop-only, OS-aliased subshell, required `description`, `async_after_ms` promotion), `manage_task`, `ask_user`, `search_memory`, `web_search`, and `load_skill`. File-manipulation tools (`read_file`, `write_file`, `edit_file`), `artifact`, and `set_title` are excluded to avoid coding-harness bloat (session titling runs asynchronously in the background).
 - **State-Safe Proactive Updates:** Background task completions, errors, and escalations wake Vox safely: spoken immediately when `Ready`, queued at the turn boundary during an active turn, or delivered as an OS notification without hijacking audio when `Idle`.
 - **Hardware & Latency Floor:** Built for CPU-first 8 GB RAM laptops with sub-800 ms time-to-first-speech, lock-free audio hot-paths, and embedded Turso MVCC storage (`~/.vox/`).
 - **Open Technical Evaluation:** Live MCP subagent-to-Vox callback vs. turn-based `opencode run -s <sessionID>` continuation is flagged for System Architect blast-radius evaluation.
