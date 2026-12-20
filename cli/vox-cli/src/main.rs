@@ -1,12 +1,14 @@
-//! `vox` headless CLI (v1.0 surface only): bare banner, `serve`,
-//! `service`, `status`, `models`. `run`/`session`/`pair`/`--tray` do
-//! not exist in v1.0 — unknown args exit 2 via clap, by design.
+//! `vox` headless CLI: bare banner, `serve`, `service`, `status`,
+//! `models`, `session`. `run`/`pair`/`--tray` do not exist yet — unknown
+//! args exit 2 via clap, by design.
 
+mod boot;
 mod client;
 mod models;
 mod ports;
 mod serve;
 mod service;
+mod session;
 mod status;
 
 use std::{process::ExitCode, sync::Arc};
@@ -41,6 +43,14 @@ enum Command {
         #[command(subcommand)]
         action: ModelsAction,
     },
+    /// List, show, or delete persisted sessions.
+    Session {
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = SessionFormat::Text, global = true)]
+        format: SessionFormat,
+        #[command(subcommand)]
+        action: SessionAction,
+    },
 }
 
 #[derive(Subcommand)]
@@ -63,6 +73,25 @@ enum ModelsAction {
     Pull {
         /// Catalog model id (see `vox models list`).
         model_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionAction {
+    /// List active persisted sessions.
+    List,
+    /// Show one session with its turns.
+    Show {
+        /// Session id (see `vox session list`).
+        id: i64,
+    },
+    /// Delete a session (soft by default).
+    Delete {
+        /// Session id (see `vox session list`).
+        id: i64,
+        /// Permanently delete: cascade turns and purge session artifact dirs.
+        #[arg(long)]
+        hard: bool,
     },
 }
 
@@ -95,6 +124,13 @@ pub enum OutputArg {
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 pub enum StatusFormat {
+    #[default]
+    Text,
+    Json,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum SessionFormat {
     #[default]
     Text,
     Json,
@@ -146,6 +182,11 @@ fn main() -> ExitCode {
         Some(Command::Models {
             action: ModelsAction::Pull { model_id },
         }) => models::pull(&model_id),
+        Some(Command::Session { format, action }) => match action {
+            SessionAction::List => session::list(format),
+            SessionAction::Show { id } => session::show(id, format),
+            SessionAction::Delete { id, hard } => session::delete(id, hard, format),
+        },
     };
     ExitCode::from(code.clamp(0, 255) as u8)
 }
