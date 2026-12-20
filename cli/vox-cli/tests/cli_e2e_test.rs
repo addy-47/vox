@@ -37,6 +37,13 @@ use vox_core::services::{
     vad::{MODEL_DIR_VAD, MODEL_FILE_VAD},
 };
 
+#[path = "cli_e2e/fake_llm.rs"]
+mod fake_llm;
+#[path = "cli_e2e/run_command.rs"]
+mod run_command;
+#[path = "cli_e2e/session_command.rs"]
+mod session_command;
+
 const STATUS_POLL_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn vox_bin() -> PathBuf {
@@ -90,6 +97,13 @@ impl TempRoot {
 
     fn models(&self) -> PathBuf {
         self.dir.join("models")
+    }
+
+    fn db(&self) -> PathBuf {
+        self.dir
+            .join("data")
+            .join("db")
+            .join(vox_core::utils::paths::DB_FILENAME)
     }
 }
 
@@ -171,13 +185,34 @@ struct ProcOutput {
 /// Spawns a short-lived child with piped streams drained on threads
 /// (no pipe-fill deadlock), waits with a deadline, and kills on
 /// timeout. Stands in for a bounded CLI invocation by an operator.
-fn run_bounded(mut cmd: Command, timeout: Duration, what: &str) -> ProcOutput {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+fn run_bounded(cmd: Command, timeout: Duration, what: &str) -> ProcOutput {
+    run_bounded_with_stdin(cmd, None, timeout, what)
+}
+
+/// Same bounded invocation, optionally feeding `input` to the child's
+/// stdin and closing it afterwards (the piped-stdin operator path).
+fn run_bounded_with_stdin(
+    mut cmd: Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    what: &str,
+) -> ProcOutput {
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
         .unwrap_or_else(|e| panic!("spawn {what} failed: {e}"));
+    if let Some(bytes) = input {
+        let mut pipe = child.stdin.take().expect("stdin piped");
+        pipe.write_all(bytes)
+            .unwrap_or_else(|e| panic!("write {what} stdin failed: {e}"));
+        // `pipe` drops here, closing stdin so the child reads EOF.
+    }
     let mut out_pipe = child.stdout.take().expect("stdout piped");
     let mut err_pipe = child.stderr.take().expect("stderr piped");
     let out_thread = std::thread::spawn(move || {
