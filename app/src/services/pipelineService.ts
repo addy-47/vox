@@ -21,7 +21,7 @@ export function isDictationOwner(owner?: InteractionOwner): boolean {
 }
 
 export type VoxIpcError = {
-  readonly error_type: string;
+  readonly code: string;
   readonly message: string;
 };
 
@@ -29,13 +29,13 @@ export function isVoxIpcError(err: unknown): err is VoxIpcError {
   return (
     typeof err === "object" &&
     err !== null &&
-    "error_type" in err &&
+    "code" in err &&
     "message" in err
   );
 }
 
 export function isInvalidStateError(err: VoxIpcError): boolean {
-  return err.error_type === "InvalidState";
+  return err.code === "InvalidState";
 }
 
 export interface SessionOrchestrationResult {

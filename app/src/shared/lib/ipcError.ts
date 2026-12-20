@@ -1,6 +1,6 @@
 /**
  * Extracts a human-readable message from any IPC failure shape. Tauri
- * rejects with a structured `{ error_type, message }` object — not an
+ * rejects with a structured `{ code, message }` object — not an
  * `Error` — so `String(err)` renders as `[object Object]`. Every catch
  * block on an IPC boundary must go through here.
  */

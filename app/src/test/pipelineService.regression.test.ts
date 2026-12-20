@@ -114,15 +114,15 @@ describe("isDictationOwner / IPC error guards", () => {
   });
 
   it("NEGATIVE: error shape guards reject arbitrary throwables", () => {
-    expect(isVoxIpcError({ error_type: "InvalidState", message: "x" })).toBe(true);
+    expect(isVoxIpcError({ code: "InvalidState", message: "x" })).toBe(true);
     expect(isVoxIpcError(new Error("plain"))).toBe(false);
     expect(isVoxIpcError("string err")).toBe(false);
     expect(isVoxIpcError(null)).toBe(false);
     expect(
-      isInvalidStateError({ error_type: "InvalidState", message: "m" })
+      isInvalidStateError({ code: "InvalidState", message: "m" })
     ).toBe(true);
     expect(
-      isInvalidStateError({ error_type: "Timeout", message: "m" })
+      isInvalidStateError({ code: "Timeout", message: "m" })
     ).toBe(false);
   });
 });
@@ -222,7 +222,7 @@ describe("engageSession", () => {
   it("InvalidState recovery: a valid post-failure snapshot is success, not error", async () => {
     installTransport({
       start_session: () =>
-        Promise.reject({ error_type: "InvalidState", message: "already started" }),
+        Promise.reject({ code: "InvalidState", message: "already started" }),
     });
     snapshotQueue.push({ pipeline_state: "Ready" }); // resync: engine IS running
     const notifyState = vi.fn<(s: InteractionState) => void>();
@@ -235,7 +235,7 @@ describe("engageSession", () => {
   it("InvalidState with an unusable snapshot is an invalid_state failure", async () => {
     installTransport({
       start_session: () =>
-        Promise.reject({ error_type: "InvalidState", message: "boom" }),
+        Promise.reject({ code: "InvalidState", message: "boom" }),
     });
     snapshotQueue.push({}); // snapshot present but pipeline_state missing
     const result = await engageSession(vi.fn(), 100);
@@ -342,7 +342,7 @@ describe("disengageSession", () => {
 
   it("NEGATIVE: InvalidState on end_session resolves from the snapshot instead of crashing", async () => {
     installTransport({
-      end_session: () => Promise.reject({ error_type: "InvalidState", message: "not started" }),
+      end_session: () => Promise.reject({ code: "InvalidState", message: "not started" }),
     });
     snapshotQueue.push({ pipeline_state: "Idle" });
     const result = await disengageSession(vi.fn(), 100);
