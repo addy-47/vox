@@ -503,5 +503,6 @@
   - **Traced deviations:** `pipeline_tx` cannot be `None` (`loop.rs:95` errors immediately) → a per-run router channel is installed (also required by `ask_user`/`submit_user_answer`). `Harness::execute_turn` does not lazy-mount → explicit `Harness::new_modular` mount. `workspace_root` already resolves from process cwd → no change.
   - **Process note:** the gate needed two reruns (RULE-ARCH-12 facade re-export; two compile errors), not the one authorized fix sweep. Final `verify-targets.sh` exit 0.
   - **Limits:** `cli_e2e` relay pending; continuation does not re-seed the latest compaction summary; `-c` on an empty session table untested.
+- **Track 2 COMPLETE (SG2 PASS):** `0e3a9291f test(phase15): cover vox run and session cli seams`. Whole `cli_e2e_test` binary 20/20 (previously 9; the relay table lists 11 new subtests): `vox run` piped token, TTY exit 2, stream-json purity under debug logs, json outcome, non-interactive `ask_user` skip; `vox session` list text/json, show, unknown id exit 1, soft delete hides row but keeps turns, hard delete cascades. In-process loopback OpenAI-compatible SSE fake provider, temp `VOX_HOME` only, sessions seeded through the real `vox run` path, turns read back through `VoxDb` as an independent oracle. No production findings. `MUTANT` seeds recorded for a later `/mutate` batch.
 
 

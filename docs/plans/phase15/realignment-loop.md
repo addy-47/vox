@@ -521,3 +521,79 @@ Marked atomic.
 - `ask_user` resolution depends on the active session id matching.
 - A fake provider server is new test infrastructure; the Test Engineer owns it.
 
+---
+
+## 15. Layer 3 Phase 1 Detail — Batch F (T3-01)
+
+### 15.1 Target end-state
+
+- The core tool surface is pruned: `read_file`, `write_file`, `edit_file`,
+  `artifact`, and `set_title` are deleted with `file_lock.rs`, `file_ops.rs`,
+  and `AppState.file_locks` (ZBC).
+- `bash` requires `description` (2–5 words) and `async_after_ms` (default
+  `5000`, range `200..=120_000`), has no `run_in_background` and no hard kill
+  timeout after promotion. Windows shell precedence is
+  `pwsh` → `powershell.exe` → `cmd /C`. `bash` is hidden on Android/iOS.
+- Session titling runs as a background async task per RULE-HARN-21. The `tools`
+  array stays constant across the session.
+- `ToolActivityPayload` carries the `bash` description so the timeline shows a
+  human label.
+
+### 15.2 Traced anchors (orchestrator, HEAD `3183ab2fa`)
+
+- `with_default_tools` registers 10 tools (`registry.rs:34-47`); the filter
+  drops `set_title` at `:66`.
+- Title gates: `chassis.rs:233`; `steps.rs:289,494,503,613,706,738`.
+- `file_locks` consumers: `state.rs:247,370`; `persistence.rs:226` (read
+  guard); `read_file.rs:112` and `artifact.rs:177` (both deleted);
+  `file_ops.rs:27` (deleted).
+- `CallStartedPayload` (`events.rs:473`) has no description; `CallFinished`
+  has an optional summary.
+- `bash.rs` schema currently exposes `run_in_background` (schema, parse,
+  timeout branch).
+- `PromptBuilderStage` reads process cwd directly (`stages/prompt.rs:187`);
+  there is no `workspace_root` field (T3-02 concern).
+
+### 15.3 Grill resolutions
+
+1. `file_locks` cannot be deleted while `persistence.rs:226` holds a read
+   guard. The artifact tool is the only writer and is deleted in this batch, so
+   the guard is removed in the same atomic batch. T3-03 rewrites that function
+   later.
+2. The `title_is_unset` filter field and every gate are removed with the tool.
+   The existing CAS title write and private-mode guard are reused by the
+   background helper.
+3. The `description` payload field is additive and `#[serde(default)]`, so
+   persisted old `CallStarted` rows still deserialize. The frontend treats
+   absent as today's behavior.
+4. `bash` stays registered on all targets but is filtered out on
+   Android/iOS by `cfg`, per tools-spec §4 ("hidden"), not by deleting the
+   module.
+5. Background-task promotion keeps the existing manager path; only the
+   timeout arm changes.
+6. Titling triggers when a session has no title and private mode is off.
+   Cloud (Tier 2B) fires in parallel on Turn 0; Local/Server (1A/1B/2A)
+   defers to `Ready` and reuses the session prefix. Reuse the CAS write.
+
+### 15.4 Blast radius and batching
+
+- **F1 backend** (`crates/vox-core/src/**`, shell only if a title gate crosses):
+  delete 5 tool modules + 2 support modules, registry, `AppState`, events
+  payload, chassis/steps gates, task-manager timeout and Windows shell, new
+  titling helper.
+- **F2 frontend** (`app/src/**`): timeline `bash` description label.
+- **F3 test relay** (`crates/vox-core/tests/**`): `harness_loop` drops scripted
+  file/artifact tools; unit tests for `async_after_ms` bounds, Android `cfg`
+  exclusion, description payload, and titling deferral.
+- Expected build state: red until F1 lands (module deletions).
+- Done means: `./scripts/verify-targets.sh` exit 0; `harness_loop_test` whole
+  binary; frontend build/lint/test; zero grep for deleted tool names in
+  `crates/vox-core/src`.
+
+### 15.5 Risks
+
+- Deleting `file_locks` reaches into persistence.
+- The tools array must stay constant across the session (KV-cache).
+- The Android `cfg` gate must not change the desktop tool set.
+- Background titling must never affect the active turn.
+
