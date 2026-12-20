@@ -34,34 +34,42 @@ Depends on: Layer 0 baseline (green at `ee620a885`).
 
 Depends on: Batch A.
 
-- [ ] `crates/vox-core/src/core/error.rs`: serde tag `error_type` → `code`
+- [x] `crates/vox-core/src/core/error.rs`: serde tag `error_type` → `code`
       (content `message` unchanged; ZBC, no alias).
-- [ ] `app/src/services/pipelineService.ts`: `VoxIpcError.error_type` → `code`;
+- [x] `app/src/services/pipelineService.ts`: `VoxIpcError.error_type` → `code`;
       guard `"error_type" in err` → `"code" in err`; InvalidState check on `code`.
-- [ ] `app/src/shared/lib/ipcError.ts`: doc comment `{ code, message }`
+- [x] `app/src/shared/lib/ipcError.ts`: doc comment `{ code, message }`
       (logic already reads only `message`).
-- [ ] `app/src/test/pipelineService.regression.test.ts`: 6 seed objects
+- [x] `app/src/test/pipelineService.regression.test.ts`: 6 seed objects
       `error_type` → `code`; no assertion weakening.
-- [ ] Grep proof: `error_type` = 0 in `crates/`, `app/src/`, `docs/specs/`.
-- [ ] Gates: `./scripts/verify-targets.sh`; `pnpm --dir app build`,
-      `lint:arch`, `test -- --run`.
-- Note: no Rust test asserts the wire field (grep proven), so no Test relay.
+- [x] Grep proof: `error_type` = 0 in `crates/`, `app/src/`, `docs/specs/`.
+- [x] Gates: `./scripts/verify-targets.sh` exit 0; `pnpm --dir app build`,
+      `lint:arch`, `test -- --run` 292/292.
+- [x] Commits: `fb98bd160` (core), `673849ec` (frontend).
+- Note: no Rust test asserted the wire field, so no Test relay was needed.
 
 ## Batch C (Layer 1 Phase 3) — T1-04: real token usage + turn spans
 
 Depends on: Batch B (JSON logging from Batch A).
 
 - [ ] `services/llm/provider.rs`: `LlmStreamEvent::Usage { prompt_tokens,
-      completion_tokens }`.
-- [ ] `services/llm/actor.rs`: forward usage as `LlmResponse::Usage`; log
-      provider + model on every generation dispatch.
-- [ ] Transports: parse provider `usage` in `chat_completions` (stream final
-      chunk), `responses`, `ollama`, sidecar path where supplied.
-- [ ] Harness streaming router: accumulate real usage per step.
-- [ ] `harness/steps.rs`: `[StepAudit]` + `session_steps` prefer real usage;
-      fall back to `ContextBudgetStage` estimates only when absent.
-- [ ] `harness/loop.rs`: `info_span!` carrying `session_id` and `turn_id`
-      around the turn loop.
-- [ ] Unit test: SSE chunk with `usage.prompt_tokens` / `completion_tokens`
-      parses into the Usage event.
-- [ ] Gates: `./scripts/verify-targets.sh`; `harness_loop_test` whole binary.
+      completion_tokens }` (+ shared `TokenUsage` type if warranted).
+- [ ] `services/llm/provider.rs`: provider model identifier accessor, OR the
+      narrower equivalent chosen after tracing (must name the model per dispatch).
+- [ ] `services/llm/actor.rs`: forward `LlmResponse::Usage`; log provider +
+      model on every generation dispatch.
+- [ ] `transport/chat_completions.rs`: chunk `usage` field parsed; final
+      usage-only chunk (empty choices) emits Usage.
+- [ ] `transport/responses.rs`: parse provider usage where present.
+- [ ] `transport/ollama.rs`: `prompt_eval_count` / `eval_count` on done.
+- [ ] Sidecar path: parse only if its upstream supplies usage (traced).
+- [ ] `harness/stages/streaming/router.rs`: `LlmResponse::Usage` arm stores
+      last-wins in the existing accumulator/handle path (no new global).
+- [ ] `harness/steps.rs`: `[StepAudit]` and `persist_step_and_tools` prefer
+      real usage; estimates only when absent (never mixed).
+- [ ] `harness/loop.rs`: `assistant_turn` span with `session_id` + `turn_id`
+      (recording fields, `tracing::Instrument`).
+- [ ] Unit test: SSE chunk with usage parses into the Usage event.
+- [ ] Gates: `./scripts/verify-targets.sh` exit 0; `harness_loop_test` whole
+      binary once; new unit test once.
+- [ ] Commits: usage plumbing, then harness preference + span.

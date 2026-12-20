@@ -304,16 +304,71 @@ already aligned (`RULE-IPC-04`). No compatibility alias.
 
 ---
 
-## 11. Layer 1 Phase 3 Detail — Batch C (T1-04, coarse until Batch B lands)
+## 11. Layer 1 Phase 3 Detail — Batch C (T1-04)
 
-- Provider event gains a usage payload; the actor forwards it; the streaming
-  router accumulates it per step; `steps.rs` prefers it over estimates;
-  transports parse provider usage where supplied; the turn loop gets a
-  `session_id`/`turn_id` span; generation dispatch logs provider and model.
-- Blast radius is wide (provider contract → actor → router → steps → loop).
-  It gets its own compile gate and `harness_loop` run.
-- Grill questions still open for that batch: which transports actually
-  supply usage; where the router can carry the accumulator without a new
-  shared mutable global; whether the sidecar path reports usage at all.
-  Resolve by tracing before writing.
+### 11.1 Target end-state
+
+- Provider streams carry real token usage. The actor forwards it. The router
+  accumulates it per step. `[StepAudit]` and `session_steps` prefer it and fall
+  back to `ContextBudgetStage` estimates only when it is absent.
+- Every generation dispatch logs provider kind and model id.
+- Each turn runs inside an `assistant_turn` span carrying `session_id` and
+  `turn_id`.
+
+### 11.2 Traced anchors (orchestrator, HEAD `673849ec`)
+
+- `LlmStreamEvent` at `provider.rs:203`; `LlmResponse` mirrors it at
+  `actor.rs:26`; the router consumes it at `streaming/router.rs:260-320`.
+- `StreamRoutingHandles` (`router.rs:56`) already carries
+  `accumulator: Arc<Mutex<TurnAccumulator>>`; `steps.rs` reads
+  `ctx.stream_handles` at `:780`. Usage rides this path, not a new global.
+- `steps.rs:716-732` computes completion/prompt estimates; `[StepAudit]` at
+  `:755`; persistence at `:766-780`.
+- `chat_completions.rs` sends `include_usage` at `:180`, but the chunk struct
+  (`:20`) has no `usage` field and the stream loop (`:370`) never reads one.
+- `responses.rs` has no usage parsing. `ollama.rs` chunk has only `done`
+  (`:37`) and ignores `prompt_eval_count` / `eval_count`.
+- `actor.rs handle_generate` has the provider `Arc` and request, but the
+  provider trait exposes `kind()` only, not the model id.
+- `loop.rs execute_turn` (`:33`) has `req.turn_id` and
+  `req.app_state.conversation_id`; `run_cognitive_loop` starts at `:57`.
+
+### 11.3 Grill resolutions
+
+1. **Usage carrier:** extend the existing `TurnAccumulator` /
+   `StreamRoutingHandles` path. No new static or global.
+2. **Fallback:** `Option<TokenUsage>`. Steps uses estimates only when `None`;
+   never mix real and estimated halves.
+3. **Provider/model identity:** extend the provider trait with a model
+   identifier accessor (single source) or pass the resolved id in
+   `LlmCommand::Generate`. Choose the narrower after tracing and report it.
+4. **Ordering:** the final usage chunk can arrive before `Finished`.
+   Accumulate last-wins.
+5. **Sidecar:** if it rides `chat_completions`, it is covered. Else parse only
+   where the upstream supplies usage. Never invent numbers.
+6. **Span:** wrap `execute_turn` in `assistant_turn` with `session_id` from
+   `conversation_id` and `turn_id`. Use `tracing::Instrument`; no manual
+   enter/exit across awaits. Fields must be recorded, not only in message text,
+   so they appear in JSONL.
+
+### 11.4 Blast radius and batching
+
+- Wide and atomic: provider event → actor → router → steps share enum
+  exhaustiveness. Expected build state: red until all arms land. Marked
+  accordingly.
+- Files (compiler may enumerate more): `provider.rs`, `actor.rs`,
+  `transport/{chat_completions,responses,ollama,mod}.rs`, `router.rs`,
+  `steps.rs`, `loop.rs`, and the provider implementations for the model id.
+- Done means:
+  - `./scripts/verify-targets.sh` exit 0.
+  - `harness_loop_test` whole binary once, green.
+  - New usage-parsing unit test passes in one filtered run.
+  - A run log shows a usage line with real numbers and the turn span fields.
+
+### 11.5 Risks
+
+- Enum exhaustiveness forces the batch to be atomic.
+- Some providers omit usage; the fallback must be proven, not assumed.
+- The model-id accessor must not duplicate model resolution.
+- The span must not be entered manually across awaits.
 
