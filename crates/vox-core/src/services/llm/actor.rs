@@ -7,7 +7,7 @@ use std::{
 pub use super::factory::{create_llm_provider, create_llm_provider_from_llm_settings};
 use super::{
     ConversationInput, GenerationOptions, GenerationPurpose, GenerationRequest, LlmProvider,
-    OutputConstraint, ReasoningMode,
+    OutputConstraint, ReasoningMode, TokenUsage,
 };
 use crate::{
     config::VoxSettings,
@@ -27,6 +27,7 @@ pub enum LlmResponse {
     Thinking(String),
     Token(String),
     ToolCall(super::CanonicalToolCall),
+    Usage(TokenUsage),
     Finished,
     Cancelled,
     Error(PipelineError),
@@ -220,7 +221,9 @@ fn handle_generate(
 ) {
     let input_chars: usize = request.input.messages.iter().map(|m| m.content.len()).sum();
     log::info!(
-        "[Llm::Worker] Generate received (turn {}, purpose {:?}, messages {}, input_chars {}, temp {:?}, top_p {:?}, top_k {:?}, max_tokens {:?}, seed {:?})",
+        "[Llm::Worker] Generate received (provider {:?}, model {}, turn {}, purpose {:?}, messages {}, input_chars {}, temp {:?}, top_p {:?}, top_k {:?}, max_tokens {:?}, seed {:?})",
+        provider.kind(),
+        provider.model_id(),
         turn_id,
         request.purpose,
         request.input.messages.len(),
@@ -280,11 +283,18 @@ fn handle_generate(
                 if let Err(e) = response_tx.send(LlmResponse::Cancelled) {
                     log::debug!("[Llm::Worker] Failed to send Cancelled: {}", e);
                 }
-            } else if let Err(e) = response_tx.send(LlmResponse::Finished) {
-                log::debug!(
-                    "[Llm::Worker] response_tx disconnected before Finished: {}",
-                    e
-                );
+            } else {
+                if let Some(usage) = provider.take_token_usage() {
+                    if let Err(e) = response_tx.send(LlmResponse::Usage(usage)) {
+                        log::debug!("[Llm::Worker] Failed to send Usage: {}", e);
+                    }
+                }
+                if let Err(e) = response_tx.send(LlmResponse::Finished) {
+                    log::debug!(
+                        "[Llm::Worker] response_tx disconnected before Finished: {}",
+                        e
+                    );
+                }
             }
         }
         Ok(Err(e)) => {

@@ -10,7 +10,8 @@ use super::{config::ConnectionConfig, sse::SseDecoder, think_tags::ThinkTagDemux
 use crate::{
     harness::ChatMessage,
     services::llm::{
-        catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint,
+        catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError,
+        OutputConstraint, TokenUsage,
     },
 };
 
@@ -18,6 +19,28 @@ use crate::{
 struct ChatCompletionChunk {
     #[serde(default)]
     choices: Vec<ChunkChoice>,
+    #[serde(default)]
+    usage: Option<ChatUsage>,
+}
+
+/// Provider-reported usage on the final chunk. Fields stay optional so a
+/// partial upstream payload never turns into invented counts.
+#[derive(Deserialize, Clone, Copy, Default)]
+pub(crate) struct ChatUsage {
+    #[serde(default)]
+    prompt_tokens: Option<u32>,
+    #[serde(default)]
+    completion_tokens: Option<u32>,
+}
+
+impl ChatUsage {
+    /// Returns both counts only when the upstream supplied both.
+    pub(crate) fn into_token_usage(self) -> Option<TokenUsage> {
+        Some(TokenUsage {
+            prompt_tokens: self.prompt_tokens?,
+            completion_tokens: self.completion_tokens?,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -356,6 +379,7 @@ fn process_sse_line(
     accumulator: &mut ToolCallAccumulator,
     demuxer: &mut ThinkTagDemuxer,
     tx: &mpsc::Sender<super::super::LlmStreamEvent>,
+    usage: &mut Option<TokenUsage>,
 ) -> bool {
     if line == "[DONE]" {
         demuxer.flush(tx);
@@ -367,6 +391,10 @@ fn process_sse_line(
     }
 
     if let Ok(chunk) = serde_json::from_str::<ChatCompletionChunk>(line) {
+        // The final usage-only chunk carries empty choices, so read it first.
+        if let Some(reported) = chunk.usage.and_then(ChatUsage::into_token_usage) {
+            *usage = Some(reported);
+        }
         if let Some(choice) = chunk.choices.first() {
             let reasoning = choice
                 .delta
@@ -411,7 +439,7 @@ pub async fn stream_chat_completions(
     turn_id: u32,
     cancel: &tokio_util::sync::CancellationToken,
     tx: &mpsc::Sender<super::super::LlmStreamEvent>,
-) -> Result<(), LlmError> {
+) -> Result<Option<TokenUsage>, LlmError> {
     let url = resolve_url(&config.base_url);
     log::debug!(
         "[ChatCompletions] Starting stream (turn: {}) to {}",
@@ -431,7 +459,7 @@ pub async fn stream_chat_completions(
             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                 log::warn!("[ChatCompletions] Failed to send Finished on cancel: {}", e);
             }
-            return Ok(());
+            return Ok(None);
         }
     };
 
@@ -451,6 +479,7 @@ pub async fn stream_chat_completions(
     let mut byte_stream = response.bytes_stream();
     let mut accumulator = ToolCallAccumulator::default();
     let mut demuxer = ThinkTagDemuxer::new();
+    let mut usage: Option<TokenUsage> = None;
 
     loop {
         if cancel.is_cancelled() {
@@ -461,7 +490,7 @@ pub async fn stream_chat_completions(
                     e
                 );
             }
-            return Ok(());
+            return Ok(usage);
         }
 
         let chunk_opt = tokio::select! {
@@ -474,7 +503,7 @@ pub async fn stream_chat_completions(
                         e
                     );
                 }
-                return Ok(());
+                return Ok(usage);
             }
         };
 
@@ -482,8 +511,8 @@ pub async fn stream_chat_completions(
             Some(Ok(bytes)) => {
                 let lines = decoder.decode_chunk(&bytes);
                 for line in lines {
-                    if process_sse_line(&line, &mut accumulator, &mut demuxer, tx) {
-                        return Ok(());
+                    if process_sse_line(&line, &mut accumulator, &mut demuxer, tx, &mut usage) {
+                        return Ok(usage);
                     }
                 }
             }
@@ -493,7 +522,7 @@ pub async fn stream_chat_completions(
     }
 
     if let Some(line) = decoder.flush() {
-        process_sse_line(&line, &mut accumulator, &mut demuxer, tx);
+        process_sse_line(&line, &mut accumulator, &mut demuxer, tx, &mut usage);
     }
 
     demuxer.flush(tx);
@@ -502,5 +531,38 @@ pub async fn stream_chat_completions(
     if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
         log::warn!("[ChatCompletions] Send final finished event error: {}", e);
     }
-    Ok(())
+    Ok(usage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_only_sse_chunk_parses_into_token_usage() {
+        let line = r#"{"id":"chatcmpl-1","choices":[],"usage":{"prompt_tokens":128,"completion_tokens":16,"total_tokens":144}}"#;
+
+        let chunk = serde_json::from_str::<ChatCompletionChunk>(line).expect("chunk must parse");
+        let usage = chunk
+            .usage
+            .and_then(ChatUsage::into_token_usage)
+            .expect("usage must be extracted");
+
+        assert_eq!(
+            usage,
+            TokenUsage {
+                prompt_tokens: 128,
+                completion_tokens: 16,
+            }
+        );
+    }
+
+    #[test]
+    fn partial_usage_never_invents_counts() {
+        let line = r#"{"choices":[],"usage":{"prompt_tokens":128}}"#;
+
+        let chunk = serde_json::from_str::<ChatCompletionChunk>(line).expect("chunk must parse");
+
+        assert_eq!(chunk.usage.and_then(ChatUsage::into_token_usage), None);
+    }
 }

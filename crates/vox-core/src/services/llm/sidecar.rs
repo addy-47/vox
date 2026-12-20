@@ -5,17 +5,18 @@ use std::{
 };
 
 use futures_util::{future::BoxFuture, StreamExt};
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::services::{
     llm::{
         transport::{
             canonical_tools_json,
-            chat_completions::{serialize_messages, ToolCallAccumulator},
+            chat_completions::{serialize_messages, ChatUsage, ToolCallAccumulator},
             think_tags::ThinkTagDemuxer,
         },
         GenerationRequest, LlmError, LlmModelInfo, LlmProvider, LlmStreamEvent,
-        ProviderCapabilities, ProviderKind, Support,
+        ProviderCapabilities, ProviderKind, Support, TokenUsage,
     },
     sidecar::{global_sidecar_supervisor, SidecarKind},
 };
@@ -26,6 +27,7 @@ pub struct SidecarLlmProvider {
     ctx_size: u32,
     n_threads: u32,
     capabilities: ProviderCapabilities,
+    last_usage: Mutex<Option<TokenUsage>>,
 }
 
 impl SidecarLlmProvider {
@@ -52,6 +54,7 @@ impl SidecarLlmProvider {
             ctx_size,
             n_threads,
             capabilities,
+            last_usage: Mutex::new(None),
         })
     }
 
@@ -158,6 +161,7 @@ impl LlmProvider for SidecarLlmProvider {
             let mut line_buf = String::new();
             let mut demuxer = ThinkTagDemuxer::new();
             let mut tool_accumulator = ToolCallAccumulator::default();
+            let mut usage: Option<TokenUsage> = None;
 
             loop {
                 let chunk_res = tokio::select! {
@@ -184,12 +188,21 @@ impl LlmProvider for SidecarLlmProvider {
                                 let _ = tx.send(LlmStreamEvent::ToolCall(call));
                             }
                             demuxer.flush(tx);
+                            *self.last_usage.lock() = usage;
                             let _ = tx.send(LlmStreamEvent::Finished);
                             return Ok(());
                         }
                         tool_accumulator.feed_line(trimmed);
 
                         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                            if let Some(reported) = val
+                                .get("usage")
+                                .cloned()
+                                .and_then(|raw| serde_json::from_value::<ChatUsage>(raw).ok())
+                                .and_then(ChatUsage::into_token_usage)
+                            {
+                                usage = Some(reported);
+                            }
                             if let Some(reasoning) = val
                                 .pointer("/choices/0/delta/reasoning_content")
                                 .and_then(|v| v.as_str())
@@ -217,6 +230,7 @@ impl LlmProvider for SidecarLlmProvider {
                 let _ = tx.send(LlmStreamEvent::ToolCall(call));
             }
             demuxer.flush(tx);
+            *self.last_usage.lock() = usage;
             let _ = tx.send(LlmStreamEvent::Finished);
 
             Ok(())
@@ -249,5 +263,16 @@ impl LlmProvider for SidecarLlmProvider {
 
     fn kind(&self) -> ProviderKind {
         ProviderKind::Embedded
+    }
+
+    fn model_id(&self) -> &str {
+        self.model_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("local")
+    }
+
+    fn take_token_usage(&self) -> Option<TokenUsage> {
+        self.last_usage.lock().take()
     }
 }

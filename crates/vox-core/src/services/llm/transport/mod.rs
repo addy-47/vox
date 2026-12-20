@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::services::llm::{
     CanonicalToolDefinition, GenerationRequest, LlmError, LlmModelInfo, LlmStreamEvent,
-    OutputConstraint, ProviderCapabilities, ProviderKind, ReasoningMode, Support,
+    OutputConstraint, ProviderCapabilities, ProviderKind, ReasoningMode, Support, TokenUsage,
     DEFAULT_CLIENT_CONNECT_TIMEOUT_SECS, DEFAULT_CLIENT_REQUEST_TIMEOUT_SECS,
 };
 
@@ -51,6 +51,7 @@ pub struct RemoteTransport {
     client: reqwest::Client,
     active_token_limit: Arc<RwLock<&'static str>>,
     capabilities: ProviderCapabilities,
+    last_usage: parking_lot::Mutex<Option<TokenUsage>>,
 }
 
 /// Injects authentication headers into a request builder based on the explicit `AuthScheme`.
@@ -196,6 +197,7 @@ impl RemoteTransport {
             client,
             active_token_limit: Arc::new(RwLock::new(initial_limit)),
             capabilities,
+            last_usage: parking_lot::Mutex::new(None),
         }
     }
 
@@ -212,7 +214,7 @@ impl RemoteTransport {
         turn_id: u32,
         cancel: &'a tokio_util::sync::CancellationToken,
         tx: &'a mpsc::Sender<LlmStreamEvent>,
-    ) -> BoxFuture<'a, Result<(), LlmError>> {
+    ) -> BoxFuture<'a, Result<Option<TokenUsage>, LlmError>> {
         Box::pin(async move {
             match cfg.transport {
                 TransportType::OllamaNative => {
@@ -316,6 +318,10 @@ impl super::LlmProvider for RemoteTransport {
                     .dispatch_stream(&cfg, &request, turn_id, cancel, tx)
                     .await;
                 match res {
+                    Ok(usage) => {
+                        *self.last_usage.lock() = usage;
+                        return Ok(());
+                    }
                     Err(LlmError::Provider { status, message }) if status == 400 => {
                         let msg_lower = message.to_lowercase();
                         if degrade_request_on_unsupported(&mut request, &msg_lower) {
@@ -326,7 +332,7 @@ impl super::LlmProvider for RemoteTransport {
                         }
                         return Err(LlmError::Provider { status, message });
                     }
-                    other => return other,
+                    Err(other) => return Err(other),
                 }
             }
 
@@ -478,5 +484,13 @@ impl super::LlmProvider for RemoteTransport {
 
     fn kind(&self) -> ProviderKind {
         ProviderKind::OpenAiCompat
+    }
+
+    fn model_id(&self) -> &str {
+        &self.config.model
+    }
+
+    fn take_token_usage(&self) -> Option<TokenUsage> {
+        self.last_usage.lock().take()
     }
 }

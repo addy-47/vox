@@ -10,7 +10,7 @@ use super::{config::ConnectionConfig, sse::SseDecoder};
 use crate::{
     harness::Role,
     services::llm::{
-        CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode,
+        CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint, ReasoningMode, TokenUsage,
     },
 };
 
@@ -45,6 +45,28 @@ struct ResponsesOutputItem {
 struct ResponsesCompletedBody {
     #[serde(default)]
     output: Vec<ResponsesOutputItem>,
+    #[serde(default)]
+    usage: Option<ResponsesUsage>,
+}
+
+/// Provider-reported usage on the terminal response event. Fields stay
+/// optional so a partial upstream payload never turns into invented counts.
+#[derive(Deserialize)]
+struct ResponsesUsage {
+    #[serde(default)]
+    input_tokens: Option<u32>,
+    #[serde(default)]
+    output_tokens: Option<u32>,
+}
+
+impl ResponsesUsage {
+    /// Returns both counts only when the upstream supplied both.
+    fn into_token_usage(self) -> Option<TokenUsage> {
+        Some(TokenUsage {
+            prompt_tokens: self.input_tokens?,
+            completion_tokens: self.output_tokens?,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -362,7 +384,7 @@ pub async fn stream_responses(
     turn_id: u32,
     cancel: &tokio_util::sync::CancellationToken,
     tx: &mpsc::Sender<super::super::LlmStreamEvent>,
-) -> Result<(), LlmError> {
+) -> Result<Option<TokenUsage>, LlmError> {
     let url = resolve_url(&config.base_url);
     log::debug!("[Responses] Starting stream (turn: {}) to {}", turn_id, url);
     let req_body = build_request_body(config, request);
@@ -378,7 +400,7 @@ pub async fn stream_responses(
             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                 log::warn!("[Responses] Failed to send Finished on cancel: {}", e);
             }
-            return Ok(());
+            return Ok(None);
         }
     };
 
@@ -397,6 +419,7 @@ pub async fn stream_responses(
     let mut decoder = SseDecoder::new();
     let mut byte_stream = response.bytes_stream();
     let mut tool_accumulator = ResponsesToolAccumulator::default();
+    let mut usage: Option<TokenUsage> = None;
 
     loop {
         if cancel.is_cancelled() {
@@ -406,7 +429,7 @@ pub async fn stream_responses(
                     e
                 );
             }
-            return Ok(());
+            return Ok(usage);
         }
 
         let chunk_opt = tokio::select! {
@@ -418,7 +441,7 @@ pub async fn stream_responses(
                         e
                     );
                 }
-                return Ok(());
+                return Ok(usage);
             }
         };
 
@@ -430,7 +453,7 @@ pub async fn stream_responses(
                         if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                             log::warn!("[Responses] Send finished event error: {}", e);
                         }
-                        return Ok(());
+                        return Ok(usage);
                     }
 
                     for call in tool_accumulator.feed_line(&line) {
@@ -457,10 +480,17 @@ pub async fn stream_responses(
                                 }
                             }
                             Some("response.completed") => {
+                                if let Some(reported) = event
+                                    .response
+                                    .and_then(|body| body.usage)
+                                    .and_then(ResponsesUsage::into_token_usage)
+                                {
+                                    usage = Some(reported);
+                                }
                                 if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                                     log::warn!("[Responses] Send finished error: {}", e);
                                 }
-                                return Ok(());
+                                return Ok(usage);
                             }
                             _ => {}
                         }
@@ -491,7 +521,7 @@ pub async fn stream_responses(
     if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
         log::warn!("[Responses] Send final finished event error: {}", e);
     }
-    Ok(())
+    Ok(usage)
 }
 
 #[cfg(test)]

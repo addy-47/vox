@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{config::ConnectionConfig, sse::SseDecoder, think_tags::ThinkTagDemuxer};
 use crate::services::llm::{
     catalog::ResponseEnvelope, CanonicalToolCall, GenerationRequest, LlmError, OutputConstraint,
+    TokenUsage,
 };
 
 #[derive(Serialize)]
@@ -35,6 +36,10 @@ struct OllamaFunctionCallOutbound {
 struct OllamaChatChunk {
     message: Option<OllamaChunkMessage>,
     done: Option<bool>,
+    #[serde(default)]
+    prompt_eval_count: Option<u32>,
+    #[serde(default)]
+    eval_count: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -226,7 +231,7 @@ pub async fn stream_ollama(
     turn_id: u32,
     cancel: &tokio_util::sync::CancellationToken,
     tx: &mpsc::Sender<super::super::LlmStreamEvent>,
-) -> Result<(), LlmError> {
+) -> Result<Option<TokenUsage>, LlmError> {
     let url = resolve_url(&config.base_url);
     log::debug!(
         "[OllamaTransport] Starting stream (turn: {}) to {}",
@@ -246,7 +251,7 @@ pub async fn stream_ollama(
             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                 log::warn!("[OllamaTransport] Failed to send Finished on cancel: {}", e);
             }
-            return Ok(());
+            return Ok(None);
         }
     };
 
@@ -265,6 +270,7 @@ pub async fn stream_ollama(
     let mut decoder = SseDecoder::new();
     let mut byte_stream = response.bytes_stream();
     let mut demuxer = ThinkTagDemuxer::new();
+    let mut usage: Option<TokenUsage> = None;
 
     loop {
         if cancel.is_cancelled() {
@@ -275,7 +281,7 @@ pub async fn stream_ollama(
                     e
                 );
             }
-            return Ok(());
+            return Ok(usage);
         }
 
         let chunk_opt = tokio::select! {
@@ -288,7 +294,7 @@ pub async fn stream_ollama(
                         e
                     );
                 }
-                return Ok(());
+                return Ok(usage);
             }
         };
 
@@ -325,11 +331,19 @@ pub async fn stream_ollama(
                             }
                         }
                         if chunk.done.unwrap_or(false) {
+                            if let (Some(prompt), Some(completion)) =
+                                (chunk.prompt_eval_count, chunk.eval_count)
+                            {
+                                usage = Some(TokenUsage {
+                                    prompt_tokens: prompt,
+                                    completion_tokens: completion,
+                                });
+                            }
                             demuxer.flush(tx);
                             if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
                                 log::warn!("[OllamaTransport] Send finished error: {}", e);
                             }
-                            return Ok(());
+                            return Ok(usage);
                         }
                     }
                 }
@@ -366,5 +380,5 @@ pub async fn stream_ollama(
     if let Err(e) = tx.send(super::super::LlmStreamEvent::Finished) {
         log::warn!("[OllamaTransport] Send final finished event error: {}", e);
     }
-    Ok(())
+    Ok(usage)
 }

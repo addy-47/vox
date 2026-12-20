@@ -207,6 +207,13 @@ pub enum LlmStreamEvent {
     Finished,
 }
 
+/// Provider-reported token counts for one generation call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
 /// Common provider abstraction implemented by `EmbeddedProvider` and `RemoteTransport`.
 pub trait LlmProvider: Send + Sync {
     fn generate<'a>(
@@ -224,6 +231,17 @@ pub trait LlmProvider: Send + Sync {
     fn list_models<'a>(&'a self) -> BoxFuture<'a, Result<Vec<LlmModelInfo>, LlmError>>;
 
     fn kind(&self) -> ProviderKind;
+
+    /// Stable model identifier this provider serves, for dispatch logs.
+    fn model_id(&self) -> &str {
+        "unknown"
+    }
+
+    /// Returns and clears the usage reported by the last generation, when the
+    /// upstream supplied it.
+    fn take_token_usage(&self) -> Option<TokenUsage> {
+        None
+    }
 }
 
 /// Large Language Model engine contract for lower-level FFI.
