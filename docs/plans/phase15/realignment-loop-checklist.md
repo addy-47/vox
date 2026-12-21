@@ -113,25 +113,25 @@ Depends on: Batch D. Plan §14.
 
 Depends on: Track 1 closed. Plan §15.
 
-- [ ] Delete `harness/tools/{read_file,write_file,edit_file,artifact,set_title}.rs`,
+- [x] Delete `harness/tools/{read_file,write_file,edit_file,artifact,set_title}.rs`,
       `file_lock.rs`, `file_ops.rs`, and their `mod.rs` exports.
-- [ ] `registry.rs`: drop the 5 tools; gate `bash` out on Android/iOS.
-- [ ] `core/state.rs`: remove `file_locks` field/init; remove the
+- [x] `registry.rs`: drop the 5 tools; gate `bash` out on Android/iOS.
+- [x] `core/state.rs`: remove `file_locks` field/init; remove the
       `persistence.rs:226` read guard (only writer deleted in this batch).
-- [ ] Remove every title gate (`chassis.rs:233`;
+- [x] Remove every title gate (`chassis.rs:233`;
       `steps.rs:289,494,503,613,706,738`).
-- [ ] Background async titling per RULE-HARN-21, reusing the CAS write and
+- [x] Background async titling per RULE-HARN-21, reusing the CAS write and
       private-mode guard (Cloud parallel on Turn 0; Local/Server deferred to
       `Ready`).
-- [ ] `bash.rs`: required `description` (2–5 words), `async_after_ms`
+- [x] `bash.rs`: required `description` (2–5 words), `async_after_ms`
       (default 5000, `200..=120_000`), `run_in_background` removed, no hard
       kill timeout after promotion.
-- [ ] `tasks/manager.rs`: Windows `pwsh` → `powershell.exe` → `cmd /C`.
-- [ ] `core/events.rs`: `CallStartedPayload.description` (`serde(default)`),
+- [x] `tasks/manager.rs`: Windows `pwsh` → `powershell.exe` → `cmd /C`.
+- [x] `core/events.rs`: `CallStartedPayload.description` (`serde(default)`),
       populated from `bash` args.
-- [ ] Frontend (F2): `ActivityTimeline` renders the `bash` description label.
-- [ ] Test relay (F3): `harness_loop` drops scripted file/artifact calls;
+- [x] Frontend (F2): `ActivityTimeline` renders the `bash` description label.
+- [x] Test relay (F3): `harness_loop` drops scripted file/artifact calls;
       unit tests for bounds, Android cfg, description payload, titling
       deferral.
-- [ ] Gate: `./scripts/verify-targets.sh` exit 0; `harness_loop_test`;
+- [x] Gate: `./scripts/verify-targets.sh` exit 0; `harness_loop_test`;
       `pnpm --dir app build && lint:arch && test`.
