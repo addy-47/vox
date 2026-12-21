@@ -45,7 +45,6 @@ use vox_core::{
     persistence::{
         facts::{insert_observation, insert_vector, ObservationRecord},
         schema::run_migrations,
-        worker::spawn_persistence_worker,
     },
     services::{
         llm::{
@@ -63,8 +62,8 @@ use vox_core::{
 // Wire harness: std-only mock HTTP server speaking canned SSE / NDJSON.
 // Exercises the REAL path: manifest mapping -> request bytes -> stream parser.
 // ============================================================================
-/// Builds the turn-1 `set_title` generation request used by wire tests.
-fn turn1_title_request() -> GenerationRequest {
+/// Builds the turn-1 tool generation request used by wire tests.
+fn wire_tool_request() -> GenerationRequest {
     GenerationRequest {
         input: ConversationInput {
             messages: vec![vox_core::harness::ChatMessage::new(
@@ -80,14 +79,14 @@ fn turn1_title_request() -> GenerationRequest {
         output: OutputConstraint::Text,
         purpose: GenerationPurpose::Conversation,
         tools: Some(vec![CanonicalToolDefinition {
-            name: "set_title".to_string(),
-            description: "Sets the session title.".to_string(),
+            name: "bash".to_string(),
+            description: "Runs a shell command.".to_string(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string"}
+                    "command": {"type": "string"}
                 },
-                "required": ["title"]
+                "required": ["command"]
             }),
         }]),
     }

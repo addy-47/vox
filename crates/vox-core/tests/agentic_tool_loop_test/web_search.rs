@@ -40,7 +40,6 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
         // 3. Verify ToolFilter Gating
         let enabled_filter = ToolFilter {
             mode: PipelineMode::Modular,
-            title_is_unset: true,
             memory_retrieval_enabled: true,
             web_search_enabled: true,
         };
@@ -52,7 +51,6 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
 
         let disabled_filter = ToolFilter {
             mode: PipelineMode::Modular,
-            title_is_unset: true,
             memory_retrieval_enabled: true,
             web_search_enabled: false,
         };
@@ -64,7 +62,6 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
 
         let realtime_filter = ToolFilter {
             mode: PipelineMode::Realtime,
-            title_is_unset: true,
             memory_retrieval_enabled: true,
             web_search_enabled: true,
         };
@@ -94,7 +91,6 @@ async fn web_search_tool_declares_a_hermetic_non_terminal_contract() {
             12345,
             1,
             tokio_util::sync::CancellationToken::new(),
-            None,
         );
 
         // Empty query must fail with InvalidArguments

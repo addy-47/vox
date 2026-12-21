@@ -25,13 +25,12 @@ mod loop_control;
 mod preamble;
 #[path = "harness_loop_test/tasks.rs"]
 mod tasks;
+#[path = "harness_loop_test/titling.rs"]
+mod titling;
 #[path = "harness_loop_test/tool_execution.rs"]
 mod tool_execution;
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::{
-    fs,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -42,10 +41,7 @@ use std::{
 use common::harness::{BarrierTraceTool, Rig};
 use futures_util::future::BoxFuture;
 use vox_core::{
-    commands::{
-        persistence::read_artifact,
-        pipeline::{continue_session, get_session_timeline, submit_user_answer},
-    },
+    commands::pipeline::submit_user_answer,
     config::AudioOutputMode,
     core::{
         error::{PipelineError, PipelineImpact},
@@ -57,9 +53,8 @@ use vox_core::{
         r#loop::MAX_TOOL_STEPS,
         stages::inbox::{InboxMessage, QueuedMessageDelivery, StepInbox},
         tools::{
-            ArtifactTool, AskUserTool, EditFileTool, FileLockRegistry, ReadFileTool,
-            ToolDefinition, ToolError, ToolExecutionContext, ToolExecutor, ToolFilter,
-            ToolRegistry, ToolResult, TruncationPolicy, WriteFileTool,
+            AskUserTool, BashTool, ToolDefinition, ToolError, ToolExecutionContext, ToolExecutor,
+            ToolRegistry, ToolResult, TruncationPolicy,
         },
         Role, TurnOutcome,
     },
@@ -367,18 +362,6 @@ async fn assert_task_finished_suppressed_after_router_ack(
 // Section D6: Tool Registry, ask_user Suspension, Vox Brain & Realtime Parity
 // ============================================================================
 
-/// Pushes one scripted tool call followed by a clean final assistant pass.
-fn script_tool_turn(rig: &Rig, call: CanonicalToolCall) {
-    rig.scripted_llm.push_step(move |tx| {
-        let _ = tx.send(LlmResponse::ToolCall(call));
-        let _ = tx.send(LlmResponse::Finished);
-    });
-    rig.scripted_llm.push_step(|tx| {
-        let _ = tx.send(LlmResponse::Token("done".to_string()));
-        let _ = tx.send(LlmResponse::Finished);
-    });
-}
-
 /// Returns the committed tool observation for a canonical call id.
 fn tool_message<'a>(harness: &'a Harness, call_id: &str) -> &'a str {
     harness
@@ -389,18 +372,6 @@ fn tool_message<'a>(harness: &'a Harness, call_id: &str) -> &'a str {
         })
         .map(|message| message.content.as_str())
         .unwrap_or_else(|| panic!("missing tool observation for call {call_id}"))
-}
-
-/// Asserts that every line feed in `content` is preceded by a carriage return.
-fn assert_only_crlf(content: &[u8]) {
-    for (index, byte) in content.iter().enumerate() {
-        if *byte == b'\n' {
-            assert!(
-                index > 0 && content[index - 1] == b'\r',
-                "bare LF at byte {index}: CRLF preservation failed"
-            );
-        }
-    }
 }
 
 /// Captures `tool_activity` IPC payloads at the production `EventSink`

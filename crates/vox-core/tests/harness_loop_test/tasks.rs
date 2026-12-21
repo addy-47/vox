@@ -1,7 +1,7 @@
 use super::*;
 
 /// PURPOSE:  Catch pipe buffer deadlocks or missing stderr redirection when a promoted background task writes incremental output streams.
-/// SCENARIO: Configure `auto_promote_timeout = Duration::from_millis(50)`. Spawn a command via `bash` that writes "STDOUT_LINE_1\n" to stdout and "STDERR_LINE_1\n" to stderr, then waits on a temp file flag before exiting.
+/// SCENARIO: Invoke `bash` with `async_after_ms: 200`. Spawn a command that writes "STDOUT_LINE_1\n" to stdout and "STDERR_LINE_1\n" to stderr, then waits on a temp file flag before exiting.
 /// ASSERTS:  While the task is still `Running`, reading `log_path` directly from disk under `paths::session_tasks_dir(session_id)` contains both "STDOUT_LINE_1" and "STDERR_LINE_1".
 /// CLASS:    contract
 /// REQUIRES: none
@@ -11,12 +11,6 @@ async fn background_task_streams_stdout_and_stderr_directly_to_disk_log_without_
     tokio::time::timeout(Duration::from_secs(15), async {
         let rig = Rig::new().await;
         let turn_id = 5004;
-
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-        }
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let flag_path = tmp.path().join("hold.flag");
@@ -35,7 +29,8 @@ async fn background_task_streams_stdout_and_stderr_directly_to_disk_log_without_
                     name: "bash".to_string(),
                     arguments: serde_json::json!({
                         "command": cmd_clone,
-                        "run_in_background": true,
+                        "description": "Stream task output",
+                        "async_after_ms": 200,
                     }),
                 }));
                 let _ = tx.send(LlmResponse::Finished);
@@ -108,12 +103,6 @@ async fn manage_task_list_and_status_read_live_state_and_log_tail_from_disk() {
         let rig = Rig::new().await;
         let turn_id = 5005;
 
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-        }
-
         let tmp = tempfile::tempdir().expect("tempdir");
         let flag_path = tmp.path().join("hold_5005.flag");
         std::fs::write(&flag_path, "hold").expect("write flag");
@@ -132,7 +121,8 @@ async fn manage_task_list_and_status_read_live_state_and_log_tail_from_disk() {
                     name: "bash".to_string(),
                     arguments: serde_json::json!({
                         "command": cmd_clone,
-                        "run_in_background": true,
+                        "description": "Read task log",
+                        "async_after_ms": 200,
                     }),
                 }));
                 let _ = tx.send(LlmResponse::Finished);
@@ -244,12 +234,6 @@ async fn manage_task_kill_terminates_entire_process_group_including_grandchildre
         let rig = Rig::new().await;
         let turn_id = 5007;
 
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-        }
-
         let tmp = tempfile::tempdir().expect("tempdir");
         let pid_file = tmp.path().join("grandchild.pid");
 
@@ -266,7 +250,8 @@ async fn manage_task_kill_terminates_entire_process_group_including_grandchildre
                     name: "bash".to_string(),
                     arguments: serde_json::json!({
                         "command": cmd_clone,
-                        "run_in_background": true,
+                        "description": "Spawn grandchild process",
+                        "async_after_ms": 200,
                     }),
                 }));
                 let _ = tx.send(LlmResponse::Finished);
@@ -838,12 +823,6 @@ async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disenga
         let rig = Rig::new().await;
         let turn_id = 5010;
 
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-        }
-
         let tmp = tempfile::tempdir().expect("tempdir");
         let pid_file = tmp.path().join("grandchild_5010.pid");
 
@@ -860,7 +839,8 @@ async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disenga
                     name: "bash".to_string(),
                     arguments: serde_json::json!({
                         "command": cmd_clone,
-                        "run_in_background": true,
+                        "description": "Start background task",
+                        "async_after_ms": 200,
                     }),
                 }));
                 let _ = tx.send(LlmResponse::Finished);
@@ -1021,7 +1001,7 @@ async fn running_background_task_inhibits_paused_to_sleeping_offload_and_disenga
 }
 
 /// PURPOSE:  Catch a silent supervisor-to-router handoff when a promoted task exits on its own.
-/// SCENARIO: A bash command outlives the 80ms auto-promotion window, is promoted, then exits with code 0. No TaskFinished is injected by the test.
+/// SCENARIO: A bash command outlives the 200ms `async_after_ms` window, is promoted, then exits with code 0. No TaskFinished is injected by the test.
 /// ASSERTS:  The supervisor emits VoxEvent::TaskFinished(Completed, exit_code 0) at the tap; `session_tasks` persists status='completed', exit_code=0 and tool_call_id="call-natural-exit"; IpcEvent::NotificationCreated(category="task") is emitted; TTS receives the spoken completion summary.
 /// CLASS:    regression
 /// REQUIRES: none
@@ -1031,12 +1011,6 @@ async fn supervised_task_natural_exit_emits_task_finished_with_completed_status_
     tokio::time::timeout(Duration::from_secs(20), async {
         let rig = Rig::new().await;
         let turn_id = 5011;
-
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(80);
-        }
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1053,8 +1027,9 @@ async fn supervised_task_natural_exit_emits_task_finished_with_completed_status_
                 id: "call-natural-exit".to_string(),
                 name: "bash".to_string(),
                 arguments: serde_json::json!({
-                    "command": "sleep 0.3 && printf 'NATURAL_EXIT_OK'",
-                    "run_in_background": true,
+                    "command": "sleep 0.6 && printf 'NATURAL_EXIT_OK'",
+                    "description": "Run natural exit",
+                    "async_after_ms": 200,
                 }),
             }));
             let _ = tx.send(LlmResponse::Finished);
@@ -1188,11 +1163,6 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
         let rig = Rig::new().await;
         let turn_id = 5012;
 
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1209,8 +1179,9 @@ async fn task_result_without_speech_hold_folds_into_single_user_turn() {
                 id: "call-fold-no-hold".to_string(),
                 name: "bash".to_string(),
                 arguments: serde_json::json!({
-                    "command": "sleep 0.2 && printf 'TASK_RESULT_OK'",
-                    "run_in_background": true,
+                    "command": "sleep 0.6 && printf 'TASK_RESULT_OK'",
+                    "description": "Fold task result",
+                    "async_after_ms": 200,
                 }),
             }));
             let _ = tx.send(LlmResponse::Finished);

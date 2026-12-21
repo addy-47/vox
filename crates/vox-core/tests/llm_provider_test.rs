@@ -489,7 +489,7 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
 /// SCENARIO: PromptBuilderStage with personal memory, session context, and
 ///           the full default tool set.
 /// ASSERTS:  Environment anchor (OS/arch/cwd) precedes user_identity, which
-///           precedes session_context; artifact/parallel directives exist;
+///           precedes session_context; the parallel-batching directive exists;
 ///           no tool description string appears in the prompt.
 /// CLASS:    regression
 /// REQUIRES: none
@@ -503,7 +503,6 @@ fn assembled_prompt_orders_environment_and_omits_tool_descriptions() {
     let registry = ToolRegistry::with_default_tools();
     let tools = registry.active_definitions(&ToolFilter {
         mode: PipelineMode::Modular,
-        title_is_unset: true,
         memory_retrieval_enabled: true,
         web_search_enabled: true,
     });
@@ -522,7 +521,6 @@ fn assembled_prompt_orders_environment_and_omits_tool_descriptions() {
     assert!(env_index < identity_index);
     assert!(identity_index < context_index);
     assert!(prompt.contains("working directory"));
-    assert!(prompt.contains("artifact"));
     assert!(prompt.contains("parallel"));
     for tool in &tools {
         assert!(

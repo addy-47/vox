@@ -199,6 +199,7 @@ fn test_d6_11_ipc_camel_case_and_remote_routing_completeness() {
             call_id: "call-1".to_string(),
             tool_name: "read_file".to_string(),
             args: serde_json::json!({ "path": "a.txt" }),
+            description: Some("Read a file".to_string()),
             started_at: 1,
         }),
         ToolActivityPayload::CallFinished(CallFinishedPayload {

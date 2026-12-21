@@ -262,7 +262,7 @@ async fn stream_error_clears_turn_open_and_dispatches_error_event() {
 // ============================================================================
 
 /// PURPOSE:  Catch loss of completed tool observations or accidental deletion of the user prompt when a turn is cancelled after Step 1 completes.
-/// SCENARIO: Step 1 executes [set_title, search_memory] and commits; during Step 2 tool execution, `cancel_token.cancel()` fires.
+/// SCENARIO: Step 1 executes [manage_task, search_memory] and commits; during Step 2 tool execution, `cancel_token.cancel()` fires.
 /// ASSERTS:  TurnOutcome is Cancelled; `harness.messages()` retains the User message, Step 1 Assistant(tool_calls) + 2 Tool observations, and Step 2 Assistant(tool_calls) + synthesized cancelled Tool observation (zero orphaned tool_call_ids); pipeline reaches Ready after router processes VoxEvent::Cancelled.
 /// CLASS:    regression
 /// REQUIRES: none
@@ -276,12 +276,12 @@ async fn mid_turn_cancellation_on_step_two_preserves_step_one_history_and_forbid
         let cancel_token = rig.state.pipeline.turn_cancel_token();
         let cancel_clone = cancel_token.clone();
 
-        // Pass 1 (Step 1): Emits 2 tool calls (set_title and search_memory)
+        // Pass 1 (Step 1): Emits 2 tool calls (manage_task and search_memory)
         rig.scripted_llm.push_step(|tx| {
             let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-s1-title".to_string(),
-                name: "set_title".to_string(),
-                arguments: serde_json::json!({ "title": "Preserved History Title" }),
+                id: "call-s1-task".to_string(),
+                name: "manage_task".to_string(),
+                arguments: serde_json::json!({ "action": "list" }),
             }));
             let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
                 id: "call-s1-search".to_string(),
@@ -343,7 +343,7 @@ async fn mid_turn_cancellation_on_step_two_preserves_step_one_history_and_forbid
             m.role == Role::Assistant
                 && m.tool_calls
                     .as_ref()
-                    .map(|calls| calls.iter().any(|c| c.id == "call-s1-title"))
+                    .map(|calls| calls.iter().any(|c| c.id == "call-s1-task"))
                     .unwrap_or(false)
         });
         assert!(s1_assistant.is_some(), "Step 1 Assistant message with tool calls must be committed");
@@ -356,7 +356,7 @@ async fn mid_turn_cancellation_on_step_two_preserves_step_one_history_and_forbid
             "Step 1 tool observations must be preserved in history, got {}",
             tool_msgs.len()
         );
-        assert_eq!(tool_msgs[0].tool_call_id.as_deref(), Some("call-s1-title"));
+        assert_eq!(tool_msgs[0].tool_call_id.as_deref(), Some("call-s1-task"));
         assert_eq!(tool_msgs[1].tool_call_id.as_deref(), Some("call-s1-search"));
 
         // 4. Step 2 Assistant message + synthesized Tool observation must prevent orphaned tool_call_id

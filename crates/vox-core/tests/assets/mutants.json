@@ -146,18 +146,6 @@
       "expected": "Only the first tool call is batched and the stream errors on premature disconnect, failing the full-batch assertion."
     },
     {
-      "id": "S070",
-      "name": "Do not latch title_set after successful set_title",
-      "file": "src/harness/steps.rs",
-      "target": "                harness.title_set = true;",
-      "replacement": "                let _ = &harness.title_set;",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "set_title_universal_tool_updates_session_and_latches_title_set_flag"
-      },
-      "expected": "title_set stays false so the title tool remains active, failing the flag-latch assertion."
-    },
-    {
       "id": "S071",
       "name": "Ignore cancellation result returned from tool batch",
       "file": "src/harness/steps.rs",
@@ -2251,18 +2239,6 @@
       "expected": "No model_tool_unsupported notification is written; notification assertion fails."
     },
     {
-      "id": "S001",
-      "name": "terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity",
-      "file": "src/pipeline/assistant/mod.rs",
-      "target": "        self.assistant_response.push_str(token);",
-      "replacement": "        let _ = token;",
-      "test": {
-        "binary": "agentic_tool_loop_test",
-        "filter": "terminal_tool_sets_the_title_and_keeps_the_accumulator_in_parity"
-      },
-      "expected": "TurnAccumulator.assistant_response stays empty, so the Completed outcome text and the accumulator parity assertion fail."
-    },
-    {
       "id": "S002",
       "name": "search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad",
       "file": "src/harness/loop.rs",
@@ -2333,18 +2309,6 @@
         "filter": "web_search_flows_through_the_harness_turn_without_network"
       },
       "expected": "Clause dispatch to TTS is dropped, so the interim filler for the web_search tool never reaches tts_rx and saw_filler stays false."
-    },
-    {
-      "id": "S008",
-      "name": "tool_filter_hides_the_title_tool_once_the_title_is_set",
-      "file": "src/harness/tools/registry.rs",
-      "target": "            if name == \"set_title\" && !filter.title_is_unset {",
-      "replacement": "            if false {",
-      "test": {
-        "binary": "agentic_tool_loop_test",
-        "filter": "tool_filter_hides_the_title_tool_once_the_title_is_set"
-      },
-      "expected": "set_title stays in active_definitions even when title_is_unset is false; the suppression assertion fails."
     },
     {
       "id": "S009",
@@ -4097,18 +4061,6 @@
       "expected": "The promoted bash call is recorded with is_error=1 and a guardrail strike, failing the is_error==0 and guardrail_strike==0 assertions."
     },
     {
-      "id": "D5-M03",
-      "name": "Ignore run_in_background false and always apply the auto-promote window",
-      "file": "src/harness/tools/bash.rs",
-      "target": "            let timeout_duration = if run_in_background {\n                ctx.auto_promote_timeout\n            } else {\n                ctx.foreground_hard_timeout\n            };",
-      "replacement": "            let timeout_duration = ctx.auto_promote_timeout;",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "bash_tool_foreground_override_waits_past_auto_promote_window_until_completion"
-      },
-      "expected": "The foreground override promotes at 50ms instead of waiting for the 150ms command, so the elapsed-time and no-background assertions fail."
-    },
-    {
       "id": "D5-M04",
       "name": "Redirect promoted task stderr to null instead of the disk log",
       "file": "src/services/tasks/manager.rs",
@@ -4248,57 +4200,9 @@
       "replacement": "        match None::<usize> {",
       "test": {
         "binary": "harness_loop_test",
-        "filter": "test_d6_02_ask_user_pre_scan_halts_trailing_mutations_and_preserves_bijection"
+        "filter": "test_d6_02_ask_user_pre_scan_halts_trailing_calls_and_preserves_bijection"
       },
-      "expected": "The trailing write_file runs, creating forbidden.txt before the question is answered."
-    },
-    {
-      "id": "D6-M03",
-      "name": "Skip canonicalization so symlinks get a separate lock",
-      "file": "src/harness/tools/file_lock.rs",
-      "target": "        return canonical;",
-      "replacement": "        return path.to_path_buf();",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_03_file_lock_registry_prevents_lost_updates_across_symlink_and_direct_path"
-      },
-      "expected": "The symlink key no longer blocks behind the real path's held guard, so the lock-identity assertion fails."
-    },
-    {
-      "id": "D6-M04",
-      "name": "Write through the symlink path instead of its resolved target",
-      "file": "src/harness/tools/file_ops.rs",
-      "target": "            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())",
-      "replacement": "            path.to_path_buf()",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_04_write_file_preserves_permissions_symlinks_and_handles_relative_names"
-      },
-      "expected": "The atomic rename replaces the symlink itself, so the is_symlink assertion fails."
-    },
-    {
-      "id": "D6-M05",
-      "name": "Normalize untouched CRLF segments to LF on writeback",
-      "file": "src/harness/tools/edit_file.rs",
-      "target": "            output.push_str(&original[cursor..span.start]);",
-      "replacement": "            output.push_str(&original[cursor..span.start].replace(\"\\r\\n\", \"\\n\"));",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_05_edit_file_multi_hunk_crlf_preservation_and_ambiguity_diagnostics"
-      },
-      "expected": "Untouched lines lose their carriage returns, so assert_only_crlf fails."
-    },
-    {
-      "id": "D6-M06",
-      "name": "Drop the NUL-byte binary guard in read_file",
-      "file": "src/harness/tools/read_file.rs",
-      "target": "            if bytes.contains(&0) {",
-      "replacement": "            if false {",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_06_read_file_limits_self_truncation_directory_and_utf8_guards"
-      },
-      "expected": "Binary bytes are returned as text, so the binary refusal assertion fails."
+      "expected": "The trailing AfterAsk call runs before the question is answered, so the never-started trace assertion fails."
     },
     {
       "id": "D6-M07",
@@ -4337,18 +4241,6 @@
       "expected": "No CallStarted/CallFinished/ArtifactReady reaches the UI, so the activity waits time out."
     },
     {
-      "id": "D6-M10",
-      "name": "Purge Brain artifacts on soft delete",
-      "file": "src/persistence/sessions.rs",
-      "target": "    if hard {\n        let brain_dir = brain_artifacts_dir(session_id);",
-      "replacement": "    if true {\n        let brain_dir = brain_artifacts_dir(session_id);",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
-      },
-      "expected": "Soft delete removes the Brain directory, so the preservation assertion fails."
-    },
-    {
       "id": "D6-M11",
       "name": "Drop camelCase serialization on CallStartedPayload",
       "file": "src/core/events.rs",
@@ -4359,18 +4251,6 @@
         "filter": "test_d6_11_ipc_camel_case_and_remote_routing_completeness"
       },
       "expected": "toolName serializes as tool_name, so the snake_case key assertion fails."
-    },
-    {
-      "id": "D6-M12",
-      "name": "Skip the v20 parallel_group_id column migration",
-      "file": "src/persistence/schema.rs",
-      "target": "        (\"parallel_group_id\", \"ALTER TABLE session_tool_calls ADD COLUMN parallel_group_id TEXT;\"),",
-      "replacement": "        (\"parallel_group_id\", \"SELECT 1;\"),",
-      "test": {
-        "binary": "harness_loop_test",
-        "filter": "test_d6_10_brain_artifacts_db_v20_soft_vs_hard_delete_and_session_hydration"
-      },
-      "expected": "The column never exists, so the PRAGMA table_info assertion fails."
     },
     {
       "id": "D6-M13",

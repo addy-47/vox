@@ -92,8 +92,9 @@ async fn tool_activity_fans_out_to_the_controller_and_is_suppressed_on_the_host_
             step_index: 0,
             group_id: "group-1".to_string(),
             call_id: "call-1".to_string(),
-            tool_name: "read_file".to_string(),
-            args: serde_json::json!({ "path": "a.txt" }),
+            tool_name: "bash".to_string(),
+            args: serde_json::json!({ "command": "ls" }),
+            description: Some("List files".to_string()),
             started_at: 1,
         },
     )))

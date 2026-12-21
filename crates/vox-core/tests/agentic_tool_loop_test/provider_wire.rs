@@ -17,8 +17,8 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
     tokio::time::timeout(test_timeout, async {
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"set_title\",\"arguments\":\"{\\\"title\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"Debugging\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"cargo test\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
             "data: [DONE]\n\n",
         );
@@ -35,7 +35,7 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
         let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
 
         transport
-            .generate(turn1_title_request(), 1, &cancel, &tx)
+            .generate(wire_tool_request(), 1, &cancel, &tx)
             .await
             .expect("nvidia wire stream must succeed");
 
@@ -45,10 +45,10 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
             _ => None,
         });
         let call = tool_call.expect("chunked SSE deltas must assemble into one ToolCall");
-        assert_eq!(call.name, "set_title");
+        assert_eq!(call.name, "bash");
         assert_eq!(
-            call.arguments.get("title").and_then(|v| v.as_str()),
-            Some("Debugging")
+            call.arguments.get("command").and_then(|v| v.as_str()),
+            Some("cargo test")
         );
         assert!(
             events.iter().any(|ev| matches!(ev, LlmStreamEvent::Finished)),
@@ -74,7 +74,7 @@ async fn nvidia_preset_maps_the_request_and_parses_the_tool_stream() {
                 .and_then(|t| t.get("function"))
                 .and_then(|f| f.get("name"))
                 .and_then(|n| n.as_str()),
-            Some("set_title")
+            Some("bash")
         );
 
         server.join().expect("mock wire server must exit cleanly");
@@ -100,7 +100,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
     tokio::time::timeout(test_timeout, async {
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let ndjson = concat!(
-            "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"set_title\",\"arguments\":{\"title\":\"T\"}}}]},\"done\":false}\n",
+            "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"bash\",\"arguments\":{\"command\":\"cargo test\"}}}]},\"done\":false}\n",
             "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n",
         );
         let (base_url, server) = common::wire::spawn_mock_wire_server(
@@ -115,7 +115,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
         let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
 
         transport
-            .generate(turn1_title_request(), 1, &cancel, &tx)
+            .generate(wire_tool_request(), 1, &cancel, &tx)
             .await
             .expect("ollama native wire stream must succeed");
 
@@ -125,10 +125,10 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
             _ => None,
         });
         let call = tool_call.expect("NDJSON tool_calls must surface as ToolCall");
-        assert_eq!(call.name, "set_title");
+        assert_eq!(call.name, "bash");
         assert_eq!(
-            call.arguments.get("title").and_then(|v| v.as_str()),
-            Some("T")
+            call.arguments.get("command").and_then(|v| v.as_str()),
+            Some("cargo test")
         );
 
         let body = captured.lock().clone().expect("mock must capture request body");
@@ -146,7 +146,7 @@ async fn ollama_native_maps_the_request_and_parses_the_tool_stream() {
                 .and_then(|t| t.get("function"))
                 .and_then(|f| f.get("name"))
                 .and_then(|n| n.as_str()),
-            Some("set_title")
+            Some("bash")
         );
 
         server.join().expect("mock wire server must exit cleanly");
@@ -185,7 +185,7 @@ async fn chat_completions_wire_demuxes_reasoning_content_and_think_tags() {
         let cancel = CancellationToken::new();
         let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
 
-        let mut request = turn1_title_request();
+        let mut request = wire_tool_request();
         request.options.reasoning = ReasoningMode::Enabled;
 
         transport
@@ -279,7 +279,7 @@ async fn ollama_native_wire_demuxes_thinking_field_and_think_tags() {
         let cancel = CancellationToken::new();
         let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
 
-        let mut request = turn1_title_request();
+        let mut request = wire_tool_request();
         request.options.reasoning = ReasoningMode::Enabled;
 
         transport

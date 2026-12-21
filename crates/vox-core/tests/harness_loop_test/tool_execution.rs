@@ -138,74 +138,6 @@ async fn multi_tool_stream_accumulates_full_batch_without_early_stream_abort() {
     .expect("test timed out");
 }
 
-/// PURPOSE:  Verify set_title universal tool updates session title in DB and latches title_set flag on Harness.
-/// SCENARIO: Model calls set_title on Turn 1.
-/// ASSERTS:  The session title is persisted in DB and the title tool is filtered from the registry thereafter.
-/// CLASS:    happy-path
-/// REQUIRES: none
-/// MUTANT:   harness.rs: Do not set title_set = true when set_title executes.
-#[tokio::test]
-async fn set_title_universal_tool_updates_session_and_latches_title_set_flag() {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        let rig = Rig::new().await;
-        let turn_id = 303;
-
-        rig.scripted_llm.push_step(|tx| {
-            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
-                id: "call-set-title-first".to_string(),
-                name: "set_title".to_string(),
-                arguments: serde_json::json!({ "title": "Cognitive Architecture Spec" }),
-            }));
-            let _ = tx.send(LlmResponse::Finished);
-        });
-
-        rig.scripted_llm.push_step(|tx| {
-            let _ = tx.send(LlmResponse::Token(
-                "Session initialized with concise title.".to_string(),
-            ));
-            let _ = tx.send(LlmResponse::Finished);
-        });
-
-        let req = rig.turn_request("Initialize session title please", turn_id);
-        let outcome = Harness::execute_turn(&rig.state.harness, req).await;
-
-        assert!(matches!(outcome, TurnOutcome::Completed { .. }));
-
-        {
-            let guard = rig.state.harness.lock();
-            let harness = guard.as_ref().expect("Harness must be mounted");
-            assert!(
-                harness.title_set(),
-                "harness.title_set must be latched to true"
-            );
-
-            let filter = ToolFilter {
-                mode: PipelineMode::Modular,
-                title_is_unset: !harness.title_set(),
-                memory_retrieval_enabled: true,
-                web_search_enabled: true,
-            };
-            let defs = harness.tool_registry().active_definitions(&filter);
-            assert!(
-                !defs
-                    .iter()
-                    .any(|d| d.name == "set_title" || d.name == "respond_and_set_title"),
-                "set_title must be filtered out once title_set is true"
-            );
-        }
-
-        let title = rig
-            .wait_for_session_title("Cognitive Architecture Spec", Duration::from_secs(5))
-            .await;
-        assert_eq!(
-            title.as_deref(),
-            Some("Cognitive Architecture Spec"),
-            "Session title in database must match set_title argument"
-        );
-    })
-    .await
-    .expect("test timed out");
-}
 
 // ============================================================================
 // Section 5: Scene 4 — Cancellation, Barge-In & Fault Injection
@@ -593,8 +525,8 @@ async fn sibling_tool_executes_through_the_turn_loop() {
 // Section 10: Red-Seam Tests (Pipeline Refactor Baseline — Phase 14)
 // ============================================================================
 
-/// PURPOSE:  Catch premature background promotion or dropped stdout when a fast shell command completes within the auto-promotion window.
-/// SCENARIO: Model invokes `bash({"command": "printf 'FAST_SYNC_OK'", "run_in_background": true})` on a Harness with default 5s auto-promote timeout; command exits in <20ms with code 0.
+/// PURPOSE:  Catch premature background promotion or dropped stdout when a fast shell command completes within the async-promotion window.
+/// SCENARIO: Model invokes `bash({"command": "printf 'FAST_SYNC_OK'", "description": "Run fast probe"})` with the default `async_after_ms`; command exits in <20ms with code 0.
 /// ASSERTS:  The terminal tool observation arrives within a 2s per-stage ceiling (well inside the 5s promotion window, not via the timeout fallback); it contains "FAST_SYNC_OK" and exit code 0 and does NOT contain "running_in_background"; `state.tasks.active_tasks_count(session_id) == 0`; `SELECT COUNT(*) FROM session_tasks WHERE status = 'running'` is 0; `TurnOutcome::Completed` returns final spoken response.
 /// CLASS:    happy-path
 /// REQUIRES: none
@@ -611,7 +543,7 @@ async fn bash_tool_executes_fast_command_synchronously_without_backgrounding() {
                 name: "bash".to_string(),
                 arguments: serde_json::json!({
                     "command": "printf 'FAST_SYNC_OK'",
-                    "run_in_background": true,
+                    "description": "Run fast probe",
                 }),
             }));
             let _ = tx.send(LlmResponse::Finished);
@@ -683,8 +615,8 @@ async fn bash_tool_executes_fast_command_synchronously_without_backgrounding() {
     .expect("test timed out");
 }
 
-/// PURPOSE:  Catch foreground turn stalls, double-spawned processes, or false guardrail error strikes when a shell command exceeds `auto_promote_timeout`.
-/// SCENARIO: Configure `harness.auto_promote_timeout = Duration::from_millis(80)`. Model invokes `bash({"command": "echo 'BOOT_LINE' && sleep 10"})` (default `run_in_background: true`).
+/// PURPOSE:  Catch foreground turn stalls, double-spawned processes, or false guardrail error strikes when a shell command outlives `async_after_ms`.
+/// SCENARIO: Model invokes `bash({"command": "echo 'BOOT_LINE' && sleep 10", "description": "Run long sleep", "async_after_ms": 200})`.
 /// ASSERTS:  Step 0 finishes in <500ms while child process is still running; committed `Role::Tool` observation parses as JSON with "status": "running_in_background", non-empty "task_id", and existing "log_path"; `session_steps` row has `guardrail_strike == 0` and `session_tool_calls` row has `is_error == 0`; `state.tasks.active_tasks_count(session_id) == 1`; `session_tasks` table has 1 row with `status = 'running'`.
 /// CLASS:    happy-path
 /// REQUIRES: none
@@ -695,19 +627,14 @@ async fn bash_tool_auto_promotes_long_running_command_to_background_without_guar
         let rig = Rig::new().await;
         let turn_id = 5002;
 
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(80);
-        }
-
         rig.scripted_llm.push_step(|tx| {
             let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
                 id: "call-bash-promote-1".to_string(),
                 name: "bash".to_string(),
                 arguments: serde_json::json!({
                     "command": "echo 'BOOT_LINE' && sleep 10",
-                    "run_in_background": true,
+                    "description": "Run long sleep",
+                    "async_after_ms": 200,
                 }),
             }));
             let _ = tx.send(LlmResponse::Finished);
@@ -829,24 +756,17 @@ async fn bash_tool_auto_promotes_long_running_command_to_background_without_guar
     .expect("test timed out");
 }
 
-/// PURPOSE:  Catch ignored `run_in_background: false` overrides that prematurely detach synchronous prerequisite commands to the background.
-/// SCENARIO: Configure `harness.auto_promote_timeout = Duration::from_millis(50)` and `foreground_hard_timeout = Duration::from_secs(5)`. Model invokes `bash({"command": "sleep 0.15 && printf 'MIGRATION_DONE'", "run_in_background": false})`.
-/// ASSERTS:  Tool execution does NOT promote at 50ms; it waits ~150ms for the process to exit synchronously; committed `Role::Tool` observation contains "MIGRATION_DONE" and does NOT contain "running_in_background"; `state.tasks.active_tasks_count(session_id) == 0`.
+/// PURPOSE:  Catch a bash call that promotes to background even though the command finished before its `async_after_ms` window.
+/// SCENARIO: Model invokes `bash({"command": "sleep 0.15 && printf 'MIGRATION_DONE'", "description": "Run migration", "async_after_ms": 200})`.
+/// ASSERTS:  Tool execution does NOT promote at 200ms; it waits ~150ms for the process to exit synchronously; committed `Role::Tool` observation contains "MIGRATION_DONE" and does NOT contain "running_in_background"; `state.tasks.active_tasks_count(session_id) == 0`.
 /// CLASS:    edge-case
 /// REQUIRES: none
-/// MUTANT:   In `BashTool::execute` / `ToolExecutor`, ignore the `run_in_background: false` argument and always use `auto_promote_timeout`.
+/// MUTANT:   In `BashTool::execute`, ignore the completion arm so a command that exits before `async_after_ms` is still promoted.
 #[tokio::test]
-async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_completion() {
+async fn bash_tool_completes_synchronously_when_command_ends_before_async_after_ms() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let rig = Rig::new().await;
         let turn_id = 5003;
-
-        {
-            let mut guard = rig.state.harness.lock();
-            let harness = guard.as_mut().expect("Harness mounted");
-            harness.auto_promote_timeout = Duration::from_millis(50);
-            harness.foreground_hard_timeout = Duration::from_secs(5);
-        }
 
         rig.scripted_llm.push_step(|tx| {
             let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
@@ -854,7 +774,8 @@ async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_comp
                 name: "bash".to_string(),
                 arguments: serde_json::json!({
                     "command": "sleep 0.15 && printf 'MIGRATION_DONE'",
-                    "run_in_background": false,
+                    "description": "Run migration",
+                    "async_after_ms": 200,
                 }),
             }));
             let _ = tx.send(LlmResponse::Finished);
@@ -872,7 +793,7 @@ async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_comp
 
         assert!(
             elapsed >= Duration::from_millis(130),
-            "Foreground execution must wait past 50ms auto-promote window for command to complete, took {:?}",
+            "Synchronous execution must wait for the 150ms command instead of promoting at the 200ms window, took {:?}",
             elapsed
         );
 
@@ -902,7 +823,7 @@ async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_comp
         );
         assert!(
             !tool_obs.content.contains("running_in_background"),
-            "Tool observation must NOT indicate running_in_background when run_in_background is false"
+            "Tool observation must NOT indicate running_in_background when the command finished before async_after_ms"
         );
         drop(guard);
 
@@ -914,4 +835,331 @@ async fn bash_tool_foreground_override_waits_past_auto_promote_window_until_comp
     })
     .await
     .expect("test timed out");
+}
+
+// ============================================================================
+// Section 11: `bash` Tool Contract (description, async_after_ms, activity label)
+// ============================================================================
+
+/// Builds the production execution context for a direct tool invocation.
+fn bash_ctx(rig: &Rig) -> ToolExecutionContext {
+    ToolExecutionContext::new(
+        Arc::clone(&rig.state),
+        rig.session_id,
+        1,
+        rig.state.pipeline.turn_cancel_token(),
+    )
+}
+
+/// PURPOSE:  Catch a `bash` schema that silently drops the mandatory timeline label or re-introduces a boolean background flag.
+/// SCENARIO: Read `BashTool::parameters_schema` for Modular mode.
+/// ASSERTS:  `command` and `description` are required; `async_after_ms` declares minimum 200 and maximum 120000; `run_in_background` is absent.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Remove `description` from the schema `required` array (or re-add a `run_in_background` property).
+#[test]
+fn bash_schema_requires_description_and_bounds_async_after_ms_without_run_in_background() {
+    let schema = BashTool.parameters_schema(PipelineMode::Modular);
+    let required = schema["required"]
+        .as_array()
+        .expect("schema must declare a required array");
+    assert!(
+        required.iter().any(|value| value.as_str() == Some("command")),
+        "command must stay required: {schema}"
+    );
+    assert!(
+        required
+            .iter()
+            .any(|value| value.as_str() == Some("description")),
+        "description must be required: {schema}"
+    );
+    let properties = schema["properties"]
+        .as_object()
+        .expect("schema must declare properties");
+    let async_after_ms = properties
+        .get("async_after_ms")
+        .expect("async_after_ms must be declared");
+    assert_eq!(async_after_ms["minimum"], 200);
+    assert_eq!(async_after_ms["maximum"], 120_000);
+    assert!(
+        properties.get("run_in_background").is_none(),
+        "run_in_background is removed under ZBC: {schema}"
+    );
+}
+
+/// PURPOSE:  Catch a `bash` call accepted without a usable 2-5 word activity label, or a valid label rejected.
+/// SCENARIO: Execute `bash` directly with a missing, 1-word, 6-word, 2-word, and 5-word description.
+/// ASSERTS:  Missing/1-word/6-word descriptions return `InvalidArguments` naming `description`; 2-word and 5-word descriptions execute.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   Accept any word count in `BashTool::execute` (`if description_words == 0`).
+#[tokio::test]
+async fn bash_rejects_description_outside_two_to_five_words() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let rig = Rig::new().await;
+        let ctx = bash_ctx(&rig);
+
+        let missing = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(missing, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
+            "a missing description must be refused, got {missing:?}"
+        );
+
+        let one_word = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "one" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(one_word, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
+            "a 1-word description must be refused, got {one_word:?}"
+        );
+
+        let six_words = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "one two three four five six" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(six_words, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
+            "a 6-word description must be refused, got {six_words:?}"
+        );
+
+        let two_words = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "two words" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            two_words.is_ok(),
+            "a 2-word description is the lower bound and must be accepted, got {two_words:?}"
+        );
+
+        let five_words = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "five words are allowed here" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            five_words.is_ok(),
+            "a 5-word description is the upper bound and must be accepted, got {five_words:?}"
+        );
+    })
+    .await
+    .expect("bash_rejects_description_outside_two_to_five_words timed out");
+}
+
+/// PURPOSE:  Catch `async_after_ms` accepted outside its declared range, or a boundary value rejected.
+/// SCENARIO: Execute `bash` directly with 199, 120001, a string "500", 200, and 120000.
+/// ASSERTS:  Out-of-range and non-integer values return `InvalidArguments` naming `async_after_ms`; both boundaries execute.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   Drop the `MIN_ASYNC_AFTER_MS..=MAX_ASYNC_AFTER_MS` guard in `BashTool::execute` and use the raw value.
+#[tokio::test]
+async fn bash_rejects_async_after_ms_outside_declared_bounds() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let rig = Rig::new().await;
+        let ctx = bash_ctx(&rig);
+
+        let too_small = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "check bound", "async_after_ms": 199 }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(too_small, Err(ToolError::InvalidArguments(ref message)) if message.contains("async_after_ms")),
+            "199ms is below the floor and must be refused, got {too_small:?}"
+        );
+
+        let too_large = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "check bound", "async_after_ms": 120_001 }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(too_large, Err(ToolError::InvalidArguments(ref message)) if message.contains("async_after_ms")),
+            "120001ms is above the ceiling and must be refused, got {too_large:?}"
+        );
+
+        let not_integer = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "check bound", "async_after_ms": "500" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(not_integer, Err(ToolError::InvalidArguments(ref message)) if message.contains("async_after_ms")),
+            "a string async_after_ms must be refused, got {not_integer:?}"
+        );
+
+        let lower = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "check bound", "async_after_ms": 200 }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            lower.is_ok(),
+            "200ms is the lower bound and must be accepted, got {lower:?}"
+        );
+
+        let upper = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({ "command": "true", "description": "check bound", "async_after_ms": 120_000 }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            upper.is_ok(),
+            "120000ms is the upper bound and must be accepted, got {upper:?}"
+        );
+    })
+    .await
+    .expect("bash_rejects_async_after_ms_outside_declared_bounds timed out");
+}
+
+/// PURPOSE:  Catch a default `async_after_ms` no longer anchored at the 5s promotion window.
+/// SCENARIO: Omit `async_after_ms` and run `sleep 6`; the command cannot finish on its own before the default window.
+/// ASSERTS:  The turn completes within an 8s bound and the committed observation is `running_in_background` with a task id.
+/// CLASS:    edge-case
+/// REQUIRES: none
+/// MUTANT:   Change `DEFAULT_ASYNC_AFTER_MS` to 120_000 so a 6s command completes synchronously.
+#[tokio::test]
+async fn bash_default_async_after_ms_promotes_a_six_second_command() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let rig = Rig::new().await;
+
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
+                id: "call-bash-default-window".to_string(),
+                name: "bash".to_string(),
+                arguments: serde_json::json!({
+                    "command": "sleep 6",
+                    "description": "Run six second",
+                }),
+            }));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::Token("Default window promoted.".to_string()));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+
+        let request = rig.turn_request("Run default promotion", 5101);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(8),
+            Harness::execute_turn(&rig.state.harness, request),
+        )
+        .await
+        .expect("the default async_after_ms must promote a 6s command before the 8s bound");
+        assert!(matches!(outcome, TurnOutcome::Completed { .. }), "got {outcome:?}");
+
+        {
+            let guard = rig.state.harness.lock();
+            let harness = guard.as_ref().expect("Harness mounted");
+            let observation = harness
+                .messages()
+                .iter()
+                .find(|message| message.role == Role::Tool)
+                .expect("promotion observation must be committed");
+            let parsed: serde_json::Value =
+                serde_json::from_str(&observation.content).expect("promotion observation is JSON");
+            assert_eq!(parsed["status"], "running_in_background");
+            assert!(
+                parsed["task_id"].as_str().is_some_and(|id| !id.is_empty()),
+                "promoted observation must carry a task id: {}",
+                observation.content
+            );
+        }
+
+        rig.state
+            .tasks
+            .kill_all(&rig.state.runtime_handle, rig.session_id);
+    })
+    .await
+    .expect("bash_default_async_after_ms_promotes_a_six_second_command timed out");
+}
+
+/// PURPOSE:  Catch the activity timeline losing the human label for a `bash` call (raw shell string shown instead).
+/// SCENARIO: A scripted turn invokes `bash` with description "Run activity probe" and an instant command.
+/// ASSERTS:  The captured CallStarted payload names `bash` and carries the description; CallFinished carries it as the summary.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   `tool_activity_description` returns `None` for `bash` (drop the `description` field from the payload).
+#[tokio::test]
+async fn bash_call_started_activity_carries_the_description_label() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let rig = Rig::new().await;
+        let (activity, activity_notify) = capture_tool_activity(&rig.sink);
+
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::ToolCall(CanonicalToolCall {
+                id: "call-activity".to_string(),
+                name: "bash".to_string(),
+                arguments: serde_json::json!({
+                    "command": "printf 'ACTIVITY_OK'",
+                    "description": "Run activity probe",
+                }),
+            }));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::Token("Activity probe done.".to_string()));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+
+        let request = rig.turn_request("Run activity probe", 5102);
+        let outcome = Harness::execute_turn(&rig.state.harness, request).await;
+        assert!(matches!(outcome, TurnOutcome::Completed { .. }), "got {outcome:?}");
+
+        let started = wait_for_activity(
+            &activity,
+            &activity_notify,
+            |value| value["type"] == "call_started" && value["callId"] == "call-activity",
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("the executor must emit CallStarted for bash");
+        assert_eq!(started["toolName"], "bash");
+        assert_eq!(
+            started["description"], "Run activity probe",
+            "CallStarted must carry the model-provided label: {started}"
+        );
+
+        let finished = wait_for_activity(
+            &activity,
+            &activity_notify,
+            |value| value["type"] == "call_finished" && value["callId"] == "call-activity",
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("the executor must emit CallFinished for bash");
+        assert_eq!(
+            finished["summary"], "Run activity probe",
+            "CallFinished must reuse the label as its summary: {finished}"
+        );
+    })
+    .await
+    .expect("bash_call_started_activity_carries_the_description_label timed out");
 }

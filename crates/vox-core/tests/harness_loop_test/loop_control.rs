@@ -9,7 +9,8 @@ use super::*;
 #[tokio::test]
 async fn the_tool_loop_stops_at_the_tool_budget() {
     let rig = Rig::new().await;
-    let request = rig.turn_request("keep asking", 1);
+    // Turn 2 keeps background titling (Turn 0 only) out of the dispatch count.
+    let request = rig.turn_request("keep asking", 2);
 
     let outcome = Harness::execute_turn(&rig.state.harness, request).await;
 
