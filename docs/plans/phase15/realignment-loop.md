@@ -597,3 +597,73 @@ Marked atomic.
 - The Android `cfg` gate must not change the desktop tool set.
 - Background titling must never affect the active turn.
 
+---
+
+## 16. Layer 3 Phase 2 Detail — Batch G (T3-02)
+
+### 16.1 Target end-state
+
+- No process-wide CWD `OnceLock`. `workspace_root` is an explicit
+  `Option<PathBuf>` on the turn request.
+- `SkillCatalog` discovers `$VOX_HOME/skills/<name>/SKILL.md` and
+  `<workspace_root>/.agents/skills/<name>/SKILL.md`. Workspace overrides global.
+  Order is deterministic and alphabetical.
+- Message 0 carries `<available_skills>` (frontmatter only, Tier 1) before
+  `<user_identity>`, capped at 5% of `usable_budget()`.
+- `load_skill(name)` is the 6th core tool (`ToolDomain::All`,
+  `TruncationPolicy::None`). It validates against the catalog, strips
+  frontmatter, and returns `<skill_content name="...">...</skill_content>` plus
+  sibling `references/`/`scripts/` paths. It never mutates Message 0.
+- Android excludes desktop-only skills.
+
+### 16.2 Traced anchors (HEAD `eb6dd0103`)
+
+- `prompt.rs:184-187`: `OnceLock<String>` filled from `current_dir()`.
+- `VoxPaths` has no skills-dir helper (brain dir at `paths.rs:41`).
+- `ToolExecutionContext` (`tools/mod.rs:61-72`) has app state, session, turn,
+  cancel, budget, emitter. No workspace root and no catalog.
+- No YAML dependency. Repo `SKILL.md` frontmatter is simple `--- key: value ---`.
+- `ToolRegistry` registers 5 tools after Batch F. `load_skill` makes 6.
+
+### 16.3 Grill resolutions
+
+1. **Platform filtering mechanism was undefined.** Decision: optional
+   frontmatter key `platforms` (comma list or YAML list; `desktop`, `android`;
+   omitted = both). `harness-spec.md` RULE-HARN-19 is amended first.
+2. **Frontmatter parser:** minimal in-crate parser, no new dependency. Handles
+   `key: value`, quoted values, `[a, b]`, and comma form; ignores unknown keys.
+3. **`workspace_root` placement:** on `TurnExecutionRequest` (session/turn
+   request per the ticket). `load_skill` receives it through
+   `ToolExecutionContext` (added field) or through a shared per-turn catalog.
+   The Backend picks one, keeps discovery single-source, and reports it.
+4. **GUI passes `None`** unless a real project root exists. `vox run` passes
+   `current_dir()`. `None` means global skills only, never a cwd fallback.
+5. **Budget cap:** estimate the serialized XML with the existing budget
+   estimator; if over 5%, drop skills from the end until it fits
+   (deterministic). `None` budget means no cap.
+6. **`load_skill` returns a `Role::Tool` observation.** Message 0 is untouched.
+7. **Registry-count assertions** (6 desktop / 5 Android) belong to the test
+   relay, after `load_skill` exists.
+
+### 16.4 Blast radius and batching
+
+- **G1 backend** (`crates/vox-core/src/**`): new `harness/skills.rs`,
+  `tools/load_skill.rs`; edits to `prompt.rs`, `tools/mod.rs`,
+  `tools/registry.rs`, `harness/mod.rs`, `TurnExecutionRequest` and its src
+  constructors (`headless.rs`, `transcript.rs`), `ToolExecutionContext`
+  construction.
+- **G2 spec:** RULE-HARN-19 `platforms` clause. Done by the orchestrator.
+- **G3 test relay** (`tests/**`, `benches/**`, `evals/**`): request
+  constructors, registry count, catalog unit tests (frontmatter, override,
+  sort, Android filter, budget), `load_skill` integrity.
+- Expected build state: red on test targets until G3. Backend gate is
+  lib+bins clippy desktop and Android, plus lint.
+- Done after G3: `./scripts/verify-targets.sh` exit 0 and `harness_loop_test`
+  whole binary.
+
+### 16.5 Risks
+
+- A new `TurnExecutionRequest` field fans out to every rig.
+- The `platforms` key is a new contract and must be documented before code.
+- Budget estimation must not panic when the budget is `None`.
+
