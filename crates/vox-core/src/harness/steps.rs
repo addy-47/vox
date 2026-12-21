@@ -20,6 +20,7 @@ use crate::{
     },
     harness::{
         chassis::Harness,
+        skills::SkillCatalog,
         stages::{
             self,
             budget::{ContextBudgetStage, ContextStatus},
@@ -601,10 +602,11 @@ pub async fn step6_execute_tool_batch(
         step_index
     );
 
-    let max_observation_tokens = {
+    let (max_observation_tokens, skill_catalog) = {
         let guard = ctx.harness_arc.lock();
         if let Some(ref harness) = *guard {
-            if let Some(ref budget) = harness.budget {
+            let catalog = harness.prompt.skill_catalog().clone();
+            let max_observation_tokens = if let Some(ref budget) = harness.budget {
                 let filter = ToolFilter {
                     mode: PipelineMode::Modular,
                     memory_retrieval_enabled: harness.memory_retrieval_enabled,
@@ -614,9 +616,10 @@ pub async fn step6_execute_tool_batch(
                 budget.calculate_max_observation_tokens(harness.history.messages(), Some(&tools))
             } else {
                 2000
-            }
+            };
+            (max_observation_tokens, catalog)
         } else {
-            2000
+            (2000, SkillCatalog::default())
         }
     };
 
@@ -630,6 +633,7 @@ pub async fn step6_execute_tool_batch(
     )
     .with_step(step_id.clone(), step_index as u32)
     .with_observation_budget(max_observation_tokens)
+    .with_skill_catalog(skill_catalog)
     .with_emitter(ctx.req.emitter.clone());
 
     let non_terminal = if let Some(first_call) = calls.first() {

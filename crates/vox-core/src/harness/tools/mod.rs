@@ -8,12 +8,14 @@ use crate::{
         events::{ActivityCallStatus, EventSink, PipelineMode},
         state::AppState,
     },
+    harness::skills::SkillCatalog,
     services::llm::CanonicalToolDefinition,
 };
 
 pub mod ask_user;
 pub mod bash;
 pub mod executor;
+pub mod load_skill;
 pub mod manage_task;
 pub mod registry;
 pub mod search_memory;
@@ -22,6 +24,7 @@ pub mod web_search;
 pub use ask_user::AskUserTool;
 pub use bash::BashTool;
 pub use executor::{ToolExecutionOutcome, ToolExecutor};
+pub use load_skill::LoadSkillTool;
 pub use manage_task::ManageTaskTool;
 pub use registry::{ToolFilter, ToolRegistry};
 pub use search_memory::MemorySearchTool;
@@ -69,6 +72,8 @@ pub struct ToolExecutionContext {
     pub cancel: tokio_util::sync::CancellationToken,
     pub max_observation_tokens: Option<usize>,
     pub emitter: Option<Arc<dyn EventSink>>,
+    /// Shared per-turn skill catalog; `load_skill` validates against it.
+    pub skill_catalog: SkillCatalog,
 }
 
 impl ToolExecutionContext {
@@ -89,7 +94,14 @@ impl ToolExecutionContext {
             cancel,
             max_observation_tokens: None,
             emitter: None,
+            skill_catalog: SkillCatalog::default(),
         }
+    }
+
+    /// Attaches the shared per-turn skill catalog for `load_skill`.
+    pub fn with_skill_catalog(mut self, catalog: SkillCatalog) -> Self {
+        self.skill_catalog = catalog;
+        self
     }
 
     /// Attaches step tracking metadata to the execution context.

@@ -24,6 +24,7 @@ use crate::{
 pub mod chassis;
 pub mod headless;
 pub mod r#loop;
+pub mod skills;
 pub mod stages;
 pub mod steps;
 pub mod titling;
@@ -78,6 +79,8 @@ pub enum TurnOutcome {
 pub struct TurnExecutionRequest {
     pub query: String,
     pub turn_id: u32,
+    /// Explicit project root for skill discovery; never a CWD fallback.
+    pub workspace_root: Option<std::path::PathBuf>,
     pub owner: InteractionOwner,
     pub cancel: CancellationToken,
     pub stream_cancel: CancellationToken,

@@ -15,7 +15,10 @@ use crate::{
         },
         state::{AppState, AppWindow, InteractionOwner},
     },
-    harness::tools::{ToolExecutionContext, ToolExecutor, ToolRegistry},
+    harness::{
+        skills::{SkillCatalog, SkillPlatform},
+        tools::{ToolExecutionContext, ToolExecutor, ToolRegistry},
+    },
     persistence::{PersistenceEvent, ToolCallRecord},
     pipeline::target_window,
     services::{
@@ -87,6 +90,12 @@ impl RealtimeActor {
         let loop_playback_tx = playback_tx.clone();
         let loop_event_tx = event_tx.clone();
         let tool_registry = Arc::new(ToolRegistry::with_default_tools());
+        // Realtime has no project root; only global skills are discoverable.
+        let skill_catalog = SkillCatalog::discover(
+            &state.paths.skills_dir(),
+            None,
+            SkillPlatform::current(),
+        );
         let state_arc: Option<Arc<AppState>> = Some(state);
         let event_sink_loop = Arc::clone(&event_sink);
         let event_loop_task = self.tokio_handle.spawn(async move {
@@ -182,6 +191,7 @@ impl RealtimeActor {
                         let session_clone = session_arc.clone();
                         let registry_clone = tool_registry.clone();
                         let state_clone = state_arc.clone();
+                        let skill_catalog_clone = skill_catalog.clone();
                         tokio::spawn(async move {
                             log::info!(
                                 "[RealtimeActor] Processing inbound ToolCall: name={} id={}",
@@ -229,6 +239,7 @@ impl RealtimeActor {
                                 cancel_clone,
                             )
                             .with_step(step_id.clone(), 0)
+                            .with_skill_catalog(skill_catalog_clone)
                             .with_emitter(Arc::clone(&app_state.event_sink));
                             let call = CanonicalToolCall {
                                 id: id.clone(),

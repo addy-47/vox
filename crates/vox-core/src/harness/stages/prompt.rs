@@ -1,5 +1,10 @@
+use std::path::{Path, PathBuf};
+
 use crate::{
-    harness::{ChatMessage, PromptTag, Role},
+    harness::{
+        skills::{SkillCatalog, SkillPlatform},
+        ChatMessage, PromptTag, Role,
+    },
     services::{
         llm::{
             CanonicalToolDefinition, ConversationInput, GenerationOptions, GenerationPurpose,
@@ -17,6 +22,9 @@ pub struct PromptBuilderStage {
     session_context: Option<String>,
     max_context_tokens: usize,
     max_context_share: f32,
+    workspace_root: Option<PathBuf>,
+    skill_catalog: SkillCatalog,
+    usable_budget_tokens: Option<usize>,
 }
 
 impl PromptBuilderStage {
@@ -32,7 +40,32 @@ impl PromptBuilderStage {
             session_context: None,
             max_context_tokens,
             max_context_share,
+            workspace_root: None,
+            skill_catalog: SkillCatalog::default(),
+            usable_budget_tokens: None,
         }
+    }
+
+    /// Sets the explicit workspace root and rebuilds the shared skill catalog.
+    ///
+    /// `None` means global skills only; there is never a process CWD fallback.
+    pub fn set_workspace_root(&mut self, workspace_root: Option<PathBuf>, global_skills_root: &Path) {
+        self.skill_catalog = SkillCatalog::discover(
+            global_skills_root,
+            workspace_root.as_deref(),
+            SkillPlatform::current(),
+        );
+        self.workspace_root = workspace_root;
+    }
+
+    /// Sets the usable context budget used to cap the skills index.
+    pub fn set_usable_budget_tokens(&mut self, tokens: usize) {
+        self.usable_budget_tokens = Some(tokens);
+    }
+
+    /// Shared per-turn skill catalog consumed by the `load_skill` tool.
+    pub fn skill_catalog(&self) -> &SkillCatalog {
+        &self.skill_catalog
     }
 
     /// Sets or updates the active Personal Memory markdown document.
@@ -63,9 +96,15 @@ impl PromptBuilderStage {
     ) -> String {
         let mut sections = Vec::new();
         sections.push(self.base_system_prompt.trim().to_string());
-        // Fixed prefix (RULE-HARN-07): persona, then the lightweight runtime
-        // environment anchor, before any memory/context sections.
-        sections.push(environment_anchor());
+        // Fixed prefix (RULE-HARN-07): persona, runtime environment anchor,
+        // then the Tier 1 skills index, before any memory/context sections.
+        sections.push(environment_anchor(self.workspace_root.as_deref()));
+        if let Some(skills) = self
+            .skill_catalog
+            .available_skills_xml(SkillCatalog::index_token_cap(self.usable_budget_tokens))
+        {
+            sections.push(skills);
+        }
 
         let mut has_memory = false;
         let mut has_session_context = false;
@@ -179,20 +218,18 @@ impl PromptBuilderStage {
 }
 
 /// Lightweight runtime environment anchor for the fixed prompt prefix.
-/// Captured once per process so the prefix stays byte-stable across turns.
-fn environment_anchor() -> String {
-    static ANCHOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ANCHOR
-        .get_or_init(|| {
-            let working_dir = std::env::current_dir()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|_| "unknown".to_string());
-            format!(
-                "Environment: operating system {}, architecture {}, working directory {}.",
-                std::env::consts::OS,
-                std::env::consts::ARCH,
-                working_dir
-            )
-        })
-        .clone()
+///
+/// The workspace root is explicit per session; there is no process-wide CWD
+/// cache (RULE-HARN-07).
+fn environment_anchor(workspace_root: Option<&Path>) -> String {
+    let workspace = match workspace_root {
+        Some(root) => format!(", workspace root {}", root.display()),
+        None => String::new(),
+    };
+    format!(
+        "Environment: operating system {}, architecture {}{}.",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        workspace
+    )
 }

@@ -76,6 +76,14 @@ async fn execute_turn_inner(
         req.query.len()
     );
 
+    // Skill discovery is per turn and explicit: no process CWD fallback.
+    if let Some(harness) = harness_arc.lock().as_mut() {
+        harness.set_workspace_root(
+            req.workspace_root.clone(),
+            &req.app_state.paths.skills_dir(),
+        );
+    }
+
     // === STEP 1 & STEP 2: Intake Deduplication & Token Budget Check ===
     let (can_compact, stream_stage) = match step1_intake(harness_arc, &req) {
         IntakeResult::Proceed {

@@ -1,4 +1,7 @@
-use std::sync::{mpsc, Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc},
+};
 
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -109,6 +112,7 @@ impl Harness {
         // headroom; ContextBudgetStage clamps it to window/4.
         let budget_stage =
             ContextBudgetStage::new(ctx_window, params.max_output_tokens.unwrap_or(usize::MAX));
+        prompt_stage.set_usable_budget_tokens(budget_stage.usable_budget());
         let compaction_stage = CompactionStage::new(settings.memory.auto_compaction);
         // Interactive turns run at the resolved context/output ceilings with
         // reasoning enabled by default; explicit user configuration in
@@ -434,6 +438,17 @@ impl Harness {
 
     pub fn runtime_target(&self) -> &LlmRuntimeTarget {
         &self.runtime_target
+    }
+
+    /// Installs the explicit workspace root for this turn and rebuilds the
+    /// shared skill catalog used by the prompt and `load_skill`.
+    pub fn set_workspace_root(
+        &mut self,
+        workspace_root: Option<PathBuf>,
+        global_skills_root: &Path,
+    ) {
+        self.prompt
+            .set_workspace_root(workspace_root, global_skills_root);
     }
 
     pub fn memory_retrieval_enabled(&self) -> bool {

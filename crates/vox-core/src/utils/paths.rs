@@ -365,6 +365,10 @@ impl VoxPaths {
         self.cache.clone()
     }
 
+    pub fn skills_dir(&self) -> PathBuf {
+        self.root.join("skills")
+    }
+
     pub fn brain_dir(&self) -> PathBuf {
         self.brain.clone()
     }

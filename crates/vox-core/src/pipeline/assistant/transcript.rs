@@ -51,6 +51,9 @@ pub(crate) fn spawn_harness_turn_task(
         let req = TurnExecutionRequest {
             query,
             turn_id,
+            // Traced: the GUI turn path carries no project root (RoutingContext
+            // has only mode/interaction/owner), so skills stay global-only.
+            workspace_root: None,
             cancel,
             stream_cancel,
             owner: ctx_owner,

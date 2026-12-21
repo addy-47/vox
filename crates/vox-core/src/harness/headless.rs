@@ -278,6 +278,7 @@ async fn execute_headless_turn(
     let request = TurnExecutionRequest {
         query,
         turn_id: mounted.turn_id,
+        workspace_root: std::env::current_dir().ok(),
         owner: InteractionOwner::Assistant,
         cancel: mounted.cancel.clone(),
         stream_cancel: state.pipeline.stream_cancel_token(),

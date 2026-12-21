@@ -1,8 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use super::{
-    ask_user::AskUserTool, manage_task::ManageTaskTool, search_memory::MemorySearchTool,
-    web_search::WebSearchTool, ToolDefinition,
+    ask_user::AskUserTool, load_skill::LoadSkillTool, manage_task::ManageTaskTool,
+    search_memory::MemorySearchTool, web_search::WebSearchTool, ToolDefinition,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::bash::BashTool;
@@ -39,6 +39,7 @@ impl ToolRegistry {
         reg.register(Arc::new(BashTool));
         reg.register(Arc::new(ManageTaskTool));
         reg.register(Arc::new(AskUserTool));
+        reg.register(Arc::new(LoadSkillTool));
         reg
     }
 
