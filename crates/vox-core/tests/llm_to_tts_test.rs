@@ -150,6 +150,7 @@ impl SeamRig {
         TurnExecutionRequest {
             query: query.to_string(),
             turn_id,
+            workspace_root: None,
             cancel: self.state.pipeline.turn_cancel_token(),
             stream_cancel: self.state.pipeline.stream_cancel_token(),
             owner: InteractionOwner::Assistant,

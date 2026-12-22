@@ -132,6 +132,7 @@ async fn search_memory_retrieval_is_non_terminal_and_drops_the_scratchpad() {
 
         let req = TurnExecutionRequest {
             turn_id: 1,
+            workspace_root: None,
             query: "What graphics card do I have?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),

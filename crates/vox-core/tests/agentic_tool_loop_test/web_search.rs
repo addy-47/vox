@@ -235,6 +235,7 @@ async fn web_search_flows_through_the_harness_turn_without_network() {
 
         let req = TurnExecutionRequest {
             turn_id: 501,
+            workspace_root: None,
             query: "What shipped in Rust 2026?".to_string(),
             cancel: state.pipeline.turn_cancel_token(),
             stream_cancel: state.pipeline.stream_cancel_token(),

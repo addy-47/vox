@@ -317,6 +317,7 @@ pub fn build_turn_request(
     TurnExecutionRequest {
         query,
         turn_id,
+        workspace_root: None,
         owner: vox_core::core::state::InteractionOwner::Assistant,
         cancel: tokio_util::sync::CancellationToken::new(),
         stream_cancel: tokio_util::sync::CancellationToken::new(),

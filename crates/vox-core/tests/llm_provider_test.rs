@@ -488,17 +488,21 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
 ///           tool descriptions into prompt text (RULE-HARN-07/08).
 /// SCENARIO: PromptBuilderStage with personal memory, session context, and
 ///           the full default tool set.
-/// ASSERTS:  Environment anchor (OS/arch/cwd) precedes user_identity, which
-///           precedes session_context; the parallel-batching directive exists;
-///           no tool description string appears in the prompt.
+/// ASSERTS:  Environment anchor (OS/arch/workspace root) precedes user_identity,
+///           which precedes session_context; the workspace root is the explicit
+///           request value with no CWD fallback; the parallel-batching directive
+///           exists; no tool description string appears in the prompt.
 /// CLASS:    regression
 /// REQUIRES: none
-/// MUTANT:   Re-add per-tool rule lines to PromptBuilderStage assemble.
+/// MUTANT:   Fall back to `std::env::current_dir()` when `workspace_root` is None.
 #[test]
 fn assembled_prompt_orders_environment_and_omits_tool_descriptions() {
     let mut stage = PromptBuilderStage::new(DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(), 8192, 0.15);
     stage.set_personal_memory(Some("The user likes tea.".to_string()));
     stage.set_session_context(Some("Earlier we discussed travel.".to_string()));
+    let workspace = tempfile::tempdir().expect("temp workspace root");
+    let global_skills = tempfile::tempdir().expect("temp global skills root");
+    stage.set_workspace_root(Some(workspace.path().to_path_buf()), global_skills.path());
 
     let registry = ToolRegistry::with_default_tools();
     let tools = registry.active_definitions(&ToolFilter {
@@ -520,7 +524,14 @@ fn assembled_prompt_orders_environment_and_omits_tool_descriptions() {
         .expect("session context section");
     assert!(env_index < identity_index);
     assert!(identity_index < context_index);
-    assert!(prompt.contains("working directory"));
+    assert!(
+        prompt.contains(&format!("workspace root {}", workspace.path().display())),
+        "environment anchor must name the explicit workspace root"
+    );
+    assert!(
+        !prompt.contains("working directory"),
+        "the anchor must never fall back to the process CWD"
+    );
     assert!(prompt.contains("parallel"));
     for tool in &tools {
         assert!(
