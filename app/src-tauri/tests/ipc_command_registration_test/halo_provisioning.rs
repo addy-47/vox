@@ -188,6 +188,9 @@ fn pill_bridge_start_binds_connectable_halo_socket() {
 #[test]
 fn ensure_installed_stages_outside_extensions_dir_and_lands_bundle() {
     let _serial = ENV_LOCK.lock().expect("env lock");
+    if crate::env_guard::skip_if_unavailable(crate::env_guard::gnome_session_available()) {
+        return;
+    }
     // Precondition (single explicit assert, first in this subtest):
     // production refuses GNOME Shell outside 46-49, so fail legibly here
     // instead of misreading unsupported_shell mid-binary as a defect.
@@ -267,6 +270,9 @@ fn ensure_installed_stages_outside_extensions_dir_and_lands_bundle() {
 #[test]
 fn status_marker_without_connection_reports_pending_restart_not_active() {
     let _serial = ENV_LOCK.lock().expect("env lock");
+    if crate::env_guard::skip_if_unavailable(crate::env_guard::gnome_session_available()) {
+        return;
+    }
     // Precondition (single explicit assert, first in this subtest):
     // production refuses GNOME Shell outside 46-49, so fail legibly here
     // instead of misreading unsupported_shell mid-binary as a defect.

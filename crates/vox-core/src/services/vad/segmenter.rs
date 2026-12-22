@@ -654,18 +654,24 @@ mod tests {
 
     #[test]
     fn unvoiced_dropout_does_not_reset_onset_progress() {
-        let mut rig = Rig::new(32, 400);
+        // 64 ms onset = 4 frames at 16 ms. One unvoiced frame halves the
+        // score (leaky decay), so three voiced frames after it reach 4.5.
+        // A reset to zero would need four fresh voiced frames instead.
+        let mut rig = Rig::new(64, 400);
+        rig.step(true);
         rig.step(true);
         rig.step(false);
+        rig.step(true);
+        rig.step(true);
         assert!(
             rig.events().is_empty(),
-            "the dropout frame must not open a turn by itself"
+            "3.5 of 4 frames must not open the turn"
         );
         rig.step(true);
         assert_eq!(
             rig.events().len(),
             1,
-            "the third frame must open the turn; a reset would require a fourth"
+            "preserved half-credit opens on the sixth frame; a reset would require a seventh"
         );
     }
 

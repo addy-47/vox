@@ -333,6 +333,9 @@ async fn hotkey_press_round_trips_dictation_to_halo_transcript() {
 ///           on the empty models dir and the slot would stay `None`.
 #[tokio::test]
 async fn missing_stt_model_press_boots_engine_lazily_without_transcript() {
+    if common::env_guard::skip_if_unavailable(common::env_guard::audio_input_available()) {
+        return;
+    }
     let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));
@@ -659,6 +662,9 @@ async fn override_arm_false_on_enabled_seed_leaves_dictation_idle() {
 /// one process segfaults — observed SIGSEGV on the second cycle).
 /// Stands in for a manual session end followed by standby inactivity.
 async fn standby_unload_phase(sleeping_phase: bool) {
+    if common::env_guard::skip_if_unavailable(common::env_guard::audio_input_available()) {
+        return;
+    }
     let _session = pin_non_gnome_session();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.path().to_path_buf()));

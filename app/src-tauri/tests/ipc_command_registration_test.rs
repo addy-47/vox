@@ -38,6 +38,13 @@
 #[path = "ipc_command_registration_test/halo_provisioning.rs"]
 mod halo_provisioning;
 
+// Single-sourced from the vox-core test support tree. The halo provisioning
+// seams need the GNOME session guard; desktop-only audio helpers are unused
+// in this binary.
+#[path = "../../../crates/vox-core/tests/common/env_guard.rs"]
+#[allow(dead_code)]
+mod env_guard;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

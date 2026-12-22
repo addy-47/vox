@@ -532,6 +532,14 @@ mod tests {
         state
     }
 
+    /// A window long enough that a trimmed span clears the 1600-sample
+    /// minimum, so the trim branch (not the short-span fallback) is exercised.
+    fn long_window_state() -> VadActorState {
+        let mut state = window_state();
+        state.window_buffer = (0..10_000).map(|i| i as f32).collect();
+        state
+    }
+
     #[test]
     fn audio_suppressed_flag_controls_suppression() {
         let suppressed = Arc::new(AtomicBool::new(false));
@@ -541,8 +549,8 @@ mod tests {
     }
 
     #[test]
-    fn trim_window_keeps_span_from_first_to_last_speech() {
-        let mut s = window_state();
+    fn trim_window_keeps_speech_span_and_appends_trailing_pad() {
+        let mut s = long_window_state();
         let raw_len = s.window_buffer.len();
         s.window_speech_detected = true;
         s.window_first_speech_sample = 100;
@@ -551,11 +559,14 @@ mod tests {
         let sliced = trim_window(&s, raw_len);
         assert_eq!(
             sliced.len(),
-            800,
-            "800-sample span must be trimmed to 800 samples"
+            900 + VAD_TRAILING_PAD_SAMPLES - 100,
+            "speech span must be kept and padded for the STT boundary"
         );
         assert_eq!(sliced.first().copied(), Some(100.0));
-        assert_eq!(sliced.last().copied(), Some(899.0));
+        assert_eq!(
+            sliced.last().copied(),
+            Some((900 + VAD_TRAILING_PAD_SAMPLES - 1) as f32)
+        );
     }
 
     #[test]
@@ -582,7 +593,7 @@ mod tests {
 
     #[test]
     fn trim_window_clamps_oversized_end_marker() {
-        let mut s = window_state();
+        let mut s = long_window_state();
         let raw_len = s.window_buffer.len();
         s.window_speech_detected = true;
         s.window_first_speech_sample = 5;

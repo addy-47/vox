@@ -6,6 +6,7 @@
 
 pub mod archive;
 pub mod audio;
+pub mod env_guard;
 pub mod harness;
 pub mod http_server;
 pub mod log_capture;
