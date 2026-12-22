@@ -142,20 +142,20 @@ Depends on: Batch F. Plan §16.
 
 - [x] Spec first: `harness-spec.md` RULE-HARN-19 `platforms` clause
       (orchestrator).
-- [ ] `harness/skills.rs` (new): frontmatter parse (no new dependency),
+- [x] `harness/skills.rs` (new): frontmatter parse (no new dependency),
       global + workspace discovery, workspace override, alphabetical order,
       Android platform filter, 5% budget cap.
-- [ ] `prompt.rs`: delete the CWD `OnceLock`; inject `<available_skills>`
+- [x] `prompt.rs`: delete the CWD `OnceLock`; inject `<available_skills>`
       before `<user_identity>` from the explicit `workspace_root`.
-- [ ] `TurnExecutionRequest.workspace_root: Option<PathBuf>`; `vox run` passes
+- [x] `TurnExecutionRequest.workspace_root: Option<PathBuf>`; `vox run` passes
       `current_dir()`, GUI passes `None` unless a real project root is traced.
-- [ ] `tools/load_skill.rs` (new): `ToolDomain::All`,
+- [x] `tools/load_skill.rs` (new): `ToolDomain::All`,
       `TruncationPolicy::None`, catalog validation, frontmatter strip,
       `<skill_content>` + sibling `references/`/`scripts/` paths.
-- [ ] `tools/registry.rs`: register `load_skill` (6 desktop, 5 on Android).
-- [ ] `ToolExecutionContext`: workspace root or shared catalog, single source.
-- [ ] Gate: lint + desktop/Android lib+bins clippy (test targets are red until
+- [x] `tools/registry.rs`: register `load_skill` (6 desktop, 5 on Android).
+- [x] `ToolExecutionContext`: workspace root or shared catalog, single source.
+- [x] Gate: lint + desktop/Android lib+bins clippy (test targets are red until
       the relay).
-- [ ] Test relay G3: request constructors in tests/benches/evals, registry
+- [x] Test relay G3: request constructors in tests/benches/evals, registry
       count seams, catalog unit tests, `load_skill` integrity; then full
       `verify-targets` + `harness_loop`.

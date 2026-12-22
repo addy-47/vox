@@ -508,4 +508,60 @@
   - **Deviations:** Cloud title fires just after Turn 0's first LLM dispatch (single-worker actor would otherwise delay the answer); system prompt text updated although not on the ticket (it advertised deleted tools); `ACTIVITY_COPY.lineRange` is now unreferenced in `homeCopy.ts` (outside the frontend whitelist; Layer 4 cleanup).
   - **Unverified:** Windows shell precedence not executed; titling exercised by seam only; full workspace nextest not run (verify gate + harness binary only).
 
+## 2026-12-21 — Batch G (T3-02) Implementation Landed; G3 Test Relay Completed
+
+- **Prior state:** `67be452 feat(harness): discover skills and expose load skill tool` (13 files) and `4406edb docs(phase15): detail batch g skill catalog` were committed with no work-log entry. Production lib+bins were green; all test/bench/eval targets were red on the new `TurnExecutionRequest.workspace_root` field, as plan §16.4 predicted.
+- **G3 relay (this entry, uncommitted tree):**
+  - 6 stale `TurnExecutionRequest` constructors gained `workspace_root: None`: `crates/vox-core/tests/common/harness.rs`, `tests/agentic_tool_loop_test/{tool_loop,web_search}.rs`, `tests/llm_to_tts_test.rs`, `evals/agentic-tool/harness_ctx.rs`, `app/src-tauri/tests/common/harness.rs`.
+  - `llm_provider_test::assembled_prompt_orders_environment_and_omits_tool_descriptions` adapted to the new contract: sets an explicit workspace root and asserts the anchor names it while never containing the removed CWD text.
+  - New seam `crates/vox-core/tests/skill_catalog_test.rs` (10 subtests): frontmatter parse + directory-name fallback, workspace override (single entry), alphabetical order, platform filter (desktop/android), 5% budget cap (prefix kept, tail dropped, zero cap = `None`), missing `SKILL.md` skip, `load_skill` body/frontmatter-strip/asset paths, unknown-name rejection, empty-name rejection, and registry count (6 desktop / 5 Android with `load_skill`).
+- **Gates (sequential, single runs):** `./scripts/verify-targets.sh` exit 0 — lint SUCCESS, desktop all-targets clippy `-D warnings` clean, Vox + sidecars + CLI built, Android `--lib` clippy clean. `skill_catalog_test` 10/10. `harness_loop_test` whole binary 63/63.
+- **Full workspace nextest (722 run / 704 pass / 18 fail / 2 skipped; 233.6s):** none in a Batch G path. Classes: 3 pre-existing VAD unit failures (recorded 2026-12-16); 2 load-sensitive flakes that pass in isolation (`harness_loop` pre-working barge-in, `vox-trigger` first-sample 30.6ms > 15ms); 2 halo provisioning (no X11/D-Bus in this shell); 1 AEC pipewire barge-in (no audio device); 3 dictation standby/lazy-boot + 1 dictation SIGABRT (ALSA `Host is down`); 4 `e2e_voice_pipeline` SIGABRT + 1 `vad_segmentation` SIGABRT (`fatal runtime error: Rust cannot catch foreign exceptions` in Sherpa-ONNX STT init); 1 `control_protocol` empty-models-root (fails only with `VOX_MODELS_DIR` set to the real root; passes unset).
+- **Environment confirmed:** models at `/root/.vox/models`; Android NDK at `/opt/android-sdk/ndk/27.2.12479018` (`ANDROID_HOME=/opt/android-sdk`).
+- **Unverified:** the SIGABRT class root cause (ONNX/Sherpa foreign exception) was not traced; it is outside Batch G and outside this relay's whitelist.
+
+## 2026-12-21 — Full-Suite RCA Triage (System Architect subagent)
+
+- **Scope:** Read-only triage of the 18 failures from the 722-test run. Report: `docs/tests/test-baseline-report.md` (dated 2026-12-21 section prepended; history preserved). No production or test source modified.
+- **Dominant finding (SYSTEMIC):** `control_protocol_test::vad_and_stt_files_present_reports_ready_dictation_models` resolves the models root through ambient `VOX_MODELS_DIR` and writes empty files there. During the suite run it truncated `stt/nemotron-3.5/encoder.int8.onnx` (expected ~657.6 MB) and `vad/ten_vad.onnx` to 0 bytes at 20:31:04 IST. The first SIGABRT is 20:31:08. The 0-byte ONNX makes Sherpa-ONNX throw a C++ exception that Rust cannot catch. This explains #8 and the SIGABRT class (#9, #13–#17). `TempPathsGuard` also symlinks the real models root, so the write hazard exists without the env var.
+- **Counts:** SYSTEMIC 7, ENV 3, CODE-DEFECT 2, TEST-DEFECT 4, FLAKE 2, REGRESSION 0 (clone is shallow; blame collapses to `3183ab2`, so no commit attribution).
+- **Other confirmed defects:** GNOME extension parser rejects the legitimate empty GVariant list `@as []` (`app/src-tauri/src/gnome_extension.rs:108-121`, #1/#2). Stale VAD unit arithmetic predating the 1600-sample minimum, 4800 pad, and leaky onset decay (#4–#6). Timing oracles on a 10 ms poll grid vs a 15 ms budget (#3) and a 500 ms history poll with no ack (#18). Missing env guards for audio/D-Bus; `REQUIRES: none` is false for #10–#12.
+- **Batch G:** clean. The text-harness path single-sources the catalog (`prompt.rs` → `steps.rs:608` → tool context). No failure is attributable to Batch G.
+- **Action required:** restore the two model files before any STT run. Pending user decision.
+
+## 2026-12-21 — Model Restoration After Suite Truncation
+
+- **Restored (user-approved):** `vad/ten_vad.onnx` (332,211 B, sha256 `718cb7ee…`) and `stt/nemotron-3.5/encoder.int8.onnx` (657,601,456 B, sha256 `6b7ff912…`) via `vox models pull`.
+- **Root cause of the first pull failure:** the installed catalog `/root/.vox/models/models_manifest.json` was stale at `models_version 1.7.0` and listed the old encoder hash/size (`012e9321…`, 657,601,403). The repo manifest is `1.7.2` and matches the live Hugging Face LFS oid exactly. The installed catalog was synced to the repo copy (backup: `/tmp/opencode/models_manifest.1.7.0.bak`) and the stale `encoder.int8.verified` sidecar was removed before the successful pull.
+- **Post-restore delta on #17:** `vad_segmentation_test::passive_streaming_segments_speech_and_suppresses_silence` no longer SIGABRTs. It now fails a real assertion at `vad_segmentation_test.rs:447` ("sub-threshold burst must still trigger SpeechStart/Listening", 49.2 s). The RCA row attributing it to model corruption is superseded; it needs the same test-vs-code-vs-env triage (VAD threshold/consolidation, not Batch G).
+- **Do not re-run the full suite yet:** `control_protocol_test::vad_and_stt_files_present_reports_ready_dictation_models` still writes into the ambient models root and would truncate the restored files again. Fix the model-root isolation first.
+
+## 2026-12-21 — Model-Root Isolation Root-Cause Fix
+
+- **Defect:** `VoxPaths::resolve` read the process-global `VOX_MODELS_DIR` even when `HostPathsConfig` described a programmatic root. `control_protocol_test` therefore wrote empty files into the real models tree.
+- **Fix (production, `crates/vox-core/src/utils/paths.rs`):** `HostPathsConfig` gains `models: Option<PathBuf>`. `from_env` maps `VOX_MODELS_DIR` (desktop behavior unchanged); `from_app_data_dir` returns `None` so the root owns `<root>/models`; `resolve` is now `config.models.unwrap_or_else(|| root.join("models"))` with no ambient read. One struct literal updated (`host_lifecycle_test/halo_socket_sweep.rs`).
+- **Fence:** `tests/common/paths.rs::assert_within_test_root` canonicalizes the nearest existing ancestor and panics if a fixture path escapes the test root. Used by `control_protocol_test` before its model writes. `TempPathsGuard` doc now states that its models symlink is read-only and that writers must fence.
+- **Gates:** `./scripts/verify-targets.sh` exit 0 (desktop all-targets + Android lib, 0 warnings). `control_protocol_test` 15/15 with `VOX_MODELS_DIR` pointed at the real root; encoder and ten_vad sha256 unchanged after the run.
+- **Full suite after the fix:** 722 run, 711 passed, 11 failed, 2 skipped (307.6 s), models intact. Down from 18 failures. Remaining are the RCA's non-model classes: 3 stale VAD unit tests, 2 halo (parser + session guard), 1 AEC echo oracle, 3 dictation ENV (ALSA), 1 `vad_segmentation` assertion (sub-threshold onset), 1 `e2e_voice_pipeline` teardown abort after a passing test.
+- **No bandaids:** no test was weakened, and no failure was suppressed. The truncating test now writes to its own root by contract.
+
+## 2026-12-22 — Env Guards + Stale VAD Tests Cleared
+
+- **Env guard helper (new, single-sourced):** `crates/vox-core/tests/common/env_guard.rs` exposes `display_server()`, `audio_input_available()`, `audio_output_available()`, `gnome_session_available()`, and `skip_if_unavailable(Result<(), String>)`, which prints `[SKIP] <reason>` and returns true. It is included by `vox-core/tests/common/mod.rs` and by the `ipc_command_registration_test` root. No `#[ignore]` was added.
+- **Guarded tests:** `dictation_headless_test::{missing_stt_model_press_boots_engine_lazily_without_transcript, standby_unload_phase}` (audio input) and both `halo_provisioning` subtests (GNOME session). Their intent blocks wrongly claimed `REQUIRES: none`; the guard now encodes the real prerequisite.
+- **Stale VAD unit tests fixed (test logic only, production untouched):**
+  - `actor.rs`: new `long_window_state()` (10,000 samples) so the trim branch clears the 1600-sample minimum. `trim_window_keeps_speech_span_and_appends_trailing_pad` asserts first speech sample through `last + VAD_TRAILING_PAD_SAMPLES`. `trim_window_clamps_oversized_end_marker` keeps its clamp assertion on the long window.
+  - `segmenter.rs`: `unvoiced_dropout_does_not_reset_onset_progress` now uses a 64 ms onset (4 frames). After T,T,F,T,T it asserts no event (score 3.5), then the sixth T opens (4.5). A reset would need a seventh. The old 32 ms rig could not tell decay from reset.
+- **Gates (sequential, single runs):** `./scripts/verify-targets.sh` exit 0 (both targets, 0 warnings). `vox-core --lib` 264/264. `dictation_headless_test` 11/11 (3 guard-skips). `ipc_command_registration_test` 12/12 (2 guard-skips). Full suite: 722 run, **719 passed, 3 failed, 2 skipped** (251.6 s), model hashes unchanged.
+- **Residual 3:** AEC residual-echo oracle, `e2e_voice_pipeline` teardown abort, `vad_segmentation` sub-threshold onset assertion. Each needs a contract answer or a deeper trace.
+- **Visible limit:** nextest reports a runtime skip as PASS and hides its output by default. The `[SKIP]` reason shows under `--success-output=final`. This is the accepted trade-off for not abusing `#[ignore]`.
+
+## 2026-12-22 — RCA of the Residual 3
+
+- **Probes were temporary** (`[RCA-PROBE]`), removed afterwards; `rg RCA-PROBE` = 0. No production or test behavior changed.
+- **#1 AEC echo barge-in (`solo_playback_over_six_seconds...`):** probe counted 352 `StreamChunk` + 2 `Final`, turn 1201, **utterance ids 1 and 2**, owner Assistant, 109,824 samples. Non-zero bound utterance ids prove the router ran the interrupt path; during Speaking `on_interrupt` transitions to Listening. The test's turn-id and post-hoc state assertions cannot see that (turn id is reused, state is sampled late). Verdict: real false barge-in from residual echo, not merely STT waste. The test's STT-channel assertion is the valid one. The 109k samples are the assistant's own intelligible speech, so "empty transcript" is not guaranteed.
+- **#2 `e2e_voice_pipeline::sub_300ms...` teardown abort:** the body passes (`ok`); the process aborts at teardown with `Rust cannot catch foreign exceptions`. It reproduced in joint runs (twice) but not standalone, and not under gdb (all 4 tests passed, 30.3 s). Verdict: timing-dependent native teardown race, not a test defect. Confidence ~70; needs ASAN or explicit ordered shutdown to name the object.
+- **#3 `vad_segmentation::passive_streaming...` onset:** probe on the 1400-sample burst: 6 frames, **Silero speech = 0**. Onset can never fire. Earlier subtests A–C did fire, so Silero itself works. Verdict: TEST defect (stale premise that the 87.5 ms slice is loud enough); code is consistent. The state-watcher polling weakness is separate and not the cause here.
+
+
 
