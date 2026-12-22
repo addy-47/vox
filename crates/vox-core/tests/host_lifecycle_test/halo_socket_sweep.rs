@@ -39,6 +39,7 @@ fn sweep_stale_sockets_exempts_live_halo_listener_and_removes_stale_sockets() {
     let paths = VoxPaths::resolve(HostPathsConfig {
         root: root.clone(),
         runtime_dir: Some(runtime_dir.clone()),
+        models: None,
     });
 
     let halo_path = runtime_dir.join(HALO_SOCKET_FILENAME);

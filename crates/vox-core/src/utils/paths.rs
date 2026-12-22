@@ -59,11 +59,19 @@ pub struct VoxPaths {
 pub struct HostPathsConfig {
     pub root: PathBuf,
     pub runtime_dir: Option<PathBuf>,
+    /// Explicit models root. `None` resolves to `<root>/models`.
+    ///
+    /// Only the env-derived config reads `$VOX_MODELS_DIR`; a programmatic
+    /// root never inherits it. This keeps [`VoxPaths::resolve`] free of
+    /// ambient globals and stops tests from reading or writing the real
+    /// models tree by accident.
+    pub models: Option<PathBuf>,
 }
 
 impl HostPathsConfig {
     /// Desktop env-derived config: `$VOX_HOME` else `~/.vox` (with the
-    /// existing local-data/current-dir fallbacks).
+    /// existing local-data/current-dir fallbacks), plus `$VOX_MODELS_DIR`
+    /// when set.
     ///
     /// **On Android this is not usable.** A NativeActivity process has no
     /// meaningful `$HOME`: `dirs::home_dir()` returns `/`, so the fallbacks
@@ -78,17 +86,22 @@ impl HostPathsConfig {
         Self {
             root,
             runtime_dir: None,
+            models: var("VOX_MODELS_DIR").ok().map(PathBuf::from),
         }
     }
 
     /// Android app-private config. Callers pass
     /// `app.path().app_data_dir()`, which resolves through the Activity
     /// `Context` to `/data/user/0/<pkg>/files` — writable and private.
+    ///
+    /// Models resolve under the app-private root; the desktop
+    /// `$VOX_MODELS_DIR` override never applies here.
     pub fn from_app_data_dir(root: PathBuf) -> Self {
         let runtime_dir = root.join("run");
         Self {
             root,
             runtime_dir: Some(runtime_dir),
+            models: None,
         }
     }
 }
@@ -228,11 +241,7 @@ impl VoxPaths {
         let dictation_history = data_history.join(DICTATION_HISTORY_FILENAME);
         let voices = data.join("voices");
 
-        let models = if let Ok(env_models) = var("VOX_MODELS_DIR") {
-            PathBuf::from(env_models)
-        } else {
-            root.join("models")
-        };
+        let models = config.models.unwrap_or_else(|| root.join("models"));
 
         let cache = root.join("cache");
         let brain = root.join("brain");

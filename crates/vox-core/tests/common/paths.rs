@@ -2,7 +2,10 @@
 //! tests/common/paths.rs — Path Resolution Helpers for Integration Tests
 //! ============================================================================
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use vox_core::{
     services::{
@@ -25,6 +28,32 @@ pub fn resolve_env_paths() -> Arc<VoxPaths> {
 /// Resolves owned paths for an explicit root directory.
 pub fn resolve_root_paths(root: PathBuf) -> Arc<VoxPaths> {
     Arc::new(VoxPaths::resolve(HostPathsConfig::from_app_data_dir(root)))
+}
+
+/// Panics when `path` resolves outside `paths.root`.
+///
+/// Call this before writing model fixtures. A test root may symlink the real
+/// models tree (see [`TempPathsGuard`]); a lexical check is not enough, so the
+/// nearest existing ancestor is canonicalized before comparison.
+pub fn assert_within_test_root(paths: &VoxPaths, path: &Path) {
+    fn resolve(path: &Path) -> PathBuf {
+        if let Ok(canonical) = path.canonicalize() {
+            return canonical;
+        }
+        path.parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+
+    let resolved = resolve(path);
+    let root = resolve(&paths.root);
+    assert!(
+        resolved.starts_with(&root),
+        "refusing to write {} outside the test root {}",
+        resolved.display(),
+        root.display()
+    );
 }
 
 /// Resolves path to a test asset in `tests/assets/` directory.
@@ -164,6 +193,10 @@ where
 /// RAII guard owning the resolved `VoxPaths` for a temporary root directory
 /// and isolated test database. The guard holds the owned paths value itself;
 /// there is no process-global to restore on drop.
+///
+/// The real models tree is symlinked into the temp root for read access. A
+/// test that writes model fixtures must call
+/// [`assert_within_test_root`] first, or it can mutate the user's real models.
 pub struct TempPathsGuard {
     _dir: tempfile::TempDir,
     prev_vox_home: Option<String>,

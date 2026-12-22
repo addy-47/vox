@@ -52,9 +52,12 @@ use vox_core::{
     utils::paths::{HostPathsConfig, VoxPaths},
 };
 
-use common::harness::{
-    attach_mock_engine_with_llm_vad_to_state, boot_runtime_test, boot_runtime_test_with_override,
-    TestPorts,
+use common::{
+    harness::{
+        attach_mock_engine_with_llm_vad_to_state, boot_runtime_test,
+        boot_runtime_test_with_override, TestPorts,
+    },
+    paths::assert_within_test_root,
 };
 
 const SEEDED_HOTKEY: &str = "Ctrl+Alt+9";
@@ -831,6 +834,8 @@ fn vad_and_stt_files_present_reports_ready_dictation_models() {
         .models
         .join(NEMOTRON_MODEL_DIR)
         .join(MODEL_FILE_ASR_ENCODER);
+    assert_within_test_root(&paths, &vad_file);
+    assert_within_test_root(&paths, &stt_file);
     std::fs::create_dir_all(vad_file.parent().expect("vad parent")).expect("create vad dir");
     std::fs::create_dir_all(stt_file.parent().expect("stt parent")).expect("create stt dir");
     std::fs::write(&vad_file, b"").expect("plant VAD file");
