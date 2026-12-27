@@ -189,10 +189,25 @@ Depends on: Batch G. Detail: loop plan §17.
 
 ## Batch I (detail: loop §19) — T3-04 wakeups + UI polish
 
-- [ ] I1 Backend: enrich `on_task_finished` with task `description` + bounded
+- [x] I1 Backend: enrich `on_task_finished` with task `description` + bounded
       log tail (state-safe matrix unchanged: Ready speaks / mid-turn inbox /
-      Idle OS toast). Gate: lint + dual-target clippy + lib units.
-- [ ] I2 Frontend: `AskUserDrawer` + `ActivityTimeline` polish per §19.2.
-      Gate: `pnpm build && lint:arch && test -- --run`.
-- [ ] I3 Test relay + SG3 re-check. Then Layer 4 (dual UI review), Layer 5
-      (SG5 + version bump 0.8.93→0.8.94 + HITL-2).
+      Idle OS toast). Gate: lint + dual-target clippy + lib units. `b50c57d2d`.
+- [x] I2 Frontend: `AskUserDrawer` + `ActivityTimeline` polish per §19.2.
+      Gate: `pnpm build && lint:arch && test -- --run`. `b4f87de67`.
+- [x] I3 Test relay + SG3 re-check. `d9fa73501` (tests-only), `harness_loop_test`
+      63/63, `verify-targets.sh` exit 0.
+
+## Layer 4 (next) — UI deep review
+
+- [ ] Capture real GUI screenshots (`grim`) for home/chat, ask-user, timeline,
+      artifact panel states.
+- [ ] UI Reviewer A (/review-ui, clean-room contract focus) PASS.
+- [ ] UI Reviewer B (/review-ui, clean-room UX/perf focus) PASS.
+- [ ] Fix batch + re-review if needed.
+
+## Layer 5 (after SG4) — Phase One acceptance
+
+- [ ] Backend Reviewer clean-room PASS (SG5).
+- [ ] Full `verify-targets.sh` + frontend suite green.
+- [ ] Version bump 0.8.93→0.8.94 (app/package.json + tauri.conf.json).
+- [ ] HITL-2 user UI acceptance.
