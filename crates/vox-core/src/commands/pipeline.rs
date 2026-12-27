@@ -13,7 +13,7 @@ use crate::core::{
 };
 use crate::harness::stages::persistence::flush_pending;
 use crate::persistence::{
-    artifacts::fetch_session_artifacts,
+    artifacts::list_session_artifacts as list_disk_artifacts,
     sessions::{fetch_session_by_id, fetch_turns, SessionRow, TurnRow},
     tasks::fetch_task_log_path,
     tool_calls::fetch_session_activity_groups,
@@ -404,9 +404,8 @@ pub async fn continue_session(
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
     let activities = flatten_calls(&activity_groups);
 
-    let artifacts = fetch_session_artifacts(&conn, session_id)
-        .await
-        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let artifacts =
+        list_disk_artifacts(&state.paths, session_id).map_err(|e| VoxIpcError::Internal(e.to_string()))?;
 
     log::info!(
         "[IPC::Pipeline] Restored continuation for session {} into working memory",
@@ -534,9 +533,8 @@ pub async fn get_session_timeline(
         .await
         .map_err(|e| VoxIpcError::Database(e.to_string()))?;
     let activities = flatten_calls(&activity_groups);
-    let artifacts = fetch_session_artifacts(&conn, session_id)
-        .await
-        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
+    let artifacts =
+        list_disk_artifacts(&state.paths, session_id).map_err(|e| VoxIpcError::Internal(e.to_string()))?;
 
     Ok(SessionTimelineResult {
         activities,

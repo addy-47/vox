@@ -78,6 +78,9 @@ pub fn spawn_tts_worker(
                     continue;
                 }
 
+                // RULE-HARN-20: single-source strip before any provider sees the text.
+                let text = strip_link_targets_and_paths(&text);
+
                 let pending = handles
                     .pending_synthesis_jobs
                     .as_ref()
@@ -275,6 +278,125 @@ pub fn warm_up_tts(
     Ok(())
 }
 
+/// Normalizes text for speech (RULE-HARN-20): Markdown link targets become
+/// their link text, and bare local paths / URLs are removed entirely.
+fn strip_link_targets_and_paths(text: &str) -> String {
+    strip_bare_paths_and_urls(&normalize_markdown_links(text))
+}
+
+/// Replaces `[Title](target)` (and `![Alt](target)`) with only the link text.
+/// A bracket immediately after an alphanumeric character is prose (e.g.
+/// `array[0](x)`), not a link, and is left untouched.
+fn normalize_markdown_links(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let image_open = chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '[';
+        let open = if chars[i] == '[' {
+            Some(i)
+        } else if image_open {
+            Some(i + 1)
+        } else {
+            None
+        };
+        if let Some(open) = open {
+            let at_word_boundary =
+                i == 0 || !chars[i - 1].is_alphanumeric();
+            if at_word_boundary {
+                if let Some((label, next)) = parse_inline_link(&chars, open) {
+                    out.push_str(&label);
+                    i = next;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Parses `[label](target)` starting at `open`; returns the label and the
+/// index just past the closing parenthesis.
+fn parse_inline_link(chars: &[char], open: usize) -> Option<(String, usize)> {
+    let mut j = open + 1;
+    while j + 1 < chars.len() {
+        if chars[j] == ']' && chars[j + 1] == '(' {
+            let mut depth = 1i32;
+            let mut k = j + 2;
+            while k < chars.len() && depth > 0 {
+                match chars[k] {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+                k += 1;
+            }
+            if depth != 0 {
+                return None;
+            }
+            let label: String = chars[open + 1..j].iter().collect();
+            if label.trim().is_empty() {
+                return None;
+            }
+            return Some((label, k + 1));
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Removes whitespace-delimited tokens that are raw local paths or URLs,
+/// preserving surrounding sentence punctuation and all normal prose.
+fn strip_bare_paths_and_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut token = String::new();
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            out.push_str(&strip_path_token(&token));
+            token.clear();
+            out.push(ch);
+        } else {
+            token.push(ch);
+        }
+    }
+    out.push_str(&strip_path_token(&token));
+    out
+}
+
+fn strip_path_token(token: &str) -> String {
+    if token.is_empty() {
+        return String::new();
+    }
+    let core_end = token
+        .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '’', '”'])
+        .len();
+    let (core, suffix) = token.split_at(core_end);
+    if is_path_or_url_token(core) {
+        suffix.to_string()
+    } else {
+        token.to_string()
+    }
+}
+
+fn is_path_or_url_token(core: &str) -> bool {
+    if core.contains("://") || core.starts_with("~/") || core.starts_with("\\\\") {
+        return true;
+    }
+    if core.starts_with('/') && core[1..].contains('/') {
+        return true;
+    }
+    let bytes = core.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
 /// Signals the running TTS worker thread to shutdown and drop its model instance.
 pub fn cool_down_tts(
     tts_tx: &mut Option<mpsc::Sender<TtsCommand>>,
@@ -288,5 +410,50 @@ pub fn cool_down_tts(
         if let Err(e) = handle.join() {
             log::warn!("[TTS Actor] Worker thread panicked on shutdown: {:?}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_link_targets_and_paths;
+
+    #[test]
+    fn markdown_link_speaks_only_its_title() {
+        assert_eq!(
+            strip_link_targets_and_paths("See [the report](/home/addy/notes/x.md) today."),
+            "See the report today."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("[Title](<https://example.com/a b> \"hint\") end"),
+            "Title end"
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Diagram: ![flow chart](/tmp/f.png) done"),
+            "Diagram: flow chart done"
+        );
+    }
+
+    #[test]
+    fn bare_paths_and_urls_are_stripped() {
+        assert_eq!(
+            strip_link_targets_and_paths("Read /home/addy/.vox/brain/x.md, then reply."),
+            "Read , then reply."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Mirror at https://example.com/doc.md is up."),
+            "Mirror at  is up."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Open file:///etc/hosts now."),
+            "Open  now."
+        );
+    }
+
+    #[test]
+    fn normal_prose_is_untouched() {
+        let prose = "Use and/or either 1/2 dose on 12/05/2026, array[0](x) stays.";
+        assert_eq!(strip_link_targets_and_paths(prose), prose);
+        let incomplete = "A [broken link (/nowhere";
+        assert_eq!(strip_link_targets_and_paths(incomplete), incomplete);
     }
 }

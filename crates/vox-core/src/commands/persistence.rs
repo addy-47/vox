@@ -6,7 +6,7 @@ use crate::core::{
     state::AppState,
 };
 use crate::persistence::{
-    artifacts::{fetch_artifact_by_id, fetch_session_artifacts},
+    artifacts::{list_session_artifacts as list_disk_artifacts, read_session_artifact, ArtifactReadError},
     sessions::{
         delete_session as delete_session_row, fetch_sessions, fetch_turns,
         search_history as db_search_history, update_session_metadata,
@@ -204,28 +204,21 @@ pub async fn compact_session(
     }
 }
 
+fn map_artifact_error(err: ArtifactReadError) -> VoxIpcError {
+    match err {
+        ArtifactReadError::NotFound(msg) => VoxIpcError::NotFound(msg),
+        ArtifactReadError::InvalidPath(msg) => VoxIpcError::InvalidArgument(msg),
+        ArtifactReadError::Io(msg) => VoxIpcError::Internal(msg),
+    }
+}
+
 /// Loads a durable artifact with its full Markdown body on demand.
 pub async fn read_artifact(
-    artifact_id: String,
+    session_id: i64,
+    filename: String,
     state: &Arc<AppState>,
 ) -> Result<ArtifactDocument, VoxIpcError> {
-    let conn = state
-        .db
-        .connect()
-        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
-
-    let summary = fetch_artifact_by_id(&conn, &artifact_id)
-        .await
-        .map_err(|e| VoxIpcError::Database(e.to_string()))?
-        .ok_or_else(|| VoxIpcError::NotFound(format!("Artifact {} not found", artifact_id)))?;
-
-    let path = state
-        .paths
-        .brain_artifacts_dir(summary.session_id)
-        .join(&summary.filename);
-    let content = tokio::fs::read_to_string(&path).await?;
-
-    Ok(ArtifactDocument { summary, content })
+    read_session_artifact(&state.paths, session_id, &filename).map_err(map_artifact_error)
 }
 
 /// Lists the durable artifacts belonging to a session.
@@ -233,12 +226,5 @@ pub async fn list_session_artifacts(
     session_id: i64,
     state: &Arc<AppState>,
 ) -> Result<Vec<SessionArtifactSummary>, VoxIpcError> {
-    let conn = state
-        .db
-        .connect()
-        .map_err(|e| VoxIpcError::Database(e.to_string()))?;
-
-    fetch_session_artifacts(&conn, session_id)
-        .await
-        .map_err(|e| VoxIpcError::Database(e.to_string()))
+    list_disk_artifacts(&state.paths, session_id).map_err(map_artifact_error)
 }

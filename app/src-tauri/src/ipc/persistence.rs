@@ -81,10 +81,11 @@ pub async fn compact_session(
 
 #[tauri::command]
 pub async fn read_artifact(
-    artifact_id: String,
+    session_id: i64,
+    filename: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<ArtifactDocument, VoxIpcError> {
-    vox_core::commands::persistence::read_artifact(artifact_id, state.inner()).await
+    vox_core::commands::persistence::read_artifact(session_id, filename, state.inner()).await
 }
 
 #[tauri::command]

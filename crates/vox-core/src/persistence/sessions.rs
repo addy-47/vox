@@ -423,22 +423,45 @@ pub async fn delete_session(
 }
 
 /// Deletes inactive sessions older than 60 seconds that contain zero turns.
-pub async fn cleanup_zero_turn_sessions(conn: &Connection) -> Result<u64> {
+///
+/// Disk-only artifacts (RULE-STORAGE-14) replace the former DB guard: a
+/// zero-turn session whose `brain/artifacts/<id>/` directory holds Markdown
+/// files must survive, or the brain orphan sweep would purge its only
+/// content on the next boot. Candidate ids come from the DB; the artifact
+/// check is a directory scan per candidate.
+pub async fn cleanup_zero_turn_sessions(
+    conn: &Connection,
+    paths: &crate::utils::paths::VoxPaths,
+) -> Result<u64> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64;
     let cutoff = now - 60_000;
 
-    let deleted = conn
-        .execute(
-            "DELETE FROM sessions
+    let mut rows = conn
+        .query(
+            "SELECT id FROM sessions
              WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)
-               AND id NOT IN (SELECT DISTINCT session_id FROM session_artifacts)
-               AND created_at < ?",
+               AND created_at < ?;",
             (cutoff,),
         )
         .await?;
+
+    let mut candidates = Vec::new();
+    while let Some(row) = rows.next().await? {
+        candidates.push(row.get::<i64>(0)?);
+    }
+
+    let mut deleted = 0u64;
+    for session_id in candidates {
+        if super::artifacts::session_has_artifacts(paths, session_id) {
+            continue;
+        }
+        deleted += conn
+            .execute("DELETE FROM sessions WHERE id = ?;", (session_id,))
+            .await?;
+    }
     Ok(deleted)
 }
 

@@ -97,8 +97,9 @@ fn run_startup_sweeps(
     rt_handle: &tokio::runtime::Handle,
     paths: &crate::utils::paths::VoxPaths,
 ) {
-    // Brain orphan sweep runs before zero-turn cleanup: a zero-turn session cannot own
-    // artifacts, and running it first prevents deleting a session that still has them.
+    // Brain orphan sweep runs before zero-turn cleanup so directories whose
+    // session row is gone are purged first; the cleanup itself re-checks the
+    // disk and preserves zero-turn sessions that still own artifacts.
     if let Err(e) = rt_handle.block_on(sweep_brain_artifacts(db, paths)) {
         log::warn!(
             "[Persistence::Worker] Vox Brain orphan sweep failed (non-fatal): {}",
@@ -106,7 +107,7 @@ fn run_startup_sweeps(
         );
     }
 
-    if let Err(e) = rt_handle.block_on(cleanup_zero_turn_sessions(db)) {
+    if let Err(e) = rt_handle.block_on(cleanup_zero_turn_sessions(db, paths)) {
         log::warn!(
             "[Persistence::Worker] Zero-turn startup cleanup failed (non-fatal): {}",
             e

@@ -423,18 +423,17 @@ pub struct ActivityStepGroup {
 }
 
 /// Metadata summary of a durable Markdown artifact stored under `brain/artifacts/<session_id>/`.
+///
+/// Disk-only contract (RULE-STORAGE-14): identity is `(session_id, filename)`;
+/// every field is derived from the file on disk. DB-era provenance fields
+/// (`artifact_id`, `turn_id`, `call_id`, `version`, `kind`) have no disk
+/// equivalent and were pruned under ZBC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionArtifactSummary {
-    pub artifact_id: String,
     pub session_id: i64,
-    pub turn_id: i64,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub call_id: Option<String>,
     pub title: String,
-    pub kind: String,
     pub filename: String,
-    pub version: i64,
     pub byte_size: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -523,15 +522,6 @@ pub struct QuestionResolvedPayload {
     pub answers: Vec<UserQuestionAnswer>,
 }
 
-/// Payload announcing a durable artifact is ready to view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactReadyPayload {
-    pub turn_id: u32,
-    pub call_id: String,
-    pub artifact: SessionArtifactSummary,
-}
-
 /// Granular agent activity emitted on the `tool_activity` IPC channel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -541,7 +531,6 @@ pub enum ToolActivityPayload {
     CallFinished(CallFinishedPayload),
     QuestionPrompted(QuestionPromptedPayload),
     QuestionResolved(QuestionResolvedPayload),
-    ArtifactReady(ArtifactReadyPayload),
 }
 
 /// Strongly-typed universal Tauri IPC event enum.

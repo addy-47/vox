@@ -270,8 +270,9 @@ impl CommandGateway {
                 serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
             }
             "read_artifact" => {
-                let artifact_id = required_string(args, "artifactId")?;
-                let result = persistence::read_artifact(artifact_id, state).await?;
+                let session_id = required_i64(args, "sessionId")?;
+                let filename = required_string(args, "filename")?;
+                let result = persistence::read_artifact(session_id, filename, state).await?;
                 serde_json::to_value(&result).map_err(|e| VoxIpcError::Internal(e.to_string()))
             }
             "list_session_artifacts" => {

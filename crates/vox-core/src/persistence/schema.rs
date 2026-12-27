@@ -8,7 +8,7 @@ use crate::{
 
 pub type Result<T> = std::result::Result<T, PersistenceError>;
 
-pub const SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = 21;
 
 const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS projects (
@@ -229,20 +229,8 @@ const SCHEMA_TABLE_STATEMENTS: &[&str] = &[
     );",
     "CREATE INDEX IF NOT EXISTS idx_session_tasks_session_id ON session_tasks(session_id);",
     "CREATE INDEX IF NOT EXISTS idx_session_tasks_status ON session_tasks(session_id, status);",
-    "CREATE TABLE IF NOT EXISTS session_artifacts (
-        artifact_id TEXT PRIMARY KEY,
-        session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-        turn_id INTEGER NOT NULL,
-        call_id TEXT,
-        title TEXT NOT NULL,
-        kind TEXT NOT NULL DEFAULT 'report' CHECK (kind IN ('report', 'plan', 'document')),
-        filename TEXT NOT NULL,
-        version INTEGER NOT NULL DEFAULT 1,
-        byte_size INTEGER NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-    );",
-    "CREATE INDEX IF NOT EXISTS idx_session_artifacts_session_id ON session_artifacts(session_id, updated_at DESC);",
+    // v21: disk-only artifacts (RULE-STORAGE-14) — the DB table is dropped (ZBC).
+    "DROP TABLE IF EXISTS session_artifacts;",
 ];
 
 /// Initializes the database schema to the current version and seeds initial static assets.
