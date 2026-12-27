@@ -24,7 +24,7 @@ use crate::{boot::with_client_state, RunArgs, RunFormat};
 
 /// Messages from the turn's event sink (and its completion) to the main thread.
 enum RunMessage {
-    Event(IpcEvent),
+    Event(Box<IpcEvent>),
     Done(Result<TextTurnOutcome, String>),
 }
 
@@ -42,7 +42,7 @@ impl RunEventSink {
 impl EventSink for RunEventSink {
     fn emit(&self, event: IpcEvent) -> Result<(), String> {
         self.tx
-            .send(RunMessage::Event(event))
+            .send(RunMessage::Event(Box::new(event)))
             .map_err(|e| e.to_string())
     }
 
@@ -99,9 +99,6 @@ impl Renderer {
             }
             ToolActivityPayload::QuestionResolved(resolved) => {
                 format!("[question] {}", resolved.status)
-            }
-            ToolActivityPayload::ArtifactReady(artifact) => {
-                format!("[artifact] {}", artifact.artifact.filename)
             }
             ToolActivityPayload::StepGroupStarted(_)
             | ToolActivityPayload::QuestionPrompted(_) => return,
@@ -260,6 +257,7 @@ fn consume_events(
     loop {
         match rx.recv() {
             Ok(RunMessage::Event(event)) => {
+                let event = *event;
                 renderer.stream_event(&event);
                 if let IpcEvent::ToolActivity(ToolActivityPayload::QuestionPrompted(prompt)) =
                     &event
