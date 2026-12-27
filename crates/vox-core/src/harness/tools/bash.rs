@@ -124,6 +124,7 @@ impl ToolDefinition for BashTool {
                     ctx.session_id,
                     Some(ctx.call_id.clone()),
                     command.clone(),
+                    description.to_string(),
                 )
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to spawn task: {}", e)))?;
 

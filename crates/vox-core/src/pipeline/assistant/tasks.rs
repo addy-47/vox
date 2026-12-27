@@ -14,11 +14,28 @@ use crate::{
     services::notifications::{notify, Action, NotificationCategory, NotificationParams},
 };
 
+fn format_task_wakeup(task_id: &str, status: &TaskStatus, description: &str, log_tail: &str) -> String {
+    let mut msg = format!(
+        "[Background Task Finished] task_id={} status={} description={}",
+        task_id,
+        status.as_str(),
+        description
+    );
+    let tail = log_tail.trim_end();
+    if !tail.is_empty() {
+        msg.push_str("\nLog tail:\n");
+        msg.push_str(tail);
+    }
+    msg
+}
+
 /// Handles incoming background task finished notifications according to the 9-state matrix.
 pub fn on_task_finished(
     task_id: String,
     session_id: i64,
     status: TaskStatus,
+    description: String,
+    log_tail: String,
     state: &Arc<AppState>,
     ctx: &RoutingContext,
 ) {
@@ -43,13 +60,23 @@ pub fn on_task_finished(
     let notify_db = Arc::clone(&state.db);
     let notify_task_id = task_id.clone();
     let notify_status = status.clone();
+    let notify_description = description.clone();
     state.runtime_handle.clone().spawn(async move {
         let title = format!("Task {}", notify_status.as_str());
-        let message = format!(
-            "Background task {} finished with status {}",
-            notify_task_id,
-            notify_status.as_str()
-        );
+        let message = if notify_description.is_empty() {
+            format!(
+                "Background task {} finished with status {}",
+                notify_task_id,
+                notify_status.as_str()
+            )
+        } else {
+            format!(
+                "Background task \"{}\" ({}) finished with status {}",
+                notify_description,
+                notify_task_id,
+                notify_status.as_str()
+            )
+        };
         let group_key = format!("task:{}", notify_task_id);
         if let Err(e) = notify(
             &notify_event_sink,
@@ -94,7 +121,7 @@ pub fn on_task_finished(
     // Realtime conversations are full-duplex: notify the peer and return. The StepInbox
     // is never drained in realtime, so pushing to it would strand the message.
     if ctx.pipeline_mode == PipelineMode::Realtime {
-        forward_task_notice_to_realtime(&task_id, &status, state);
+        forward_task_notice_to_realtime(&task_id, &status, &description, &log_tail, state);
         return;
     }
 
@@ -110,11 +137,7 @@ pub fn on_task_finished(
                 return;
             }
 
-            let query = format!(
-                "[Background Task Finished] task_id={} status={}",
-                task_id,
-                status.as_str()
-            );
+            let query = format_task_wakeup(&task_id, &status, &description, &log_tail);
 
             // Single writer for Ready -> Thinking. Competing events are buffered for the
             // next inbox drain instead of spawning a second proactive turn.
@@ -124,7 +147,7 @@ pub fn on_task_finished(
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_err()
             {
-                buffer_task_notification(&task_id, &status, now, state);
+                buffer_task_notification(&task_id, &status, &description, &log_tail, now, state);
                 return;
             }
 
@@ -229,11 +252,7 @@ pub fn on_task_finished(
             let guard = state.harness.lock();
             if let Some(ref harness) = *guard {
                 let msg = InboxMessage::new(
-                    format!(
-                        "[Background Task Finished] task_id={} status={}",
-                        task_id,
-                        status.as_str()
-                    ),
+                    format_task_wakeup(&task_id, &status, &description, &log_tail),
                     QueuedMessageDelivery::Immediate,
                     now,
                 );
@@ -362,14 +381,16 @@ pub fn check_and_dispatch_inbox_tasks(state: &Arc<AppState>, ctx: &RoutingContex
 }
 
 /// Forwards a task completion notice to the realtime provider peer.
-fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &Arc<AppState>) {
+fn forward_task_notice_to_realtime(
+    task_id: &str,
+    status: &TaskStatus,
+    description: &str,
+    log_tail: &str,
+    state: &Arc<AppState>,
+) {
     if let Ok(guard) = state.realtime_engine.try_lock() {
         if let Some(ref rt) = *guard {
-            let notice = format!(
-                "Background task {} finished with status {}.",
-                task_id,
-                status.as_str()
-            );
+            let notice = format_task_wakeup(task_id, status, description, log_tail);
             if let Err(e) = rt.send_text(&notice) {
                 log::warn!(
                     "[Pipeline::Tasks] Failed to forward TaskFinished to realtime: {}",
@@ -381,15 +402,18 @@ fn forward_task_notice_to_realtime(task_id: &str, status: &TaskStatus, state: &A
 }
 
 /// Buffers a task completion for the next inbox drain without spawning a turn.
-fn buffer_task_notification(task_id: &str, status: &TaskStatus, now: u64, state: &Arc<AppState>) {
+fn buffer_task_notification(
+    task_id: &str,
+    status: &TaskStatus,
+    description: &str,
+    log_tail: &str,
+    now: u64,
+    state: &Arc<AppState>,
+) {
     let guard = state.harness.lock();
     if let Some(ref harness) = *guard {
         let msg = InboxMessage::new(
-            format!(
-                "[Background Task Finished] task_id={} status={}",
-                task_id,
-                status.as_str()
-            ),
+            format_task_wakeup(task_id, status, description, log_tail),
             QueuedMessageDelivery::Immediate,
             now,
         );

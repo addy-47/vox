@@ -245,8 +245,10 @@ pub fn handle_event(state: &Arc<AppState>, ctx: &RoutingContext, event: VoxEvent
             task_id,
             session_id,
             status,
+            description,
+            log_tail,
         } => {
-            tasks::on_task_finished(task_id, session_id, status, state, ctx);
+            tasks::on_task_finished(task_id, session_id, status, description, log_tail, state, ctx);
         }
         VoxEvent::QuestionPrompted {
             turn_id,

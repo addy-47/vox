@@ -16,6 +16,8 @@ use crate::{
 };
 
 const LOG_TAIL_CHUNK_SIZE: u64 = 4096;
+const LOG_TAIL_MAX_BYTES: u64 = 16 * 1024;
+pub const TASK_WAKEUP_LOG_TAIL_LINES: usize = 20;
 
 /// Active task record tracking runtime process group metadata and cancellation tokens.
 #[derive(Debug, Clone)]
@@ -24,6 +26,7 @@ pub struct ActiveTaskRecord {
     pub session_id: i64,
     pub tool_call_id: Option<String>,
     pub command: String,
+    pub description: String,
     pub pid: u32,
     pub log_path: PathBuf,
     pub started_at: u64,
@@ -238,6 +241,7 @@ impl BackgroundTaskManager {
         session_id: i64,
         tool_call_id: Option<String>,
         command: String,
+        description: String,
     ) -> anyhow::Result<SupervisedTaskHandle> {
         let task_id = format!(
             "task_{}_{}",
@@ -291,6 +295,7 @@ impl BackgroundTaskManager {
             session_id,
             tool_call_id: tool_call_id.clone(),
             command: command.clone(),
+            description: description.clone(),
             pid,
             log_path: log_path.clone(),
             started_at: now,
@@ -305,6 +310,7 @@ impl BackgroundTaskManager {
         let db_clone = Arc::clone(&self.db);
         let event_tx_clone = Arc::clone(&self.event_tx);
         let task_id_clone = task_id.clone();
+        let log_path_for_tail = log_path.clone();
         let started_at = now;
 
         runtime_handle.spawn(async move {
@@ -346,18 +352,19 @@ impl BackgroundTaskManager {
 
             // Reaping and the promotion decision share one lock acquisition. An unpromoted
             // reaped record stays in the map so a racing promotion observes the real status.
-            let is_promoted = {
+            let (is_promoted, description) = {
                 let mut tasks = active_tasks_clone.write();
                 match tasks.get_mut(&task_id_clone) {
                     Some(task) => {
                         let promoted = task.is_promoted;
                         task.terminal_status = Some(status.clone());
+                        let description = task.description.clone();
                         if promoted {
                             tasks.remove(&task_id_clone);
                         }
-                        promoted
+                        (promoted, description)
                     }
-                    None => false,
+                    None => (false, String::new()),
                 }
             };
 
@@ -372,12 +379,16 @@ impl BackgroundTaskManager {
                     .await;
                 }
 
+                let log_tail = read_log_tail_bounded(&log_path_for_tail, TASK_WAKEUP_LOG_TAIL_LINES).await;
+
                 let tx_opt = event_tx_clone.lock().clone();
                 if let Some(tx) = tx_opt {
                     let _ = tx.send(VoxEvent::TaskFinished {
                         task_id: task_id_clone,
                         session_id,
                         status: status.clone(),
+                        description,
+                        log_tail,
                     });
                 }
             }
@@ -538,10 +549,11 @@ fn read_log_tail_sync(path: &Path, max_lines: usize) -> anyhow::Result<String> {
         return Ok(String::new());
     }
 
+    let min_start = file_len.saturating_sub(LOG_TAIL_MAX_BYTES);
     let mut boundaries = Vec::new();
     let mut cursor = file_len;
-    while cursor > 0 && boundaries.len() < max_lines {
-        let chunk_len = cursor.min(LOG_TAIL_CHUNK_SIZE);
+    while cursor > min_start && boundaries.len() < max_lines {
+        let chunk_len = cursor.saturating_sub(min_start).min(LOG_TAIL_CHUNK_SIZE);
         cursor -= chunk_len;
         file.seek(SeekFrom::Start(cursor))?;
         let mut buf = vec![0_u8; chunk_len as usize];
@@ -557,7 +569,9 @@ fn read_log_tail_sync(path: &Path, max_lines: usize) -> anyhow::Result<String> {
         }
     }
 
-    let start = boundaries.get(max_lines - 1).map_or(0, |pos| pos + 1);
+    let start = boundaries
+        .get(max_lines - 1)
+        .map_or(min_start, |pos| pos + 1);
     file.seek(SeekFrom::Start(start))?;
     let mut tail = vec![0_u8; (file_len - start) as usize];
     file.read_exact(&mut tail)?;
@@ -565,4 +579,20 @@ fn read_log_tail_sync(path: &Path, max_lines: usize) -> anyhow::Result<String> {
         .lines()
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+/// Reads a bounded tail for wakeup payloads; returns empty on read failure.
+async fn read_log_tail_bounded(path: &Path, max_lines: usize) -> String {
+    let path = path.to_path_buf();
+    match tokio::task::spawn_blocking(move || read_log_tail_sync(&path, max_lines)).await {
+        Ok(Ok(tail)) => tail,
+        Ok(Err(e)) => {
+            log::warn!("[Tasks::Manager] Failed to read log tail for wakeup: {}", e);
+            String::new()
+        }
+        Err(e) => {
+            log::warn!("[Tasks::Manager] Log tail read task failed: {}", e);
+            String::new()
+        }
+    }
 }

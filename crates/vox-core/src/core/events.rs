@@ -123,6 +123,8 @@ pub enum VoxEvent {
         task_id: String,
         session_id: i64,
         status: TaskStatus,
+        description: String,
+        log_tail: String,
     },
     QuestionPrompted {
         turn_id: u32,
