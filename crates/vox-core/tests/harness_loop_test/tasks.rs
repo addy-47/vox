@@ -407,12 +407,12 @@ async fn manage_task_kill_terminates_entire_process_group_including_grandchildre
     .expect("test timed out");
 }
 
-/// PURPOSE:  Catch a dropped proactive-turn dispatch for `TaskFinished` in Ready within the active window.
-/// SCENARIO: Router is in `InteractionState::Ready` with activity <5m; a Completed(exit 0) `TaskFinished` is injected at the router seam. Real supervisor emission is covered by `supervised_task_natural_exit_emits_task_finished_with_completed_status_and_notification`.
-/// ASSERTS:  `on_task_finished` persists `session_tasks.status = 'completed'` with `exit_code = 0`; the router emits `IpcEvent::NotificationCreated` with category "task"; TTS receives the model's spoken completion summary.
+/// PURPOSE:  Catch a dropped proactive-turn dispatch or a de-enriched wakeup payload for `TaskFinished` in Ready within the active window.
+/// SCENARIO: Router is in `InteractionState::Ready` with activity <5m; a Completed(exit 0) `TaskFinished` carrying description and log tail is injected at the router seam. Real supervisor emission is covered by `supervised_task_natural_exit_emits_task_finished_with_completed_status_and_notification`.
+/// ASSERTS:  The proactive LLM request carries the formatted wakeup with task_id, status, description, and log tail; `session_tasks` persists status='completed' exit_code=0; the NotificationCreated(category="task") message carries the description; TTS receives the model's spoken completion summary.
 /// CLASS:    happy-path
 /// REQUIRES: none
-/// MUTANT:   In `pipeline/assistant/tasks.rs` (`on_task_finished`), omit the proactive `execute_turn` dispatch when `state == InteractionState::Ready`.
+/// MUTANT:   In `pipeline/assistant/tasks.rs` (`format_task_wakeup`), drop `description` and `log_tail` from the formatted message (return only task_id/status).
 #[tokio::test]
 async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_turn() {
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -444,6 +444,8 @@ async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_t
                 duration_ms: 1500,
                 completed_at: now,
             },
+            description: "Build the release".to_string(),
+            log_tail: "step 3/3: packaging complete\nexit: ok".to_string(),
         });
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -466,6 +468,25 @@ async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_t
         assert!(
             heard_speech,
             "Router must dispatch proactive spoken turn when task finishes within active user window (<5m) in Ready"
+        );
+
+        let prompt = rig
+            .scripted_llm
+            .prompts()
+            .into_iter()
+            .find(|p| p.contains(task_id))
+            .expect("proactive LLM request must carry the task wakeup");
+        assert!(
+            prompt.contains("task_id=task-proactive-007") && prompt.contains("status=completed"),
+            "wakeup must identify the finished task and status, got: {prompt}"
+        );
+        assert!(
+            prompt.contains("description=Build the release"),
+            "wakeup must carry the task description so the model avoids a manage_task round-trip, got: {prompt}"
+        );
+        assert!(
+            prompt.contains("packaging complete") && prompt.contains("exit: ok"),
+            "wakeup must carry the bounded log tail, got: {prompt}"
         );
 
         // Bounded DB barrier: on_task_finished persists the terminal state asynchronously.
@@ -510,6 +531,13 @@ async fn task_finished_in_ready_within_active_window_triggers_proactive_spoken_t
             .await
             .expect("NotificationCreated(category=task) must be emitted at the IPC boundary");
         assert_eq!(notification["category"].as_str(), Some("task"));
+        assert!(
+            notification["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Build the release")),
+            "task notification message must include the description, got: {}",
+            notification["message"]
+        );
     })
     .await
     .expect("test timed out");
@@ -564,6 +592,8 @@ async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speec
                 duration_ms: 3000,
                 completed_at: now,
             },
+            description: "Quiet-window build".to_string(),
+            log_tail: "tail-line-ready".to_string(),
         });
 
         assert_task_finished_suppressed_after_router_ack(
@@ -593,6 +623,8 @@ async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speec
                 duration_ms: 4000,
                 completed_at: now,
             },
+            description: "Paused-window build".to_string(),
+            log_tail: "tail-line-paused".to_string(),
         });
 
         assert_task_finished_suppressed_after_router_ack(
@@ -609,8 +641,8 @@ async fn task_finished_in_ready_after_quiet_window_or_in_paused_suppresses_speec
 }
 
 /// PURPOSE:  Catch premature step-boundary release when TaskFinished arrives during a held voice turn, and voice leaking into StepInbox.
-/// SCENARIO: A tool step commits in Working; the user speaks (hold engaged); a task finishes; TranscriptFinal("Also check the logs") rides both notices into one staged user turn.
-/// ASSERTS:  After tap ack + FIFO sentinel + DB barrier the hold is still active; the next LLM request's staged user text contains BOTH the task notice ("task-009"/"completed") and "Also check the logs"; StepInbox holds no voice text; the hold is released.
+/// SCENARIO: A tool step commits in Working; the user speaks (hold engaged); a task finishes with description/log tail; TranscriptFinal("Also check the logs") rides both notices into one staged user turn.
+/// ASSERTS:  After tap ack + FIFO sentinel + DB barrier the hold is still active; the next LLM request's staged user text contains the enriched task notice (task_id/status/description/log tail) and "Also check the logs"; StepInbox holds no voice text; the hold is released.
 /// CLASS:    regression
 /// REQUIRES: none
 /// MUTANT:   In `pipeline/assistant/tasks.rs`, call `inbox.push(...)` (which sets `speech_hold_active = false`) instead of `inbox.push_task_notification(...)`.
@@ -697,6 +729,8 @@ async fn task_finished_in_working_buffers_in_step_inbox_without_releasing_active
                 duration_ms: 1200,
                 completed_at: now,
             },
+            description: "Check deployment logs".to_string(),
+            log_tail: "log: deploy step 7 ok".to_string(),
         });
 
         // Quiescence: tap ack proves the event entered the router channel; the FIFO
@@ -780,6 +814,16 @@ async fn task_finished_in_working_buffers_in_step_inbox_without_releasing_active
         assert!(
             prompt.contains("task-009") && prompt.contains("completed"),
             "staged request must carry the background task notice, got: {}",
+            prompt
+        );
+        assert!(
+            prompt.contains("description=Check deployment logs"),
+            "staged request must carry the task description, got: {}",
+            prompt
+        );
+        assert!(
+            prompt.contains("log: deploy step 7 ok"),
+            "staged request must carry the bounded log tail, got: {}",
             prompt
         );
         assert!(
