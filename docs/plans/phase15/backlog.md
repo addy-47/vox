@@ -79,6 +79,8 @@ Migrated unclosed from `docs/plans/phase14/backlog.md`. Phase 14 §6 (remote-con
 - **Post-fix residuals (fix-verification minors)**: dispatch reads `interaction_mode` twice on enabled=true path (narrow TOCTOU; one snapshot read removes it); runtime switch to Passive sends SetOperationalMode but never spawns `start_audio_engine` (idle-unloaded engine waits for another trigger); poisoned-settings defaults differ by site (`unwrap_or(true)` speech/ptt vs `false` dispatch). None block.
 - **Closing-session timer rearm**: lagging partials during Thinking rearm idle timer (ignores `closing`), deferring idle-unload to standby path. Cosmetic/resource delay only.
 - **Sync finalize router stall**: `StopWindowValidation`+`recv_timeout(500ms)` (`dictation/ptt.rs`) blocks router ≤500ms per finalize — accepted per dictation-spec SSOT (RULE-DICT-04A.3 bans `try_lock`, not the sync channel); revisit only if cancel/takeover latency complaints arise.
+- **AEC early-utterance convergence leak (2026-12-27, Batch H0 residual)**: ~1.3 s convergence window leaks at ~5 dB ERLE in the pipeline rig; did not reach VAD onset in the barge-in rig after the pairing-race fix (`9f26e6b77`). If flakiness appears, next causal layer is AEC-output gating during `Speaking` — not a threshold tweak.
+- **AEC `delay_median_ms` never populated**: sonora statistics never fill it, so the 50-frame delay adaptation in `process_frame` (`aec.rs`) is inert; the pinned 120 ms default carried all rigs. Wire the estimator statistic or delete the dead adaptation.
 
 ## 11. Observability, Structured Logging & IPC Envelope Alignment
 

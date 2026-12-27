@@ -164,21 +164,27 @@ Depends on: Batch F. Plan §16.
 
 Depends on: Batch G. Detail: loop plan §17.
 
-- [ ] Backend RCA: discriminate hypotheses H1–H5 with probe evidence;
+- [x] Backend RCA: discriminate hypotheses H1–H5 with probe evidence;
       production fix at the proven layer only (no test edits, no threshold
-      bandaid without traced cause).
-- [ ] Backend gate: `lint-arch.sh` + desktop/Android clippy + vox-core lib
+      bandaid without traced cause). Root cause: render/capture pairing race
+      (`9f26e6b77`, `aec.rs` only).
+- [x] Backend gate: `lint-arch.sh` + desktop/Android clippy + vox-core lib
       units; commit `fix(audio): stop residual echo from barging in during playback`.
-- [ ] Test relay: `audio_capture_aec_test` whole-binary once (echo-only,
-      double-talk, bypass seams all green unchanged).
-- [ ] `./scripts/verify-targets.sh` exit 0 once.
+- [x] Test relay: `audio_capture_aec_test` whole-binary once (echo-only,
+      double-talk, bypass seams all green unchanged). 7/7 PASS.
+- [x] `./scripts/verify-targets.sh` exit 0 once. RELAY PASS, zero edits.
 
-## Batch H (locked, detail at start) — T3-03 disk artifacts
+## Batch H (detail: loop §18) — T3-03 disk artifacts
 
-- [ ] Backend: drop `session_artifacts` + `ArtifactReady` (ZBC, user-confirmed
-      2026-12-27); disk scan + contained `read_artifact`; TTS link stripping.
-- [ ] Frontend: `Markdown.tsx` interception, artifact service/timeline update.
-- [ ] Test relay + SG3.
+- [ ] H1 Backend: drop `session_artifacts` + `ArtifactReady` (ZBC, user-confirmed
+      2026-12-27); disk scan + contained `read_artifact(sessionId, filename)`;
+      timeline rewire (incl. `sessions.rs:437` query); TTS link stripping
+      (RULE-HARN-20). Gate: lint + dual-target clippy + lib units.
+- [ ] H2 Frontend: `Markdown.tsx` interception → `ArtifactViewerPanel`;
+      artifact service/timeline/store updates. Gate: build + lint:arch.
+- [ ] H3 Test relay: persistence boundary, traversal/symlink seam, TTS-strip
+      seam, remote_security, DOM tests. Gate: verify-targets + frontend
+      suite. SG3.
 
 ## Batch I (locked, detail at start) — T3-04 wakeups + UI polish
 

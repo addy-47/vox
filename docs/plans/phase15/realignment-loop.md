@@ -725,3 +725,83 @@ own layer (CSG-03); a threshold tweak without traced cause is a stop-and-report.
 Batch H = T3-03, Batch I = T3-04 per §5 Layer 3; Layers 4–5 unchanged.
 Version bump stays in Layer 5 after SG5.
 
+### 17.7 Batch H0 evidence (2026-12-27, complete)
+
+Root cause proven: render/capture pairing race — silence fed to APM whenever
+the render queue held <160 samples shifted every later render frame 10 ms
+against capture; delay estimator relearned; post-pause echo leaked at −4 dB
+ERLE for ~1 s and barged in. Fix `9f26e6b77` (`aec.rs` only): bounded 10 ms
+wait for the paired frame before silence fallback + underrun counting.
+Hypotheses H1/H3/H5 rejected, H2 refined-confirmed, H4 partial-not-root
+(AGC experiments reverted). Independent relay PASS: `audio_capture_aec_test`
+7/7 unchanged + `verify-targets.sh` exit 0, zero edits, model hashes intact.
+Residuals to backlog §10: early-utterance convergence leak (~1.3 s),
+inert `delay_median_ms` adaptation.
+
+---
+
+## 18. Batch H Detail — T3-03 Disk-Only Artifacts (H1 Backend → H2 Frontend → H3 Test)
+
+Specs are already amended (SSOT, no spec work): `storage-spec.md:158-162`
+(RULE-STORAGE-14), `ipc-spec.md:107-108,239`, `db-spec.md:105`,
+`harness-spec.md` RULE-HARN-20 + `:140`.
+
+### 18.1 Target end-state
+
+- No `session_artifacts` table, no `ArtifactReady` event (ZBC; user-confirmed
+  2026-12-27). `*.md` files under `brain/artifacts/<session_id>/` are the sole
+  source of truth.
+- `list_session_artifacts(sessionId)` scans the directory (newest first,
+  title from first `# H1`, fallback filename stem).
+- `read_artifact(sessionId, filename)` canonicalizes dir + target and rejects
+  escapes (traversal, symlink out of the session dir). Wire signature changes
+  from `artifact_id` to `(sessionId, filename)` per `ipc-spec.md:107`.
+- `get_session_timeline` keeps its `artifacts` field, fed by the same scan.
+- Soft delete preserves the directory; hard delete purges it (existing
+  `sessions.rs` purge via `brain_artifacts_dir` stays).
+- TTS funnel strips Markdown link targets and raw local paths/URLs before
+  synthesis (RULE-HARN-20): `[Title](/home/.../x.md)` speaks as `Title`.
+
+### 18.2 Traced anchors (orchestrator, HEAD `9f26e6b77`)
+
+22 files reference the DB-backed surface. Production blast radius:
+`persistence/{schema.rs:232,245, artifacts.rs, mod.rs, sessions.rs:437}`
+(note: `sessions.rs:437` queries `session_artifacts` — must be reworked when
+the table drops); `commands/{persistence.rs:208,232, pipeline.rs, gateway.rs}`;
+`core/{events.rs:428,446,529,544, control.rs}` (DTOs `SessionArtifactSummary`/
+`ArtifactDocument` carry DB-only fields — `artifact_id`, `turn_id`, `call_id`,
+`version` — with no disk equivalent; prune or derive atomically with frontend
+consumers, Backend decides and reports); shell `ipc/persistence.rs`, `lib.rs`;
+remote `guard.rs`/`routing.rs` references (command names unchanged).
+Frontend: `artifactService.ts`, `eventsService.ts`, `pipelineService.ts`,
+`ActivityTimeline.tsx`, `VoiceSessionContext.tsx`, `activityTimelineStore.ts`,
+`shared/ui/Markdown.tsx` (`:285` link renderer). TTS funnel:
+`services/tts/actor.rs` entry (single-source strip before provider dispatch).
+
+### 18.3 Sequencing (strict, collision-free)
+
+1. **H1 Backend** (`crates/vox-core/src/**` + `app/src-tauri/src/**`):
+   schema/DAL/event/DTO deletion, disk scan + contained read, timeline
+   rewire, shell wrapper signature, TTS strip. Gate: lint + desktop/Android
+   lib+bins clippy + vox-core lib units. Commit
+   `refactor(artifacts): serve session artifacts from disk only`.
+2. **H2 Frontend** (`app/src/**`): `artifactService` signature, timeline/store
+   `artifact_ready` removal, `Markdown.tsx` local-link interception →
+   `ArtifactViewerPanel` (external `http(s)` keeps `target="_blank"`). Gate:
+   `pnpm build && lint:arch`. Commit
+   `feat(artifacts): open disk artifact links in viewer panel`.
+3. **H3 Test relay:** `database_persistence_boundary_test` (table gone; hard
+   purge / soft preserve), traversal + symlink-escape seam, TTS-strip unit
+   seam, `remote_security`, `HomeArtifactSplit.dom.test.tsx`,
+   `useSessionHydrationTimeline`. Gate: `verify-targets.sh` + frontend suite.
+   **SG3.**
+
+### 18.4 Risks
+
+- DTO field pruning fans out to frontend types — H1/H2 must land as a matched
+  pair; intermediate frontend red is expected, never papered over.
+- Timeline hydration (`VoiceSessionContext`, hydration test) consumes
+  `artifacts` — disk-scan ordering must stay newest-first per spec.
+- Windows path canonicalization (`\\?\` prefixes) — containment compare must
+  normalize; Linux-verified here, Windows compile-only.
+
