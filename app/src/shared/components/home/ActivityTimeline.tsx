@@ -37,6 +37,10 @@ function stringArg(args: unknown, key: string): string | undefined {
  * one (old persisted calls) fall back to the truncated command, then the name.
  */
 function callLabel(call: TimelineCall): string {
+  if (call.toolName === "load_skill") {
+    const skillName = stringArg(call.args, "name");
+    return skillName ? `load_skill: ${skillName}` : call.toolName;
+  }
   if (call.toolName !== "bash") return call.toolName;
   const description = call.description?.trim();
   if (description) return description;

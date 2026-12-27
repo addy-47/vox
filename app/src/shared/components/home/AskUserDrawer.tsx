@@ -48,6 +48,7 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
 
   const [selected, setSelected] = useState<Record<number, string[]>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const questions = pendingQuestion.questions;
   const activeQuestion: QuestionItem | undefined =
@@ -68,7 +69,11 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
   };
 
   const submit = async (skipped: boolean) => {
-    if (activeSessionId === null) return;
+    if (submitting) return;
+    if (activeSessionId === null) {
+      setSubmitError(ASK_USER_COPY.submitFailed);
+      return;
+    }
     const answers: UserQuestionAnswer[] = skipped
       ? []
       : questions.map((question, index) => ({
@@ -79,6 +84,7 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
           customText: (voiceDrafts[index] ?? "").trim() || undefined,
         }));
     try {
+      setSubmitting(true);
       setSubmitError(null);
       await submitUserAnswer(
         activeSessionId,
@@ -90,6 +96,8 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
     } catch (e) {
       console.warn("[AskUserDrawer] Failed to submit answer:", e);
       setSubmitError(ASK_USER_COPY.submitFailed);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -116,15 +124,17 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
           )}
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void submit(true)}
-            className="rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--foreground-muted))] transition-colors hover:bg-[rgba(var(--foreground),0.06)] hover:text-[rgb(var(--foreground))]"
+            className="rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--foreground-muted))] transition-colors hover:bg-[rgba(var(--foreground),0.06)] hover:text-[rgb(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {ASK_USER_COPY.skip}
           </button>
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void submit(false)}
-            className="rounded-lg bg-[rgba(var(--accent),0.16)] px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.26)]"
+            className="rounded-lg bg-[rgba(var(--accent),0.16)] px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.26)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {ASK_USER_COPY.submit}
           </button>
