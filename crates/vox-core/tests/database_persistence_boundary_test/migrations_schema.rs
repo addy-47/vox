@@ -375,34 +375,81 @@ async fn schema_v18_persists_step_tokens_strikes_compaction_and_tool_spillover_m
     .expect("test timed out");
 }
 
-/// PURPOSE:  Catch broken Schema v20 migrations, missing session_tasks columns, or invalid task status writes in Turso DB.
-/// SCENARIO: Run `run_migrations` to v20; insert a 'running' task in `session_tasks`, transition it to 'completed' (exit_code = 0, duration_ms = 4200), and attempt to insert an invalid status 'unknown_state'.
-/// ASSERTS:  `SCHEMA_VERSION == 20`; queried task record matches all persisted fields (task_id, session_id, tool_call_id, command, status = "completed", exit_code = Some(0), log_path, duration_ms = Some(4200)); inserting 'unknown_state' fails with a SQLite CHECK constraint error.
+/// PURPOSE:  Catch broken Schema v21 migrations, a surviving DB-backed artifact table, missing session_tasks columns, or invalid task status writes in Turso DB.
+/// SCENARIO: Run `run_migrations` to v21; insert a 'running' task in `session_tasks`, transition it to 'completed' (exit_code = 0, duration_ms = 4200), and attempt to insert an invalid status 'unknown_state'.
+/// ASSERTS:  `SCHEMA_VERSION == 21` and `PRAGMA user_version` is 21; no `session_artifacts` table exists on a fresh database, and a pre-existing table at `user_version` 20 is dropped by the migration (disk-only contract, RULE-STORAGE-14); queried task record matches all persisted fields (task_id, session_id, tool_call_id, command, status = "completed", exit_code = Some(0), log_path, duration_ms = Some(4200)); inserting 'unknown_state' fails with a SQLite CHECK constraint error.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   In `persistence/schema.rs`, omit the `CHECK (status IN ('running', 'completed', 'failed', 'killed'))` constraint from `session_tasks`.
+/// MUTANT:   In `persistence/schema.rs`, omit the `DROP TABLE IF EXISTS session_artifacts;` statement so the table count stays 1; or omit the `CHECK (status IN ('running', 'completed', 'failed', 'killed'))` constraint from `session_tasks`.
 #[tokio::test]
-async fn schema_v20_persists_session_tasks_lifecycle_and_enforces_status_check_constraint() {
+async fn schema_v21_drops_session_artifacts_table_and_persists_session_tasks_lifecycle() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let dir = tempdir().expect("Failed to create tempdir");
-        let db_path = dir.path().join("test_schema_v20.db");
+        let db_path = dir.path().join("test_schema_v21.db");
         let db = VoxDb::open(&db_path).await.expect("open db");
         let conn = db.connect().expect("connect db");
 
         run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
 
-        // 1. Assert schema version is 20
+        // 1. Assert schema version is 21 and the DB artifact table is gone.
         assert_eq!(
-            SCHEMA_VERSION, 20,
-            "SCHEMA_VERSION constant must be 20 after v20 migration"
+            SCHEMA_VERSION, 21,
+            "SCHEMA_VERSION constant must be 21 after v21 migration"
         );
 
-        let mut rows = conn
-            .query("PRAGMA user_version;", ())
+        let user_version: i64 = {
+            let mut rows = conn
+                .query("PRAGMA user_version;", ())
+                .await
+                .expect("query user_version");
+            rows.next().await.unwrap().unwrap().get(0).unwrap()
+        };
+        assert_eq!(user_version, 21, "PRAGMA user_version must be 21");
+
+        // Block-scoped so each read snapshot drops before the next write (Turso locking).
+        let tbl_count: i64 = {
+            let mut tbl_rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_artifacts';",
+                    (),
+                )
+                .await
+                .expect("query session_artifacts table count");
+            tbl_rows.next().await.unwrap().unwrap().get(0).unwrap()
+        };
+        assert_eq!(
+            tbl_count, 0,
+            "session_artifacts table must be dropped in v21 (disk-only artifacts)"
+        );
+
+        // A pre-v21 database carrying the table must lose it on migration.
+        conn.execute(
+            "CREATE TABLE session_artifacts (artifact_id TEXT PRIMARY KEY);",
+            (),
+        )
+        .await
+        .expect("seed legacy session_artifacts table");
+        conn.execute("PRAGMA user_version = 20;", ())
             .await
-            .expect("query user_version");
-        let user_version: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
-        assert_eq!(user_version, 20, "PRAGMA user_version must be 20");
+            .expect("rewind user_version to 20");
+        run_migrations(&conn, &common::paths::resolve_env_paths())
+            .await
+            .expect("run v21 migration over legacy table");
+
+        let tbl_count: i64 = {
+            let mut tbl_rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_artifacts';",
+                    (),
+                )
+                .await
+                .expect("query legacy table count after migration");
+            tbl_rows.next().await.unwrap().unwrap().get(0).unwrap()
+        };
+        assert_eq!(
+            tbl_count, 0,
+            "v21 migration must DROP a pre-existing session_artifacts table"
+        );
 
         // Seed a valid session for foreign key constraint
         let session_id = 91901i64;

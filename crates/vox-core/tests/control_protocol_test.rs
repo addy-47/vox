@@ -749,11 +749,28 @@ async fn shutdown_command_replies_ok_and_socket_unlinked_after_shutdown() {
 ///           and the on-disk settings file is byte-identical after
 ///           boot+shutdown.
 /// CLASS:    contract
-/// REQUIRES: none
+/// REQUIRES: a non-GNOME session. On GNOME Wayland production intentionally
+///           skips in-process driver registration once the media-keys sync
+///           succeeds (`dictation/hotkey.rs`), so the mock-driver exit cannot
+///           be observed there; that skip is already logged production behavior.
 /// MUTANT:   After applying the override in boot, call
 ///           `settings.save(paths)` (persisting the ephemeral arm).
 #[tokio::test]
 async fn boot_override_arms_dictation_without_mutating_settings_file() {
+    let gnome_wayland =
+        common::env_guard::display_server() == common::env_guard::DisplayServer::Wayland
+            && common::env_guard::gnome_session_available().is_ok();
+    if common::env_guard::skip_if_unavailable(match gnome_wayland {
+        true => Err(
+            "GNOME Wayland session: media-keys owns the shortcut, so in-process \
+             hotkey-driver registration is intentionally skipped"
+                .to_string(),
+        ),
+        false => Ok(()),
+    }) {
+        return;
+    }
+
     let (_dir, paths) = temp_paths();
     seed_settings_dictation_disabled(&paths);
     let settings_before = std::fs::read(&paths.settings).expect("seeded settings file must exist");

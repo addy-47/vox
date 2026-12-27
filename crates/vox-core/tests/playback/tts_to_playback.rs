@@ -12,7 +12,7 @@
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     time::Duration,
 };
@@ -386,4 +386,133 @@ async fn short_utterance_needs_a_flush_to_arm_the_pre_roll() {
     })
     .await
     .expect("test_tts_to_playback_short_utterance_flush timed out");
+}
+
+/// PURPOSE:  Catch the TTS worker speaking raw Markdown link targets and local paths aloud; the single-source strip must run before any provider sees the text (RULE-HARN-20).
+/// SCENARIO: A `Generate` command carries a Markdown link to a local `.md` file plus a bare local path.
+/// ASSERTS:  The text handed to the provider is exactly the stripped prose: link title only, bare path removed.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   In `services/tts/actor.rs`, delete the `let text = strip_link_targets_and_paths(&text);` line — the captured-text assertion would fail.
+#[tokio::test]
+async fn tts_worker_strips_link_targets_and_paths_before_the_provider_sees_the_text() {
+    let test_timeout = Duration::from_secs(30);
+    tokio::time::timeout(test_timeout, async {
+        let turn_id = 303u32;
+
+        // Capturing provider: records the exact text the worker hands to synthesis.
+        // The entry seam is the real `spawn_tts_worker`; only the model is faked.
+        struct TextCapturingProvider {
+            captured: Arc<Mutex<String>>,
+        }
+
+        impl TtsProvider for TextCapturingProvider {
+            fn caps() -> ProviderCaps {
+                SupertonicEngine::caps()
+            }
+
+            fn synthesize_chunk(
+                &self,
+                text: &str,
+                ctx: &SynthesisContext<'_>,
+            ) -> anyhow::Result<()> {
+                *self.captured.lock().expect("capture lock") = text.to_string();
+                ctx.playback.ingest_synthesis_chunk(&[0.05f32; 64]);
+                Ok(())
+            }
+
+            fn health_check(&self) -> bool {
+                true
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(String::new()));
+        let provider = Box::new(TextCapturingProvider {
+            captured: Arc::clone(&captured),
+        }) as Box<dyn TtsProvider>;
+
+        let rb = ringbuf::HeapRb::<f32>::new(vox_core::services::audio::PLAYBACK_BUFFER_SAMPLES);
+        let (producer, _consumer) = ringbuf::traits::Split::split(rb);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let discard_request = Arc::new(AtomicBool::new(false));
+        let turn_armed = Arc::new(AtomicBool::new(false));
+        let current_turn_id = Arc::new(AtomicU32::new(turn_id));
+        let pending_jobs = Arc::new(AtomicU32::new(1));
+        let (event_tx, _event_rx) = mpsc::channel::<VoxEvent>();
+
+        let playback_handles = vox_core::services::audio::playback::PlaybackEngineHandles {
+            cancel_flag: Arc::clone(&cancel_flag),
+            state_atomic: Arc::new(AtomicU32::new(0)),
+            current_turn_id: Arc::clone(&current_turn_id),
+            pending_synthesis_jobs: Arc::clone(&pending_jobs),
+            sink_occupied: Arc::new(AtomicBool::new(false)),
+            event_tx: event_tx.clone(),
+            is_playback_muted: Arc::new(AtomicBool::new(false)),
+            turn_metrics: None,
+        };
+
+        let playback_engine = Arc::new(vox_core::services::audio::PlaybackEngine::from_parts(
+            producer,
+            playback_handles,
+            discard_request,
+            Arc::clone(&turn_armed),
+            None,
+            common::harness::test_runtime_handle(),
+        ));
+
+        let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
+        let worker_handles = TtsWorkerHandles {
+            playback: Arc::clone(&playback_engine),
+            event_tx: event_tx.clone(),
+            cancel_flag: Arc::clone(&cancel_flag),
+            engine_shutdown: Arc::new(AtomicBool::new(false)),
+            pending_synthesis_jobs: Some(Arc::clone(&pending_jobs)),
+            telemetry_rtf: None,
+            turn_metrics: None,
+        };
+
+        let worker_handle = std::thread::Builder::new()
+            .name("test-tts-worker-strip".into())
+            .spawn(move || {
+                spawn_tts_worker(tts_rx, provider, worker_handles);
+            })
+            .expect("spawn test-tts-worker-strip");
+
+        tts_tx
+            .send(TtsCommand::Generate {
+                turn_id,
+                text: "See [the report](/home/addy/notes/x.md) today. Read /home/addy/.vox/brain/x.md, then reply."
+                    .to_string(),
+            })
+            .expect("Failed to send Generate to TTS worker");
+
+        let poll_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < poll_deadline {
+            if pending_jobs.load(Ordering::Relaxed) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            pending_jobs.load(Ordering::Relaxed),
+            0,
+            "spawn_tts_worker must decrement pending_synthesis_jobs to 0"
+        );
+
+        let seen = captured.lock().expect("capture lock").clone();
+        assert_eq!(
+            seen, "See the report today. Read , then reply.",
+            "the provider must receive stripped prose only (RULE-HARN-20)"
+        );
+
+        let _ = tts_tx.send(TtsCommand::Shutdown);
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(move || worker_handle.join()),
+        )
+        .await
+        .expect("TTS worker thread join timed out");
+    })
+    .await
+    .expect("tts_worker_strips_link_targets_and_paths_before_the_provider_sees_the_text timed out");
 }

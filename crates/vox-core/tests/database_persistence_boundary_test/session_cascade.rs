@@ -502,21 +502,22 @@ async fn session_deletion_and_startup_sweep_purge_tier4_tool_output_cache_direct
 // Section 13: Domain 5 — Background Tasks & Session Tasks Lifecycle Persistence
 // ============================================================================
 
-/// PURPOSE:  Catch zero-turn cleanup deleting artifact-only sessions (cascading their rows and orphaning Brain files) or an artifact insert that skips its session parent.
-/// SCENARIO: An old session with one artifact and no turns runs through `cleanup_zero_turn_sessions`; a second artifact targets a session id that does not exist.
-/// ASSERTS:  The artifact-only session and its artifact row survive cleanup; the missing session is created by `insert_artifact` and the artifact is stored.
+/// PURPOSE:  Catch zero-turn cleanup deleting artifact-only sessions, which would orphan the brain files that are now their only content (RULE-STORAGE-14).
+/// SCENARIO: An old session with a `.md` file under `brain/artifacts/<id>/` and no turns, plus an equally old control session with no turns and no files, runs through `cleanup_zero_turn_sessions`.
+/// ASSERTS:  The artifact-only session row and its `.md` file survive cleanup and the file still lists from disk; the control session row is deleted.
 /// CLASS:    regression
 /// REQUIRES: none
-/// MUTANT:   (Wiring) drop the `session_artifacts` exclusion from the cleanup SQL; (Behavioral) remove `ensure_session_exists` from `insert_artifact`.
+/// MUTANT:   In `persistence/sessions.rs`, replace `if super::artifacts::session_has_artifacts(paths, session_id) {` with `if false {` — the survival assertion would fail.
 #[tokio::test]
-async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session() {
+async fn artifact_only_sessions_survive_zero_turn_cleanup_on_disk() {
     tokio::time::timeout(Duration::from_secs(15), async {
+        let _paths = TempPathsGuard::new();
         let dir = tempdir().expect("Failed to create tempdir");
         let db = VoxDb::open(dir.path().join("test_artifact_guard.db"))
             .await
             .expect("open db");
         let conn = db.connect().expect("connect db");
-        run_migrations(&conn, &common::paths::resolve_env_paths()).await.expect("run migrations");
+        run_migrations(&conn, &_paths.paths()).await.expect("run migrations");
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -531,45 +532,22 @@ async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_t
         .await
         .expect("seed artifact-only session");
 
-        let kept = SessionArtifactSummary {
-            artifact_id: "artifact-keep".to_string(),
-            session_id: artifact_only_session,
-            turn_id: 1,
-            call_id: None,
-            title: "Keep".to_string(),
-            kind: "report".to_string(),
-            filename: "artifact-keep.md".to_string(),
-            version: 1,
-            byte_size: 10,
-            created_at: old,
-            updated_at: old,
-        };
-        insert_artifact(&conn, &kept).await.expect("insert artifact");
+        let artifact_dir = _paths.paths().brain_artifacts_dir(artifact_only_session);
+        std::fs::create_dir_all(&artifact_dir).expect("create artifact dir");
+        std::fs::write(artifact_dir.join("keep.md"), "# Keep\nbody")
+            .expect("write artifact file");
 
-        let orphan_session = 93_002i64;
-        let orphan = SessionArtifactSummary {
-            artifact_id: "artifact-orphan".to_string(),
-            session_id: orphan_session,
-            ..kept.clone()
-        };
-        insert_artifact(&conn, &orphan)
-            .await
-            .expect("insert_artifact must ensure the session parent");
+        let control_session = 93_003i64;
+        conn.execute(
+            "INSERT INTO sessions (id, created_at, updated_at, project_id) VALUES (?, ?, ?, 'default');",
+            (control_session, old, old),
+        )
+        .await
+        .expect("seed control session");
 
-        let mut rows = conn
-            .query("SELECT COUNT(*) FROM sessions WHERE id = ?;", (orphan_session,))
+        cleanup_zero_turn_sessions(&conn, &_paths.paths())
             .await
-            .expect("query orphan session");
-        let orphan_rows: i64 = rows
-            .next()
-            .await
-            .expect("read orphan row")
-            .expect("orphan count row")
-            .get(0)
-            .expect("orphan count");
-        assert_eq!(orphan_rows, 1, "insert_artifact must create its session row");
-
-        cleanup_zero_turn_sessions(&conn).await.expect("cleanup");
+            .expect("cleanup");
 
         let mut rows = conn
             .query("SELECT COUNT(*) FROM sessions WHERE id = ?;", (artifact_only_session,))
@@ -588,20 +566,30 @@ async fn artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_t
         );
 
         let mut rows = conn
-            .query(
-                "SELECT COUNT(*) FROM session_artifacts WHERE artifact_id = ?;",
-                ("artifact-keep",),
-            )
+            .query("SELECT COUNT(*) FROM sessions WHERE id = ?;", (control_session,))
             .await
-            .expect("query surviving artifact");
-        let artifacts: i64 = rows
+            .expect("query control session");
+        let control_rows: i64 = rows
             .next()
             .await
-            .expect("read artifact row")
-            .expect("artifact count row")
+            .expect("read control row")
+            .expect("control count row")
             .get(0)
-            .expect("artifact count");
-        assert_eq!(artifacts, 1, "the artifact row must not cascade away");
+            .expect("control count");
+        assert_eq!(
+            control_rows, 0,
+            "an old zero-turn session without artifacts must still be cleaned up"
+        );
+
+        assert!(
+            artifact_dir.join("keep.md").exists(),
+            "the artifact file must survive cleanup on disk"
+        );
+        let listed = list_session_artifacts(&_paths.paths(), artifact_only_session)
+            .expect("list disk artifacts");
+        assert_eq!(listed.len(), 1, "exactly one disk artifact must list");
+        assert_eq!(listed[0].filename, "keep.md");
+        assert_eq!(listed[0].title, "Keep");
     })
     .await
     .expect("test timed out");

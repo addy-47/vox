@@ -11,6 +11,8 @@
 mod common;
 #[path = "database_persistence_boundary_test/compaction_tasks.rs"]
 mod compaction_tasks;
+#[path = "database_persistence_boundary_test/disk_artifacts.rs"]
+mod disk_artifacts;
 #[path = "database_persistence_boundary_test/migrations_schema.rs"]
 mod migrations_schema;
 #[path = "database_persistence_boundary_test/session_cascade.rs"]
@@ -31,12 +33,11 @@ use std::{
 use common::paths::TempPathsGuard;
 use tempfile::tempdir;
 use vox_core::{
-    core::events::SessionArtifactSummary,
     persistence::{
+        artifacts::{list_session_artifacts, read_session_artifact, ArtifactReadError},
         compactions::record_compaction_start,
         decode_f32_blob, encode_f32_blob,
         facts::{insert_observation, insert_vector, ObservationRecord},
-        insert_artifact,
         notifications::{create_notification, NewNotification, Severity},
         paired_devices::{
             delete_paired_device, get_paired_device, insert_paired_device, list_paired_devices,

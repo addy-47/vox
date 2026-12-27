@@ -4238,7 +4238,7 @@
         "binary": "harness_loop_test",
         "filter": "test_d6_09_realtime_actor_executes_tools_emits_activity_and_hides_ask_user"
       },
-      "expected": "No CallStarted/CallFinished/ArtifactReady reaches the UI, so the activity waits time out."
+      "expected": "No CallStarted/CallFinished reaches the UI, so the activity waits time out."
     },
     {
       "id": "D6-M11",
@@ -4292,25 +4292,73 @@
       "id": "D6-M16",
       "name": "Delete artifact-only sessions in zero-turn cleanup",
       "file": "src/persistence/sessions.rs",
-      "target": "             WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)\n               AND id NOT IN (SELECT DISTINCT session_id FROM session_artifacts)",
-      "replacement": "             WHERE id NOT IN (SELECT DISTINCT session_id FROM turns)",
+      "target": "        if super::artifacts::session_has_artifacts(paths, session_id) {",
+      "replacement": "        if false {",
       "test": {
         "binary": "database_persistence_boundary_test",
-        "filter": "artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session"
+        "filter": "artifact_only_sessions_survive_zero_turn_cleanup_on_disk"
       },
       "expected": "The artifact-only session is deleted, so the survival assertion fails."
     },
     {
       "id": "D6-M17",
-      "name": "Skip the session self-heal in insert_artifact",
-      "file": "src/persistence/artifacts.rs",
-      "target": "    ensure_session_exists(conn, artifact.session_id).await?;",
-      "replacement": "    let _ = artifact.session_id;",
+      "name": "Stop hard delete from purging disk artifacts",
+      "file": "src/persistence/sessions.rs",
+      "target": "    if hard {\n        let brain_dir = paths.brain_artifacts_dir(session_id);",
+      "replacement": "    if false {\n        let brain_dir = paths.brain_artifacts_dir(session_id);",
       "test": {
         "binary": "database_persistence_boundary_test",
-        "filter": "artifact_only_sessions_survive_zero_turn_cleanup_and_artifacts_ensure_their_session"
+        "filter": "hard_delete_purges_disk_artifacts_soft_delete_preserves_them"
       },
-      "expected": "The session row is never created (or the FK rejects the insert), so the artifact insert assertion fails."
+      "expected": "The hard-deleted session's brain/artifacts directory survives, so the purge assertion fails."
+    },
+    {
+      "id": "H3-M1",
+      "name": "Serve a symlink-escaped artifact in read_session_artifact",
+      "file": "src/persistence/artifacts.rs",
+      "target": "    if canonical_target.parent() != Some(canonical_dir.as_path()) || !canonical_target.is_file()\n    {",
+      "replacement": "    if !canonical_target.is_file()\n    {",
+      "test": {
+        "binary": "remote_security_test",
+        "filter": "read_artifact_rejects_traversal_absolute_and_symlink_escapes"
+      },
+      "expected": "The escaping symlink is served instead of refused, so the InvalidArgument assertion fails."
+    },
+    {
+      "id": "H3-M2",
+      "name": "Drop disk artifacts from get_session_timeline",
+      "file": "src/commands/pipeline.rs",
+      "target": "    let artifacts =\n        list_disk_artifacts(&state.paths, session_id).map_err(|e| VoxIpcError::Internal(e.to_string()))?;",
+      "replacement": "    let artifacts = Vec::new();",
+      "test": {
+        "binary": "remote_security_test",
+        "filter": "session_timeline_artifacts_come_from_the_disk_scan"
+      },
+      "expected": "The timeline carries no artifacts, so the disk-scan equality assertion fails."
+    },
+    {
+      "id": "H3-M3",
+      "name": "Skip the RULE-HARN-20 strip in the TTS worker",
+      "file": "src/services/tts/actor.rs",
+      "target": "                let text = strip_link_targets_and_paths(&text);",
+      "replacement": "                let text = text;",
+      "test": {
+        "binary": "playback_test",
+        "filter": "tts_worker_strips_link_targets_and_paths_before_the_provider_sees_the_text"
+      },
+      "expected": "The provider receives the raw Markdown link target and local path, so the captured-text assertion fails."
+    },
+    {
+      "id": "H3-M4",
+      "name": "Keep the session_artifacts table in v21 migrations",
+      "file": "src/persistence/schema.rs",
+      "target": "    \"DROP TABLE IF EXISTS session_artifacts;\",",
+      "replacement": "    \"SELECT 1;\",",
+      "test": {
+        "binary": "database_persistence_boundary_test",
+        "filter": "schema_v21_drops_session_artifacts_table_and_persists_session_tasks_lifecycle"
+      },
+      "expected": "A pre-existing session_artifacts table at user_version 20 survives the migration, so the table-absence assertion fails."
     }
   ]
 }
