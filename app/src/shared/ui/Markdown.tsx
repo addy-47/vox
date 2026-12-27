@@ -1,6 +1,9 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, type MouseEvent } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { cn } from "@/shared/lib/utils";
+import { readArtifact } from "@/services/artifactService";
+import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
+import { useSessionStore } from "@/store/sessionStore";
 
 export type MarkdownVariant = "document" | "bubble" | "preview";
 
@@ -50,6 +53,103 @@ function normalizeMarkdownContent(raw: string, autoHeadings: boolean): string {
   }
 
   return text;
+}
+
+interface LocalArtifactRef {
+  sessionId: number;
+  filename: string;
+}
+
+/**
+ * Resolves a Markdown link target to a local disk artifact when the target
+ * ends in `brain/artifacts/<session_id>/<filename>.md` (absolute or relative
+ * path, any prefix depth), or is a bare `*.md` filename (session taken from
+ * the active session). External `http(s)`/`//`/scheme targets and all other
+ * targets return null. The backend re-checks containment on read.
+ */
+function resolveLocalArtifactHref(href: string | undefined): LocalArtifactRef | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  const isWindowsDrivePath = /^[a-zA-Z]:[\\/]/.test(trimmed);
+  if (
+    !isWindowsDrivePath &&
+    (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed))
+  ) {
+    return null;
+  }
+
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    decoded = trimmed;
+  }
+  const pathPart = decoded.split(/[?#]/)[0] ?? "";
+  const segments = pathPart
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment.length > 0 && segment !== ".");
+
+  const file = segments[segments.length - 1];
+  if (!file || !/\.md$/i.test(file)) return null;
+
+  if (segments.length >= 4) {
+    const brainSeg = segments[segments.length - 4];
+    const artifactsSeg = segments[segments.length - 3];
+    const sessionSeg = segments[segments.length - 2];
+    if (
+      brainSeg === "brain" &&
+      artifactsSeg === "artifacts" &&
+      sessionSeg !== undefined &&
+      /^\d+$/.test(sessionSeg)
+    ) {
+      return { sessionId: Number(sessionSeg), filename: file };
+    }
+  }
+
+  if (segments.length === 1) {
+    const sessionId = useSessionStore.getState().activeSessionId;
+    if (sessionId !== null && sessionId !== undefined) {
+      return { sessionId, filename: file };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Intercepts clicks on local artifact links: prevent navigation, load the
+ * document via `read_artifact`, and open it through the same
+ * `openArtifact` store path the timeline artifact links use. Non-local
+ * links fall through to the default anchor behavior.
+ */
+function handleArtifactLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string | undefined): void {
+  const ref = resolveLocalArtifactHref(href);
+  if (!ref) return;
+  event.preventDefault();
+  void readArtifact(ref.sessionId, ref.filename)
+    .then((document) => useSessionPanelUiStore.getState().openArtifact(document))
+    .catch((e: unknown) => {
+      console.warn("[Markdown] Failed to load artifact:", e);
+    });
+}
+
+/** Anchor renderer shared by all variants: local artifacts open in the viewer; everything else opens in a new tab. */
+function artifactAwareAnchor(className: string): Components["a"] {
+  return ({ children, href, ...props }) => {
+    const isLocal = resolveLocalArtifactHref(href) !== null;
+    return (
+      <a
+        href={href}
+        className={className}
+        {...props}
+        {...(isLocal ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+        onClick={(event) => handleArtifactLinkClick(event, href)}
+      >
+        {children}
+      </a>
+    );
+  };
 }
 
 export const Markdown = memo(
@@ -126,6 +226,7 @@ export const Markdown = memo(
               {children}
             </blockquote>
           ),
+          a: artifactAwareAnchor("text-[rgb(var(--accent))] underline hover:opacity-80 transition-opacity"),
         };
       }
 
@@ -187,6 +288,7 @@ export const Markdown = memo(
               {children}
             </strong>
           ),
+          a: artifactAwareAnchor("text-[rgb(var(--accent))] underline hover:opacity-80 transition-opacity"),
         };
       }
 
@@ -279,16 +381,7 @@ export const Markdown = memo(
             {children}
           </pre>
         ),
-        a: ({ children, ...props }) => (
-          <a
-            className="text-[rgb(var(--accent))] underline hover:opacity-80 transition-opacity"
-            target="_blank"
-            rel="noopener noreferrer"
-            {...props}
-          >
-            {children}
-          </a>
-        ),
+        a: artifactAwareAnchor("text-[rgb(var(--accent))] underline hover:opacity-80 transition-opacity"),
         hr: ({ ...props }) => (
           <hr className="my-4 border-[rgba(var(--border),0.15)]" {...props} />
         ),

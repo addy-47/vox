@@ -4,7 +4,6 @@ import { cn } from "@/shared/lib/utils";
 
 export interface ArtifactProps {
   title: string;
-  kind: string;
   onClick: () => void;
   className?: string;
 }
@@ -13,7 +12,7 @@ export interface ArtifactProps {
  * Compact clickable document link for a durable artifact. Opens the viewer via
  * `onClick`; the caller owns the `read_artifact` load and panel state.
  */
-export const Artifact = memo(({ title, kind, onClick, className }: ArtifactProps) => (
+export const Artifact = memo(({ title, onClick, className }: ArtifactProps) => (
   <button
     type="button"
     role="link"
@@ -24,12 +23,7 @@ export const Artifact = memo(({ title, kind, onClick, className }: ArtifactProps
     )}
   >
     <FileText size={13} aria-hidden className="shrink-0" />
-    <span className="min-w-0 truncate">
-      {`${title} · `}
-      <span className="rounded-full bg-[rgba(var(--accent),0.14)] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide">
-        {kind}
-      </span>
-    </span>
+    <span className="min-w-0 truncate">{title}</span>
   </button>
 ));
 

@@ -3,10 +3,11 @@ import type { ArtifactDocument, SessionArtifactSummary } from "./eventsService";
 
 /**
  * Loads a durable artifact with its full Markdown body on demand
- * (`read_artifact`, ipc/persistence.rs).
+ * (`read_artifact`, ipc/persistence.rs). `filename` is the bare `*.md`
+ * name inside `brain/artifacts/<sessionId>/`.
  */
-export function readArtifact(artifactId: string): Promise<ArtifactDocument> {
-  return invoke("read_artifact", { artifactId });
+export function readArtifact(sessionId: number, filename: string): Promise<ArtifactDocument> {
+  return invoke("read_artifact", { sessionId, filename });
 }
 
 /**

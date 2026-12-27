@@ -129,14 +129,14 @@ function mergeGroups(
   return merged;
 }
 
-/** Upserts artifact summaries by artifactId, newest metadata win. */
+/** Upserts artifact summaries by filename (unique within a session dir), newest metadata win. */
 function upsertArtifacts(
   current: SessionArtifactSummary[],
   incoming: SessionArtifactSummary[]
 ): SessionArtifactSummary[] {
-  const map = new Map(current.map((artifact) => [artifact.artifactId, artifact]));
+  const map = new Map(current.map((artifact) => [artifact.filename, artifact]));
   for (const artifact of incoming) {
-    map.set(artifact.artifactId, artifact);
+    map.set(artifact.filename, artifact);
   }
   return [...map.values()];
 }
@@ -225,9 +225,6 @@ export const useActivityTimelineStore = create<ActivityTimelineState>((set, get)
             voiceDraft: "",
             voiceDrafts: {},
           };
-
-        case "artifact_ready":
-          return { artifacts: upsertArtifacts(state.artifacts, [payload.artifact]) };
 
         default:
           return {};

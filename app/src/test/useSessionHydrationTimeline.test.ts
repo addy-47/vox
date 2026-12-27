@@ -33,14 +33,9 @@ import type {
  */
 
 const artifact: SessionArtifactSummary = {
-  artifactId: "artifact-1",
   sessionId: 42,
-  turnId: 1,
-  callId: "call-artifact",
   title: "D6 Report",
-  kind: "report",
-  filename: "artifact-1.md",
-  version: 1,
+  filename: "report.md",
   byteSize: 20,
   createdAt: 1,
   updatedAt: 2,

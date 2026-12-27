@@ -32,7 +32,7 @@ function CopyArtifactButton({ document }: { document: ArtifactDocument }) {
 
 /**
  * Right-hand artifact viewer for the desktop two-column split. Opens whenever
- * `activeArtifactId` is set and dismisses via the global overlay stack.
+ * an artifact document is loaded and dismisses via the global overlay stack.
  */
 export const ArtifactViewerPanel = memo(() => {
   const artifact = useSessionPanelUiStore((s) => s.activeArtifact);

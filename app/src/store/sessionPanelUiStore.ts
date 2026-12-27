@@ -3,8 +3,8 @@ import type { ArtifactDocument } from "@/services/eventsService";
 
 interface SessionPanelUiState {
   expandedProjectIds: string[];
-  /** Open artifact driving the two-column Home split; null closes the viewer. */
-  activeArtifactId: string | null;
+  /** Filename of the open artifact driving the two-column Home split; null closes the viewer. */
+  activeArtifactFilename: string | null;
   /** Cached artifact body for the open viewer, loaded via `readArtifact`. */
   activeArtifact: ArtifactDocument | null;
   toggleProjectExpanded: (projectId: string) => void;
@@ -19,7 +19,7 @@ interface SessionPanelUiState {
  */
 export const useSessionPanelUiStore = create<SessionPanelUiState>((set) => ({
   expandedProjectIds: [],
-  activeArtifactId: null,
+  activeArtifactFilename: null,
   activeArtifact: null,
   toggleProjectExpanded: (projectId) =>
     set((s) => ({
@@ -28,8 +28,8 @@ export const useSessionPanelUiStore = create<SessionPanelUiState>((set) => ({
         : [...s.expandedProjectIds, projectId],
     })),
   openArtifact: (document) =>
-    set({ activeArtifactId: document.summary.artifactId, activeArtifact: document }),
-  closeArtifact: () => set({ activeArtifactId: null, activeArtifact: null }),
+    set({ activeArtifactFilename: document.summary.filename, activeArtifact: document }),
+  closeArtifact: () => set({ activeArtifactFilename: null, activeArtifact: null }),
 }));
 
 /**

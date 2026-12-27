@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Home } from "@/pages/Home";
+import { Markdown } from "@/shared/ui/Markdown";
 import { ActivityTimeline } from "@/shared/components/home/ActivityTimeline";
 import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 import { useSessionPanelUiStore } from "@/store/sessionPanelUiStore";
@@ -39,29 +40,25 @@ vi.mock("@/services/artifactService", async (importOriginal) => {
  * PURPOSE:  Catch the artifact link not loading the document, the desktop layout
  *           refusing to split, Escape not dismissing the viewer, or the mobile
  *           fallback rendering outside a Drawer.
- * SCENARIO: An ArtifactReady call renders a link; the link is clicked; Home is then
- *           rendered at 1280px with the artifact open and Escape is pressed; finally
- *           Home renders at 800px with the same artifact open.
- * ASSERTS:  The click calls read_artifact and sets activeArtifactId; at >= 1024px the
- *           stage and ArtifactViewerPanel share a flex-row split; Escape clears the
+ * SCENARIO: A hydrated disk-scanned artifact renders a link; the link is clicked;
+ *           Home is then rendered at 1280px with the artifact open and Escape is
+ *           pressed; finally Home renders at 800px with the same artifact open.
+ * ASSERTS:  The click calls read_artifact(sessionId, filename) and sets
+ *           activeArtifactFilename; at >= 1024px the stage and
+ *           ArtifactViewerPanel share a flex-row split; Escape clears the
  *           active artifact through the overlay stack; at < 1024px the panel renders
  *           inside a role="dialog" Drawer.
  * CLASS:    contract
  * REQUIRES: none
  * MUTANT:   (Wiring) drop the readArtifact call in the artifact link handler;
- *           (Behavioral) use `activeArtifactId !== null` for the mobile branch too,
+ *           (Behavioral) use `activeArtifactFilename !== null` for the mobile branch too,
  *           so the desktop split renders at every width.
  */
 
 const artifactSummary: SessionArtifactSummary = {
-  artifactId: "artifact-1",
   sessionId: 42,
-  turnId: 1,
-  callId: "call-artifact",
   title: "D6 Report",
-  kind: "report",
-  filename: "artifact-1.md",
-  version: 1,
+  filename: "report.md",
   byteSize: 20,
   createdAt: 1,
   updatedAt: 2,
@@ -88,7 +85,7 @@ function renderHome(): void {
 
 function openArtifact(): void {
   useSessionPanelUiStore.setState({
-    activeArtifactId: artifactSummary.artifactId,
+    activeArtifactFilename: artifactSummary.filename,
     activeArtifact: artifactDocument,
   } as never);
 }
@@ -182,16 +179,14 @@ describe("Home artifact split", () => {
 
     const timeline = render(<ActivityTimeline />);
     act(() => {
-      useActivityTimelineStore.getState().applyToolActivity({
-        type: "artifact_ready",
-        turnId: 1,
-        callId: "call-artifact",
-        artifact: artifactSummary,
+      useActivityTimelineStore.getState().hydrateSession({
+        activities: [],
+        artifacts: [artifactSummary],
       });
     });
     await user.click(screen.getByRole("link", { name: /D6 Report/ }));
-    expect(readArtifact).toHaveBeenCalledWith("artifact-1");
-    expect(useSessionPanelUiStore.getState().activeArtifactId).toBe("artifact-1");
+    expect(readArtifact).toHaveBeenCalledWith(42, "report.md");
+    expect(useSessionPanelUiStore.getState().activeArtifactFilename).toBe("report.md");
     timeline.unmount();
 
     window.innerWidth = 1280;
@@ -205,7 +200,7 @@ describe("Home artifact split", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
       );
     });
-    expect(useSessionPanelUiStore.getState().activeArtifactId).toBeNull();
+    expect(useSessionPanelUiStore.getState().activeArtifactFilename).toBeNull();
     expect(screen.queryByTestId("artifact-viewer-panel")).toBeNull();
     cleanup();
 
@@ -213,7 +208,37 @@ describe("Home artifact split", () => {
     openArtifact();
     renderHome();
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("D6 Report")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("D6 Report")).toBeTruthy();
+  });
+
+  it("test_d6_19_markdown_local_artifact_links_open_viewer_external_links_stay_external", async () => {
+    const user = userEvent.setup();
+    useSessionStore.setState({ activeSessionId: 42 });
+    render(
+      <Markdown
+        content={
+          "[D6 Report](/home/user/.vox/brain/artifacts/42/report.md) " +
+          "[Bare](report.md) [External](https://example.com/report)"
+        }
+      />
+    );
+
+    const external = screen.getByRole("link", { name: "External" });
+    expect(external.getAttribute("target")).toBe("_blank");
+    expect(external.getAttribute("rel")).toContain("noopener");
+
+    await user.click(screen.getByRole("link", { name: "D6 Report" }));
+    await waitFor(() => {
+      expect(readArtifact).toHaveBeenCalledWith(42, "report.md");
+    });
+    expect(useSessionPanelUiStore.getState().activeArtifactFilename).toBe("report.md");
+
+    vi.mocked(readArtifact).mockClear();
+    await user.click(screen.getByRole("link", { name: "Bare" }));
+    await waitFor(() => {
+      expect(readArtifact).toHaveBeenCalledWith(42, "report.md");
+    });
+    useSessionStore.setState({ activeSessionId: null });
   });
 
   it("test_d6_17_committed_turn_keeps_groups_above_prose_and_backgrounded_log_expander", async () => {

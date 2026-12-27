@@ -174,14 +174,9 @@ export interface ActivityCallSummary {
 
 /** Metadata summary of a durable Markdown artifact stored under `brain/artifacts/`. */
 export interface SessionArtifactSummary {
-  artifactId: string;
   sessionId: number;
-  turnId: number;
-  callId?: string;
   title: string;
-  kind: string;
   filename: string;
-  version: number;
   byteSize: number;
   createdAt: number;
   updatedAt: number;
@@ -287,22 +282,13 @@ export interface QuestionResolvedPayload {
   answers: UserQuestionAnswer[];
 }
 
-/** Payload announcing a durable artifact is ready to view. */
-export interface ArtifactReadyPayload {
-  type: "artifact_ready";
-  turnId: number;
-  callId: string;
-  artifact: SessionArtifactSummary;
-}
-
 /** Granular agent activity emitted on the `tool_activity` IPC channel. */
 export type ToolActivityPayload =
   | StepGroupStartedPayload
   | CallStartedPayload
   | CallFinishedPayload
   | QuestionPromptedPayload
-  | QuestionResolvedPayload
-  | ArtifactReadyPayload;
+  | QuestionResolvedPayload;
 
 /**
  * Canonical IPC Event Map mirroring Rust `IpcEvent` registry in `core/events.rs`.

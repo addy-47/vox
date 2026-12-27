@@ -221,8 +221,8 @@ export const Home = memo(() => {
     return subscribeViewportFrame(update);
   }, []);
 
-  const activeArtifactId = useSessionPanelUiStore((s) => s.activeArtifactId);
-  const isArtifactOpen = activeArtifactId !== null;
+  const activeArtifactFilename = useSessionPanelUiStore((s) => s.activeArtifactFilename);
+  const isArtifactOpen = activeArtifactFilename !== null;
   const showDesktopSplit = isArtifactOpen && !isCompact;
 
   // Shift + Up global shortcut opens session detail drawer on Home:

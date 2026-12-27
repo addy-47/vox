@@ -168,7 +168,7 @@ export const ActivityTimeline = memo(() => {
   const handleOpenArtifact = async (summary: SessionArtifactSummary) => {
     try {
       setArtifactError(null);
-      const document = await readArtifact(summary.artifactId);
+      const document = await readArtifact(summary.sessionId, summary.filename);
       useSessionPanelUiStore.getState().openArtifact(document);
     } catch (e) {
       console.warn("[ActivityTimeline] Failed to load artifact:", e);
@@ -190,9 +190,8 @@ export const ActivityTimeline = memo(() => {
         <div className="flex flex-wrap items-center gap-2">
           {artifacts.map((artifact) => (
             <Artifact
-              key={artifact.artifactId}
+              key={artifact.filename}
               title={artifact.title}
-              kind={artifact.kind}
               onClick={() => void handleOpenArtifact(artifact)}
             />
           ))}
