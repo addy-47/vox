@@ -667,3 +667,61 @@ Marked atomic.
 - The `platforms` key is a new contract and must be documented before code.
 - Budget estimation must not panic when the budget is `None`.
 
+---
+
+## 17. Resume Decisions (2026-12-27) + Batch H0: AEC False Barge-In Fix
+
+### 17.1 HITL decisions (2026-12-27)
+
+1. **Live smoke already done by user** (basic dictation) — Step-0 gate discharged; full journey re-checked at HITL-2.
+2. **AEC false barge-in is fixed before 0.8.94** — inserted as Batch H0, ahead of Batch H.
+3. **`session_artifacts` table drop confirmed** (ZBC per amended specs); `.md` files remain disk-discoverable.
+4. **Backlog §1–5 stays out of 0.8.94** (own later loop).
+
+### 17.2 Batch H0 target end-state
+
+Echo-only playback during `Speaking` never reaches the interrupt path: no
+`SpeechStart` allocation, no STT commands, state stays `Speaking` for the full
+>6.5 s utterance at 120 ms hardware skew. Double-talk barge-in and AEC-bypass
+interrupt behavior stay intact (both seams are the regression fence).
+
+### 17.3 Traced anchors (orchestrator, HEAD `4692afdf7`)
+
+- Failing seam: `crates/vox-core/tests/audio_capture/barge_in.rs:143`
+  `solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay`
+  (turn 1201, `edgetts_01_en_briefing.wav`, 120 ms skew, trailing 2 s silence).
+- 2026-12-22 probe verdict (work_log RCA): 352 `StreamChunk` + 2 `Final`,
+  utterance ids 1 and 2, owner Assistant, 109,824 samples — the router
+  interrupt path genuinely runs during `Speaking`; verdict is real false
+  barge-in from residual echo, not a test-oracle defect.
+- Production surface: AEC actor + playback reference tap
+  (`services/audio/{aec,sink,playback,device}.rs`, `core/engine.rs`), VAD
+  segmenter onset, `pipeline/assistant/{speech,interrupt}.rs` SpeechStart
+  handling during `Speaking`.
+
+### 17.4 Hypotheses the Backend Engineer must discriminate with evidence
+
+H1 AEC convergence decays / diverges over a long utterance (residual grows
+late). H2 Reference skew drifts past the AEC filter span over 6.5 s. H3
+Reference-tap decimation aliasing corrupts cancellation (ticket
+`aec-integration/06` closed a prior instance — verify it still holds at new
+homes). H4 Residual echo passes VAD onset threshold with no double-talk
+suppression during `Speaking`. H5 AEC is bypassed/rebuilt mid-stream
+(engine restart, device switch). The fix targets the proven hypothesis at its
+own layer (CSG-03); a threshold tweak without traced cause is a stop-and-report.
+
+### 17.5 Gates and sequencing
+
+1. Backend: RCA evidence + production fix; gate = lint + desktop/Android
+   clippy + vox-core lib units. Commit
+   `fix(audio): stop residual echo from barging in during playback`.
+2. Test Engineer relay: `audio_capture_aec_test` whole-binary once (all three
+   barge-in seams), then `./scripts/verify-targets.sh` once. Red with a proven
+   production cause = stop-and-report, never a test edit.
+3. Batch H detail is written only after H0 lands (skeleton rule).
+
+### 17.6 Locked batches
+
+Batch H = T3-03, Batch I = T3-04 per §5 Layer 3; Layers 4–5 unchanged.
+Version bump stays in Layer 5 after SG5.
+

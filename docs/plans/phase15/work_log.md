@@ -563,5 +563,12 @@
 - **#2 `e2e_voice_pipeline::sub_300ms...` teardown abort:** the body passes (`ok`); the process aborts at teardown with `Rust cannot catch foreign exceptions`. It reproduced in joint runs (twice) but not standalone, and not under gdb (all 4 tests passed, 30.3 s). Verdict: timing-dependent native teardown race, not a test defect. Confidence ~70; needs ASAN or explicit ordered shutdown to name the object.
 - **#3 `vad_segmentation::passive_streaming...` onset:** probe on the 1400-sample burst: 6 frames, **Silero speech = 0**. Onset can never fire. Earlier subtests A–C did fire, so Silero itself works. Verdict: TEST defect (stale premise that the 87.5 ms slice is loud enough); code is consistent. The state-watcher polling weakness is separate and not the cause here.
 
+## 2026-12-27 — Phase 15 Resume: HITL Decisions + Batch H0 (AEC) Launched
+
+- **State at resume:** HEAD `4692afdf7` (2026-12-22) on `refactor/vox-core`, pushed, clean tree; GUI + `vox status` live-verified; last full gate 2026-12-22 (`verify-targets.sh` 0; suite 719 pass / 3 fail / 2 skip). Batches A–G of the 0.8.94 realignment loop complete; H/I, Layer 4 UI review, Layer 5 (SG5 + version bump + HITL-2) open.
+- **HITL decisions (user):** (1) basic dictation smoke already done by user — Step-0 discharged, full journey re-checked at HITL-2; (2) AEC false barge-in fixed **before** 0.8.94 as new Batch H0 (real defect per 2026-12-22 RCA); (3) `session_artifacts` ZBC drop confirmed (`.md` files stay disk-discoverable); (4) backlog §1–5 stays out of 0.8.94.
+- **Plan:** `realignment-loop.md` §17 + checklist Batch H0/H/I sections (this commit, docs before code). Batch H detail written only after H0 lands.
+- **H0 launched:** Backend Engineer (fresh session) — discriminate H1–H5 (convergence decay, skew drift, tap aliasing, VAD-onset-without-doubletalk-suppression, mid-stream AEC rebuild) with evidence; fix at the proven layer in production `src/**` only; gate lint + dual-target clippy + lib units; prescribed subject `fix(audio): stop residual echo from barging in during playback`. Test Engineer relay (whole `audio_capture_aec_test` + `verify-targets.sh`) follows the commit.
+
 
 

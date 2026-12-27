@@ -159,3 +159,30 @@ Depends on: Batch F. Plan §16.
 - [x] Test relay G3: request constructors in tests/benches/evals, registry
       count seams, catalog unit tests, `load_skill` integrity; then full
       `verify-targets` + `harness_loop`.
+
+## Batch H0 (pre-Batch H, inserted 2026-12-27) — AEC false barge-in fix
+
+Depends on: Batch G. Detail: loop plan §17.
+
+- [ ] Backend RCA: discriminate hypotheses H1–H5 with probe evidence;
+      production fix at the proven layer only (no test edits, no threshold
+      bandaid without traced cause).
+- [ ] Backend gate: `lint-arch.sh` + desktop/Android clippy + vox-core lib
+      units; commit `fix(audio): stop residual echo from barging in during playback`.
+- [ ] Test relay: `audio_capture_aec_test` whole-binary once (echo-only,
+      double-talk, bypass seams all green unchanged).
+- [ ] `./scripts/verify-targets.sh` exit 0 once.
+
+## Batch H (locked, detail at start) — T3-03 disk artifacts
+
+- [ ] Backend: drop `session_artifacts` + `ArtifactReady` (ZBC, user-confirmed
+      2026-12-27); disk scan + contained `read_artifact`; TTS link stripping.
+- [ ] Frontend: `Markdown.tsx` interception, artifact service/timeline update.
+- [ ] Test relay + SG3.
+
+## Batch I (locked, detail at start) — T3-04 wakeups + UI polish
+
+- [ ] Backend: enriched `on_task_finished` (description + bounded log tail).
+- [ ] Frontend: `AskUserDrawer` + `ActivityTimeline` polish.
+- [ ] Test relay + SG3 re-check. Then Layer 4 (dual UI review), Layer 5
+      (SG5 + version bump + HITL-2).
