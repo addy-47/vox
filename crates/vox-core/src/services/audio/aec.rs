@@ -17,6 +17,8 @@ use super::{AEC_FRAME_SAMPLES, AEC_SAMPLE_RATE};
 
 const DEFAULT_STREAM_DELAY_MS: i32 = 120;
 const MAX_RENDER_QUEUE_BACKLOG_SAMPLES: usize = 9600;
+/// Bounded wait for the paired render frame before falling back to silence (ms).
+const RENDER_PAIR_WAIT_MS: u64 = 10;
 
 /// Commands dispatched to the dedicated AEC worker thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +137,17 @@ impl AecProcessor {
             // its render and capture call counters in lockstep. Burst-draining extra render
             // frames would desynchronize the two clocks and force the delay estimator to
             // relearn the acoustic path.
+            // Render and capture are produced by independent clocks/threads.
+            // Feeding silence while a real render frame is still in flight
+            // leaves that frame queued, shifting every later render frame by
+            // 10 ms against capture and forcing the delay estimator to relearn
+            // (residual bursts while it does). Wait briefly for the paired
+            // frame; only fall back to silence on a genuine render underrun.
+            let mut waited_ms = 0u64;
+            while cons.occupied_len() < AEC_FRAME_SAMPLES && waited_ms < RENDER_PAIR_WAIT_MS {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                waited_ms += 1;
+            }
             if cons.occupied_len() >= AEC_FRAME_SAMPLES {
                 let popped = cons.pop_slice(&mut self.render_buf);
                 if popped == AEC_FRAME_SAMPLES {
@@ -143,8 +156,7 @@ impl AecProcessor {
                     let _ = self.apm.process_render_f32(&render_in, &mut render_out);
                 }
             } else {
-                // If reference buffer has no frame (e.g. slight jitter or initial startup),
-                // feed silence so APM render clock stays synchronous with capture clock.
+                self.ringbuf_underruns += 1;
                 self.render_buf.fill(0.0);
                 let render_in: [&[f32]; 1] = [&self.render_buf];
                 let mut render_out: [&mut [f32]; 1] = [&mut self.render_dest];
