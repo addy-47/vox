@@ -176,19 +176,23 @@ Depends on: Batch G. Detail: loop plan §17.
 
 ## Batch H (detail: loop §18) — T3-03 disk artifacts
 
-- [ ] H1 Backend: drop `session_artifacts` + `ArtifactReady` (ZBC, user-confirmed
+- [x] H1 Backend: drop `session_artifacts` + `ArtifactReady` (ZBC, user-confirmed
       2026-12-27); disk scan + contained `read_artifact(sessionId, filename)`;
       timeline rewire (incl. `sessions.rs:437` query); TTS link stripping
-      (RULE-HARN-20). Gate: lint + dual-target clippy + lib units.
-- [ ] H2 Frontend: `Markdown.tsx` interception → `ArtifactViewerPanel`;
-      artifact service/timeline/store updates. Gate: build + lint:arch.
-- [ ] H3 Test relay: persistence boundary, traversal/symlink seam, TTS-strip
+      (RULE-HARN-20). Gate: lint + dual-target clippy + lib units. `0016e79c1`.
+- [x] H2 Frontend: `Markdown.tsx` interception → `ArtifactViewerPanel`;
+      artifact service/timeline/store updates. Gate: build + lint:arch. `736e6df0b`.
+- [x] H3 Test relay: persistence boundary, traversal/symlink seam, TTS-strip
       seam, remote_security, DOM tests. Gate: verify-targets + frontend
-      suite. SG3.
+      suite. SG3. `14a0a515e` (tests), H1-fix `567bec73f` (CLI arm + clippy),
+      verify-targets exit 0 2026-12-27.
 
-## Batch I (locked, detail at start) — T3-04 wakeups + UI polish
+## Batch I (detail: loop §19) — T3-04 wakeups + UI polish
 
-- [ ] Backend: enriched `on_task_finished` (description + bounded log tail).
-- [ ] Frontend: `AskUserDrawer` + `ActivityTimeline` polish.
-- [ ] Test relay + SG3 re-check. Then Layer 4 (dual UI review), Layer 5
-      (SG5 + version bump + HITL-2).
+- [ ] I1 Backend: enrich `on_task_finished` with task `description` + bounded
+      log tail (state-safe matrix unchanged: Ready speaks / mid-turn inbox /
+      Idle OS toast). Gate: lint + dual-target clippy + lib units.
+- [ ] I2 Frontend: `AskUserDrawer` + `ActivityTimeline` polish per §19.2.
+      Gate: `pnpm build && lint:arch && test -- --run`.
+- [ ] I3 Test relay + SG3 re-check. Then Layer 4 (dual UI review), Layer 5
+      (SG5 + version bump 0.8.93→0.8.94 + HITL-2).

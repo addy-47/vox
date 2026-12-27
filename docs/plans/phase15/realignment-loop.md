@@ -805,3 +805,78 @@ Frontend: `artifactService.ts`, `eventsService.ts`, `pipelineService.ts`,
 - Windows path canonicalization (`\\?\` prefixes) — containment compare must
   normalize; Linux-verified here, Windows compile-only.
 
+### 18.5 Batch H evidence (2026-12-27, complete)
+
+`0016e79c1` H1 Backend: `session_artifacts` table/index removed, `SCHEMA_VERSION`
+20→21 with `DROP TABLE IF EXISTS` on init for existing DBs; disk scan
+(mtime-desc, `# H1` title else filename stem, non-`.md` ignored, symlink-escape
+skipped) + contained `read_artifact(sessionId, filename)` (plain filename,
+canonical dir+target, parent equality). `sessions.rs` zero-turn cleanup now
+preserves artifact-only sessions (prevents orphan sweep loss). DTO pruned to
+disk-derivable fields; `ArtifactReady` event deleted (ZBC). TTS link/path
+stripping at the single `TtsCommand::Generate` funnel (RULE-HARN-20) with unit
+tests. `567bec73f` H1-fix: dead CLI `ArtifactReady` arm removed (H1 gate missed
+`vox-cli`) + clippy mechanical boxing. H2 `736e6df0b`: frontend migrated
+(read by sessionId+filename, filename keys, `artifact_ready` handling deleted),
+`Markdown.tsx` intercepts local `brain/artifacts/<session>/<file>.md` links to
+`ArtifactViewerPanel`, external links keep `_blank`; build+lint:arch+293/293.
+H3 `14a0a515e` (tests-only): DB→disk migration, DROP/schema seam, traversal+
+symlink-escape typed outcomes, disk-scan/timeline-from-scan seam, TTS actor
+fake-provider strip seam; whole binaries 28+23+15+63+12 + 11 playback PASS.
+SG3: `./scripts/verify-targets.sh` exit 0 after H1-fix (lint, desktop
+all-targets clippy, Vox/sidecars/CLI builds, test pre-warm, Android clippy, 0
+warnings/errors).
+
+---
+
+## 19. Batch I Detail — T3-04 Enriched Wakeups + `ask_user` / Timeline Polish
+
+Ticket: `.scratch/harness-realignment-0-8-94/issues/04-enriched-wakeups-and-ui-polish.md`.
+Blocked by Batch H (done). Specs/refs: `events-spec.md`, `harness-spec.md
+RULE-HARN-19` (state-safe wakeup matrix), `notifications-spec.md`, `DESIGN.md`.
+
+### 19.1 Target end-state
+
+- `on_task_finished` wakeup carries the task `description` and a bounded log
+  tail (no wasted `manage_task` round-trips for the common case). State-safe
+  matrix unchanged: `Ready` speaks wakeup, mid-turn queues in `StepInbox`,
+  `Idle` emits OS toast. No `InteractionState` enum changes, no
+  `EscalationQueue`.
+- `ActivityTimeline` renders clean `bash` description labels, `load_skill`
+  rows, expandable task log tail, and disk artifact cards (post-H2 contract)
+  without raw command clutter.
+- `AskUserDrawer` multi-question flow is polished: option selection, free-text
+  input, skip path, minimize/reopen — no contract drift.
+
+### 19.2 Traced anchors (orchestrator, HEAD `567bec73f`)
+
+- `pipeline/assistant/tasks.rs:18` `on_task_finished(task_id, session_id,
+  status, state, ctx)` — message today names only task id + status; no
+  description/tail. Task lookup may be needed (manager owns
+  `read_log_tail(&Path, max_lines)` at `services/tasks/manager.rs:490`).
+- Frontend: `app/src/shared/components/home/{AskUserDrawer,ActivityTimeline}.tsx`
+  + existing DOM tests `AskUserDrawer.dom.test.tsx`,
+  `ActivityTimeline.dom.test.tsx`, `HomeArtifactSplit.dom.test.tsx`.
+
+### 19.3 Sequencing
+
+1. **I1 Backend** (`crates/vox-core/src/**`, shell only if event payload shape
+   forces): thread description + bounded tail into the wakeup payload/message;
+   preserve matrix and `InteractionState`. Gate: lint + dual-target lib+bins
+   clippy + lib units. Commit
+   `feat(harness): enrich task wakeup with description and log tail`.
+2. **I2 Frontend** (`app/src/**`): drawer/timeline polish per §19.1. Gate:
+   `pnpm --dir app build && lint:arch && test -- --run`.
+   Commit `feat(ui): polish ask-user drawer and activity timeline`.
+3. **I3 Test relay**: affected Rust seams + frontend DOM suite; one
+   `verify-targets.sh`. SG3 re-check. No assertion weakening.
+
+### 19.4 Risks
+
+- Tail must be bounded (size/line cap) — an unbounded tail becomes a prompt/
+  notification bomb; cap is a contract choice, report it.
+- Wakeup enrichment must not block the task-finished path on slow I/O; read is
+  already async-capable (`read_log_tail`).
+- I2 is polish over existing behavior — avoid inventing new UX flows; trace
+  current drawer/timeline contracts first.
+
