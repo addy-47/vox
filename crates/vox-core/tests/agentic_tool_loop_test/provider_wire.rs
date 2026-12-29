@@ -343,3 +343,127 @@ async fn ollama_native_wire_demuxes_thinking_field_and_think_tags() {
     .await
     .expect("ollama_native_wire_demuxes_thinking_field_and_think_tags timed out");
 }
+
+/// PURPOSE:  A provider 400 `exceed_context_size_error` (server `n_ctx` far below the requested prompt) must be parsed, answered with exactly one FIFO-trimmed retry, and succeed — never a hard HTTP 400 crash (ISS-05).
+/// SCENARIO: First wire response is a 400 overflow body (`n_ctx: 40`, `n_prompt_tokens: 9999`); the prompt carries two bloated historical turn units plus the active question. The retry streams a normal completion.
+/// ASSERTS:  `generate` succeeds with the recovered token; exactly two requests hit the wire; the retry body drops the oldest turn units (`alpha`/`bravo` gone) while keeping the active question, and the first body proves both were originally sent.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Remove the overflow branch in `RemoteTransport::generate` (400 propagates), or retry without trimming (second 400), or trim the active trailing unit.
+#[tokio::test]
+async fn context_overflow_400_trims_oldest_turns_and_retries_once() {
+    let test_timeout = Duration::from_secs(25);
+    tokio::time::timeout(test_timeout, async {
+        let overflow_body = serde_json::json!({
+            "error": {
+                "message": "the request exceeds the available context size (exceed_context_size_error)",
+                "n_ctx": 40,
+                "n_prompt_tokens": 9999,
+                "type": "invalid_request_error"
+            }
+        })
+        .to_string()
+        .into_bytes();
+        let recovered_sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let captured: common::wire::CapturedBodies = Arc::new(Mutex::new(Vec::new()));
+        let (base_url, server) = common::wire::spawn_mock_wire_server_sequence(
+            vec![
+                (400, "application/json", overflow_body),
+                (200, "text/event-stream", recovered_sse.as_bytes().to_vec()),
+            ],
+            Arc::clone(&captured),
+        );
+
+        let config = ConnectionConfig::new(&base_url, "test-model", Some("k"), Some("openai"));
+        let transport = RemoteTransport::new(config);
+        let cancel = CancellationToken::new();
+        let (tx, rx) = mpsc::channel::<LlmStreamEvent>();
+
+        let request = GenerationRequest {
+            input: ConversationInput {
+                messages: vec![
+                    vox_core::harness::ChatMessage::new(Role::System, "You are Vox.".to_string()),
+                    vox_core::harness::ChatMessage::new(
+                        Role::User,
+                        format!("{}please remember alpha ", "alpha ".repeat(60)),
+                    ),
+                    vox_core::harness::ChatMessage::new(Role::Assistant, "noted".to_string()),
+                    vox_core::harness::ChatMessage::new(
+                        Role::User,
+                        format!("{}also bravo ", "bravo ".repeat(60)),
+                    ),
+                    vox_core::harness::ChatMessage::new(Role::Assistant, "noted".to_string()),
+                    vox_core::harness::ChatMessage::new(
+                        Role::User,
+                        "current question please".to_string(),
+                    ),
+                ],
+            },
+            options: GenerationOptions {
+                max_output_tokens: Some(120),
+                context_window: Some(131072),
+                reasoning: ReasoningMode::Disabled,
+                ..Default::default()
+            },
+            output: OutputConstraint::Text,
+            purpose: GenerationPurpose::Conversation,
+            tools: None,
+        };
+
+        transport
+            .generate(request, 1, &cancel, &tx)
+            .await
+            .expect("overflow must recover via one trimmed retry, not propagate the 400");
+
+        let events = drain_wire_events(&rx);
+        let tokens: String = events
+            .iter()
+            .filter_map(|ev| match ev {
+                LlmStreamEvent::Token(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tokens.contains("recovered"),
+            "retry stream must deliver the recovered token, got {tokens:?}"
+        );
+        assert!(
+            events.iter().any(|ev| matches!(ev, LlmStreamEvent::Finished)),
+            "retry stream must terminate with Finished"
+        );
+
+        let bodies = captured.lock().clone();
+        assert_eq!(
+            bodies.len(),
+            2,
+            "overflow must produce exactly one retry (2 wire requests), got {}",
+            bodies.len()
+        );
+        let first_wire = bodies[0].to_string();
+        assert!(
+            first_wire.contains("alpha") && first_wire.contains("bravo"),
+            "first request must carry both historical turn units (positive control)"
+        );
+        let retry_wire = bodies[1].to_string();
+        assert!(
+            !retry_wire.contains("alpha"),
+            "retry must FIFO-trim the oldest turn unit (alpha): {retry_wire}"
+        );
+        assert!(
+            !retry_wire.contains("bravo"),
+            "retry must FIFO-trim down to the 65% budget (bravo): {retry_wire}"
+        );
+        assert!(
+            retry_wire.contains("current question please"),
+            "retry must keep the active trailing turn unit untouched: {retry_wire}"
+        );
+
+        server.join().expect("mock wire server must exit cleanly");
+    })
+    .await
+    .expect("context_overflow_400_trims_oldest_turns_and_retries_once timed out");
+}

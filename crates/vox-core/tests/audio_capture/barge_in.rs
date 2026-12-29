@@ -177,16 +177,18 @@ async fn solo_playback_over_six_seconds_never_interrupts_with_pipewire_delay() {
     .expect("Test timed out");
 }
 
-/// PURPOSE:  Real user speech during Speaking must interrupt the assistant.
+/// PURPOSE:  Real user speech during Speaking must interrupt the assistant without discarding the buffered playback at Stage 1.
 /// SCENARIO: After 2.5 s of clean reference, the mic hears double talk (user speech
 ///           over the speaker's playback).
 /// ASSERTS:  Speaking -> Listening; turn_id stays at TURN on Stage 1 (RULE-EVT-01A); the
-///           user's speech binds to the active turn and is flushed to STT as StreamChunks.
+///           buffered PCM is preserved across sink pumps while Stage-1 disarmed;
+///           an explicit `cancel()` (real barge-in resolution) then discards it;
+///           the user's speech binds to the active turn and is flushed to STT as StreamChunks.
 /// CLASS:    happy-path
 /// REQUIRES: the test audio assets
-/// MUTANT:   Drop SpeechStart during Speaking (bracket arms never reached).
+/// MUTANT:   Stage-1 calls `cancel()` instead of `stage1_pause_preserving_buffer()` (false barge-in can no longer resume).
 #[tokio::test]
-async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
+async fn double_talk_barge_in_preserves_buffer_until_real_cancel_discards_it() {
     let test_timeout = Duration::from_secs(60);
     tokio::time::timeout(test_timeout, async {
         const TURN: u32 = 1202;
@@ -231,14 +233,28 @@ async fn double_talk_barge_in_cancels_the_playback_and_opens_listening() {
             "barge-in on SpeechStart must NOT advance turn_id before semantic resolution"
         );
 
-        // The discard path in PlaybackStreamContext empties the playback buffer.
+        // Stage 1 preserves buffered PCM: while disarmed the sink silences
+        // output without draining the ring buffer, so a false barge-in can
+        // resume (`resume_after_false_barge_in`) instead of losing the turn.
+        let buffered_at_interrupt = scene.rig.sink.consumer.occupied_len();
+        for _ in 0..100 {
+            scene.rig.sink.process_output_buffer(&mut [0.0f32; 960]);
+        }
+        assert_eq!(
+            scene.rig.sink.consumer.occupied_len(),
+            buffered_at_interrupt,
+            "Stage-1 pause must preserve buffered PCM across sink pumps (no discard yet)"
+        );
+
+        // Resolving as a real barge-in discards via `cancel()` only.
+        scene.rig.engine.cancel();
         for _ in 0..100 {
             scene.rig.sink.process_output_buffer(&mut [0.0f32; 960]);
         }
         assert_eq!(
             scene.rig.sink.consumer.occupied_len(),
             0,
-            "interrupt must flush the playback buffer via the discard path"
+            "cancel() must discard the preserved playback buffer via the discard path"
         );
 
         // The user's speech must reach STT with the active turn_id (TURN per RULE-EVT-01A).

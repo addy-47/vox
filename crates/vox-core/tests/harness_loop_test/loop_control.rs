@@ -824,3 +824,72 @@ async fn mid_loop_critical_budget_triggers_compaction_while_preserving_active_tu
 // ============================================================================
 // Section 13: Domain 4 — Two-Phase Mid-Work Interruption, Step Steering & Architectural Clean Boundaries
 // ============================================================================
+
+/// PURPOSE:  A completed turn must enqueue exactly one canonical `TurnCompleted` persistence event (single-writer contract).
+/// SCENARIO: One scripted turn runs to completion through `Harness::execute_turn`; emissions are counted at the rig's persist-proxy seam, not inferred from the worker's idempotent row.
+/// ASSERTS:  Exactly one `TurnCompleted` event for `(session_id, turn_id)` is recorded, and the worker still persists exactly one `turns` row (positive control that the emission reached durable storage).
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Pipeline writes its own `TurnCompleted` in addition to the harness canonical write (double enqueue, masked by INSERT OR IGNORE).
+#[tokio::test]
+async fn completed_turn_enqueues_exactly_one_turn_completed_event() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let rig = Rig::new().await;
+        let turn_id = 1701;
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::Token("Single write answer.".to_string()));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+
+        let request = rig.turn_request("count my persistence events", turn_id);
+        let outcome = Harness::execute_turn(&rig.state.harness, request).await;
+        assert!(
+            matches!(outcome, TurnOutcome::Completed { .. }),
+            "turn must complete, got {outcome:?}"
+        );
+
+        // `execute_turn` returns only after finalize flushes the persist
+        // queue, so the proxy seam has already recorded every emission.
+        let recorded = rig.recorded_persist_events.lock();
+        let emissions = recorded
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    vox_core::persistence::PersistenceEvent::TurnCompleted {
+                        session_id,
+                        turn_id: tid,
+                        ..
+                    } if *session_id == rig.session_id && *tid == turn_id
+                )
+            })
+            .count();
+        assert_eq!(
+            emissions, 1,
+            "exactly one TurnCompleted event must be enqueued per completed turn, recorded: {recorded:?}"
+        );
+        drop(recorded);
+
+        let conn = rig.state.db.connect().expect("db connect");
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM turns WHERE session_id = ? AND turn_id = ?;",
+                (rig.session_id, turn_id),
+            )
+            .await
+            .expect("query turns count");
+        let persisted: i64 = rows
+            .next()
+            .await
+            .expect("read turns count row")
+            .expect("turns count row must exist")
+            .get(0)
+            .expect("turns count");
+        assert_eq!(
+            persisted, 1,
+            "the single TurnCompleted emission must persist exactly one turns row"
+        );
+    })
+    .await
+    .expect("completed_turn_enqueues_exactly_one_turn_completed_event timed out");
+}

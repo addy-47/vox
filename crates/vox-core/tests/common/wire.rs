@@ -114,6 +114,90 @@ pub fn spawn_mock_wire_server(
     (format!("http://{}", addr), handle)
 }
 
+/// Captured request bodies in arrival order (multi-request exchanges).
+pub type CapturedBodies = Arc<Mutex<Vec<serde_json::Value>>>;
+
+/// Spawns a loopback HTTP/1.1 server that answers one request per entry in
+/// `responses` — `(status, content_type, body)` — capturing every request
+/// body in order. Unlike `spawn_mock_wire_server` (one canned 200), this
+/// scripts status sequences such as 400-overflow-then-200-retry so the real
+/// transport's negotiation path is observable byte-for-byte.
+pub fn spawn_mock_wire_server_sequence(
+    responses: Vec<(u16, &'static str, Vec<u8>)>,
+    captured: CapturedBodies,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("mock wire server must bind");
+    let addr = listener
+        .local_addr()
+        .expect("mock wire server needs an addr");
+    let handle = std::thread::Builder::new()
+        .name("test-mock-wire-seq".into())
+        .spawn(move || {
+            for (status, content_type, response_body) in responses {
+                let (mut stream, _) = listener.accept().expect("mock wire server must accept");
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .expect("mock read timeout");
+                stream
+                    .set_write_timeout(Some(std::time::Duration::from_secs(10)))
+                    .expect("mock write timeout");
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut buf).expect("mock wire server must read");
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(end) = raw
+                        .windows(4)
+                        .position(|w| w == b"\r\n\r\n")
+                        .map(|pos| pos + 4)
+                    {
+                        let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        while raw.len() < end + len {
+                            let n = stream
+                                .read(&mut buf)
+                                .expect("mock wire server must read body");
+                            if n == 0 {
+                                break;
+                            }
+                            raw.extend_from_slice(&buf[..n]);
+                        }
+                        let have = raw.len().saturating_sub(end).min(len);
+                        if let Ok(body) =
+                            serde_json::from_slice::<serde_json::Value>(&raw[end..end + have])
+                        {
+                            captured.lock().push(body);
+                        }
+                        break;
+                    }
+                }
+                let reason = if status == 400 { "Bad Request" } else { "OK" };
+                let head = format!(
+                    "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    status,
+                    reason,
+                    content_type,
+                    response_body.len()
+                );
+                stream
+                    .write_all(head.as_bytes())
+                    .expect("mock must write head");
+                stream
+                    .write_all(&response_body)
+                    .expect("mock must write body");
+            }
+        })
+        .expect("spawn test-mock-wire-seq thread");
+    (format!("http://{}", addr), handle)
+}
+
 /// Builds a minimal non-streaming chat-completions response body carrying `content`.
 pub fn canned_chat_completion(content: &str) -> Vec<u8> {
     format!(

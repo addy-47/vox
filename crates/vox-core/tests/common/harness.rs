@@ -1899,6 +1899,10 @@ pub struct HarnessRig {
     pub recorded_ipc_events: Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
     pub ipc_event_notify: Arc<tokio::sync::Notify>,
     pub persist_notify: Arc<tokio::sync::Notify>,
+    /// Every persistence event observed at the proxy seam, in arrival order.
+    /// Lets tests count emissions (e.g. one `TurnCompleted` per turn) instead
+    /// of only observing the idempotent worker's final row state.
+    pub recorded_persist_events: Arc<parking_lot::Mutex<Vec<vox_core::persistence::PersistenceEvent>>>,
     pub session_id: i64,
     router_join: Option<std::thread::JoinHandle<()>>,
     event_tap_join: Option<std::thread::JoinHandle<()>>,
@@ -1950,6 +1954,9 @@ impl HarnessRig {
 
         let persist_notify = Arc::new(tokio::sync::Notify::new());
         let persist_notify_clone = Arc::clone(&persist_notify);
+        let recorded_persist_events =
+            Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let recorded_persist_events_clone = Arc::clone(&recorded_persist_events);
         let real_persist_tx_clone = real_persist_tx.clone();
 
         let persist_forwarder_join = std::thread::Builder::new()
@@ -1958,6 +1965,7 @@ impl HarnessRig {
                 while let Ok(event) = proxy_persist_rx.recv() {
                     let is_shutdown =
                         matches!(event, vox_core::persistence::PersistenceEvent::Shutdown);
+                    recorded_persist_events_clone.lock().push(event.clone());
                     let _ = real_persist_tx_clone.send(event);
                     persist_notify_clone.notify_waiters();
                     if is_shutdown {
@@ -2083,6 +2091,7 @@ impl HarnessRig {
             recorded_ipc_events,
             ipc_event_notify,
             persist_notify,
+            recorded_persist_events,
             session_id,
             router_join: Some(router_join),
             event_tap_join: Some(event_tap_join),

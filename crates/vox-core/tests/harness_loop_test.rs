@@ -21,6 +21,8 @@ mod d6_tools;
 mod inbox_ready;
 #[path = "harness_loop_test/loop_control.rs"]
 mod loop_control;
+#[path = "harness_loop_test/pause_resume.rs"]
+mod pause_resume;
 #[path = "harness_loop_test/preamble.rs"]
 mod preamble;
 #[path = "harness_loop_test/tasks.rs"]

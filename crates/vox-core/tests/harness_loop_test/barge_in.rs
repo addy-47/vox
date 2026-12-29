@@ -774,6 +774,115 @@ async fn tool_active_false_barge_in_restores_working_with_intact_activity() {
     .expect("test timed out");
 }
 
+/// PURPOSE:  A duplicate non-held `TranscriptFinal` for the active turn while `Thinking` must never spawn a second concurrent loop on the same `turn_id` (ISS-02).
+/// SCENARIO: Turn 1601 is in flight in `Thinking` (stream paused mid-pass, no speech hold engaged); a second `TranscriptFinal` for 1601 arrives without `SpeechStart`.
+/// ASSERTS:  The in-flight pass is cancelled and rotated exactly once: one dispatch under 1601 and one under the new turn id 1602 (never two under 1601), the peeked turn advances to 1602, and the original handle resolves `Cancelled`.
+/// CLASS:    concurrency
+/// REQUIRES: none
+/// MUTANT:   `on_transcript_final`: drop the `turn_in_flight` single-flight rotation and dispatch the duplicate as a fresh loop under the same `turn_id`.
+#[tokio::test]
+async fn duplicate_final_while_thinking_rotates_once_without_second_loop_on_same_turn() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let rig = Rig::new().await;
+        let turn_id = 1601;
+        let (stream_pause_tx, stream_pause_rx) = std::sync::mpsc::channel();
+        rig.scripted_llm.push_step(move |tx| {
+            let _ = tx.send(LlmResponse::Token("Searching".to_string()));
+            let _ = stream_pause_rx.recv();
+            let _ = tx.send(LlmResponse::Finished);
+        });
+        rig.scripted_llm.push_step(|tx| {
+            let _ = tx.send(LlmResponse::Token("Rotated answer.".to_string()));
+            let _ = tx.send(LlmResponse::Finished);
+        });
+
+        let harness_arc = Arc::clone(&rig.state.harness);
+        let request = rig.turn_request("original query", turn_id);
+        let turn_handle =
+            tokio::spawn(async move { Harness::execute_turn(&harness_arc, request).await });
+
+        assert!(
+            rig.wait_for_state(InteractionState::Thinking, Duration::from_secs(5))
+                .await,
+            "pipeline must enter Thinking for the in-flight turn"
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline && rig.dispatch_count() < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(rig.dispatch_count(), 1, "exactly one pass must be in flight");
+        assert!(
+            !rig.state
+                .harness
+                .lock()
+                .as_ref()
+                .expect("Harness mounted")
+                .inbox()
+                .is_speech_held(),
+            "scenario requires a non-held duplicate final (no SpeechStart hold)"
+        );
+
+        // Duplicate final for the ACTIVE turn, no SpeechStart (non-held).
+        rig.send_event(VoxEvent::TranscriptFinal {
+            owner: InteractionOwner::Assistant,
+            turn_id,
+            text: "duplicate final".to_string(),
+        });
+
+        // Wait for the router to rotate the turn id first, then release the
+        // paused step so the single-threaded scripted worker can accept turn+1.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline
+            && rig.state.pipeline.peek_turn_id() != turn_id + 1
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            rig.state.pipeline.peek_turn_id(),
+            turn_id + 1,
+            "rotation must advance the active turn exactly once"
+        );
+
+        // Release the paused first pass; it must resolve Cancelled, not complete.
+        let _ = stream_pause_tx.send(());
+        let outcome = turn_handle.await.expect("turn task panicked");
+        assert!(
+            matches!(outcome, TurnOutcome::Cancelled { .. }),
+            "the superseded in-flight turn must resolve Cancelled, got {outcome:?}"
+        );
+
+        // Rotation dispatches exactly once under the next turn id.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline && rig.dispatch_count() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            rig.dispatch_count(),
+            2,
+            "the duplicate final must rotate and dispatch exactly once more"
+        );
+
+        // Quiescence: both producers are done (original resolved, rotation
+        // dispatched). Per-turn dispatch counts prove no second concurrent
+        // loop ever ran on the same turn_id.
+        let requests = rig.requests();
+        assert_eq!(
+            requests.iter().filter(|(tid, _)| *tid == turn_id).count(),
+            1,
+            "turn {turn_id} must have exactly one dispatch: {requests:?}"
+        );
+        assert_eq!(
+            requests.iter().filter(|(tid, _)| *tid == turn_id + 1).count(),
+            1,
+            "rotated turn {} must have exactly one dispatch: {requests:?}",
+            turn_id + 1
+        );
+        assert_eq!(rig.dispatch_count(), 2, "no third dispatch may appear");
+    })
+    .await
+    .expect("duplicate_final_while_thinking_rotates_once_without_second_loop_on_same_turn timed out");
+}
+
 // ============================================================================
 // Section 14: Domain 5 — Background Tasks, Timeout Promotion & Router Wake-Up
 // ============================================================================

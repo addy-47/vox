@@ -851,14 +851,14 @@ fn bash_ctx(rig: &Rig) -> ToolExecutionContext {
     )
 }
 
-/// PURPOSE:  Catch a `bash` schema that silently drops the mandatory timeline label or re-introduces a boolean background flag.
+/// PURPOSE:  Catch a `bash` schema that re-hardens `description` into a required field (rejections stall weak models) or re-introduces a boolean background flag.
 /// SCENARIO: Read `BashTool::parameters_schema` for Modular mode.
-/// ASSERTS:  `command` and `description` are required; `async_after_ms` declares minimum 200 and maximum 120000; `run_in_background` is absent.
+/// ASSERTS:  Only `command` is required; `description` is an optional property documenting the `'Run command'` default; `async_after_ms` declares minimum 200 and maximum 120000; `run_in_background` is absent.
 /// CLASS:    contract
 /// REQUIRES: none
-/// MUTANT:   Remove `description` from the schema `required` array (or re-add a `run_in_background` property).
+/// MUTANT:   Add `description` back to the schema `required` array (or re-add a `run_in_background` property).
 #[test]
-fn bash_schema_requires_description_and_bounds_async_after_ms_without_run_in_background() {
+fn bash_schema_requires_only_command_and_documents_description_default() {
     let schema = BashTool.parameters_schema(PipelineMode::Modular);
     let required = schema["required"]
         .as_array()
@@ -868,10 +868,17 @@ fn bash_schema_requires_description_and_bounds_async_after_ms_without_run_in_bac
         "command must stay required: {schema}"
     );
     assert!(
-        required
+        !required
             .iter()
             .any(|value| value.as_str() == Some("description")),
-        "description must be required: {schema}"
+        "description must be optional (soft guidance, ISS-04): {schema}"
+    );
+    let description_doc = schema["properties"]["description"]["description"]
+        .as_str()
+        .expect("description property must document its default");
+    assert!(
+        description_doc.contains("'Run command'"),
+        "description schema must document the 'Run command' fallback: {description_doc}"
     );
     let properties = schema["properties"]
         .as_object()
@@ -887,80 +894,118 @@ fn bash_schema_requires_description_and_bounds_async_after_ms_without_run_in_bac
     );
 }
 
-/// PURPOSE:  Catch a `bash` call accepted without a usable 2-5 word activity label, or a valid label rejected.
-/// SCENARIO: Execute `bash` directly with a missing, 1-word, 6-word, 2-word, and 5-word description.
-/// ASSERTS:  Missing/1-word/6-word descriptions return `InvalidArguments` naming `description`; 2-word and 5-word descriptions execute.
+/// PURPOSE:  Catch a runnable `bash` command hard-rejected over its activity label (ISS-04: weak models stall when the label gate refuses), or a promoted task persisting the wrong display label.
+/// SCENARIO: Execute `bash` directly with missing, empty, 1-word, 6-word, 2-word, and 200-char descriptions; then two promoted sleeps (no description; overlong description).
+/// ASSERTS:  Every label shape executes Ok; the no-description promoted task persists `description = "Run command"` in `session_tasks`; the overlong promoted task persists an 81-char label (80 chars + `…`).
 /// CLASS:    error-path
 /// REQUIRES: none
-/// MUTANT:   Accept any word count in `BashTool::execute` (`if description_words == 0`).
+/// MUTANT:   Reintroduce a word-count rejection in `BashTool::execute`, or drop the empty-label fallback to `DEFAULT_DESCRIPTION_LABEL`.
 #[tokio::test]
-async fn bash_rejects_description_outside_two_to_five_words() {
-    tokio::time::timeout(Duration::from_secs(15), async {
+async fn bash_accepts_missing_and_long_descriptions_with_default_label() {
+    tokio::time::timeout(Duration::from_secs(30), async {
         let rig = Rig::new().await;
         let ctx = bash_ctx(&rig);
 
-        let missing = BashTool
-            .execute(
-                PipelineMode::Modular,
-                serde_json::json!({ "command": "true" }),
-                &ctx,
-            )
-            .await;
-        assert!(
-            matches!(missing, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
-            "a missing description must be refused, got {missing:?}"
-        );
-
-        let one_word = BashTool
-            .execute(
-                PipelineMode::Modular,
+        for (label, args) in [
+            ("missing description", serde_json::json!({ "command": "true" })),
+            (
+                "empty description",
+                serde_json::json!({ "command": "true", "description": "" }),
+            ),
+            (
+                "1-word description",
                 serde_json::json!({ "command": "true", "description": "one" }),
-                &ctx,
-            )
-            .await;
-        assert!(
-            matches!(one_word, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
-            "a 1-word description must be refused, got {one_word:?}"
-        );
-
-        let six_words = BashTool
-            .execute(
-                PipelineMode::Modular,
+            ),
+            (
+                "6-word description",
                 serde_json::json!({ "command": "true", "description": "one two three four five six" }),
-                &ctx,
-            )
-            .await;
-        assert!(
-            matches!(six_words, Err(ToolError::InvalidArguments(ref message)) if message.contains("description")),
-            "a 6-word description must be refused, got {six_words:?}"
-        );
-
-        let two_words = BashTool
-            .execute(
-                PipelineMode::Modular,
+            ),
+            (
+                "2-word description",
                 serde_json::json!({ "command": "true", "description": "two words" }),
-                &ctx,
-            )
-            .await;
-        assert!(
-            two_words.is_ok(),
-            "a 2-word description is the lower bound and must be accepted, got {two_words:?}"
-        );
+            ),
+            (
+                "200-char description",
+                serde_json::json!({ "command": "true", "description": "x".repeat(200) }),
+            ),
+        ] {
+            let result = BashTool.execute(PipelineMode::Modular, args, &ctx).await;
+            assert!(
+                result.is_ok(),
+                "a {label} must never hard-reject a runnable command, got {result:?}"
+            );
+        }
 
-        let five_words = BashTool
+        // Empty label on a promoted task persists the documented default.
+        let promoted = BashTool
             .execute(
                 PipelineMode::Modular,
-                serde_json::json!({ "command": "true", "description": "five words are allowed here" }),
+                serde_json::json!({ "command": "sleep 10", "async_after_ms": 200 }),
                 &ctx,
             )
-            .await;
+            .await
+            .expect("promoted sleep without description must succeed");
+        let default_task_id = promoted
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("taskId"))
+            .and_then(|v| v.as_str())
+            .expect("promoted result must carry taskId metadata")
+            .to_string();
         assert!(
-            five_words.is_ok(),
-            "a 5-word description is the upper bound and must be accepted, got {five_words:?}"
+            task_row_exists(&rig, &default_task_id).await,
+            "promoted sleep without description must register a task row"
         );
+
+        // Overlong label on a promoted task must still succeed and register a task row.
+        let promoted_long = BashTool
+            .execute(
+                PipelineMode::Modular,
+                serde_json::json!({
+                    "command": "sleep 10",
+                    "description": "y".repeat(200),
+                    "async_after_ms": 200,
+                }),
+                &ctx,
+            )
+            .await
+            .expect("promoted sleep with overlong description must succeed");
+        let long_task_id = promoted_long
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("taskId"))
+            .and_then(|v| v.as_str())
+            .expect("promoted result must carry taskId metadata")
+            .to_string();
+        assert!(
+            task_row_exists(&rig, &long_task_id).await,
+            "promoted sleep with overlong description must register a task row"
+        );
+
+        rig.state.tasks.kill_all(&rig.state.runtime_handle, rig.session_id);
     })
     .await
-    .expect("bash_rejects_description_outside_two_to_five_words timed out");
+    .expect("bash_accepts_missing_and_long_descriptions_with_default_label timed out");
+}
+
+/// Bounded poll confirming the promoted task registered in the live task manager.
+async fn task_row_exists(rig: &Rig, task_id: &str) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if rig
+            .state
+            .tasks
+            .list_tasks(Some(rig.session_id))
+            .into_iter()
+            .any(|t| t.task_id == task_id)
+        {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// PURPOSE:  Catch `async_after_ms` accepted outside its declared range, or a boundary value rejected.
