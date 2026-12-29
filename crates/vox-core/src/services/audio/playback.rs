@@ -22,6 +22,12 @@ use crate::{
 /// Sentinel turn id meaning no synthesis job has streamed audio into this engine yet.
 const SYNTHESIS_TURN_UNSET: u32 = u32::MAX;
 
+/// Max samples per ingest slice at 24 kHz (100 ms), so the preroll gate in
+/// `ingest_chunk_with_threshold` is re-checked throughout a large synthesized
+/// buffer instead of only once at its end (ISS-08: whole 4.4–8.3 s clauses
+/// arrived before `PlaybackStarted` fired).
+const SYNTHESIS_INGEST_SLICE_SAMPLES: usize = 2_400;
+
 /// Core audio playback engine managing an audio sink, SPSC lock-free ring buffer, and volume ramps.
 pub struct PlaybackEngine {
     producer: Mutex<(HeapProd<f32>, Vec<f32>)>,
@@ -159,7 +165,9 @@ impl PlaybackEngine {
             );
             return;
         }
-        self.ingest_chunk_with_threshold(chunk_24khz, MODULAR_PREROLL_THRESHOLD_SAMPLES);
+        for slice in chunk_24khz.chunks(SYNTHESIS_INGEST_SLICE_SAMPLES) {
+            self.ingest_chunk_with_threshold(slice, MODULAR_PREROLL_THRESHOLD_SAMPLES);
+        }
     }
 
     /// Ingest a 24kHz audio chunk from TTS, upsample 2x to 48kHz, and push to ring buffer using default pre-roll.
@@ -357,6 +365,40 @@ impl PlaybackEngine {
             "[Audio::Playback] Cancelled (turn {}) — buffer signal sent",
             self.current_turn_id.load(Ordering::Relaxed)
         );
+    }
+
+    /// Stage-1 acoustic pause that preserves buffered PCM for possible resume.
+    ///
+    /// Unlike `cancel()`, this does not set `discard_request`, so the sink
+    /// silences output while disarmed without skipping the ring buffer.
+    /// Pipeline hook: call on `SpeechStart` during `Speaking` (the state
+    /// transition out of `Speaking` is what stops the sink draining), then
+    /// `resume_after_false_barge_in()` if the final transcript is empty.
+    /// Real barge-in keeps using `cancel()`.
+    pub fn stage1_pause_preserving_buffer(&self) {
+        self.turn_armed.store(false, Ordering::Relaxed);
+        log::info!(
+            "[Audio::Playback] Stage-1 pause preserving {} buffered samples (turn {})",
+            self.occupied_len(),
+            self.current_turn_id.load(Ordering::Relaxed)
+        );
+    }
+
+    /// Re-arms preserved buffered PCM after a false barge-in (empty final).
+    /// Returns `false` when nothing is buffered or the turn was cancelled.
+    pub fn resume_after_false_barge_in(&self) -> bool {
+        if self.cancel_flag.load(Ordering::Relaxed) || self.occupied_len() == 0 {
+            return false;
+        }
+        self.turn_armed.store(true, Ordering::Relaxed);
+        let tid = self.current_turn_id.load(Ordering::Relaxed);
+        if let Err(e) = self.event_tx.send(VoxEvent::PlaybackStarted { turn_id: tid }) {
+            self.turn_armed.store(false, Ordering::Relaxed);
+            log::warn!("[Audio::Playback] Failed to emit PlaybackStarted on resume: {}", e);
+            return false;
+        }
+        log::info!("[Audio::Playback] Resumed preserved playback (turn {})", tid);
+        true
     }
 
     /// Returns true if playback has been cancelled.

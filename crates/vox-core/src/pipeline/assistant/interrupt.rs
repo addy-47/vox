@@ -13,10 +13,15 @@ pub fn on_interrupt(state: &Arc<AppState>, ctx: &RoutingContext) -> u32 {
     let prior_state = state.pipeline.state();
     let interrupted_turn_id = state.pipeline.peek_turn_id();
 
-    // Stage 1a: mute the sound card. This does not latch the hardware cancel flag.
+    // Stage 1a: pause the sound card. Preserve buffered PCM when interrupting Speaking
+    // so an empty-transcript false barge-in can resume playback cleanly.
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
-            engine.playback_engine.cancel();
+            if prior_state == InteractionState::Speaking {
+                engine.playback_engine.stage1_pause_preserving_buffer();
+            } else {
+                engine.playback_engine.cancel();
+            }
             if let Some(ref aec_tx) = engine.aec_tx {
                 let _ = aec_tx.send(crate::services::audio::aec::AecCommand::ClearRenderQueue);
             }

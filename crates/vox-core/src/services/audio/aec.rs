@@ -19,6 +19,10 @@ const DEFAULT_STREAM_DELAY_MS: i32 = 120;
 const MAX_RENDER_QUEUE_BACKLOG_SAMPLES: usize = 9600;
 /// Bounded wait for the paired render frame before falling back to silence (ms).
 const RENDER_PAIR_WAIT_MS: u64 = 10;
+/// Residual-echo likelihood (sonora `[0.0, 1.0]`) at or above which the clean
+/// output is considered echo-dominated rather than a doubletalk onset.
+#[cfg(test)]
+const AEC_RESIDUAL_ECHO_DOMINANT_THRESHOLD: f64 = 0.5;
 
 /// Commands dispatched to the dedicated AEC worker thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +56,6 @@ pub struct AecProcessor {
     stream_delay_ms: i32,
     ringbuf_underruns: u64,
     ringbuf_overflows: u64,
-    frame_counter: u32,
 }
 
 impl AecProcessor {
@@ -82,7 +85,6 @@ impl AecProcessor {
             stream_delay_ms: DEFAULT_STREAM_DELAY_MS,
             ringbuf_underruns: 0,
             ringbuf_overflows: 0,
-            frame_counter: 0,
         })
     }
 
@@ -193,20 +195,11 @@ impl AecProcessor {
 
         output.copy_from_slice(&self.capture_dest);
 
-        // Dynamic delay adaptation. WebRTC AEC3 estimates the render→capture
-        // delay; adopt it once it has converged (median available) and only
-        // when it differs from the current estimate by a meaningful deadband.
-        // This lets the processor track real PipeWire/ALSA skew (120–180 ms)
-        // instead of being pinned to the 40 ms default.
-        self.frame_counter = self.frame_counter.wrapping_add(1);
-        if self.frame_counter.is_multiple_of(50) {
-            let stats = self.apm.statistics();
-            if let Some(median) = stats.delay_median_ms {
-                if (median - self.stream_delay_ms).abs() >= 10 {
-                    let _ = self.set_stream_delay_ms(median);
-                }
-            }
-        }
+        // No dynamic delay adaptation here: sonora 0.3.0 never populates
+        // `delay_median_ms` (verified in its `stats.rs`/`audio_processing_impl.rs`
+        // — only instantaneous `delay_ms` is assigned), so the former
+        // median-adoption block was dead code. The pinned `stream_delay_ms`
+        // stays settable via `AecCommand::SetStreamDelayMs`.
 
         Ok(())
     }
@@ -224,6 +217,12 @@ impl AecProcessor {
             overflows: self.ringbuf_overflows,
         }
     }
+}
+
+/// Pure threshold for echo-dominated residual likelihood detection.
+#[cfg(test)]
+fn residual_echo_dominant(likelihood: Option<f64>) -> bool {
+    likelihood.is_some_and(|v| v >= AEC_RESIDUAL_ECHO_DOMINANT_THRESHOLD)
 }
 
 /// Builds the single-owner WebRTC APM configuration: HMM transparent AEC,
@@ -346,5 +345,18 @@ mod tests {
         assert!(!agc.input_volume_controller);
         assert!(agc.adaptive_digital.is_some());
         assert_eq!(agc.fixed_digital.gain_db, 0.0);
+    }
+
+    #[test]
+    fn residual_echo_gate_only_fires_at_or_above_threshold_when_available() {
+        assert!(!residual_echo_dominant(None));
+        assert!(!residual_echo_dominant(Some(0.0)));
+        assert!(!residual_echo_dominant(Some(
+            AEC_RESIDUAL_ECHO_DOMINANT_THRESHOLD - 0.01
+        )));
+        assert!(residual_echo_dominant(Some(
+            AEC_RESIDUAL_ECHO_DOMINANT_THRESHOLD
+        )));
+        assert!(residual_echo_dominant(Some(1.0)));
     }
 }

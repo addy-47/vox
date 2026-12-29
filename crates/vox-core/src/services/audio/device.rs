@@ -151,13 +151,52 @@ impl Drop for AudioStream {
     }
 }
 
+/// ALSA device names that route through PipeWire/PulseAudio, so capture and
+/// playback share one server clock instead of two independent hardware clocks
+/// (bare `default` resolved to 44.1 kHz in / 48 kHz out on PipeWire systems).
+#[cfg(target_os = "linux")]
+const PREFERRED_LINUX_ALSA_DEVICES: [&str; 2] = ["pipewire", "pulse"];
+
+/// Picks the preferred PipeWire/Pulse ALSA device on Linux by name, falling
+/// back to the host default. Returns `None` off Linux or when absent.
+#[cfg(target_os = "linux")]
+fn preferred_linux_device(host: &cpal::Host, input: bool) -> Option<cpal::Device> {
+    let devices: Vec<cpal::Device> = if input {
+        host.input_devices().ok()?.collect()
+    } else {
+        host.output_devices().ok()?.collect()
+    };
+    for preferred in PREFERRED_LINUX_ALSA_DEVICES {
+        if let Some(device) = devices
+            .iter()
+            .find(|d| d.name().is_ok_and(|n| n.eq_ignore_ascii_case(preferred)))
+        {
+            log::info!(
+                "[Audio::Device] Preferring {} {} device: {:?}",
+                if input { "input" } else { "output" },
+                preferred,
+                device.name()
+            );
+            return devices
+                .into_iter()
+                .find(|d| d.name().is_ok_and(|n| n.eq_ignore_ascii_case(preferred)));
+        }
+    }
+    None
+}
+
 /// Resolves the default audio host and queries the default input device.
 fn resolve_input_device() -> Result<(cpal::Device, cpal::StreamConfig)> {
     let host = resolve_audio_host();
     log::info!("[Audio::Device] Using audio host: {:?}", host.id());
 
-    let device = host
-        .default_input_device()
+    #[cfg(target_os = "linux")]
+    let preferred = preferred_linux_device(&host, true);
+    #[cfg(not(target_os = "linux"))]
+    let preferred: Option<cpal::Device> = None;
+
+    let device = preferred
+        .or_else(|| host.default_input_device())
         .ok_or_else(|| anyhow!("No input device found on host {:?}", host.id()))?;
 
     let config: cpal::StreamConfig = device.default_input_config()?.into();
@@ -268,8 +307,13 @@ fn build_input_stream(
 
 /// Resolves default output device and validates 48kHz stereo stream config.
 pub fn resolve_output_device_and_config(host: &cpal::Host) -> Result<(cpal::Device, StreamConfig)> {
-    let device = host
-        .default_output_device()
+    #[cfg(target_os = "linux")]
+    let preferred = preferred_linux_device(host, false);
+    #[cfg(not(target_os = "linux"))]
+    let preferred: Option<cpal::Device> = None;
+
+    let device = preferred
+        .or_else(|| host.default_output_device())
         .ok_or_else(|| anyhow!("[Audio::Playback] No default output device found"))?;
 
     log::info!("[Audio::Playback] Output device: {:?}", device.name());

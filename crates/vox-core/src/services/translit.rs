@@ -354,6 +354,26 @@ pub fn is_devanagari(text: &str) -> bool {
     text.chars().any(|c| ('\u{0900}'..='\u{097F}').contains(&c))
 }
 
+/// Minimum Devanagari-bearing words for a transcript to count as Hindi script.
+const MIN_DEVANAGARI_WORDS: usize = 2;
+
+/// Script-consistency guard: true only when Devanagari is sustained, i.e. at
+/// least `MIN_DEVANAGARI_WORDS` words contain Devanagari and at least half of
+/// all words do. Isolated Devanagari fragments in otherwise Latin text (the
+/// ISS-07 English-as-Devanagari mis-decode shape) stay in raw script instead
+/// of being blindly transliterated into confident gibberish.
+fn is_consistent_devanagari(text: &str) -> bool {
+    let mut total_words = 0usize;
+    let mut devanagari_words = 0usize;
+    for word in text.split_whitespace() {
+        total_words += 1;
+        if is_devanagari(word) {
+            devanagari_words += 1;
+        }
+    }
+    devanagari_words >= MIN_DEVANAGARI_WORDS && devanagari_words * 2 >= total_words
+}
+
 #[derive(Debug)]
 enum ScriptToken {
     Devanagari(String),
@@ -402,7 +422,7 @@ pub fn transliterate_if_hi(
     transliterate_enabled: bool,
     paths: &crate::utils::paths::VoxPaths,
 ) -> String {
-    if !transliterate_enabled || !is_devanagari(text) {
+    if !transliterate_enabled || !is_devanagari(text) || !is_consistent_devanagari(text) {
         return text.to_string();
     }
 
@@ -440,7 +460,7 @@ pub fn transliterate_if_hi(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_devanagari, transliterate_if_hi};
+    use super::{is_consistent_devanagari, is_devanagari, transliterate_if_hi};
 
     #[test]
     fn devanagari_detection_matches_the_script_range() {
@@ -468,6 +488,30 @@ mod tests {
     #[test]
     fn transliteration_skips_non_devanagari_text() {
         let text = "hello vox";
+        assert_eq!(
+            transliterate_if_hi(
+                text,
+                true,
+                true,
+                &crate::utils::paths::VoxPaths::resolve(
+                    crate::utils::paths::HostPathsConfig::from_app_data_dir(std::env::temp_dir())
+                )
+            ),
+            text
+        );
+    }
+
+    #[test]
+    fn consistency_guard_requires_sustained_devanagari_words() {
+        assert!(is_consistent_devanagari("नमस्ते वोक्स"));
+        assert!(!is_consistent_devanagari("नमस्ते"));
+        assert!(!is_consistent_devanagari("hello नमस्ते world again"));
+        assert!(!is_consistent_devanagari("hello world"));
+    }
+
+    #[test]
+    fn isolated_devanagari_fragment_is_not_transliterated_when_enabled() {
+        let text = "hello नमस्ते world again today";
         assert_eq!(
             transliterate_if_hi(
                 text,

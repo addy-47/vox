@@ -23,11 +23,26 @@ struct NemotronInner {
 /// Speech-to-text inference engine wrapping Sherpa-ONNX Nemotron-3.5 online streaming transducer.
 pub struct SttEngine {
     inner: Mutex<NemotronInner>,
+    /// Expected language token (e.g. `<en-US>`), if the caller configured one.
+    /// sherpa-onnx 1.13.8 `OnlineRecognizerConfig` has no language field
+    /// (verified in the installed crate's `online_asr.rs`), so decoding cannot
+    /// be pinned through the API; this only drives leading-token stripping
+    /// and mismatch logging in `normalize_language_token`.
+    language: Option<String>,
 }
 
 impl SttEngine {
-    /// Loads Nemotron-3.5 streaming transducer ONNX model components and initializes the Sherpa recognizer.
+    /// Loads Nemotron-3.5 with no expected-language token.
     pub fn new(model_dir: &Path, num_threads: u32) -> Result<Self> {
+        Self::new_with_language(model_dir, num_threads, None)
+    }
+
+    /// Loads Nemotron-3.5 streaming transducer ONNX model components and initializes the Sherpa recognizer.
+    pub fn new_with_language(
+        model_dir: &Path,
+        num_threads: u32,
+        language: Option<String>,
+    ) -> Result<Self> {
         log::info!("[STT] >>> Initializing Sherpa-ONNX Nemotron-3.5 Transducer Engine...");
 
         let encoder_path = model_dir.join(MODEL_FILE_ASR_ENCODER);
@@ -59,6 +74,7 @@ impl SttEngine {
                 fed_samples: 0,
                 stream_start: None,
             }),
+            language,
         })
     }
 }
@@ -93,7 +109,9 @@ impl SttEngineTrait for SttEngine {
         let inner = self.inner.lock();
         if let Some(ref stream) = inner.stream {
             let result = inner.recognizer.get_result(stream);
-            Ok(result.map(|r| r.text).unwrap_or_default())
+            Ok(result
+                .map(|r| normalize_language_token(r.text, &r.tokens, self.language.as_deref()))
+                .unwrap_or_default())
         } else {
             Ok(String::new())
         }
@@ -112,7 +130,9 @@ impl SttEngineTrait for SttEngine {
                 inner.recognizer.decode(&stream);
             }
             let result = inner.recognizer.get_result(&stream);
-            result.map(|r| r.text).unwrap_or_default()
+            result
+                .map(|r| normalize_language_token(r.text, &r.tokens, self.language.as_deref()))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -189,7 +209,9 @@ impl SttEngineTrait for SttEngine {
         }
 
         let result = inner.recognizer.get_result(&stream);
-        let full_text = result.map(|r| r.text).unwrap_or_default();
+        let full_text = result
+            .map(|r| normalize_language_token(r.text, &r.tokens, self.language.as_deref()))
+            .unwrap_or_default();
 
         let audio_duration = audio.len() as f32 / SAMPLE_RATE as f32;
         inner.fed_samples = 0;
@@ -215,6 +237,40 @@ impl SttEngineTrait for SttEngine {
     }
 }
 
+/// True for sherpa language-id tokens such as `<en-US>` / `<hi-IN>`.
+fn is_language_token(token: &str) -> bool {
+    let inner = token.strip_prefix('<').and_then(|t| t.strip_suffix('>'));
+    inner.is_some_and(|t| {
+        let mut parts = t.split('-');
+        matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None) if a.len() == 2 && b.len() == 2 && a.bytes().all(|c| c.is_ascii_lowercase()) && b.bytes().all(|c| c.is_ascii_uppercase()))
+    })
+}
+
+/// Strips a leading language-id token from decoded text and logs when the
+/// detected language differs from the configured expectation. Decoding
+/// itself cannot be pinned (no language field in the sherpa online API),
+/// so this is detection hygiene, not LID control.
+fn normalize_language_token(text: String, tokens: &[String], expected: Option<&str>) -> String {
+    let Some(first) = tokens.first() else {
+        return text;
+    };
+    if !is_language_token(first) {
+        return text;
+    }
+    if let Some(expected) = expected {
+        if expected != first.as_str() {
+            log::warn!(
+                "[STT-Nemotron] Detected language token {} differs from configured {}",
+                first,
+                expected
+            );
+        }
+    }
+    text.strip_prefix(first.as_str())
+        .map(|rest| rest.trim_start().to_string())
+        .unwrap_or(text)
+}
+
 /// Creates a fresh online stream primed with leading silence so the chunked encoder opens with acoustic context on abrupt onsets.
 // INVARIANT: warmup samples are encoder context only and are never counted in fed_samples.
 fn create_warmed_stream(recognizer: &OnlineRecognizer) -> OnlineStream {
@@ -222,4 +278,35 @@ fn create_warmed_stream(recognizer: &OnlineRecognizer) -> OnlineStream {
     let warmup = vec![0.0f32; NEMOTRON_WARMUP_SILENCE_SAMPLES];
     stream.accept_waveform(SAMPLE_RATE as i32, &warmup);
     stream
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_language_token, normalize_language_token};
+
+    #[test]
+    fn language_token_recognizes_two_letter_locale_tokens_only() {
+        assert!(is_language_token("<en-US>"));
+        assert!(is_language_token("<hi-IN>"));
+        assert!(!is_language_token("<unk>"));
+        assert!(!is_language_token("hello"));
+        assert!(!is_language_token("<en-us>"));
+    }
+
+    #[test]
+    fn language_token_is_stripped_from_text_only_when_leading() {
+        let tokens = vec!["<en-US>".to_string(), "hello".to_string()];
+        assert_eq!(
+            normalize_language_token("<en-US>hello world".to_string(), &tokens, Some("<en-US>")),
+            "hello world"
+        );
+        assert_eq!(
+            normalize_language_token(
+                "hello world".to_string(),
+                &["hello".to_string()],
+                Some("<en-US>")
+            ),
+            "hello world"
+        );
+    }
 }
