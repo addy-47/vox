@@ -80,12 +80,12 @@ export const DIALOGUE_COPY = {
 
 export const ASK_USER_COPY = {
   awaitingBanner: "Question awaiting answer",
-  inputPlaceholder: "Or type / speak your answer...",
+  inputPlaceholder: "Type or speak your answer...",
   inputAriaLabel: "Answer to the current question",
   skip: "Skip",
   submit: "Submit",
   submitFailed: "Could not submit your answer.",
-  progress: (index: number, total: number) => `${index + 1} / ${total}`,
+  progress: (index: number, total: number) => `${index + 1} of ${total}`,
 } as const;
 
 export const ARTIFACT_COPY = {
@@ -99,6 +99,13 @@ export const ACTIVITY_COPY = {
   step: (index: number) => `Step ${index}`,
   toolSingular: "tool",
   toolPlural: "tools",
+  usedTools: (count: number) => (count === 1 ? "Used 1 tool" : `Used ${count} tools`),
+  runningTools: (done: number, total: number) =>
+    total === 1 ? "Running 1 tool" : `Running ${done} of ${total} tools`,
+  failedTools: (failed: number, total: number) =>
+    total === 1
+      ? "1 tool failed"
+      : `${failed} of ${total} tools failed`,
   viewLog: "View log",
   retry: "Retry",
   lineRange: (start: number, end: number) => `lines ${start}–${end}`,

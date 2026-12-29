@@ -1,4 +1,5 @@
-import { memo, useState, type ReactElement } from "react";
+import { memo, useMemo, useState, type ReactElement } from "react";
+import { Loader2, Wrench, AlertCircle } from "lucide-react";
 import { Artifact, ChainOfThought, Tool } from "@/shared/components/ai-elements";
 import {
   useActivityTimelineStore,
@@ -68,6 +69,45 @@ function parseTaskId(metadata?: string): string | null {
   return typeof taskId === "string" ? taskId : null;
 }
 
+/** Computes one clean summary label across all tool calls in a turn. */
+function summarizeGroups(groups: ActivityStepGroup[]): {
+  label: string;
+  hasRunning: boolean;
+  hasFailure: boolean;
+} {
+  let total = 0;
+  let running = 0;
+  let completed = 0;
+  let failed = 0;
+  for (const group of groups) {
+    for (const call of group.calls) {
+      total += 1;
+      if (call.status === "running" || call.status === "pending") running += 1;
+      else if (call.status === "completed" || call.status === "backgrounded") completed += 1;
+      else if (call.status === "failed") failed += 1;
+    }
+  }
+  if (running > 0) {
+    return {
+      label: ACTIVITY_COPY.runningTools(completed + failed, total),
+      hasRunning: true,
+      hasFailure: failed > 0,
+    };
+  }
+  if (failed > 0) {
+    return {
+      label: ACTIVITY_COPY.failedTools(failed, total),
+      hasRunning: false,
+      hasFailure: true,
+    };
+  }
+  return {
+    label: ACTIVITY_COPY.usedTools(total),
+    hasRunning: false,
+    hasFailure: false,
+  };
+}
+
 /** On-demand tail of a background task log; never fetched until expanded. */
 function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
   const [log, setLog] = useState<string | null>(null);
@@ -94,7 +134,7 @@ function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
         type="button"
         onClick={() => void handleViewLog()}
         disabled={loading}
-        className="self-start rounded-md bg-[rgba(var(--info),0.12)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[rgb(var(--info))] transition-colors hover:bg-[rgba(var(--info),0.2)] disabled:opacity-60"
+        className="self-start rounded-md bg-[rgba(var(--info),0.10)] px-2 py-0.5 font-sans text-[11px] font-medium text-[rgb(var(--info))] transition-colors hover:bg-[rgba(var(--info),0.18)] disabled:opacity-60"
       >
         {error ? ACTIVITY_COPY.retry : ACTIVITY_COPY.viewLog}
       </button>
@@ -104,7 +144,7 @@ function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
         </p>
       )}
       {log !== null && (
-        <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px] leading-relaxed">
+        <pre className="max-h-40 overflow-auto rounded-md border border-[rgba(var(--border),0.06)] bg-[rgba(var(--foreground),0.03)] p-2 font-mono text-[11px] leading-relaxed">
           {log}
         </pre>
       )}
@@ -112,14 +152,12 @@ function TaskLogTail({ taskId }: { taskId: string }): ReactElement {
   );
 }
 
-const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
-  <ChainOfThought
-    testId="activity-step-group"
-    label={ACTIVITY_COPY.step(group.stepIndex + 1)}
-    meta={`${group.calls.length} ${
-      group.calls.length === 1 ? ACTIVITY_COPY.toolSingular : ACTIVITY_COPY.toolPlural
-    }`}
-  >
+/**
+ * Renders one parallel group cluster inside the collapsible ToolGroup without
+ * repeating noisy "STEP 1 / STEP 2" headers. Preserves `activity-step-group`.
+ */
+const StepGroupCluster = memo(({ group }: { group: ActivityStepGroup }) => (
+  <div data-testid="activity-step-group" className="flex flex-col gap-0.5">
     {group.calls.map((call) => {
       const taskId = parseTaskId(call.metadata);
       return (
@@ -137,7 +175,7 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
           }
           detail={
             call.outputPreview ? (
-              <pre className="max-h-40 overflow-auto rounded-md bg-[rgba(var(--foreground),0.05)] p-2 font-mono text-[11px]">
+              <pre className="max-h-40 overflow-auto rounded-md border border-[rgba(var(--border),0.06)] bg-[rgba(var(--foreground),0.03)] p-2 font-mono text-[11px] leading-relaxed">
                 {call.outputPreview}
               </pre>
             ) : undefined
@@ -145,24 +183,39 @@ const StepGroupView = memo(({ group }: { group: ActivityStepGroup }) => (
         />
       );
     })}
-  </ChainOfThought>
+  </div>
 ));
-StepGroupView.displayName = "StepGroupView";
+StepGroupCluster.displayName = "StepGroupCluster";
 
-/** Renders a turn's step groups without the live-timeline root. */
-export const ActivityGroupList = memo(({ groups }: { groups: ActivityStepGroup[] }) => (
-  <>
-    {groups.map((group) => (
-      <StepGroupView key={group.groupId} group={group} />
-    ))}
-  </>
-));
+/**
+ * Collapsible ToolGroup over all step groups of a turn (assistant-ui pattern).
+ * Shows one calm summary row instead of repeating step numbers per call.
+ */
+export const ActivityGroupList = memo(({ groups }: { groups: ActivityStepGroup[] }) => {
+  const { label, hasRunning, hasFailure } = useMemo(() => summarizeGroups(groups), [groups]);
+  if (groups.length === 0) return null;
+
+  const icon = hasRunning ? (
+    <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-[rgb(var(--accent))]" />
+  ) : hasFailure ? (
+    <AlertCircle size={12} aria-hidden className="shrink-0 text-[rgb(var(--error))]" />
+  ) : (
+    <Wrench size={12} aria-hidden className="shrink-0 text-[rgb(var(--foreground-muted))]/75" />
+  );
+
+  return (
+    <ChainOfThought label={label} icon={icon} defaultOpen={true}>
+      {groups.map((group) => (
+        <StepGroupCluster key={group.groupId} group={group} />
+      ))}
+    </ChainOfThought>
+  );
+});
 ActivityGroupList.displayName = "ActivityGroupList";
 
 /**
- * Frameless agent activity timeline: live step groups with parallel call
- * clusters, six statuses, expandable output previews, and clickable artifact
- * links. Renders directly on the ambient field (no card bubble).
+ * Frameless agent activity timeline: single collapsible ToolGroup per turn with
+ * quiet Liquid Space rows, expandable output previews, and artifact links.
  */
 export const ActivityTimeline = memo(() => {
   const stepGroups = useActivityTimelineStore((s) => s.stepGroups);
@@ -184,37 +237,37 @@ export const ActivityTimeline = memo(() => {
 
   return (
     <PerfProfiler id="ActivityTimeline">
-    <div
-      data-testid="activity-timeline"
-      className="flex w-full flex-col gap-3 bg-transparent text-left"
-    >
-      <ActivityGroupList groups={stepGroups} />
+      <div
+        data-testid="activity-timeline"
+        className="flex w-full flex-col gap-2 bg-transparent text-left"
+      >
+        <ActivityGroupList groups={stepGroups} />
 
-      {artifacts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {artifacts.map((artifact) => (
-            <Artifact
-              key={artifact.filename}
-              title={artifact.title}
-              onClick={() => void handleOpenArtifact(artifact)}
-            />
-          ))}
-        </div>
-      )}
+        {artifacts.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {artifacts.map((artifact) => (
+              <Artifact
+                key={artifact.filename}
+                title={artifact.title}
+                onClick={() => void handleOpenArtifact(artifact)}
+              />
+            ))}
+          </div>
+        )}
 
-      {artifactError && (
-        <div className="flex items-center gap-2 text-[11px] text-[rgb(var(--error))]">
-          <span role="alert">{ACTIVITY_COPY.artifactLoadFailed}</span>
-          <button
-            type="button"
-            onClick={() => void handleOpenArtifact(artifactError)}
-            className="font-semibold underline underline-offset-2"
-          >
-            {ACTIVITY_COPY.retry}
-          </button>
-        </div>
-      )}
-    </div>
+        {artifactError && (
+          <div className="flex items-center gap-2 text-[11px] text-[rgb(var(--error))]">
+            <span role="alert">{ACTIVITY_COPY.artifactLoadFailed}</span>
+            <button
+              type="button"
+              onClick={() => void handleOpenArtifact(artifactError)}
+              className="font-semibold underline underline-offset-2"
+            >
+              {ACTIVITY_COPY.retry}
+            </button>
+          </div>
+        )}
+      </div>
     </PerfProfiler>
   );
 });

@@ -1,10 +1,12 @@
 import { memo, useState } from "react";
+import { Mic } from "lucide-react";
 import { Drawer } from "@/shared/ui/Drawer";
 import { Confirmation } from "@/shared/components/ai-elements";
 import { useActivityTimelineStore, type PendingQuestion } from "@/store/activityTimelineStore";
 import { useSessionStore } from "@/store/sessionStore";
 import { submitUserAnswer } from "@/services/pipelineService";
 import { ASK_USER_COPY } from "@/data/homeCopy";
+import { cn } from "@/shared/lib/utils";
 import type { QuestionItem, UserQuestionAnswer } from "@/services/eventsService";
 
 /**
@@ -108,54 +110,70 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
       backdrop={false}
       height={48}
       ariaLabel={ASK_USER_COPY.awaitingBanner}
-      bodyClassName="px-6 py-3"
+      bodyClassName="px-6 py-4"
       title={
-        <span className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[rgb(var(--foreground-muted))]">
-          {ASK_USER_COPY.progress(activeIndex, questions.length)}
-          {activeQuestion ? ` · ${activeQuestion.header}` : ""}
-        </span>
-      }
-      footer={
-        <div className="flex items-center justify-end gap-2 border-t border-[rgba(var(--accent),0.08)] px-6 py-3">
-          {submitError && (
-            <span role="alert" className="mr-auto text-[11px] text-[rgb(var(--error))]">
-              {submitError}
+        <div className="flex items-center gap-2.5">
+          {activeQuestion?.header && (
+            <span className="font-sans text-[12px] font-semibold uppercase tracking-wider text-[rgb(var(--accent))]">
+              {activeQuestion.header}
             </span>
           )}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => void submit(true)}
-            className="rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--foreground-muted))] transition-colors hover:bg-[rgba(var(--foreground),0.06)] hover:text-[rgb(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {ASK_USER_COPY.skip}
-          </button>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => void submit(false)}
-            className="rounded-lg bg-[rgba(var(--accent),0.16)] px-3.5 py-1.5 text-[12px] font-semibold text-[rgb(var(--accent))] transition-colors hover:bg-[rgba(var(--accent),0.26)] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {ASK_USER_COPY.submit}
-          </button>
+          {questions.length > 1 && (
+            <span className="font-mono text-[11px] text-[rgb(var(--foreground-muted))]/75">
+              {ASK_USER_COPY.progress(activeIndex, questions.length)}
+            </span>
+          )}
+        </div>
+      }
+      footer={
+        <div className="border-t border-[rgba(var(--border),0.06)] px-6 py-3.5">
+          <div className="mx-auto flex w-full max-w-2xl items-center justify-end gap-2.5">
+            {submitError && (
+              <span role="alert" className="mr-auto font-sans text-[12px] text-[rgb(var(--error))]">
+                {submitError}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void submit(true)}
+              className="rounded-lg px-3.5 py-2 font-sans text-[12px] font-medium text-[rgb(var(--foreground-muted))] transition-colors hover:bg-[rgba(var(--foreground),0.06)] hover:text-[rgb(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {ASK_USER_COPY.skip}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void submit(false)}
+              className="rounded-lg bg-[rgb(var(--accent))] px-4 py-2 font-sans text-[12px] font-semibold text-[rgb(var(--accent-foreground))] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {ASK_USER_COPY.submit}
+            </button>
+          </div>
         </div>
       }
     >
       {activeQuestion && (
-        <div className="flex flex-col gap-3">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
           {questions.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div
+              role="tablist"
+              className="flex items-center gap-4 border-b border-[rgba(var(--border),0.08)]"
+            >
               {questions.map((question, index) => (
                 <button
                   key={`${question.header}-${index}`}
                   type="button"
-                  onClick={() => setActiveIndex(index)}
+                  role="tab"
+                  aria-selected={index === activeIndex}
                   aria-pressed={index === activeIndex}
-                  className={
+                  onClick={() => setActiveIndex(index)}
+                  className={cn(
+                    "-mb-px border-b-2 pb-2 font-sans text-[12px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))]",
                     index === activeIndex
-                      ? "rounded-full bg-[rgba(var(--accent),0.16)] px-2.5 py-1 text-[11px] font-semibold text-[rgb(var(--accent))]"
-                      : "rounded-full bg-[rgba(var(--foreground),0.05)] px-2.5 py-1 text-[11px] font-medium text-[rgb(var(--foreground-muted))]"
-                  }
+                      ? "border-[rgb(var(--accent))] text-[rgb(var(--foreground))]"
+                      : "border-transparent text-[rgb(var(--foreground-muted))] hover:text-[rgb(var(--foreground))]"
+                  )}
                 >
                   {question.header}
                 </button>
@@ -163,28 +181,44 @@ function QuestionComposer({ pendingQuestion, minimized, onMinimize }: QuestionCo
             </div>
           )}
 
-          <p className="text-[13px] font-medium text-[rgb(var(--foreground))]">
+          <p className="font-sans text-[15px] font-medium leading-relaxed text-[rgb(var(--foreground))]">
             {activeQuestion.question}
           </p>
 
-          <Confirmation
-            options={activeQuestion.options.map((option) => ({
-              label: option.label,
-              description: option.description,
-              selected: (selected[activeIndex] ?? []).includes(option.label),
-              onToggle: () =>
-                toggleOption(activeIndex, option.label, activeQuestion.multiple),
-            }))}
-          />
+          {activeQuestion.options.length > 0 && (
+            <Confirmation
+              multiple={activeQuestion.multiple}
+              options={activeQuestion.options.map((option) => ({
+                label: option.label,
+                description: option.description,
+                selected: (selected[activeIndex] ?? []).includes(option.label),
+                onToggle: () =>
+                  toggleOption(activeIndex, option.label, activeQuestion.multiple),
+              }))}
+            />
+          )}
 
-          <input
-            type="text"
-            value={voiceDraft}
-            onChange={(e) => setVoiceDraft(e.target.value)}
-            placeholder={ASK_USER_COPY.inputPlaceholder}
-            aria-label={ASK_USER_COPY.inputAriaLabel}
-            className="w-full rounded-lg bg-[rgba(var(--foreground),0.05)] px-3 py-2 text-[12px] text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--foreground-muted))]/70 focus:outline-none focus:ring-1 focus:ring-[rgb(var(--accent))]"
-          />
+          <div className="flex items-center gap-2.5 rounded-xl border border-[rgba(var(--border),0.08)] bg-[rgba(var(--foreground),0.03)] px-3.5 py-2.5 focus-within:border-[rgba(var(--accent),0.5)]">
+            <Mic
+              size={14}
+              aria-hidden
+              className="shrink-0 text-[rgb(var(--accent))]/75"
+            />
+            <input
+              type="text"
+              value={voiceDraft}
+              onChange={(e) => setVoiceDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void submit(false);
+                }
+              }}
+              placeholder={ASK_USER_COPY.inputPlaceholder}
+              aria-label={ASK_USER_COPY.inputAriaLabel}
+              className="w-full bg-transparent font-sans text-[13px] text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--foreground-muted))]/65 focus:outline-none"
+            />
+          </div>
         </div>
       )}
     </Drawer>
