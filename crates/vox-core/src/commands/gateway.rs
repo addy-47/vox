@@ -66,6 +66,10 @@ impl CommandGateway {
                 pipeline::resume_session(state).await?;
                 Ok(serde_json::json!({ "status": "ok" }))
             }
+            "stop_turn" => {
+                pipeline::stop_turn(state).await?;
+                Ok(serde_json::json!({ "status": "ok" }))
+            }
             "submit_text_input" => {
                 let query = args
                     .get("query")

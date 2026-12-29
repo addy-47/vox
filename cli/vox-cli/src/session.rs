@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use vox_core::{commands::gateway::CommandGateway, core::state::AppState};
 
-use crate::{boot::with_client_state, ports::CliEventSink, SessionFormat};
+use crate::{boot::with_client_state, live, ports::CliEventSink, SessionFormat};
 
 const SESSION_CONTEXT: &str = "vox session";
 
@@ -65,6 +65,26 @@ pub fn delete(id: i64, hard: bool, format: SessionFormat) -> i32 {
         }
         0
     })
+}
+
+/// Pauses the live host session over `vox.sock`.
+pub fn pause() -> i32 {
+    live::session_control("pause_session")
+}
+
+/// Resumes the live host session over `vox.sock`.
+pub fn resume() -> i32 {
+    live::session_control("resume_session")
+}
+
+/// Ends the live host session over `vox.sock`.
+pub fn end() -> i32 {
+    live::session_control("end_session")
+}
+
+/// Stops the active turn on the live host over `vox.sock`.
+pub fn stop_turn() -> i32 {
+    live::session_control("stop_turn")
 }
 
 fn dispatch(

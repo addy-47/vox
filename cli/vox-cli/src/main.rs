@@ -4,6 +4,7 @@
 
 mod boot;
 mod client;
+mod live;
 mod models;
 mod ports;
 mod run;
@@ -46,6 +47,22 @@ enum Command {
     },
     /// Execute one headless agent turn.
     Run(RunArgs),
+    /// Send text into the live host session over `vox.sock`.
+    Send {
+        /// Text to submit.
+        #[arg(trailing_var_arg = true)]
+        message: Vec<String>,
+    },
+    /// Resolve a pending `ask_user` question on the live host.
+    Answer(AnswerArgs),
+    /// Dump live snapshot plus persisted turns and timeline for a session.
+    Dump {
+        /// Session id (see `vox session list`).
+        id: i64,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = DumpFormat::Json)]
+        format: DumpFormat,
+    },
     /// List, show, or delete persisted sessions.
     Session {
         /// Output format.
@@ -96,6 +113,39 @@ enum SessionAction {
         #[arg(long)]
         hard: bool,
     },
+    /// Pause the live host session.
+    Pause,
+    /// Resume the live host session.
+    Resume,
+    /// End the live host session.
+    End,
+    /// Stop the active turn on the live host.
+    StopTurn,
+}
+
+#[derive(Clone, Debug, clap::Args)]
+pub struct AnswerArgs {
+    /// Session owning the pending question.
+    #[arg(long = "session-id")]
+    pub session_id: i64,
+    /// Turn that raised the pending question.
+    #[arg(long = "turn-id")]
+    pub turn_id: u32,
+    /// Tool call id of the pending `ask_user` question.
+    #[arg(long = "call-id")]
+    pub call_id: String,
+    /// Skip the question (submits no answers).
+    #[arg(long, conflicts_with = "answers")]
+    pub skip: bool,
+    /// Answers as a JSON array of UserQuestionAnswer objects.
+    #[arg(long, conflicts_with = "skip")]
+    pub answers: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum DumpFormat {
+    #[default]
+    Json,
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -216,10 +266,17 @@ fn main() -> ExitCode {
             action: ModelsAction::Pull { model_id },
         }) => models::pull(&model_id),
         Some(Command::Run(args)) => run::run(&args),
+        Some(Command::Send { message }) => live::send(&message),
+        Some(Command::Answer(args)) => live::answer(&args),
+        Some(Command::Dump { id, format: _ }) => live::dump(id),
         Some(Command::Session { format, action }) => match action {
             SessionAction::List => session::list(format),
             SessionAction::Show { id } => session::show(id, format),
             SessionAction::Delete { id, hard } => session::delete(id, hard, format),
+            SessionAction::Pause => session::pause(),
+            SessionAction::Resume => session::resume(),
+            SessionAction::End => session::end(),
+            SessionAction::StopTurn => session::stop_turn(),
         },
     };
     ExitCode::from(code.clamp(0, 255) as u8)
