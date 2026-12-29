@@ -150,7 +150,7 @@ transparent page root so the animated ambient background bleeds through and unif
 workspace.
 
 * **Claude-Style Tactile Micro-Grain**: Depth and surface tactility use a static pre-rasterized micro-noise tile (never runtime SVG `feTurbulence` evaluation over active WebGL/canvas layers) at subtle opacity (`0.035` dark, `0.045` light), suspended during active animations and transitions on Tier 1A Linux WebKitGTK.
-* **Drawer Blur Exception**: `backdrop-filter` blur is disabled globally across UI chrome, with one explicit exception: the bottom `Drawer` sheet surface itself (`.drawer-keep-blur`, `blur(12px)`, paired with a translucent `--card` surface) retains backdrop blur; never apply `backdrop-filter` to drawer descendants.
+* **No Backdrop Blur Over WebGL (WebKitGTK Tiling Fix)**: `backdrop-filter` blur is disabled globally across UI chrome, including bottom `Drawer` sheets (`.drawer-keep-blur`). On Linux WebKitGTK, blurring a composited sheet over live WebGL canvases triggers repeating tile artifacts and GPU lag. Use a near-opaque `--card` surface (`bg-[rgb(var(--card))]/96`) instead.
 * **Hairline Boundaries**: Borders are drawn with `--border` at crisp hairline opacity (`rgba(var(--border), 0.06–0.08)`);
   outer fuzzy glow drops are eliminated in favor of subtle 1–2px micro-elevations (`0 1px 3px rgba(0, 0, 0, 0.12)`).
 * **Dynamic Bottom Dock Feathering**:

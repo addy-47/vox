@@ -47,7 +47,7 @@ stateDiagram-v2
     Speaking --> AwaitingInput: Prompt TTS Drains (pending_question)
     AwaitingInput --> Working: UserAnswerSubmitted (Submit or Skip)
     AwaitingInput --> Ready: StopTurn / Esc
-    AwaitingInput --> Paused: PauseSession (Dismiss Question)
+    AwaitingInput --> Paused: PauseSession (Suspend Question)
     AwaitingInput --> Idle: EndSession (Dismiss Question)
     Working --> Listening: Mid-Work Speech Hold
     Thinking --> Listening: Barge-In (SpeechStart during Thinking)
@@ -100,7 +100,7 @@ stateDiagram-v2
 
 ### 4.2 Audio Hardware Lifecycle & Sleep Standby
 - **RULE-EVT-04 (Warm Pause Contract)**: When a session is paused:
-  1. Audio playback MUST be muted immediately and active turn tokens cancelled.
+  1. Audio playback MUST be muted immediately and in-flight generation paused. If `pending_question.is_some()` (`AwaitingInput` or `Speaking` with an active `ask_user`), the session MUST suspend the question in place — `turn_cancel_token` MUST NOT be cancelled and `pending_question` MUST be retained for resumption. Otherwise active turn tokens are cancelled.
   2. The assistant state MUST transition to `Paused`.
   3. Audio capture hardware MUST remain open and warm, guaranteeing resumption latency under 10ms.
 - **RULE-EVT-05 (Complete Engine Teardown)**: When an assistant session ends, the session context MUST be unloaded. Audio capture hardware MUST be completely shut down if and only if the dictation track is also in `Idle` state.
@@ -199,7 +199,7 @@ stateDiagram-v2
     1. `SpeechStart`, `SpeechEnd`, `PttStart`, `PttStop`, and `PttCancel` MUST NOT trigger `on_interrupt`, `cancel_active_turn()`, or transitions to `Listening`/`Thinking`. They bind/capture the physical utterance under the active `turn_id`, dispatch to STT, and emit `TranscriptPartial` / `TranscriptFinal` directly to the UI Drawer without starting a new turn or touching `StepInbox`.
     2. Inactivity auto-pause (`INACTIVITY_READY_TIMEOUT`) is inhibited while `pending_question.is_some()`.
     3. `TextInput` via `submit_text_input` is rejected with `InvalidState`; users respond or skip via `submit_user_answer`.
-    4. `PauseSession` or `EndSession` dismisses `pending_question`, cancels `turn_cancel_token`, and emits `QuestionResolved { status: "dismissed" }` before entering `Paused`/`Idle`.
+    4. `PauseSession` suspends `pending_question` in place (mutes playback/stream only, does NOT cancel `turn_cancel_token` or dismiss the question) before entering `Paused`. `ResumeSession` re-emits `QuestionPrompted` (plus prompt TTS if enabled) and restores `AwaitingInput`. `EndSession` and `StopTurn` continue to dismiss `pending_question`, cancel `turn_cancel_token`, and emit `QuestionResolved { status: "dismissed" }`.
   - When `VoxEvent::UserAnswerSubmitted` arrives while `state` is `AwaitingInput` or `Speaking` (with `pending_question.is_some()`): `vox-router` atomically `.take()`s `pending_question` (idempotent first-responder wins), mutes prompt TTS if still playing, emits `QuestionResolved`, transitions to `Working`, and resolves the `oneshot` so the active turn continues.
   - **10-State `TaskFinished` Matrix Extension**: If `VoxEvent::TaskFinished` arrives while `state == AwaitingInput`, `vox-router` updates Turso DB, emits `ToastAndNotification`, and buffers into `StepInbox` via `push_task_notification` without triggering a proactive spoken turn.
 
