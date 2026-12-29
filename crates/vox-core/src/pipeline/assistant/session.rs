@@ -14,7 +14,9 @@ use crate::{
         defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW},
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
-        events::{InteractionMode, PipelineMode, Severity},
+        events::{
+            InteractionMode, PipelineMode, QuestionPromptedPayload, Severity, ToolActivityPayload,
+        },
         state::{AppState, InteractionOwner, InteractionState},
     },
     harness::{Harness, LlmExecutionParams},
@@ -418,8 +420,15 @@ pub fn on_pause(state: &Arc<AppState>, ctx: &RoutingContext) {
         return;
     }
 
-    state.pipeline.cancel_active_turn();
-    state.pipeline_accumulator.lock().clear();
+    // RULE-EVT-04 / RULE-EVT-14 §4: an open `ask_user` question suspends in
+    // place on pause (stream muted only); only StopTurn/EndSession dismiss it.
+    let suspended_question = state.pipeline.pending_question.lock().is_some();
+    if suspended_question {
+        state.pipeline.cancel_active_stream();
+    } else {
+        state.pipeline.cancel_active_turn();
+        state.pipeline_accumulator.lock().clear();
+    }
 
     if let Ok(guard) = state.engine.try_lock() {
         if let Some(ref engine) = *guard {
@@ -435,7 +444,9 @@ pub fn on_pause(state: &Arc<AppState>, ctx: &RoutingContext) {
         }
     }
 
-    super::mod_dismiss_pending_question(ctx, state);
+    if !suspended_question {
+        super::mod_dismiss_pending_question(ctx, state);
+    }
 
     // Unconditionally yield owner to Dictation without reading settings for ownership.
     // dictation_state (Ready vs Idle) governs whether dictation actually reacts.
@@ -495,10 +506,23 @@ pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
         return;
     }
 
+    // A question suspended by PauseSession (RULE-EVT-14 §4) keeps its captured
+    // turn token alive; rearming would cancel it and kill the parked ask_user.
+    let suspended_question = {
+        let guard = state.pipeline.pending_question.lock();
+        guard
+            .as_ref()
+            .map(|q| (q.turn_id, q.call_id.clone(), q.questions.clone()))
+    };
+
     state
         .owner
         .store(InteractionOwner::Assistant as u32, Ordering::Relaxed);
-    state.pipeline.rearm_turn_cancel_token();
+    if suspended_question.is_none() {
+        state.pipeline.rearm_turn_cancel_token();
+    } else {
+        state.pipeline.rearm_stream_cancel_token();
+    }
     // Resuming counts as user presence for the quiet-window task announcement guard.
     state.pipeline.record_user_activity();
 
@@ -575,6 +599,28 @@ pub fn on_resume(state: &Arc<AppState>, _ctx: &RoutingContext) {
                 );
             }
         });
+        return;
+    }
+
+    if let Some((question_turn_id, question_call_id, questions)) = suspended_question {
+        super::emit_activity(
+            &state.event_sink,
+            &assistant_ctx,
+            ToolActivityPayload::QuestionPrompted(QuestionPromptedPayload {
+                turn_id: question_turn_id,
+                call_id: question_call_id,
+                questions: questions.clone(),
+            }),
+        );
+        super::dispatch_prompt_tts(state, question_turn_id, &questions);
+        transition(
+            InteractionState::AwaitingInput,
+            None,
+            &assistant_ctx,
+            &state.event_sink,
+            state,
+        );
+        log::info!("[Pipeline::Session] Session resumed -> AwaitingInput (suspended question restored)");
         return;
     }
 

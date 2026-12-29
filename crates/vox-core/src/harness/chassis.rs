@@ -61,6 +61,8 @@ pub struct Harness {
     pub(crate) guardrails_state: TurnGuardrailsState,
     pub(crate) inbox: Arc<StepInbox>,
     pub(crate) pending_user_query: Option<(u32, String)>,
+    /// Single-flight claim (ISS-02): turn_id of the in-flight `execute_turn`.
+    pub(crate) active_turn_id: Option<u32>,
     pub(crate) runtime_target: LlmRuntimeTarget,
 }
 
@@ -148,6 +150,7 @@ impl Harness {
             guardrails_state: TurnGuardrailsState::default(),
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
+            active_turn_id: None,
             runtime_target,
         }
     }
@@ -192,6 +195,7 @@ impl Harness {
             guardrails_state: TurnGuardrailsState::default(),
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
+            active_turn_id: None,
             runtime_target,
         }
     }
@@ -259,8 +263,43 @@ impl Harness {
         }
     }
 
+    /// Claims the single in-flight turn slot (ISS-02). A second concurrent
+    /// execution on the same `turn_id` is rejected; a new turn supersedes.
+    pub fn try_claim_turn(&mut self, turn_id: u32) -> bool {
+        if self.active_turn_id == Some(turn_id) {
+            return false;
+        }
+        self.active_turn_id = Some(turn_id);
+        true
+    }
+
+    /// Releases the single in-flight turn slot if this turn still owns it.
+    pub fn release_turn(&mut self, turn_id: u32) {
+        if self.active_turn_id == Some(turn_id) {
+            self.active_turn_id = None;
+        }
+    }
+
+    /// Returns the in-flight turn_id claimed by `execute_turn`, if any.
+    pub fn active_turn_id(&self) -> Option<u32> {
+        self.active_turn_id
+    }
+
     /// Stages a user query without mutating canonical history until the first assistant artifact.
     pub fn stage_user_query(&mut self, turn_id: u32, query: String) -> bool {
+        // Defense-in-depth (ISS-02): never silently overwrite the staged query
+        // of the turn currently in flight.
+        if self.active_turn_id == Some(turn_id) {
+            if let Some((staged_id, existing)) = self.pending_user_query.as_ref() {
+                if *staged_id == turn_id && *existing != query {
+                    log::warn!(
+                        "[Harness::Intake] Refusing to overwrite staged query for in-flight turn {}",
+                        turn_id
+                    );
+                    return false;
+                }
+            }
+        }
         self.pending_user_query = Some((turn_id, query.clone()));
         self.has_played_filler = false;
         self.guardrails_state = TurnGuardrailsState::default();

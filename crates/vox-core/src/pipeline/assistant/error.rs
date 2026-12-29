@@ -185,6 +185,20 @@ pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
         return;
     }
 
+    // Defense-in-depth (ISS-01): an async Cancelled from a turn cancelled
+    // around PauseSession must never un-pause a suspended session.
+    let current_state = state.pipeline.state();
+    if current_state == InteractionState::Paused
+        || current_state == InteractionState::Sleeping
+    {
+        log::debug!(
+            "[Pipeline::Cancelled] Ignoring Cancelled for turn {} while {:?} (suspended question preserved)",
+            turn_id,
+            current_state
+        );
+        return;
+    }
+
     log::info!(
         "[Pipeline::Cancelled] Interaction cancelled on turn {}",
         turn_id

@@ -1,45 +1,18 @@
 use std::sync::Arc;
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::sync::atomic::Ordering;
 
 use crate::{
     core::{
         events::{IpcEvent, PipelineMode},
         state::{AppState, InteractionState},
     },
-    persistence::PersistenceEvent,
     pipeline::{transition, RoutingContext},
 };
 
-const PERSIST_SEND_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Commits finalized assistant turn to persistence event queue.
-fn persist_assistant_turn(
-    turn_id: u32,
-    full_text: String,
-    user_text: String,
-    state: &Arc<AppState>,
-) {
-    let conv_id = state.conversation_id.load(Ordering::Relaxed);
-
-    let persist_lock = state.persist_tx.lock();
-    if let Some(ref tx) = *persist_lock {
-        if let Err(e) = tx.send_timeout(
-            PersistenceEvent::TurnCompleted {
-                session_id: conv_id as i64,
-                turn_id,
-                user_text,
-                assistant_text: full_text,
-            },
-            PERSIST_SEND_TIMEOUT,
-        ) {
-            log::error!(
-                "[Pipeline::Llm] Failed to send TurnCompleted to persistence: {}",
-                e
-            );
-        }
-    }
-}
+// `TurnCompleted` persistence has a single writer: the harness terminal
+// commit (`finalize_persistence` in `harness/loop.rs`, ISS-12). This module
+// only evaluates the duplex latch and metrics on `LlmFinished`.
 
 /// Flushes audio pre-roll buffer in the playback engine based on pipeline mode.
 fn flush_pre_roll(state: &Arc<AppState>, mode: &PipelineMode) {
@@ -80,10 +53,7 @@ pub fn on_llm_finished(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext
     state.turn_metrics.record_llm_finish();
     flush_pre_roll(state, &ctx.pipeline_mode);
 
-    let (full_text, user_text) = {
-        let acc = state.pipeline_accumulator.lock();
-        (acc.assistant_response.clone(), acc.user_transcript())
-    };
+    let full_text = state.pipeline_accumulator.lock().assistant_response.clone();
     if !full_text.trim().is_empty() {
         log::info!(
             "[Pipeline::Llm] LlmFinished processed (turn {}, chars {}): '{}'",
@@ -91,7 +61,6 @@ pub fn on_llm_finished(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext
             full_text.chars().count(),
             full_text
         );
-        persist_assistant_turn(turn_id, full_text, user_text, state);
     } else {
         // No assistant artifact was produced. The harness discards its staged
         // query at the terminal commit; history stays untouched. No rollback.

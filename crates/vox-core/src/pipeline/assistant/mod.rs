@@ -292,8 +292,24 @@ fn on_question_prompted(
     };
     // Publish the question before emitting or transitioning: observers that react to the
     // prompt must always find the pending question already stored.
-    *state.pipeline.pending_question.lock() = Some(pending);
+    let replaced = state.pipeline.pending_question.lock().replace(pending);
     state.pipeline.pending_question_notify.notify_waiters();
+
+    // Never drop a replaced responder silently (ISS-02): dismiss it cleanly so
+    // its parked ask_user resolves instead of hanging or completing spuriously.
+    if let Some(old) = replaced {
+        emit_activity(
+            &state.event_sink,
+            ctx,
+            ToolActivityPayload::QuestionResolved(QuestionResolvedPayload {
+                turn_id: old.turn_id,
+                call_id: old.call_id,
+                status: "dismissed".to_string(),
+                answers: Vec::new(),
+            }),
+        );
+        let _ = old.responder.send(UserAnswerResolution::Dismissed);
+    }
 
     emit_activity(
         &state.event_sink,

@@ -39,10 +39,34 @@ pub async fn execute_turn(
         Some(job) if job.is_cloud_immediate() => (Some(job), None),
         other => (None, other),
     };
+    // Single-flight guard (ISS-02): never run two concurrent loops on one
+    // turn_id. A superseding turn (barge-in) claims a different turn_id.
+    let claimed = {
+        let mut guard = harness_arc.lock();
+        match guard.as_mut() {
+            Some(harness) => harness.try_claim_turn(turn_id),
+            None => true,
+        }
+    };
+    if !claimed {
+        log::warn!(
+            "[Harness::Loop] Turn {} already in flight; rejecting concurrent duplicate execute_turn",
+            turn_id
+        );
+        return TurnOutcome::DuplicateIgnored { turn_id };
+    }
+
     let span = info_span!("assistant_turn", session_id, turn_id);
     let outcome = execute_turn_inner(harness_arc, req, session_id, turn_id, immediate_title)
         .instrument(span)
         .await;
+
+    {
+        let mut guard = harness_arc.lock();
+        if let Some(ref mut harness) = *guard {
+            harness.release_turn(turn_id);
+        }
+    }
     if let Some(job) = deferred_title {
         spawn_title_generation(job);
     }

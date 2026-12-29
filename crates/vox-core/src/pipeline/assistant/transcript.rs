@@ -112,6 +112,8 @@ pub(crate) fn spawn_harness_turn_task(
                     if current != InteractionState::Listening
                         && current != InteractionState::Idle
                         && current != InteractionState::Ready
+                        && current != InteractionState::Paused
+                        && current != InteractionState::Sleeping
                     {
                         transition(
                             InteractionState::Ready,
@@ -207,7 +209,16 @@ pub fn on_transcript_final(
                 }
                 state.pipeline.rearm_hardware_cancel_flag();
 
-                if state.pipeline.is_llm_done() {
+                let resumed_playback = state
+                    .engine
+                    .try_lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|e| e.playback_engine.resume_after_false_barge_in()))
+                    .unwrap_or(false);
+
+                if resumed_playback {
+                    // PlaybackStarted re-emitted by resume_after_false_barge_in will restore Speaking.
+                } else if state.pipeline.is_llm_done() {
                     transition(InteractionState::Ready, None, ctx, &state.event_sink, state);
                 } else if state.pipeline.current_activity().is_some() {
                     transition(
@@ -429,6 +440,83 @@ pub fn on_transcript_final(
             current_state
         );
         return;
+    }
+
+    // Single-flight routing (ISS-02): a non-empty final for the active turn
+    // while its harness task is already in flight is a real barge-in
+    // continuation (RULE-EVT-08A/B), not a fresh dispatch. Cancel + rotate
+    // and dispatch once under the new turn_id; never spawn a second loop
+    // on the same turn_id or emit a duplicate user bubble.
+    if !trimmed.is_empty() && turn_id == state.pipeline.peek_turn_id() {
+        let turn_in_flight = {
+            let guard = state.harness.lock();
+            guard
+                .as_ref()
+                .map(|h| h.active_turn_id() == Some(turn_id))
+                .unwrap_or(false)
+        };
+        if turn_in_flight {
+            let staged = {
+                let mut guard = state.harness.lock();
+                guard.as_mut().and_then(|h| h.take_staged_query(turn_id))
+            };
+            let held_task_text = drain_inbox_prefix(state);
+            let combined_text = if held_task_text.is_empty() {
+                trimmed.clone()
+            } else {
+                format!("{}\n{}", held_task_text, trimmed)
+            };
+            let raw_query = if let Some(prefix) = staged.filter(|p| !p.trim().is_empty()) {
+                format!("{} {}", prefix.trim(), combined_text)
+            } else {
+                let mut acc = state.pipeline_accumulator.lock();
+                let merged = acc.resolve_merged_transcript(&combined_text);
+                acc.continuation_prefix.clear();
+                acc.awaiting_continuation = false;
+                acc.bound_utterance_id = None;
+                merged
+            };
+
+            let transliterate_enabled = state
+                .settings
+                .read()
+                .map(|s| s.stt.transliterate_enabled)
+                .unwrap_or(false);
+            let query = transliterate_if_hi(&raw_query, true, transliterate_enabled, &state.paths);
+
+            state.pipeline.cancel_active_turn();
+            {
+                let guard = state.harness.lock();
+                if let Some(ref harness) = *guard {
+                    harness.inbox().release_speech_hold();
+                }
+            }
+            let (new_turn_id, _) = state.pipeline.next_turn();
+            state.pipeline_accumulator.lock().clear();
+            state
+                .pipeline_accumulator
+                .lock()
+                .set_user_transcript(query.clone());
+            state.turn_metrics.start_turn(new_turn_id);
+            state.turn_metrics.record_transcript_final();
+            let payload = TranscriptPayload {
+                turn_id: new_turn_id,
+                text: query.clone(),
+                owner: Some(ctx.owner),
+            };
+            let _ = state
+                .event_sink
+                .emit_to(target_window(ctx.owner), IpcEvent::TranscriptFinal(payload));
+            transition(
+                InteractionState::Thinking,
+                None,
+                ctx,
+                &state.event_sink,
+                state,
+            );
+            spawn_harness_turn_task(new_turn_id, query, state, ctx);
+            return;
+        }
     }
 
     // Buffered task results fold into this turn, so step 6 finds nothing to drain
