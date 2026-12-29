@@ -622,9 +622,9 @@ export const Home = memo(() => {
             opacity: isSearchMode ? 0 : 1,
           }}
           transition={{ duration: 0.22, ease: "easeOut" }}
-          className="absolute top-[64px] bottom-[20%] right-0 flex flex-col justify-end items-center pointer-events-none hidden md:flex z-20"
+          className="absolute top-[88px] bottom-[20%] right-4 flex flex-col justify-end items-center pointer-events-none hidden md:flex z-20"
           style={{
-            width: "clamp(240px, calc(50vw - 20vw), 360px)",
+            width: "clamp(280px, calc(50vw - 20vw), 360px)",
             pointerEvents: isSearchMode ? "none" : "auto",
           }}
         >
@@ -646,8 +646,8 @@ export const Home = memo(() => {
               </div>
             </div>
             {/* Edge fade overlays replace maskImage (per-frame mask repaints during streaming). */}
-            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 pointer-events-none bg-gradient-to-b from-[rgb(var(--background))] to-transparent" />
-            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-10 pointer-events-none bg-gradient-to-t from-[rgb(var(--background))] to-transparent" />
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-6 pointer-events-none bg-gradient-to-b from-[rgb(var(--background))]/60 to-transparent" />
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-6 pointer-events-none bg-gradient-to-t from-[rgb(var(--background))]/40 to-transparent" />
           </div>
         </motion.div>
 

@@ -74,6 +74,10 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
   }, [handlers]);
 
   const activeTurnIdRef = useRef<number | null>(null);
+  // Stable fallback id for turns with no backend turn_id, so repeated
+  // commits of the same in-flight turn dedup instead of Date.now() churn.
+  const fallbackTurnIdRef = useRef<number | null>(null);
+  const committedTurnIdsRef = useRef<Set<number>>(new Set());
   const activeUserTextRef = useRef("");
   const activeAiTextRef = useRef("");
   const partialThrottleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,9 +101,13 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
     const user = activeUserTextRef.current.trim();
     const assistant = activeAiTextRef.current.trim();
     console.info("[Stream] commitTurn", { turnId, userLen: user.length, assistantLen: assistant.length });
-    if ((user || assistant) && handlersRef.current.onTurnComplete) {
+    const resolvedId = turnId ?? (fallbackTurnIdRef.current ??= Date.now());
+    const alreadyCommitted = committedTurnIdsRef.current.has(resolvedId);
+    if ((user || assistant) && handlersRef.current.onTurnComplete && !alreadyCommitted) {
+      committedTurnIdsRef.current.add(resolvedId);
+      if (committedTurnIdsRef.current.size > 200) committedTurnIdsRef.current.clear();
       handlersRef.current.onTurnComplete({
-        id: turnId ?? Date.now(),
+        id: resolvedId,
         user,
         assistant,
       });
@@ -110,6 +118,7 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
     }
 
     activeTurnIdRef.current = null;
+    fallbackTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
     useSessionStore.getState().setTranscript("");
@@ -119,6 +128,7 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
   const clearTranscript = useCallback(() => {
     clearTimers();
     activeTurnIdRef.current = null;
+    fallbackTurnIdRef.current = null;
     activeUserTextRef.current = "";
     activeAiTextRef.current = "";
     useSessionStore.getState().setTranscript("");

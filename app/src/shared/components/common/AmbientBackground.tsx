@@ -120,6 +120,11 @@ export const AmbientBackground = React.memo(({
         stopLoop();
         return;
       }
+      // Suspend heavy ambient work while a bottom drawer is open.
+      if (document.documentElement.hasAttribute('data-drawer-open')) {
+        stopLoop();
+        return;
+      }
 
       const energy = telemetryRef.current.energy || 0;
       // organic, fluid interpolation

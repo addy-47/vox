@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import type { InteractionState } from '@/services/eventsService';
 import { isViewportResizing } from '@/layout/viewportResize';
 import { OrbitFieldEngine, resolveFieldKey } from './orbitFieldEngine';
@@ -31,6 +31,7 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<OrbitFieldEngine | null>(null);
   const loopRef = useRef<{ start: () => void } | null>(null);
+  const [engineFailed, setEngineFailed] = useState(false);
   const pausedRef = useRef(!!paused);
   const telemetryPropRef = useRef(telemetryRef);
 
@@ -50,8 +51,10 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
     let engine: OrbitFieldEngine;
     try {
       engine = new OrbitFieldEngine(canvasEl, wrapEl);
-    } catch {
-      // No WebGL (jsdom / unsupported webview): skip the field entirely.
+    } catch (err) {
+      // No WebGL (jsdom / unsupported webview): skip the field, show CSS ring.
+      console.warn("[OrbitField] WebGL init failed; orbit field disabled:", err);
+      setEngineFailed(true);
       return;
     }
     engineRef.current = engine;
@@ -75,6 +78,7 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
       if (pausedRef.current || isViewportResizing()) return;
+      if (document.documentElement.hasAttribute('data-drawer-open')) return;
       const t = telemetryPropRef.current as { current?: { energy?: number } } | undefined;
       const rawEnergy = t && t.current ? (t.current.energy || 0) : 0;
       engine.frame(reduced ? 0 : dt, rawEnergy);
@@ -114,6 +118,9 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
 
   return (
     <div ref={wrapRef} className="relative w-full h-full flex items-center justify-center" style={{ overflow: 'visible' }}>
+      {engineFailed && (
+        <div aria-hidden="true" className="absolute inset-0 rounded-full border border-[rgb(var(--accent))]/20 scale-110 opacity-60" />
+      )}
       <div className="relative w-full h-full flex items-center justify-center" style={{ zIndex: 1 }}>{children}</div>
       <canvas ref={canvasRef} aria-hidden="true" style={{ position: 'absolute', zIndex: 2, pointerEvents: 'none' }} />
     </div>

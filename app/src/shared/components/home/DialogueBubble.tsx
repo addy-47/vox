@@ -6,14 +6,12 @@ import { Message, MessageContent, MessageResponse } from "@/shared/components/ai
 interface DialogueBubbleProps {
   role: "user" | "assistant";
   content: string;
-  badge?: string;
   className?: string;
 }
 
 export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
   role,
   content,
-  badge,
   className,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -22,8 +20,6 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
   const prevLenRef = useRef(0);
 
   const isUser = role === "user";
-  const defaultBadge = isUser ? DIALOGUE_COPY.userBadge : DIALOGUE_COPY.assistantBadge;
-  const displayBadge = badge ?? defaultBadge;
 
   useEffect(() => {
     const prevLen = prevLenRef.current;
@@ -34,14 +30,20 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
       setIsOverflowing((prev) => (prev ? false : prev));
       return;
     }
-    // Once already overflowing and tokens only append, skip the synchronous scrollHeight read
+    // Once already overflowing and tokens only append, skip the measure entirely.
     if (isOverflowing && content.length >= prevLen) {
       return;
     }
-    const el = contentRef.current;
-    if (!el) return;
-    const overflows = el.scrollHeight > el.clientHeight + 4;
-    setIsOverflowing((prev) => (prev === overflows ? prev : overflows));
+    // Coalesce the layout read into rAF so streaming updates don't force
+    // a synchronous scrollHeight reflow per token batch.
+    let raf = 0;
+    raf = requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (!el) return;
+      const overflows = el.scrollHeight > el.clientHeight + 4;
+      setIsOverflowing((prev) => (prev === overflows ? prev : overflows));
+    });
+    return () => cancelAnimationFrame(raf);
   }, [content, isExpanded, isOverflowing]);
 
   return (
@@ -53,15 +55,6 @@ export const DialogueBubble: React.FC<DialogueBubbleProps> = memo(({
           isUser ? "font-normal" : "text-[rgb(var(--foreground))] bg-transparent"
         )}
       >
-        <span
-          className={cn(
-            "text-[11px] font-mono tracking-widest uppercase block mb-1 font-bold",
-            isUser ? "text-[rgb(var(--foreground))]/70" : "text-[rgb(var(--accent))]/80"
-          )}
-        >
-          {displayBadge}
-        </span>
-
         <div
           ref={contentRef}
           className={cn(

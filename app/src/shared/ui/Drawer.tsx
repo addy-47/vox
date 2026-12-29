@@ -101,6 +101,25 @@ export const Drawer = memo(
       dismissOnOutside: false, // backdrop handles outside clicks
     });
 
+    // While open, suspend the grain overlay + heavy ambient loops (see
+    // index.css `[data-drawer-open]`, AmbientBackground, OrbitField, VoxOrb).
+    useEffect(() => {
+      if (!open) return;
+      const root = document.documentElement;
+      const count = Number(root.dataset.drawerOpenCount ?? "0") + 1;
+      root.dataset.drawerOpenCount = String(count);
+      root.dataset.drawerOpen = "true";
+      return () => {
+        const next = Math.max(0, Number(root.dataset.drawerOpenCount ?? "1") - 1);
+        if (next === 0) {
+          delete root.dataset.drawerOpenCount;
+          delete root.dataset.drawerOpen;
+        } else {
+          root.dataset.drawerOpenCount = String(next);
+        }
+      };
+    }, [open]);
+
     // Focus the sheet on open; restore focus to the trigger on close.
     const previouslyFocusedRef = useRef<HTMLElement | null>(null);
     const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,7 +272,7 @@ export const Drawer = memo(
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2 }}
                 onClick={onClose}
-                className="absolute inset-0 bg-[rgb(var(--background))]/75 backdrop-blur-sm pointer-events-auto cursor-default"
+                className="absolute inset-0 bg-[rgb(var(--background))]/75 pointer-events-auto cursor-default"
               />
             )}
 
@@ -270,7 +289,7 @@ export const Drawer = memo(
               onKeyDown={handleSheetKeyDown}
               style={{ height: `${heightPercent}%` }}
               className={cn(
-                "absolute bottom-0 left-0 right-0 flex flex-col rounded-t-3xl overflow-hidden bg-[rgb(var(--card))]/75 border-t border-[rgba(var(--accent),0.12)] [text-shadow:none] outline-none pointer-events-auto transform-gpu will-change-transform contain-paint drawer-keep-blur",
+                "absolute bottom-0 left-0 right-0 flex flex-col rounded-t-3xl overflow-hidden bg-[rgb(var(--card))]/96 border-t border-[rgba(var(--accent),0.12)] [text-shadow:none] outline-none pointer-events-auto drawer-keep-blur",
                 isDragging ? "select-none transition-none" : "transition-[height] duration-150 ease-out"
               )}
               onClick={(e) => e.stopPropagation()}

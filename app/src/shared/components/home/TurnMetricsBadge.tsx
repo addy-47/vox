@@ -2,6 +2,7 @@ import React, { memo, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Zap } from "lucide-react";
 import { useSessionStore } from "@/store/sessionStore";
+import { useActivityTimelineStore } from "@/store/activityTimelineStore";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { METRICS_COPY } from "@/data/metricsCopy";
 import { cn } from "@/shared/lib/utils";
@@ -23,6 +24,10 @@ function formatTokens(count: number): string {
 export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ className }) => {
   const interactionState = useSessionStore((s) => s.interactionState);
   const latestMetrics = useSessionStore((s) => s.latestTurnMetrics);
+  // Never float over the open AskUser bottom drawer.
+  const askUserOpen = useActivityTimelineStore(
+    (s) => s.pendingQuestion !== null && !s.questionMinimized
+  );
 
   const isEngaged = interactionState !== "Idle";
 
@@ -70,7 +75,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
 
   return (
     <AnimatePresence>
-      {stats && (
+      {stats && !askUserOpen && (
         <motion.div
           key="turn-metrics-badge"
           initial={{ opacity: 0, y: 4 }}
@@ -78,7 +83,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
           exit={{ opacity: 0, y: 4 }}
           transition={{ duration: 0.2, ease: "easeOut" }}
           className={cn(
-            "hidden lg:inline-flex items-center gap-2.5 px-2 py-1 select-none text-[14px] font-mono leading-none tabular-nums text-[rgb(var(--foreground))]",
+            "hidden lg:inline-flex items-center gap-2.5 px-2 py-1 select-none whitespace-nowrap text-[12px] font-mono leading-none tabular-nums text-[rgb(var(--foreground))]",
             className
           )}
           role="status"
@@ -98,7 +103,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
             </span>
           }
         >
-          <div className="cursor-default flex items-center gap-1.5 hover:opacity-80 transition-opacity">
+          <div className="cursor-default flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity">
             <span className="text-[rgb(var(--foreground-muted))] font-normal">{METRICS_COPY.ttft}</span>
             <span className="text-[rgb(var(--foreground))] font-semibold">{stats.ttft}</span>
           </div>
@@ -116,7 +121,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
             </span>
           }
         >
-          <div className="cursor-default flex items-center gap-1.5 hover:opacity-80 transition-opacity">
+          <div className="cursor-default flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity">
             <span className="text-[rgb(var(--foreground-muted))] font-normal">{METRICS_COPY.ttfa}</span>
             <span className="text-[rgb(var(--foreground))] font-semibold">{stats.ttfa}</span>
           </div>
@@ -134,7 +139,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
             </span>
           }
         >
-          <div className="cursor-default flex items-center gap-1.5 hover:opacity-80 transition-opacity">
+          <div className="cursor-default flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity">
             <span className="text-[rgb(var(--foreground-muted))] font-normal">{METRICS_COPY.voice}</span>
             <span className="text-[rgb(var(--accent))] font-semibold">{stats.voice}</span>
           </div>
@@ -156,7 +161,7 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
             </span>
           }
         >
-          <div className="cursor-default flex items-center gap-1.5 hover:opacity-80 transition-opacity">
+          <div className="cursor-default flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity">
             <span className="text-[rgb(var(--foreground-muted))] font-normal">{METRICS_COPY.ctx}</span>
             <span
               className={cn(
@@ -170,11 +175,6 @@ export const TurnMetricsBadge: React.FC<{ className?: string }> = memo(({ classN
             >
               {stats.ctxPct}%
             </span>
-            {!stats.isAwaiting && (
-              <span className="text-[13px] text-[rgb(var(--foreground-muted))] font-normal">
-                ({stats.ctxUsed}/{stats.ctxMax})
-              </span>
-            )}
           </div>
         </Tooltip>
       </motion.div>

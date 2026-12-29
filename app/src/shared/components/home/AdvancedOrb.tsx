@@ -345,7 +345,7 @@ const DISC_FRAG = `
     float fill = u_amplitude * 0.055 * (1.0 - radialBlend * 0.6);
 
     float alpha = (edgeGlow * radialBlend * 0.92 + fill) * u_baseOpacity;
-    alpha *= (1.0 + u_amplitude * 4.5);
+    alpha *= (1.0 + u_amplitude * 1.8);
     alpha *= mix(1.0, 0.85, u_sleeping);
 
     if (alpha < 0.004) discard;
@@ -629,6 +629,8 @@ export const VoxOrb = React.memo(({
   const tickFn = useCallback((dt: number) => {
     const ctx = sceneRef.current;
     if (!ctx) return;
+    // Suspend orb rendering while a bottom drawer is open (perf budget).
+    if (document.documentElement.hasAttribute('data-drawer-open')) return;
 
     const dtSec = dt / 1000;
     const t = (performance.now() - ctx.t0) / 1000;
@@ -898,8 +900,12 @@ export const VoxOrb = React.memo(({
     type DiscAnim = { speedX: number; speedY: number; speedZ: number };
     const discAnims: DiscAnim[] = [];
 
-    // Share a single BufferGeometry across all silk-sheet meshes
-    const sharedDiscGeo = createDiscGeometry(DISC_R, 24, 7);
+    // Share a single BufferGeometry across all silk-sheet meshes.
+    // Tier-aware density: low segment counts facet visibly under per-vertex
+    // noise displacement, so GPU tiers get a denser disc than software.
+    const sharedDiscGeo = isSoftwareRaster
+      ? createDiscGeometry(DISC_R, 32, 12)
+      : createDiscGeometry(DISC_R, 64, 24);
 
     const baseWave: number[] = [];
     const baseOpac: number[] = [];
