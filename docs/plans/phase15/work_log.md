@@ -577,3 +577,21 @@
 
 
 
+
+## 2026-12-28 — Phase 15 Closure Fixes (`T0`–`T6` via Reused OpenCode RCA Sessions)
+
+- **RCA & Tickets:** 5 parallel read-only OpenCode RCAs (`opencode/muse-ember-1.1-free#medium`, zero quota errors) grounded in `vox.log.2026-12-28`, Turso session `1798468106040`, live `~/.vox/config/`, and the uploaded screenshot. Tickets written under `.scratch/phase15-closure/` (`T0`–`T7`). Rune (`anomalyco/rune`) evaluated via web search and rejected for `0.8.94 → 0.9.0` (pre-release `dev`-only framework; rewrite unnecessary).
+- **T0 (Specs amended before code):** `docs/specs/events-spec.md` (`RULE-EVT-04`, `RULE-EVT-14 §4` suspend-on-pause for `ask_user`), `docs/specs/tools-spec.md` (`§4/§6` soft `bash.description` with `"Run command"` fallback), `docs/specs/design-spec.md` (`§2` remove WebKitGTK `backdrop-filter: blur(12px)` from `.drawer-keep-blur`).
+- **T1–T5 (Same 5 OpenCode session IDs reused via `-s`):**
+  - **T1 (`rca_e`):** Added `stop_turn` gateway arm + `vox send`, `vox session pause|resume|end|stop-turn`, `vox answer --session-id --turn-id --call-id (--skip|--answers)`, `vox dump <sessionId> --format json`.
+  - **T2 (`rca_a`):** Suspend-on-pause for `ask_user` + `on_cancelled` `Paused`/`Sleeping` guard (`ISS-01`), single-flight `active_turn_id` claim + barge-in rotation (`ISS-02`), safe `replace()` in `on_question_prompted`, single `TurnCompleted` writer (`ISS-12`).
+  - **T3 (`rca_b`):** `VOICE_MODALITY_ANCHOR` in `prompt.rs` (`ISS-03`), soft `bash.description` (`ISS-04`), Ollama URL auto-routing + `/api/ps` `n_ctx` cap + typed `ContextOverflow` one-shot trim retry + `fallback_fifo_shift` (`ISS-05`).
+  - **T4 (`rca_c`):** Linux `pipewire`/`pulse` ALSA preference, dead `delay_median_ms` removal, playback ≤100 ms ingest slicing + Stage-1 buffer-preserving pause/resume hooks (wired in `interrupt.rs` + `transcript.rs`), Nemotron LID token stripping + warning, transliteration script-consistency guard, `DEFAULT_VAD_SILENCE_DURATION_MS` `600 → 800`.
+  - **T5 (`rca_d`):** Dropped drawer blur (`--card/96`, removed `transform-gpu`/`will-change-transform`/`contain-paint`), added `data-drawer-open` suspension for grain/`AmbientBackground`/`OrbitField`/`AdvancedOrb`, `OrbitField` GL error logging + CSS ring fallback, orb `64×24`/`32×12` + alpha cap `4.5 → 1.8`, `TurnMetricsBadge` (`whitespace-nowrap`, 12px mono, tooltip-only `(used/max)`, hidden when drawer open), chat rail spacing/fades, frameless `Tool.tsx`, rAF-coalesced `DialogueBubble`, `useVoiceSessionStream` dedup. Verified `pnpm build` (8.94 s) + `vitest` (40 files, 293/293).
+- **T6 (Tests + production catches):**
+  - Updated 3 stale assertions (`bash` schema/label, Stage-1 buffer preservation).
+  - Added 5 regression tests: `pause_while_awaiting_input_preserves_question_and_resume_restores_it`, `cancelled_while_paused_stays_paused_and_preserves_question`, `duplicate_final_while_thinking_rotates_once_without_second_loop_on_same_turn`, `context_overflow_400_trims_oldest_turns_and_retries_once`, `completed_turn_enqueues_exactly_one_turn_completed_event`.
+  - Wrote `scripts/live_drive.sh`.
+  - **Production bugs caught by new tests and fixed immediately:** (1) `session.rs:521` forgot `rearm_stream_cancel_token()` on suspended `ask_user` resume; (2) `transcript.rs:450` unnecessarily gated single-flight on `!acc.user_transcript.trim().is_empty()`.
+- **Verified gates:** `./scripts/verify-targets.sh` exit `0` (0 warnings/errors both targets); `harness_loop_test` **67/67**, `agentic_tool_loop_test` **10/10**, `session_lifecycle_test` **20/20**, `audio_capture_aec_test` **7/7**, `vox-core --lib` green; frontend `pnpm build` + `293/293` vitest.
+- **Remaining before `0.8.94 → 0.9.0` tag:** Rebuild desktop binary with the 2 T6-caught `session.rs`/`transcript.rs` fixes, re-run `./scripts/verify-targets.sh` + `scripts/live_drive.sh`, capture real WebKitGTK `grim` screenshots (confirming `ISS-09` tiling gone & `OrbitField` visible), run live Kokoro chunk-granularity / acoustic delay check, and run T7 clean-room review.
