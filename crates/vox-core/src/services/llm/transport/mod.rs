@@ -15,10 +15,16 @@ use futures_util::future::BoxFuture;
 use parking_lot::RwLock;
 use serde::Deserialize;
 
-use crate::services::llm::{
-    CanonicalToolDefinition, GenerationRequest, LlmError, LlmModelInfo, LlmStreamEvent,
-    OutputConstraint, ProviderCapabilities, ProviderKind, ReasoningMode, Support, TokenUsage,
-    DEFAULT_CLIENT_CONNECT_TIMEOUT_SECS, DEFAULT_CLIENT_REQUEST_TIMEOUT_SECS,
+use crate::{
+    harness::{ChatMessage, Role},
+    services::{
+        llm::{
+            CanonicalToolDefinition, GenerationRequest, LlmError, LlmModelInfo, LlmStreamEvent,
+            OutputConstraint, ProviderCapabilities, ProviderKind, ReasoningMode, Support,
+            TokenUsage, DEFAULT_CLIENT_CONNECT_TIMEOUT_SECS, DEFAULT_CLIENT_REQUEST_TIMEOUT_SECS,
+        },
+        memory::ml::estimate_tokens,
+    },
 };
 
 #[derive(Deserialize)]
@@ -257,6 +263,92 @@ impl RemoteTransport {
     }
 }
 
+/// Typed classification of a provider context-size rejection (ISS-05).
+/// `provider.rs` is outside this ticket's whitelist, so the typed form lives
+/// at the transport boundary; harness code re-parses via the same helper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextOverflow {
+    /// Server-reported context size (`n_ctx` / "available context size").
+    pub limit_tokens: Option<u32>,
+    /// Server-reported prompt size (`n_prompt_tokens` / "request (N tokens)").
+    pub prompt_tokens: Option<u32>,
+}
+
+/// Extracts the first integer following `marker` in `haystack`.
+fn number_after(haystack: &str, marker: &str) -> Option<u32> {
+    let start = haystack.find(marker)? + marker.len();
+    let digits: String = haystack[start..]
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+/// Classifies provider 400s that reject the request for context size.
+pub fn parse_context_overflow(message: &str) -> Option<ContextOverflow> {
+    let lower = message.to_lowercase();
+    let is_overflow = lower.contains("exceed_context_size_error")
+        || lower.contains("exceeds the available context size")
+        || lower.contains("context_length_exceeded")
+        || lower.contains("context limit exceeded")
+        || lower.contains("exceeds the available context");
+    if !is_overflow {
+        return None;
+    }
+    Some(ContextOverflow {
+        limit_tokens: number_after(&lower, "\"n_ctx\"")
+            .or_else(|| number_after(&lower, "available context size (")),
+        prompt_tokens: number_after(&lower, "\"n_prompt_tokens\"")
+            .or_else(|| number_after(&lower, "request (")),
+    })
+}
+
+fn estimate_message_tokens(msg: &ChatMessage) -> usize {
+    let tool_tokens: usize = msg
+        .tool_calls
+        .as_deref()
+        .map(|calls| {
+            calls
+                .iter()
+                .map(|tc| estimate_tokens(&tc.name) + estimate_tokens(&tc.arguments.to_string()))
+                .sum()
+        })
+        .unwrap_or(0);
+    estimate_tokens(&msg.content) + tool_tokens
+}
+
+/// Drops oldest complete turn units (never the active trailing unit, never
+/// splitting an assistant(tool_calls)/tool group) until the estimated prompt
+/// fits `target_tokens`. Returns dropped message count (RULE-HARN-06 FIFO).
+fn trim_oldest_turn_units(
+    messages: &mut Vec<ChatMessage>,
+    tools_tokens: usize,
+    target_tokens: usize,
+) -> usize {
+    let mut dropped = 0;
+    loop {
+        let total: usize =
+            messages.iter().map(estimate_message_tokens).sum::<usize>() + tools_tokens;
+        if total <= target_tokens {
+            break;
+        }
+        let user_starts: Vec<usize> = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.role == Role::User)
+            .map(|(i, _)| i)
+            .collect();
+        if user_starts.len() < 2 {
+            break;
+        }
+        let unit = user_starts[0]..user_starts[1];
+        dropped += unit.len();
+        messages.drain(unit);
+    }
+    dropped
+}
+
 /// Reports whether a 400 message names the token-limit field.
 fn is_token_field_rejection(msg_lower: &str) -> bool {
     msg_lower.contains("unsupported_parameter")
@@ -312,6 +404,7 @@ impl super::LlmProvider for RemoteTransport {
             let mut cfg = self.config.clone();
             cfg.policy.token_limit = *self.active_token_limit.read();
             let mut request = request;
+            let mut overflow_retried = false;
 
             for _ in 0..3 {
                 let res = self
@@ -323,6 +416,53 @@ impl super::LlmProvider for RemoteTransport {
                         return Ok(());
                     }
                     Err(LlmError::Provider { status, message }) if status == 400 => {
+                        // ISS-05 / RULE-HARN-06: context-size overflow gets one
+                        // FIFO-trimmed retry. Canonical history is untouched
+                        // here; steps.rs shrinks it if this retry also fails.
+                        if !overflow_retried {
+                            if let Some(overflow) = parse_context_overflow(&message) {
+                                let tools_tokens: usize = request
+                                    .tools
+                                    .as_deref()
+                                    .map(|tools| {
+                                        tools
+                                            .iter()
+                                            .map(|t| {
+                                                estimate_tokens(&t.name)
+                                                    + estimate_tokens(&t.description)
+                                                    + estimate_tokens(&t.parameters.to_string())
+                                            })
+                                            .sum()
+                                    })
+                                    .unwrap_or(0);
+                                let target = overflow
+                                    .limit_tokens
+                                    .map(|limit| (limit as usize * 65) / 100)
+                                    .unwrap_or(0);
+                                let dropped = trim_oldest_turn_units(
+                                    &mut request.input.messages,
+                                    tools_tokens,
+                                    target,
+                                );
+                                if dropped > 0 {
+                                    overflow_retried = true;
+                                    if let Some(limit) = overflow.limit_tokens {
+                                        let capped = request
+                                            .options
+                                            .context_window
+                                            .map_or(limit, |ctx| ctx.min(limit));
+                                        request.options.context_window = Some(capped);
+                                    }
+                                    log::warn!(
+                                        "[RemoteTransport] Context overflow (limit={:?} prompt={:?}); dropped {} oldest message(s), retrying once",
+                                        overflow.limit_tokens,
+                                        overflow.prompt_tokens,
+                                        dropped
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
                         let msg_lower = message.to_lowercase();
                         if degrade_request_on_unsupported(&mut request, &msg_lower) {
                             continue;

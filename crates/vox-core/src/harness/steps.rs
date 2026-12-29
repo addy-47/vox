@@ -33,7 +33,10 @@ use crate::{
     },
     persistence::compactions::{record_compaction_finish, record_compaction_start},
     pipeline::router::{transition_harness_phase, RoutingContext},
-    services::llm::{actor::LlmResponse, CanonicalToolCall, GenerationRequest},
+    services::llm::{
+        actor::LlmResponse, transport::parse_context_overflow, CanonicalToolCall,
+        GenerationRequest,
+    },
 };
 
 /// Bundled contextual handles for a single active cognitive turn loop iteration.
@@ -909,6 +912,23 @@ pub fn step7_handle_error(
 
     let mut guard = harness_arc.lock();
     if let Some(ref mut harness) = *guard {
+        // ISS-05 / RULE-HARN-06: if the provider rejected for context size
+        // (transport already retried once with a trimmed wire request), shrink
+        // the canonical budget to the server-reported limit and FIFO-shift
+        // history now, so the next turn is not permanently stuck > n_ctx.
+        if let Some(overflow) = parse_context_overflow(&message) {
+            if let Some(limit) = overflow.limit_tokens {
+                harness.budget = Some(ContextBudgetStage::new(limit as usize, usize::MAX));
+                harness.generation_options.context_window = Some(limit);
+                harness.fallback_fifo_shift();
+                log::warn!(
+                    "[Harness::Finalize] Turn {} context overflow (limit={} prompt={:?}); budget lowered and FIFO shift applied",
+                    turn_id,
+                    limit,
+                    overflow.prompt_tokens
+                );
+            }
+        }
         harness.discard_pending_turn(turn_id);
     }
 

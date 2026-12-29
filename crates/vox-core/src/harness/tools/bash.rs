@@ -16,9 +16,10 @@ const DEFAULT_ASYNC_AFTER_MS: u64 = 5_000;
 const MIN_ASYNC_AFTER_MS: u64 = 200;
 const MAX_ASYNC_AFTER_MS: u64 = 120_000;
 
-/// Bounds for the 2-5 word activity-timeline label.
-const DESCRIPTION_MIN_WORDS: usize = 2;
-const DESCRIPTION_MAX_WORDS: usize = 5;
+/// Soft-guidance label fallback (tools-spec §4): used when the model omits
+/// `description`; long labels are truncated for task/UI display only.
+const DEFAULT_DESCRIPTION_LABEL: &str = "Run command";
+const MAX_DESCRIPTION_LABEL_CHARS: usize = 80;
 
 /// Built-in tool that executes OS shell commands in an isolated process group.
 pub struct BashTool;
@@ -58,7 +59,7 @@ impl ToolDefinition for BashTool {
                 },
                 "description": {
                     "type": "string",
-                    "description": "Short 2-5 word human-readable label for the activity timeline, such as 'Run workspace tests'."
+                    "description": "Short 1-line human-readable label for the activity timeline, such as 'Run workspace tests'. Optional; defaults to 'Run command'."
                 },
                 "async_after_ms": {
                     "type": "integer",
@@ -67,7 +68,7 @@ impl ToolDefinition for BashTool {
                     "maximum": MAX_ASYNC_AFTER_MS
                 }
             },
-            "required": ["command", "description"]
+            "required": ["command"]
         })
     }
 
@@ -91,17 +92,28 @@ impl ToolDefinition for BashTool {
                 ));
             }
 
-            let description = args
+            // Soft guidance only (tools-spec §4, ISS-04): any non-empty label
+            // is accepted; blank/missing falls back, long labels truncate for
+            // display. Never hard-reject a runnable command over its label.
+            let raw_description = args
                 .get("description")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .unwrap_or("");
-            let description_words = description.split_whitespace().count();
-            if !(DESCRIPTION_MIN_WORDS..=DESCRIPTION_MAX_WORDS).contains(&description_words) {
-                return Err(ToolError::InvalidArguments(format!(
-                    "Parameter 'description' must be {DESCRIPTION_MIN_WORDS}-{DESCRIPTION_MAX_WORDS} words describing the command (got {description_words})"
-                )));
-            }
+            let description: String = if raw_description.is_empty() {
+                DEFAULT_DESCRIPTION_LABEL.to_string()
+            } else if raw_description.chars().count() > MAX_DESCRIPTION_LABEL_CHARS {
+                let cut = raw_description.floor_char_boundary(
+                    raw_description
+                        .char_indices()
+                        .nth(MAX_DESCRIPTION_LABEL_CHARS)
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(raw_description.len()),
+                );
+                format!("{}…", &raw_description[..cut])
+            } else {
+                raw_description.to_string()
+            };
 
             let async_after_ms = match args.get("async_after_ms") {
                 None => DEFAULT_ASYNC_AFTER_MS,

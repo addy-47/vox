@@ -144,6 +144,9 @@ struct OllamaPsModel {
     name: String,
     #[serde(default)]
     size_vram: Option<u64>,
+    /// Loaded context size; present on newer Ollama `/api/ps` responses.
+    #[serde(default)]
+    context_length: Option<u64>,
 }
 
 /// Lists available models for the given LLM provider configuration or active state.
@@ -1305,6 +1308,20 @@ impl CapabilityProbeEngine {
                                             meta.server_has_gpu = true;
                                             meta.is_gpu_accelerated = true;
                                             meta.vram_bytes = Some(vram);
+                                        }
+                                    }
+                                    // ISS-05: `/api/show` reports the model's
+                                    // native ceiling; a loaded `/api/ps` entry
+                                    // reports the actual `n_ctx`. Cap the
+                                    // advertised window at the loaded size so
+                                    // the harness budget cannot exceed it.
+                                    if let Some(loaded) = running.context_length {
+                                        if loaded > 0 {
+                                            let loaded = loaded as u32;
+                                            meta.context_window = Some(
+                                                meta.context_window
+                                                    .map_or(loaded, |current| current.min(loaded)),
+                                            );
                                         }
                                     }
                                 }

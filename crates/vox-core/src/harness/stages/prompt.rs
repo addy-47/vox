@@ -96,6 +96,9 @@ impl PromptBuilderStage {
     ) -> String {
         let mut sections = Vec::new();
         sections.push(self.base_system_prompt.trim().to_string());
+        // Voice-modality anchor always follows the (possibly user-overridden)
+        // persona so the model never infers a terminal/text-only setting.
+        sections.push(VOICE_MODALITY_ANCHOR.to_string());
         // Fixed prefix (RULE-HARN-07): persona, runtime environment anchor,
         // then the Tier 1 skills index, before any memory/context sections.
         sections.push(environment_anchor(self.workspace_root.as_deref()));
@@ -216,6 +219,10 @@ impl PromptBuilderStage {
         }
     }
 }
+
+/// Static voice-input grounding (ISS-03): present even when the user persona
+/// in `agent.jsonc` replaces the default prompt, which never mentions input.
+const VOICE_MODALITY_ANCHOR: &str = "Voice modality: the user speaks to you through a microphone and hears your replies spoken aloud. Treat every user message as transcribed speech from that microphone; you can hear the user. Never claim you are in a terminal, a text-only chat, or without microphone access. Sound natural, like a person speaking — not a manual being read.";
 
 /// Lightweight runtime environment anchor for the fixed prompt prefix.
 ///
