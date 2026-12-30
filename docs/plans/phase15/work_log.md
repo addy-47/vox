@@ -677,3 +677,30 @@
   4. Turn 2 TTS path stripper left dangling colon (`"Last two git commits in :"`) and `granite4.2:8b` ran 3 sequential `bash` calls instead of parallel + emitted raw SHAs in spoken text.
   5. Minor UI polish: Monitoring popover shows raw server ID `llm_custom_1792558752...` instead of `Ollama`; Search Mode stacked cards overlap text slightly at `/80` alpha without blur; Turn 2 `TurnMetricsBadge` showed `TTFT — · TTFA 11.0s` after the barge-in interrupt.
   6. Host root disk is at `98%` used (`5.1G` free) and active `Vox` RSS reached `2.8–2.98 GB` with local models loaded.
+
+## 2026-12-30 — Phase 2b Adversarial Review Fixes & Live Recheck
+
+- **Fixes committed (`47694935e`):**
+  - `app/src/index.css` + `app/src/shared/components/common/AmbientBackground.tsx`: fixed double bug where `drawerObserver` wrote non-inherited `animationPlayState` onto `.rp-wrapper` (no-op on `.rp-ring`) and `update()` re-paused it on frame 1 at idle (`energy === 0`). Added CSS `[data-drawer-open] .amb-background-container .rp-ring { animation-play-state: paused !important; }`, removed dead `animationPlayState` JS writes, and gated `drawerObserver` rAF wake on active energy or unsettled opacity. Added `AmbientBackground.dom.test.tsx`.
+  - `app/src/shared/components/home/orbitFieldEngine.ts` + `OrbitField.tsx`: snapped `k = 1` when `dt === 0` so `prefers-reduced-motion: reduce` renders a static target orbit instead of remaining invisible in an infinite loop; stopped rAF (true 0 FPS) when `paused`, `data-drawer-open`, or after the reduced-motion static frame (waking via `MutationObserver` and `paused` effect); deleted `lineProgram` if `pointProgram` fails to link; removed duplicate `canvasEl.width/height = 1` after `dispose()`. Extended `OrbitField.dom.test.tsx`.
+  - `app/src/shared/components/home/ActivityTimeline.tsx`: guarded `formatDuration` with `Number.isFinite(call.durationMs)` so non-finite durations omit the badge instead of rendering `"NaN s"`. Extended `ActivityTimeline.dom.test.tsx`.
+  - `app/src/shared/components/home/recall/RecallSessionCard.tsx`: raised inactive card background opacity (`/85` -> `/95`, boundary `/80` -> `/92`) to reduce bleed behind opaque regions. Note: remaining translucency across stacked Search Mode cards comes from the carousel wrapper's intentional depth `opacity`.
+  - `app/src/shared/components/home/PipelineField.tsx` + `app/src/shared/ui/Drawer.tsx`: removed unreachable `case "Idle":` and fixed stale `"dark blurred backdrop"` docstring.
+  - `crates/vox-core/src/services/vad/actor.rs`: fixed 1-line Phase 2a regression where `should_warn_short_silence` passed `turn_detector.is_some()` instead of `turn_detector.as_ref().is_some_and(SmartTurnDetector::is_loaded)` (`SmartTurnDetector::is_loaded` already existed).
+- **Verification:**
+  - `pnpm --dir app lint:arch`: **EXIT 0** (`all architectural invariants hold`).
+  - `pnpm --dir app exec eslint` (touched files): **0 errors, 6 pre-existing warnings**.
+  - `pnpm --dir app test`: **EXIT 0** (`42/42` files, `299/299` tests).
+  - `pnpm --dir app build`: **EXIT 0** (`dist/assets/index-BUVYusP4.js`, `dist/assets/index-cRgLyX8V.css`).
+  - `cd app/src-tauri && cargo build --release --features tauri/custom-protocol --bin Vox`: **EXIT 0** (`3m 14s`); `strings` confirmed `/assets/index-BUVYusP4.js` and `/assets/index-cRgLyX8V.css` embedded.
+  - Live desktop QA (`DISPLAY=:0 GDK_BACKEND=x11 LD_LIBRARY_PATH=...`):
+    - **Confirmed fixed `SmartTurn` boot warning live:** `WARN [VAD Actor] silence_duration_ms=400 is below 600ms while smart_turn.onnx is absent; natural mid-sentence pauses may split or clip utterances (default is 800ms)`.
+    - **STT warmup gate confirmed live:** `STT engine warmed up in 3922ms` (`16:39:11.125`) -> `State Idle -> Ready` (`16:39:11.146`, +21ms).
+    - **Concurrent `vox session list` exact root cause confirmed:** `Locking error: Failed locking file '/home/addy/.vox/data/db/vox.db'. File is locked by another process` (Turso holds exclusive lock while desktop `Vox` runs; CLI read commands must route over `vox.sock` in Phase 2c).
+    - **Pause/Resume/End transitions verified:** `Ready -> Paused` (`duration_ms=0`), `Paused -> Ready` (`duration_ms=0`), `end_session` returned `ok` and finished teardown to `Idle` ~72ms later (`Ready -> Idle` at `16:40:14.238`, zero-turn session cleaned up).
+    - Re-captured & visually audited `01_idle_recheck.png`, `02_engaged_ready_recheck.png`, `05c_search_mode_recheck.png`, `05_drawer_open_recheck.png`, `05b_after_drawer_close_recheck.png` — dynamic orbits live in `Idle`/`Ready`, zero WebKitGTK tiling on `Drawer`, clean close. Stopped test-launched `Vox` cleanly (zero remaining `Vox` processes).
+- **Still open for Phase 2c/3:**
+  - `vox session list` / `live_drive.sh` `dump` blocked by Turso exclusive file lock while `Vox` runs.
+  - `end_session` returns `ok` ~72ms before `pipeline_state` settles to `Idle` (brief `Paused`/`Ready` status race observed on immediate `vox status`).
+  - Turn 2 false barge-in / `TTS First PCM Slice: 10974ms` / `playback_underruns: 25` / dangling colon in TTS path stripper / `TurnMetricsBadge` `TTFT —` (from initial Phase 2b run; not re-triggered here).
+  - Pre-existing `pnpm --dir app lint` errors outside touched files; `stress_drawers.mjs` / `soak_test.mjs` not run; disk `/` at 98% (5.1G free).
