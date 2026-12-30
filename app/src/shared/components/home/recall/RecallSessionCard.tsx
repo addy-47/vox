@@ -86,7 +86,7 @@ export const RecallSessionCard = memo(({
         style={{ width: RECALL_CARD_WIDTH, height: RECALL_CARD_HEIGHT }}
         className={cn(
           "rounded-2xl p-4 flex flex-col justify-between select-none cursor-pointer text-left transition-colors",
-          isActive ? "glass-card" : "bg-[rgb(var(--card))]/80",
+          isActive ? "glass-card" : "bg-[rgb(var(--card))]/92",
           "border",
           isActive
             ? "border-[rgba(var(--accent),0.6)] shadow-[0_0_25px_rgba(var(--accent),0.28)]"
@@ -119,7 +119,7 @@ export const RecallSessionCard = memo(({
       style={{ width: RECALL_CARD_WIDTH, height: RECALL_CARD_HEIGHT }}
       className={cn(
         "group relative rounded-2xl p-4 flex flex-col justify-between select-none cursor-pointer text-left transition-[border-color,box-shadow,background-color] duration-150",
-        isActive ? "bg-[rgb(var(--card))]" : "bg-[rgb(var(--card))]/85",
+        isActive ? "bg-[rgb(var(--card))]" : "bg-[rgb(var(--card))]/95",
         "border shadow-md",
         isActive
           ? "border-[rgba(var(--accent),0.75)] shadow-[0_0_28px_rgba(var(--accent),0.35)] ring-1 ring-[rgba(var(--accent),0.4)]"

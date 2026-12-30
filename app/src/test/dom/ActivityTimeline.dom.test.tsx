@@ -206,5 +206,16 @@ describe("ActivityTimeline live group rendering", () => {
 
     // Persisted rows carry neither description nor args: the tool name remains.
     expect(within(screen.getByTestId("activity-call-bash-persisted")).getByText("bash")).toBeTruthy();
+
+    // Non-finite durations (e.g. missing/NaN field) omit the badge instead of showing "NaN s".
+    apply({
+      type: "call_finished",
+      turnId: 2,
+      stepIndex: 0,
+      callId: "bash-persisted",
+      status: "completed",
+      durationMs: Number.NaN,
+    });
+    expect(within(screen.getByTestId("activity-call-bash-persisted")).queryByTestId("activity-call-duration")).toBeNull();
   });
 });

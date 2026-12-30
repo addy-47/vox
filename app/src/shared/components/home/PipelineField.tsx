@@ -35,11 +35,8 @@ export const PipelineField = React.memo(({ state, volume = 0, paused = false }: 
       case "Error":
         targetEnergy = 0.05;
         break;
-      case "Idle":
-        targetEnergy = 0.12;
-        break;
       default:
-        // OrbitField owns Ready, Listening, Thinking, Speaking, Working
+        // OrbitField owns Idle, Ready, Listening, Thinking, Speaking, Working
         targetEnergy = 0;
         break;
     }

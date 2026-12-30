@@ -105,9 +105,6 @@ export const AmbientBackground = React.memo(({
       }
       isRunning = true;
       isSettled = false;
-      if (rippleRef.current) {
-        rippleRef.current.style.animationPlayState = "running";
-      }
       animId = requestAnimationFrame(update);
     };
 
@@ -117,9 +114,6 @@ export const AmbientBackground = React.memo(({
         animId = null;
       }
       isRunning = false;
-      if (rippleRef.current) {
-        rippleRef.current.style.animationPlayState = "paused";
-      }
     };
 
     const update = () => {
@@ -194,12 +188,15 @@ export const AmbientBackground = React.memo(({
       }
     }, 600);
 
-    // Park immediately when a drawer opens and wake immediately when the last
-    // drawer closes (including at idle energy === 0, where checkInterval sleeps).
+    // Park the rAF glow loop immediately when a drawer opens and wake it when the
+    // last drawer closes if energy is active or opacity is unsettled. CSS
+    // `[data-drawer-open] .amb-background-container .rp-ring` handles pausing and
+    // resuming the ripple rings directly (including at idle energy === 0), since
+    // `animation-play-state` is not inherited from `.rp-wrapper`.
     const drawerObserver = new MutationObserver(() => {
       if (document.documentElement.hasAttribute("data-drawer-open")) {
         stopLoop();
-      } else {
+      } else if ((telemetryRef.current.energy || 0) > 0.005 || !isSettled) {
         startLoop();
       }
     });

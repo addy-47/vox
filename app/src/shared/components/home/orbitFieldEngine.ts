@@ -246,7 +246,12 @@ export class OrbitFieldEngine {
     if (!gl) throw new Error("OrbitField: WebGL unavailable");
     this.gl = gl;
     this.lineProgram = linkProgram(gl, LINE_VERTEX, LINE_FRAGMENT);
-    this.pointProgram = linkProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
+    try {
+      this.pointProgram = linkProgram(gl, POINT_VERTEX, POINT_FRAGMENT);
+    } catch (err) {
+      gl.deleteProgram(this.lineProgram);
+      throw err;
+    }
 
     const lineBuffer = gl.createBuffer();
     const pointBuffer = gl.createBuffer();
@@ -317,7 +322,7 @@ export class OrbitFieldEngine {
 
   frame(dt: number, rawAudioEnergy = 0) {
     const gl = this.gl;
-    const k = 1 - Math.exp(-dt * 2.2);
+    const k = dt === 0 ? 1 : 1 - Math.exp(-dt * 2.2);
     const c = this.cur, g = this.tgt;
     c.intensity += (g.intensity - c.intensity) * k;
     c.speed += (g.speed - c.speed) * k;

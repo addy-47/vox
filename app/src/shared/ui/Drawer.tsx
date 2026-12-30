@@ -35,7 +35,7 @@ export interface DrawerProps {
   maxHeight?: number;
   resizable?: boolean;
   withHandle?: boolean;
-  /** Renders a dark blurred backdrop; clicking it closes the drawer. */
+  /** Renders a dark dimmed backdrop; clicking it closes the drawer. */
   backdrop?: boolean;
   zIndex?: number;
   /** Tooltip label on the resize handle (e.g. "Drag to resize · double-click to expand"). */

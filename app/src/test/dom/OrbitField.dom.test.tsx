@@ -22,6 +22,7 @@ function createStrictModeCanvasMock() {
   let deletedBuffers = 0;
   let deletedPrograms = 0;
   let createdContexts = 0;
+  let drawCalls = 0;
   const originalGetContext = HTMLCanvasElement.prototype.getContext;
 
   const makeContext = () => {
@@ -76,7 +77,9 @@ function createStrictModeCanvasMock() {
       clearColor: () => {},
       clear: () => {},
       viewport: () => {},
-      drawArrays: () => {},
+      drawArrays: () => {
+        drawCalls += 1;
+      },
       isContextLost: () => lost,
       getExtension: (name: string) =>
         name === "WEBGL_lose_context"
@@ -105,7 +108,7 @@ function createStrictModeCanvasMock() {
   } as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
   return {
-    getStats: () => ({ lost, loseContextCalls, deletedBuffers, deletedPrograms, createdContexts }),
+    getStats: () => ({ lost, loseContextCalls, deletedBuffers, deletedPrograms, createdContexts, drawCalls }),
     restore: () => {
       HTMLCanvasElement.prototype.getContext = originalGetContext;
     },
@@ -168,5 +171,82 @@ describe("OrbitField StrictMode & Idle preset contract", () => {
     expect(warnSpy).not.toHaveBeenCalled();
     expect(container.querySelector(".rounded-full.border")).toBeNull();
     warnSpy.mockRestore();
+  });
+
+  it("snaps to preset and stops rAF under prefers-reduced-motion", () => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as typeof window.matchMedia;
+
+    const callbacks: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextId = 1;
+    window.requestAnimationFrame = (cb) => {
+      callbacks.push(cb);
+      return nextId++;
+    };
+    window.cancelAnimationFrame = () => {};
+
+    try {
+      render(
+        <OrbitField interactionState="Idle">
+          <div>orb</div>
+        </OrbitField>
+      );
+
+      expect(callbacks.length).toBe(1);
+      const cb = callbacks.shift()!;
+      cb(performance.now() + 100);
+      expect(mock.getStats().drawCalls).toBeGreaterThan(0);
+      // Reduced-motion renders one static frame and stops looping.
+      expect(callbacks.length).toBe(0);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  it("stops rAF while data-drawer-open is set and resumes when removed", async () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextId = 1;
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      callbacks.delete(id);
+    };
+
+    try {
+      render(
+        <OrbitField interactionState="Idle">
+          <div>orb</div>
+        </OrbitField>
+      );
+
+      expect(callbacks.size).toBe(1);
+      document.documentElement.dataset.drawerOpen = "true";
+      await Promise.resolve();
+      expect(callbacks.size).toBe(0);
+
+      delete document.documentElement.dataset.drawerOpen;
+      await Promise.resolve();
+      expect(callbacks.size).toBe(1);
+    } finally {
+      delete document.documentElement.dataset.drawerOpen;
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
   });
 });

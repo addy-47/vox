@@ -33,10 +33,14 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
   const loopRef = useRef<{ start: () => void } | null>(null);
   const [engineFailed, setEngineFailed] = useState(false);
   const pausedRef = useRef(!!paused);
+  const keyRef = useRef<string | null>(null);
   const telemetryPropRef = useRef(telemetryRef);
 
   useEffect(() => {
     pausedRef.current = !!paused;
+    if (!paused && keyRef.current) {
+      loopRef.current?.start();
+    }
   }, [paused]);
 
   useEffect(() => {
@@ -71,38 +75,82 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
 
     let raf = 0, last = 0, running = false;
+    const stop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      running = false;
+    };
     const tick = (now: number) => {
-      if (document.hidden) { running = false; return; }
-      raf = requestAnimationFrame(tick);
-      if (now - last < FRAME_MS) return;
+      if (
+        document.hidden ||
+        pausedRef.current ||
+        document.documentElement.hasAttribute('data-drawer-open')
+      ) {
+        running = false;
+        raf = 0;
+        return;
+      }
+      if (isViewportResizing()) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      if (now - last < FRAME_MS) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
-      if (pausedRef.current || isViewportResizing()) return;
-      if (document.documentElement.hasAttribute('data-drawer-open')) return;
       const t = telemetryPropRef.current as { current?: { energy?: number } } | undefined;
       const rawEnergy = t && t.current ? (t.current.energy || 0) : 0;
       engine.frame(reduced ? 0 : dt, rawEnergy);
-      if (engine.isIdle()) { cancelAnimationFrame(raf); running = false; }
+      if (reduced || engine.isIdle()) {
+        running = false;
+        raf = 0;
+        return;
+      }
+      raf = requestAnimationFrame(tick);
     };
     const start = () => {
-      if (running || document.hidden) return;
+      if (
+        running ||
+        document.hidden ||
+        pausedRef.current ||
+        document.documentElement.hasAttribute('data-drawer-open')
+      ) {
+        return;
+      }
       running = true;
       last = performance.now();
       raf = requestAnimationFrame(tick);
     };
     loopRef.current = { start };
-    const onVis = () => { if (!document.hidden) start(); };
+    const drawerObserver = new MutationObserver(() => {
+      if (document.documentElement.hasAttribute('data-drawer-open')) {
+        stop();
+      } else if (keyRef.current) {
+        start();
+      }
+    });
+    drawerObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-drawer-open'],
+    });
+    const onVis = () => {
+      if (document.hidden) stop();
+      else if (keyRef.current) start();
+    };
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       ro?.disconnect();
       mo.disconnect();
+      drawerObserver.disconnect();
       window.removeEventListener('resize', relayout);
       document.removeEventListener('visibilitychange', onVis);
       engine.dispose();
-      canvasEl.width = 1;
-      canvasEl.height = 1;
       engineRef.current = null;
       loopRef.current = null;
     };
@@ -110,6 +158,7 @@ export const OrbitField = memo(({ interactionState, activity, telemetryRef, paus
 
   const key = resolveFieldKey(interactionState, activity);
   useEffect(() => {
+    keyRef.current = key;
     engineRef.current?.setKey(key);
     if (key) {
       loopRef.current?.start();

@@ -875,9 +875,12 @@ input[type="range"]:active::-webkit-slider-thumb {
     -webkit-backdrop-filter: none !important;
   }
 
-/* Suspend the full-viewport grain while any bottom drawer is open. */
+/* Suspend the full-viewport grain and ambient CSS ripple rings while any bottom drawer is open. */
 [data-drawer-open] #root::after {
   opacity: 0 !important;
+}
+[data-drawer-open] .amb-background-container .rp-ring {
+  animation-play-state: paused !important;
 }
 
 @keyframes pulse-slow {

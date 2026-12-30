@@ -34,6 +34,7 @@ function bashCommandPreview(call: TimelineCall): string | undefined {
 /** Formats call duration for finished/settled calls; keeps 0 ms visible on failures. */
 function formatDuration(call: TimelineCall): string | undefined {
   if (call.status === "pending" || call.status === "running") return undefined;
+  if (!Number.isFinite(call.durationMs)) return undefined;
   const ms = Math.max(0, Math.round(call.durationMs));
   if (ms < 1000) return `${ms} ms`;
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;

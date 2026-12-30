@@ -177,7 +177,10 @@ impl VadActorState {
             .join(super::MODEL_DIR_VAD)
             .join(super::MODEL_FILE_SMART_TURN);
         let turn_detector = super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok();
-        if should_warn_short_silence(silence_duration_ms, turn_detector.is_some()) {
+        let has_smart_turn = turn_detector
+            .as_ref()
+            .is_some_and(super::turn_detector::SmartTurnDetector::is_loaded);
+        if should_warn_short_silence(silence_duration_ms, has_smart_turn) {
             log::warn!(
                 "[VAD Actor] silence_duration_ms={} is below {}ms while {} is absent; natural mid-sentence pauses may split or clip utterances (default is 800ms)",
                 silence_duration_ms,
