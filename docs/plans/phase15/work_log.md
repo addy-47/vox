@@ -595,3 +595,17 @@
   - **Production bugs caught by new tests and fixed immediately:** (1) `session.rs:521` forgot `rearm_stream_cancel_token()` on suspended `ask_user` resume; (2) `transcript.rs:450` unnecessarily gated single-flight on `!acc.user_transcript.trim().is_empty()`.
 - **Verified gates:** `./scripts/verify-targets.sh` exit `0` (0 warnings/errors both targets); `harness_loop_test` **67/67**, `agentic_tool_loop_test` **10/10**, `session_lifecycle_test` **20/20**, `audio_capture_aec_test` **7/7**, `vox-core --lib` green; frontend `pnpm build` + `293/293` vitest.
 - **Remaining before `0.8.94 → 0.9.0` tag:** Rebuild desktop binary with the 2 T6-caught `session.rs`/`transcript.rs` fixes, re-run `./scripts/verify-targets.sh` + `scripts/live_drive.sh`, capture real WebKitGTK `grim` screenshots (confirming `ISS-09` tiling gone & `OrbitField` visible), run live Kokoro chunk-granularity / acoustic delay check, and run T7 clean-room review.
+
+## 2026-12-30 — Phase 15.5 Retro & Environment Upgrades (Pre-Phase 2 Fixes)
+
+- **Scope:** Dedicated retrospective (`docs/plans/phase15/rca-retro.md`) diagnosing why confirmed Phase 1 RCA failures across voice pipeline, harness/LLM, tests, and UI escaped existing checks, rules, and specs. Zero production code modified (`crates/vox-core/src/`, `app/src/`, `app/src-tauri/src/` untouched).
+- **New confirmed catches during retro:** (1) `crates/vox-core/src/services/tts/voice.rs:368` is a second unnegotiated `.default_input_config()` site alongside `device.rs:202`; (2) `frontend-style-guide.md §4.6` & `frontend-engineer.md:30` actively prescribed `forceContextLoss()` unconditionally, directly enabling the `orbitFieldEngine.ts` `React.StrictMode` remount failure; (3) `pnpm --dir app lint:arch` has been red on **Invariant 4** (`Drawer.tsx`) since commit `66049862d` (T5 ran `build` + `vitest` without `lint:arch`).
+- **Environment upgrades applied:**
+  - `app/scripts/lint-arch.mjs`: added **Invariant 38** (WebGL StrictMode context-loss safety + stale-detecting `PENDING_PHASE2_WEBGL_FIX` for `orbitFieldEngine.ts`) and **Invariant 39** (`design-spec.md §12.2` blur drift guard).
+  - `scripts/lint-arch.sh`: added **Check 14 (`RULE-AUDIO-01`)** banning bare `.default_input_config()` (+ stale-detecting `PENDING_PHASE2_INPUT_CONFIG` for `device.rs`, `voice.rs`).
+  - `scripts/test.sh`: wired existing `scripts/live_drive.sh` as `./scripts/test.sh live`.
+  - `docs/specs/design-spec.md`: aligned §12.2 Backdrop Dimming Contract with §2 global WebKitGTK blur ban (`98df759bb`).
+  - `.agents/rules/`: updated `frontend-style-guide.md §4.6`, `frontend-engineer.md`, `backend-style-guide.md §7–8`, and `testing-style-guide.md §14.1`.
+  - `AGENTS.md`: added 1-bullet router in §3 for `./scripts/test.sh live` and clean-tree `app/dist/` freshness.
+- **Verification:** `./scripts/lint-arch.sh` PASS (exit 0) + negative scratch probe verified `RULE-AUDIO-01` catches new violations and stale allowlist entries; `bash -n scripts/test.sh` exit 0; `pnpm --dir app lint:arch` passed Invariants 38 & 39 and surfaced pre-existing Invariant 4 failure on `Drawer.tsx` (left unweakened as Phase 2 Decision #9).
+- **Next:** Lock the 9 spec/config decisions in `docs/plans/phase15/rca-retro.md §5` before starting Phase 2 production fixes.

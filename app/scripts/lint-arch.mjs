@@ -448,6 +448,76 @@ function offenderPush(list, src, idx, file, frag) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Invariant 38 — WebGL StrictMode context-loss safety.
+// Calling loseContext()/forceContextLoss() on a caller-owned/React-mounted
+// <canvas> permanently kills the element's WebGL context across React
+// StrictMode unmount -> remount cycles. Only files that allocate a fresh,
+// disposable canvas (createElement("canvas") or new THREE.WebGLRenderer) may
+// call forced context loss on teardown.
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  const PENDING_PHASE2_WEBGL_FIX = new Set([
+    // Caller-owned canvas passed in from OrbitField.tsx; fails StrictMode Mount 2.
+    "shared/components/home/orbitFieldEngine.ts",
+  ]);
+  const lossCallRegex = /\b(?:loseContext|forceContextLoss)\s*\(/;
+  const ownsCanvas = (src) =>
+    src.includes('createElement("canvas")') ||
+    src.includes("createElement('canvas')") ||
+    src.includes("new THREE.WebGLRenderer(");
+  const offenders = [];
+  const stillFlagged = new Set();
+  for (const f of tsFiles) {
+    const r = rel(f);
+    const src = stripComments(fs.readFileSync(f, "utf-8"));
+    if (lossCallRegex.test(src) && !ownsCanvas(src)) {
+      if (PENDING_PHASE2_WEBGL_FIX.has(r)) {
+        stillFlagged.add(r);
+        continue;
+      }
+      offenders.push(
+        `${r}: calls loseContext/forceContextLoss on a non-owned canvas (breaks React StrictMode remount)`,
+      );
+    }
+  }
+  const staleAllowlist = [...PENDING_PHASE2_WEBGL_FIX].filter((r) => !stillFlagged.has(r));
+  check(
+    "Invariant 38 (WebGL StrictMode context-loss safety)",
+    offenders.length === 0 && staleAllowlist.length === 0,
+    [
+      ...offenders.map((o) => `  ${o}`),
+      ...staleAllowlist.map((r) => `  stale PENDING_PHASE2_WEBGL_FIX entry (remove it): ${r}`),
+    ].join("\n"),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Invariant 39 — design-spec.md §2 vs §12.2 backdrop-blur contract consistency.
+// §2 disables backdrop-filter globally (WebKitGTK tiling fix, commit 98df759bb).
+// §12.2 must not mandate backdrop-blur-* utility classes.
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  const designSpecPath = path.join(REPO_DIR, "docs", "specs", "design-spec.md");
+  if (fs.existsSync(designSpecPath)) {
+    const spec = fs.readFileSync(designSpecPath, "utf-8");
+    const section12Start = spec.indexOf("### 12.2 Dismissal & Stacking Contracts");
+    const section12End = section12Start > -1 ? spec.indexOf("### 12.3", section12Start) : -1;
+    const section12 =
+      section12Start > -1 && section12End > -1
+        ? spec.slice(section12Start, section12End)
+        : "";
+    const hasBlurMandate = /\bbackdrop-blur-[\w[\]-]+/.test(section12);
+    check(
+      "Invariant 39 (design-spec §12.2 has no stale backdrop-blur mandate)",
+      section12.length > 0 && !hasBlurMandate,
+      section12.length === 0
+        ? "  could not locate ### 12.2 .. ### 12.3 in docs/specs/design-spec.md"
+        : "  docs/specs/design-spec.md §12.2 still mandates backdrop-blur-* contradicting §2 global blur ban",
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 if (failures > 0) {
   console.error(`\nlint-arch: ${failures} invariant violation${failures === 1 ? "" : "s"}`);
   process.exit(1);

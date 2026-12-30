@@ -76,6 +76,7 @@ Avoid magic numbers. Place constants into one of three tiers:
   - Dedicated OS threads for inference models (VAD, STT, LLM, TTS).
   - Tokio async workers for IPC, network I/O, and disk operations.
 - **Audio hot path:** Zero allocations and zero lock acquisitions in the active audio loop. Workers operate on snapshotted settings.
+- **Explicit input sample-rate negotiation:** Never call bare `.default_input_config()` for audio capture streams; negotiate an explicit rate (e.g. `48000 Hz` matching playback) via `supported_input_configs()`. Enforced by `scripts/lint-arch.sh` (`RULE-AUDIO-01`).
 - **Lock ordering:** Acquire `state.engine` before `state.realtime_engine`. Never invert lock order.
 - **Event-driven communication:** Emit `VoxEvent` on state transitions instead of polling atomics.
 
@@ -85,6 +86,7 @@ Avoid magic numbers. Place constants into one of three tiers:
 
 - **Structured domain tags:** Format log messages with subsystem tags: `log::info!("[Domain::Subsystem] Operation completed status=ok")`. Never use `println!` in `src/`.
 - **Dropped packet telemetry:** Channel sends encountering backpressure must increment atomic dropped counters and emit warnings.
+- **Audio/STT boundary diagnostics:** Log non-hot-path per-utterance/per-stream metrics (negotiated sample rate, channels, duration, RMS/peak, active-stream discard/drop counts) at stage boundaries so empty transcripts (`""`) are diagnosable from logs without reproducing live.
 
 ---
 

@@ -27,7 +27,7 @@ You own the Vox ambient user interface (`app/src/`). The interface mirrors backe
    - Use atomic Zustand selectors (`useShallow` or targeted scalar selectors) to prevent unnecessary re-render cascades.
    - Conditionally mount heavy subtrees (context menus, portals, tooltips) in list rows only when actively triggered (`menuOpen && <...>`).
    - Guard asynchronous listeners in `useEffect` with mounted tracking and unlisten teardown.
-   - Explicitly reset `<canvas>` dimensions (`width = 1; height = 1;`) and force context loss during WebGL unmount.
+   - Explicitly reset `<canvas>` dimensions (`width = 1; height = 1;`) on WebGL unmount; call guarded `forceContextLoss()`/`loseContext()` only on disposable self-created canvases, never on reused React `<canvas>` refs (`frontend-style-guide.md §4.6`, StrictMode double-mount safety).
    - Prohibit native HTML `title` attributes — always use the shared `<Tooltip>` component.
    - Register all floating sub-controls (popovers, dropdowns, modal search inputs) with `useOverlay` to prevent Escape key leakage.
    - Keep closed panels, drawers, and inactive tabs dormant — zero IPC calls, timers, or RAF loops while closed.
@@ -35,7 +35,8 @@ You own the Vox ambient user interface (`app/src/`). The interface mirrors backe
 4. **Verification & Audit Gate (Mandatory Skill):**
    - Run the `/review-ui` skill on every modified frontend surface, drawer, panel, modal, or store before declaring work done.
    - Run `pnpm lint:arch` in `app/` to verify all deterministic architectural invariants hold.
-   - Run `pnpm lint` and `pnpm build` in `app/`. Ensure clean compilation with zero warnings or type errors.
+   - Run `pnpm lint` and `pnpm build` in `app/`. Ensure clean compilation with zero warnings or type errors; rebuild `app/dist/` from a clean tree before claiming live GUI fixes.
+   - Any change to WebGL/canvas or effectful mount components must be verified under `React.StrictMode` double-mount (mount → unmount → remount on the same DOM node).
 
 ## Role Boundaries
 

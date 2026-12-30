@@ -7,6 +7,7 @@
 #   ./scripts/test.sh models           # seams that load ONNX/GGUF weights
 #   ./scripts/test.sh all              # every binary, sequential, non-ignored (default tier)
 #   ./scripts/test.sh remote           # only the remote control binaries
+#   ./scripts/test.sh live [args...]   # live-drive smoke test against vox.sock (scripts/live_drive.sh)
 #   ./scripts/test.sh seam <binary>    # one seam binary, e.g. seam vad_segmentation_test
 #
 # Environment:
@@ -122,8 +123,12 @@ case "$TIER" in
       run --test "$t"
     done < <(binaries)
     ;;
+  live)
+    shift || true
+    exec "${SCRIPT_DIR}/live_drive.sh" "$@"
+    ;;
   *)
-    echo "unknown tier: $TIER (expected default | models | all | remote | seam)" >&2
+    echo "unknown tier: $TIER (expected default | models | all | remote | live | seam)" >&2
     exit 2
     ;;
 esac

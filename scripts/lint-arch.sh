@@ -30,6 +30,9 @@
 #      println!/eprintln! in production code (test-fn regions exempt, matching
 #      RULE-ARCH-12's cfg(test) handling); cli/vox-cli + cli/vox-trigger, when
 #      present, import no tauri/gtk/webkit2gtk
+#  14. RULE-AUDIO-01: No unnegotiated `.default_input_config()` in production
+#      code — negotiate explicit sample rate (e.g. 48 kHz matching playback)
+#      instead of silently inheriting mismatched hardware defaults.
 #
 
 set -euo pipefail
@@ -578,6 +581,48 @@ for src_dir in SRC_ROOTS:
                     f"public function `{name}` has no call site in src/ or tests/; "
                     "wire it or remove it",
                 )
+
+# ---------------------------------------------------------------------------
+# 14. RULE-AUDIO-01: No unnegotiated `.default_input_config()` in production
+#     code. Inheriting the device default caused 44.1 kHz capture vs 48 kHz
+#     playback mismatch on ALSA/PipeWire. Negotiate an explicit StreamConfig
+#     via `supported_input_configs()` (mirroring `build_output_stream`).
+# ---------------------------------------------------------------------------
+
+PENDING_PHASE2_INPUT_CONFIG = {
+    "crates/vox-core/src/services/audio/device.rs",
+    "crates/vox-core/src/services/tts/voice.rs",
+}
+DEFAULT_INPUT_CONFIG_REGEX = re.compile(r"\.default_input_config\s*\(")
+seen_input_config_allowlist = set()
+
+for src_dir in SRC_ROOTS:
+    if not os.path.isdir(src_dir):
+        continue
+    for path in rust_files(src_dir):
+        rel_to_repo = os.path.relpath(path, repo_dir).replace(os.sep, "/")
+        cleaned_lines = strip_rust_comments(read_file(path)).splitlines()
+        for idx, line in enumerate(cleaned_lines, 1):
+            if DEFAULT_INPUT_CONFIG_REGEX.search(line):
+                if rel_to_repo in PENDING_PHASE2_INPUT_CONFIG:
+                    seen_input_config_allowlist.add(rel_to_repo)
+                    continue
+                report_violation(
+                    "RULE-AUDIO-01",
+                    path,
+                    idx,
+                    "unnegotiated `.default_input_config()` call; negotiate explicit sample "
+                    "rate via `supported_input_configs()` (see `build_output_stream`)",
+                )
+
+for stale in sorted(PENDING_PHASE2_INPUT_CONFIG - seen_input_config_allowlist):
+    stale_path = os.path.join(repo_dir, stale)
+    report_violation(
+        "RULE-AUDIO-01",
+        stale_path,
+        1,
+        f"stale PENDING_PHASE2_INPUT_CONFIG entry `{stale}` (remove it now that it is fixed)",
+    )
 
 print("------------------------------------------------------------------------")
 if failures > 0:

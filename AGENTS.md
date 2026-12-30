@@ -52,6 +52,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
    - **Mutation Testing Offloading:** Owned exclusively by the Test Engineer. When `temp/server.txt` is available, prioritize offloading mutation campaigns to the remote 32-core server via `scripts/mutation-runner.py --mode remote`; otherwise run `--mode local` on the remote workspace. Sequential compile-and-revert loops of single mutants on the primary workspace are strictly forbidden.
    - **Reviewer Compile Boundary:** Reviewers use `git diff` only to identify changed files, then read those files in full and enumerate upstream callers and downstream consumers across the repository. Do not re-run full cross-target compiler builds that the Test Engineer already validated.
    - **No Rapid Polling:** Rapid Polling of cargo compilation commands is forbidden; set a minimum of 2 min cron between checks using `/schedule` tool.
+5. **Live-Host & Artifact Freshness Gates:** Run `./scripts/test.sh live` (wraps `scripts/live_drive.sh`) for live `vox.sock` verification, and rebuild `app/dist/` / desktop binary from a clean tree before claiming live GUI fixes. Pre-flight blind-spot checklist: `.agents/rules/testing-style-guide.md §14.1`.
 
 ---
 

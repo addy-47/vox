@@ -351,3 +351,14 @@ Never mock, stub, or delete an assertion to manufacture a pass.
 - [ ] The name states the behavior, not the file's shape.
 - [ ] `MUTANT` is present for suppression, edge-case, and regression classes.
 - [ ] The seam binary was run locally; the command and result are reported.
+
+### 14.1 Voice Pipeline & Release Pre-Flight Gaps (Phase 15 Retro)
+
+Default blank-sandbox seams alone do not prove live voice readiness. Before tagging or closing a voice-pipeline, harness, or WebGL UI fix batch, verify or explicitly report as **unverified**:
+
+1. **Realistic `VOX_HOME` overrides:** Run at least one config/prompt/provider regression with realistic user overrides (non-default VAD thresholds without `smart_turn.onnx`, custom `agent.jsonc` persona overrides, `"protocol": "openai"` pointing at an Ollama URL) — never only blank `mktemp -d`.
+2. **Multilingual STT & script traps:** Exercise English speech on multilingual LID-capable models (checking for non-Latin mis-decode + transliteration traps such as Devanagari consistency false positives) alongside native non-English audio.
+3. **Real remote LLM contract check:** Complement `ScriptedLlmProvider` / local GGUF scenes with a live or recorded-cassette check against the configured remote provider capabilities (e.g. Ollama `/api/show` thinking/context-length fields and tool-call schema validation).
+4. **Live-host CLI smoke:** Run `./scripts/test.sh live` (wraps `scripts/live_drive.sh`) against the built host binary or running GUI (`--external`).
+5. **WebGL & `React.StrictMode` double-mount:** Verify canvas/WebGL components under mount → unmount → remount on the same DOM `<canvas>` node (jsdom alone cannot catch permanently lost contexts).
+6. **Clean-tree artifact freshness:** Rebuild `app/dist/` and the target desktop binary from the committed (clean) tree before claiming live GUI fixes verified.

@@ -69,8 +69,8 @@ Violating these invariants causes performance regressions, memory leaks, or unmo
 
 ### 4.6 WebGL & GPU Resource Teardown
 - **Canvas dimension reset (WebKitGTK invariant):** Before disposing a WebGL context, set `canvas.width = 1; canvas.height = 1;`. Failing to shrink the canvas leaves full-resolution backing framebuffers in process memory.
-- **Forced context loss:** Call `renderer.forceContextLoss()` before `renderer.dispose()` on unmount.
-- **Resource cleanup:** Dispose all geometries, materials, and textures during cleanup. Null out dense reference arrays (`nodesRef.current = []`).
+- **StrictMode-safe context loss:** Never call `loseContext()` or `renderer.forceContextLoss()` on a caller-owned or React-mounted `<canvas>` ref — under `React.StrictMode` double-mount, Mount 2 reuses the same DOM `<canvas>` and receives a permanently lost context. Only call guarded `forceContextLoss()` / `loseContext()` (checking `!gl.isContextLost()`) when the component allocates and removes its own disposable canvas (`new THREE.WebGLRenderer()` + `appendChild`, or offscreen `document.createElement("canvas")`). Enforced by `app/scripts/lint-arch.mjs` Invariant 38.
+- **Resource cleanup:** Dispose all geometries, materials, shaders, and textures during cleanup. Null out dense reference arrays (`nodesRef.current = []`).
 - **2D canvas teardown:** 2D canvases must cancel active RAF loops, disconnect `ResizeObserver`, and reset dimensions on unmount.
 
 ### 4.7 Three.js & Animation Frame Loop Equilibrium
