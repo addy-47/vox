@@ -82,7 +82,7 @@ export const RecallSearchModal = memo(({
         </div>
       }
       ariaLabel={SESSION_COPY.searchConversations}
-      className="w-full sm:w-[min(540px,92vw)] h-[min(560px,calc(100dvh-96px))] rounded-2xl bg-[rgba(var(--card),0.96)] border border-[rgba(var(--border),0.15)] shadow-2xl backdrop-blur-xl"
+      className="w-full sm:w-[min(540px,92vw)] h-[min(560px,calc(100dvh-96px))] rounded-2xl bg-[rgba(var(--card),0.96)] border border-[rgba(var(--border),0.15)] shadow-2xl"
       bodyClassName="h-full flex flex-col min-h-0 overflow-hidden px-4 sm:px-6 py-3"
       footer={
         <div className="px-4 sm:px-6 py-2.5 border-t border-[rgba(var(--border),0.08)] bg-[rgba(var(--foreground),0.02)] flex items-center justify-between shrink-0">
@@ -140,7 +140,7 @@ export const RecallSearchModal = memo(({
               {filterMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-44 rounded-xl border border-[rgba(var(--border),0.15)] bg-[rgb(var(--card))] shadow-xl p-1 flex flex-col gap-0.5 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-100"
+                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-44 rounded-xl border border-[rgba(var(--border),0.15)] bg-[rgb(var(--card))] shadow-xl p-1 flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
                 >
                   <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-[rgb(var(--foreground-muted))]/70 border-b border-[rgba(var(--border),0.08)]">
                     Sort by

@@ -166,7 +166,7 @@ export const WizardRoot: React.FC = () => {
       {/* Mode Switcher Banner — desktop-only developer chrome. Hidden on a real
           phone: the device it previews is already the device it's running on. */}
       {import.meta.env.DEV && !isRealMobileDevice() && (
-        <div className="hidden sm:flex items-center justify-between px-6 py-2 border-b border-[rgba(var(--accent),0.06)] bg-black/20 backdrop-blur-sm z-20 text-xs">
+        <div className="hidden sm:flex items-center justify-between px-6 py-2 border-b border-[rgba(var(--accent),0.06)] bg-black/20 z-20 text-xs">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-mono uppercase tracking-widest text-[rgb(var(--foreground-muted))]">
               View Mode:

@@ -163,7 +163,7 @@ export const SearchBarShell = memo<SearchBarShellProps>(({
           "flex items-center w-full shrink-0 transition-all duration-200",
           variant === "modal"
             ? "gap-2 py-2 border-b border-[rgba(var(--foreground),0.15)] focus-within:border-[rgb(var(--accent))]"
-            : "gap-2.5 px-3.5 py-2 rounded-full border border-[rgba(var(--border),0.07)] bg-[rgba(var(--card),0.65)] backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.06)] focus-within:border-[rgba(var(--accent),0.6)] focus-within:shadow-[0_0_24px_rgba(var(--accent),0.20)]"
+            : "gap-2.5 px-3.5 py-2 rounded-full border border-[rgba(var(--border),0.07)] bg-[rgba(var(--card),0.65)] shadow-[0_4px_20px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.06)] focus-within:border-[rgba(var(--accent),0.6)] focus-within:shadow-[0_0_24px_rgba(var(--accent),0.20)]"
         )}
       >
         <Search size={14} className="text-[rgb(var(--accent))] shrink-0 opacity-80" />

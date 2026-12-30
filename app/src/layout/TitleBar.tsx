@@ -187,7 +187,7 @@ const TitleBarContent: React.FC = () => {
             {/* Tooltip Hover Card */}
             <div
               data-hover-card
-              className="absolute top-7 left-0 w-80 p-3 rounded-xl bg-[rgba(var(--card),0.96)] dark:bg-[rgba(var(--card),0.98)] backdrop-blur-md border border-[rgba(var(--foreground),0.08)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] opacity-0 translate-y-1 pointer-events-none group-hover/app-pill:opacity-100 group-hover/app-pill:translate-y-0 group-hover/app-pill:pointer-events-auto group-focus-within/app-pill:opacity-100 group-focus-within/app-pill:translate-y-0 group-focus-within/app-pill:pointer-events-auto transition-all duration-200 z-50 text-[12px] text-[rgb(var(--foreground))] flex flex-col gap-2.5"
+              className="absolute top-7 left-0 w-80 p-3 rounded-xl bg-[rgba(var(--card),0.96)] dark:bg-[rgba(var(--card),0.98)] border border-[rgba(var(--foreground),0.08)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] opacity-0 translate-y-1 pointer-events-none group-hover/app-pill:opacity-100 group-hover/app-pill:translate-y-0 group-hover/app-pill:pointer-events-auto group-focus-within/app-pill:opacity-100 group-focus-within/app-pill:translate-y-0 group-focus-within/app-pill:pointer-events-auto transition-all duration-200 z-50 text-[12px] text-[rgb(var(--foreground))] flex flex-col gap-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="font-bold text-[13px] text-[rgb(var(--foreground))]">{LAYOUT_COPY.titleBar.appUpdate}</div>
@@ -235,7 +235,7 @@ const TitleBarContent: React.FC = () => {
             {/* Model updates popover */}
             <div
               data-hover-card
-              className={`absolute top-7 left-0 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-[rgba(var(--card),0.96)] dark:bg-[rgba(var(--card),0.98)] backdrop-blur-md border border-[rgba(var(--foreground),0.08)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] z-50 overflow-hidden transition-all duration-200 p-3 flex flex-col gap-2.5 ${
+              className={`absolute top-7 left-0 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-[rgba(var(--card),0.96)] dark:bg-[rgba(var(--card),0.98)] border border-[rgba(var(--foreground),0.08)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] z-50 overflow-hidden transition-all duration-200 p-3 flex flex-col gap-2.5 ${
                 modelCardOpen
                   ? "opacity-100 translate-y-0 pointer-events-auto"
                   : "opacity-0 translate-y-1 pointer-events-none group-hover/model-pill:opacity-100 group-hover/model-pill:translate-y-0 group-hover/model-pill:pointer-events-auto group-focus-within/model-pill:opacity-100 group-focus-within/model-pill:translate-y-0 group-focus-within/model-pill:pointer-events-auto"

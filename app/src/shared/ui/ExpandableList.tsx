@@ -174,7 +174,7 @@ export const ExpandableList = memo(
           }
           footer={footer}
           ariaLabel={ariaLabel}
-          className="w-full sm:w-[min(540px,92vw)] lg:w-[min(1120px,86vw)] h-[min(560px,calc(100dvh-96px))] lg:h-[min(760px,76vh)] rounded-2xl bg-[rgba(var(--card),0.96)] border border-[rgba(var(--border),0.15)] shadow-2xl backdrop-blur-xl"
+          className="w-full sm:w-[min(540px,92vw)] lg:w-[min(1120px,86vw)] h-[min(560px,calc(100dvh-96px))] lg:h-[min(760px,76vh)] rounded-2xl bg-[rgba(var(--card),0.96)] border border-[rgba(var(--border),0.15)] shadow-2xl"
           bodyClassName="h-full flex flex-col min-h-0 overflow-hidden p-3.5 sm:p-5"
         >
           <ExpandableListContext.Provider value={modalContext}>

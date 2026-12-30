@@ -181,7 +181,7 @@ export const SearchRecallView = memo(({
       >
         {/* Floating Frosted Glass Search Capsule */}
         <div className="relative w-full max-w-md">
-          <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-full border border-[rgba(var(--border),0.07)] bg-[rgba(var(--card),0.65)] backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.06)] focus-within:border-[rgba(var(--accent),0.6)] focus-within:shadow-[0_0_24px_rgba(var(--accent),0.20)] transition-all duration-200 w-full shrink-0">
+          <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-full border border-[rgba(var(--border),0.07)] bg-[rgba(var(--card),0.65)] shadow-[0_4px_20px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.06)] focus-within:border-[rgba(var(--accent),0.6)] focus-within:shadow-[0_0_24px_rgba(var(--accent),0.20)] transition-all duration-200 w-full shrink-0">
             <Search size={14} className="text-[rgb(var(--accent))] shrink-0 opacity-80" />
             <input
               ref={searchInputRef}
@@ -236,7 +236,7 @@ export const SearchRecallView = memo(({
               </button>
 
               {sortMenuOpen && (
-                <div className="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 rounded-xl glass-card border border-[rgba(var(--border),0.15)] bg-[rgb(var(--card))]/95 shadow-xl backdrop-blur-md py-1 min-w-[130px] z-50 animate-in fade-in zoom-in-95">
+                <div className="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 rounded-xl glass-card border border-[rgba(var(--border),0.15)] bg-[rgb(var(--card))]/95 shadow-xl py-1 min-w-[130px] z-50 animate-in fade-in zoom-in-95">
                   {(["newest", "oldest", "turns", "uncompacted"] as SortOrder[]).map((option) => (
                     <button
                       key={option}

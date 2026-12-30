@@ -875,13 +875,6 @@ input[type="range"]:active::-webkit-slider-thumb {
     -webkit-backdrop-filter: none !important;
   }
 
-  /* No backdrop blur on drawer sheets: blur over live WebGL tiles/repeats on
-     WebKitGTK (design-spec §2). Sheets use a near-opaque --card surface. */
-  .drawer-keep-blur {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-
 /* Suspend the full-viewport grain while any bottom drawer is open. */
 [data-drawer-open] #root::after {
   opacity: 0 !important;

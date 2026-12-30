@@ -289,7 +289,7 @@ export const Drawer = memo(
               onKeyDown={handleSheetKeyDown}
               style={{ height: `${heightPercent}%` }}
               className={cn(
-                "absolute bottom-0 left-0 right-0 flex flex-col rounded-t-3xl overflow-hidden bg-[rgb(var(--card))]/96 border-t border-[rgba(var(--accent),0.12)] [text-shadow:none] outline-none pointer-events-auto drawer-keep-blur",
+                "absolute bottom-0 left-0 right-0 flex flex-col rounded-t-3xl overflow-hidden bg-[rgb(var(--card))]/96 border-t border-[rgba(var(--accent),0.12)] [text-shadow:none] outline-none pointer-events-auto transform-gpu will-change-transform",
                 isDragging ? "select-none transition-none" : "transition-[height] duration-150 ease-out"
               )}
               onClick={(e) => e.stopPropagation()}

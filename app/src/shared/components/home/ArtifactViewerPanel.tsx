@@ -50,7 +50,7 @@ export const ArtifactViewerPanel = memo(() => {
       initial={{ x: 48, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-      className="flex h-full w-[48vw] min-w-[400px] max-w-[740px] shrink-0 flex-col border-l border-[rgba(var(--border),0.08)] bg-[rgb(var(--card))]/85 backdrop-blur-md"
+      className="flex h-full w-[48vw] min-w-[400px] max-w-[740px] shrink-0 flex-col border-l border-[rgba(var(--border),0.08)] bg-[rgb(var(--card))]/85"
     >
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[rgba(var(--border),0.08)] px-5 py-3">
         <h2 className="min-w-0 truncate font-mono text-[13px] font-bold text-[rgb(var(--foreground))]">

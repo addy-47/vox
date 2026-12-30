@@ -94,7 +94,7 @@ const CatalogModalFilterPopover = memo(function CatalogModalFilterPopover({
     <div
       ref={panelRef}
       style={style}
-      className="z-[80] overflow-y-auto overscroll-contain rounded-xl bg-[rgba(var(--card),0.98)] border border-[rgba(var(--accent),0.2)] shadow-2xl p-2 flex flex-col gap-1.5 animate-fade-in custom-scrollbar backdrop-blur-md"
+      className="z-[80] overflow-y-auto overscroll-contain rounded-xl bg-[rgba(var(--card),0.98)] border border-[rgba(var(--accent),0.2)] shadow-2xl p-2 flex flex-col gap-1.5 animate-fade-in custom-scrollbar"
     >
       {menu}
     </div>,

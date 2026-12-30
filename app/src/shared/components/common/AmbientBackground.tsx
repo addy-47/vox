@@ -95,7 +95,14 @@ export const AmbientBackground = React.memo(({
     };
 
     const startLoop = () => {
-      if (isRunning || document.hidden || isFrozen()) return;
+      if (
+        isRunning ||
+        document.hidden ||
+        isFrozen() ||
+        document.documentElement.hasAttribute("data-drawer-open")
+      ) {
+        return;
+      }
       isRunning = true;
       isSettled = false;
       if (rippleRef.current) {
@@ -177,10 +184,29 @@ export const AmbientBackground = React.memo(({
     // Telemetry monitor check to wake up self-stopping loop (relaxed interval for low idle overhead)
     const checkInterval = setInterval(() => {
       const currentEnergy = telemetryRef.current.energy || 0;
-      if (currentEnergy > 0.005 && !isRunning && !document.hidden) {
+      if (
+        currentEnergy > 0.005 &&
+        !isRunning &&
+        !document.hidden &&
+        !document.documentElement.hasAttribute("data-drawer-open")
+      ) {
         startLoop();
       }
     }, 600);
+
+    // Park immediately when a drawer opens and wake immediately when the last
+    // drawer closes (including at idle energy === 0, where checkInterval sleeps).
+    const drawerObserver = new MutationObserver(() => {
+      if (document.documentElement.hasAttribute("data-drawer-open")) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    });
+    drawerObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-drawer-open"],
+    });
 
     const onVisibilityChange = () => {
       if (document.hidden) {
@@ -211,6 +237,7 @@ export const AmbientBackground = React.memo(({
     return () => {
       stopLoop();
       clearInterval(checkInterval);
+      drawerObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubscribe();
     };

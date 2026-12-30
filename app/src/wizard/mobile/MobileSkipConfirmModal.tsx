@@ -27,7 +27,7 @@ export const MobileSkipConfirmModal: React.FC<MobileSkipConfirmModalProps> = mem
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
             onClick={onClose}
-            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/70"
           />
 
           {/* Modal Panel */}

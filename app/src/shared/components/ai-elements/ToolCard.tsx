@@ -39,7 +39,7 @@ export const ToolCard: React.FC<ToolCardProps> = memo(({
   return (
     <div
       className={cn(
-        "w-full max-w-[280px] rounded-xl border border-[rgba(var(--border),0.2)] bg-[rgba(var(--card),0.7)] backdrop-blur-md overflow-hidden transition-all duration-200 text-left text-xs",
+        "w-full max-w-[280px] rounded-xl border border-[rgba(var(--border),0.2)] bg-[rgba(var(--card),0.7)] overflow-hidden transition-all duration-200 text-left text-xs",
         className
       )}
     >

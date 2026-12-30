@@ -4,10 +4,11 @@ import { cn } from "@/shared/lib/utils";
 
 /**
  * Single shared overlay backdrop (Tier 1 perf: one source of truth).
- * Visual contract is unchanged: dim + slight blur + click-outside close.
+ * Visual contract is unchanged: dim surface + click-outside close (no blur:
+ * disabled globally for WebKitGTK tiling fix, design-spec §2).
  * Modal, Drawer, and EdgePanel all render this — no more three divergent
  * backdrop implementations, and stacked overlays share identical styling
- * so double-open no longer double-tunes darkness/blur independently.
+ * so double-open no longer double-tunes darkness independently.
  */
 export const OverlayBackdrop = memo(
   ({
@@ -28,7 +29,7 @@ export const OverlayBackdrop = memo(
       aria-hidden="true"
       style={zIndex !== undefined ? { zIndex } : undefined}
       className={cn(
-        "fixed inset-0 bg-black/50 backdrop-blur-[2px] pointer-events-auto",
+        "fixed inset-0 bg-black/50 pointer-events-auto",
         className
       )}
     />

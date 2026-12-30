@@ -3,7 +3,6 @@ import { cn } from "@/shared/lib/utils";
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
-  blur?: "sm" | "md" | "lg" | "xl" | "2xl" | "3xl";
   elevation?: "whisper" | "surface" | "card" | "elevated";
   elevated?: boolean;
   layoutMode?: "full-max" | "full-min" | "small";
@@ -12,7 +11,6 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 export const Card: React.FC<CardProps> = ({
   children,
   className,
-  blur,
   elevation,
   elevated = false,
   layoutMode,
@@ -32,12 +30,6 @@ export const Card: React.FC<CardProps> = ({
       className={cn(
         getElevationClass(),
         "rounded-xl",
-        blur === "sm" && "backdrop-blur-sm",
-        blur === "md" && "backdrop-blur-md",
-        blur === "lg" && "backdrop-blur-lg",
-        blur === "xl" && "backdrop-blur-md",
-        blur === "2xl" && "backdrop-blur-md",
-        blur === "3xl" && "backdrop-blur-md",
         isSmall && "w-full bg-transparent p-0 shadow-none border-transparent",
         className
       )}

@@ -215,7 +215,7 @@ export const PersonalMemoryModalView: React.FC<PersonalMemoryModalViewProps> = m
                 </button>
 
                 {isMoreMenuOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border border-[rgba(var(--border),0.2)] bg-[rgba(var(--card),0.96)] backdrop-blur-md shadow-xl py-1.5 z-50 flex flex-col animate-in fade-in duration-150">
+                  <div className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border border-[rgba(var(--border),0.2)] bg-[rgba(var(--card),0.96)] shadow-xl py-1.5 z-50 flex flex-col animate-in fade-in duration-150">
                     {/* Copy Document */}
                     <button
                       type="button"
