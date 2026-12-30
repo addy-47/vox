@@ -647,3 +647,33 @@
   - `session_lifecycle_test/session_start.rs`: added `session_start_waits_for_stt_warmup_ack_before_ready` and `session_start_transitions_to_error_when_stt_warmup_fails`.
   - `stt_turn_identity_test.rs`: added `final_consumes_stream_discarded_flag_for_boundary_diagnostics`.
 - **Verification:** `lint-arch.sh` PASS; `cargo nextest run -p vox-core --release --test-threads=1 --no-fail-fast --lib --test llm_provider_test --test session_lifecycle_test --test stt_turn_identity_test --test e2e_voice_pipeline_test` EXIT 0 (`57/57` passed on the 4 integration binaries with `--no-capture` rerun); `./scripts/verify-targets.sh` EXIT 0 (desktop + android clippy, Vox/sidecars/CLI builds, test-graph pre-warm, 0 warnings/errors).
+
+## 2026-12-30 — Phase 2b UI Regressions, `lint:arch` Green, Clean Rebuild & Live Desktop QA
+
+- **UI fixes (`bddbc8d41`, `dc734adf8`):**
+  - `orbitFieldEngine.ts` + `app/scripts/lint-arch.mjs`: removed `WEBGL_lose_context` / `loseContext()` from `OrbitFieldEngine.dispose()` (kept `width = 1; height = 1;` + buffer/program unbind & delete), cleaned up constructor buffer-allocation failure leak, and removed `orbitFieldEngine.ts` from `PENDING_PHASE2_WEBGL_FIX` (**Invariant 38** clean, zero allowlist debt).
+  - `orbitFieldEngine.ts` + `Home.tsx` + `PipelineField.tsx`: added calm living `idle` preset (`intensity: 0.24, speed: 0.16, orbits: 3`), wired `resolveFieldKey("Idle") -> "idle"`, deleted the static CSS border ring in `Home.tsx`, added `Idle` to `PipelineField` `isOrbitOwned`, and kept Search Mode passing `"Sleeping"` to `OrbitField`.
+  - `ActivityTimeline.tsx` + `Tool.tsx`: added concise single-line `commandPreview` under `bash` rows when `description` is present, mono `durationLabel` (`0 ms`, `71 ms`, `1.4 s`) on settled calls, and subtle red hairline/tint styling for failed calls (including `0 ms` rejections). Updated `ActivityTimeline.dom.test.tsx` to match the explicit new contract and added `OrbitField.dom.test.tsx` StrictMode double-mount test.
+  - `PersonaCard.tsx` + `settingsCopy.ts`: added `modularScopeNote` stating locked voice delivery and tool-execution rules apply automatically in modular mode; updated placeholder/empty copy.
+  - `Drawer.tsx` + `index.css` + `design-spec.md`: restored `transform-gpu will-change-transform` on `Drawer.tsx` (without `backdrop-filter`; kept `bg-[rgb(var(--card))]/96`) so **Invariant 4** passes honestly with zero weakening; removed inverted `.drawer-keep-blur` and dead `backdrop-blur-*` classes across 15 components + unused `CardProps.blur`.
+  - `AmbientBackground.tsx`: added `MutationObserver` on `data-drawer-open` so ambient ripples resume immediately when the last drawer closes at idle (`energy === 0`), and guarded `checkInterval` against restarting while a drawer is open.
+- **Verification gates:**
+  - `pnpm --dir app lint:arch`: **PASS** (`lint-arch: all architectural invariants hold`, exit 0).
+  - `pnpm --dir app test`: **PASS** (`41/41` files, `295/295` tests).
+  - `pnpm --dir app build`: **PASS** (`tsc && vite build`, `dist/assets/index-Bo2Ci2Uz.js`).
+  - `cd app/src-tauri && cargo build --release --features tauri/custom-protocol --bin Vox`: **PASS** (verified `index-Bo2Ci2Uz.js` embedded; note bare `cargo build --release` without `tauri/custom-protocol` falls back to `localhost:1420`).
+  - `pnpm --dir app lint` (repo-wide): pre-existing `3 errors, 502 warnings`; scoped eslint on our touched files: `0 errors, 9 pre-existing warnings`.
+  - `./scripts/test.sh live --external` (with `VOX_BIN=app/src-tauri/target/release/vox`): `live_drive: OK` (`status`, `send`, `pause`, `resume`, `stop-turn`, `answer` usage/skip all reached host; `dump` skipped because `vox session list` hit `Turso/SQLite database` open failure concurrently with running `Vox`).
+- **Live Desktop QA (`GDK_BACKEND=x11`, `~/.vox/config/` untouched, screenshots visually audited):**
+  - Screenshots saved under `/home/addy/.gemini/antigravity/brain/5f83813e-5e7c-427a-bf48-ecdbd22d5da8/screenshots/` (`01_idle.png`, `02_engaged_ready.png`, `03_easy_task.png`, `04_complex_tool_task.png`, `04b_speaking_active.png`, `05a_sessions_rail.png`, `05c_search_mode.png`, `05_drawer_open.png`, `05b_after_drawer_close.png`, `06_settings.png`, `06_settings_persona.png`).
+  - Visually confirmed dynamic 3D orbits in `Idle`/`Ready`/`Speaking`, zero static ring, frameless dialogue prose, `ActivityTimeline` command preview + `duration_ms` (`71 ms`, `63 ms`, `94 ms`), `PersonaCard` modular copy, zero WebKitGTK blur tiling on `Drawer.tsx` with `transform-gpu will-change-transform`, and clean Search Mode orb masking.
+  - STT warmup gate live confirmed: `STT engine warmed up in 5701ms` (`16:25:09.808`) -> `Idle -> Ready` (`16:25:09.836`, 28ms after). Input negotiated `48000Hz, 1 channels`.
+  - `granite4.2:8b` (`num_ctx=32768`, `think=false`, `OllamaNative`): easy turn spoke naturally (`ttft=2490ms`, 40.87s audio); complex turn ran 3 grounded sequential `bash` calls (`adhbhut-hypr4`, `5.1G free / 234G`, last 2 commits).
+  - Pause/resume/stop-turn/end transitions exact in logs (`Speaking -> Paused -> Ready -> Thinking -> Ready -> Idle`).
+- **Issues found for Phase 2c / Phase 3:**
+  1. `crates/vox-core/src/services/vad/actor.rs:179-187`: `SmartTurnDetector::new` returns `Ok(...)` in timing-fallback mode even when `smart_turn.onnx` is missing, so `turn_detector.is_some()` suppresses `should_warn_short_silence(400, ...)` at boot.
+  2. Live `vox session list --format json` failed with `database open failed: Turso/SQLite database` while `Vox` held the DB (blocking `live_drive.sh` `dump` step).
+  3. Turn 2 false barge-in (`rms=0.06178 peak=0.50754`, Nemotron `""`, `stream_discarded=false`) emitted `Thinking -> Ready`, then Kokoro preroll filled (`10974ms`, `playback_underruns: 25`, ALSA underrun) and jumped `Ready -> Speaking`.
+  4. Turn 2 TTS path stripper left dangling colon (`"Last two git commits in :"`) and `granite4.2:8b` ran 3 sequential `bash` calls instead of parallel + emitted raw SHAs in spoken text.
+  5. Minor UI polish: Monitoring popover shows raw server ID `llm_custom_1792558752...` instead of `Ollama`; Search Mode stacked cards overlap text slightly at `/80` alpha without blur; Turn 2 `TurnMetricsBadge` showed `TTFT — · TTFA 11.0s` after the barge-in interrupt.
+  6. Host root disk is at `98%` used (`5.1G` free) and active `Vox` RSS reached `2.8–2.98 GB` with local models loaded.
