@@ -18,9 +18,12 @@
 | `crates/vox-core/src/core/defaults.rs:88-107` | **Confirmed** — `DEFAULT_SYSTEM_PROMPT_MODULAR` holds all grounding/tool rules; line 102 bans fillers |
 | `app/src/main.tsx:51`, `OrbitField.tsx:121-125`, `orbitFieldEngine.ts:525-526` | **Confirmed** — `StrictMode` double-mount + `loseContext()` on caller-owned `<canvas>` kills Mount 2 |
 | `app/src/pages/Home.tsx:466-470`, `orbitFieldEngine.ts:62` | **Confirmed** — static ring shown when `!isEngaged && !isSearchMode` |
-| `app/src/shared/lib/glUtils.ts:12,21` | **Confirmed** — disposable offscreen probe canvas (safe under StrictMode) |
-| `app/src/shared/components/home/AdvancedOrb.tsx:850,860,1115` & `useMemoryGraphScene.ts:756,767,1085` | **Confirmed** — allocate fresh `THREE.WebGLRenderer` canvas per mount (safe under StrictMode) |
-| `docs/specs/design-spec.md:153,478-479` & `app/src/index.css:873-883` | **Confirmed** — commit `98df759bb` disabled blur globally in §2, leaving §12.2 contradicting it; ~15 components still carry dead `backdrop-blur-*` utilities |
+| `app/src/shared/lib/glUtils.ts:12,21` | **Confirmed** — disposable offscreen probe canvas (safe under StrictMode; omits `!gl.isContextLost()` check before `loseContext()`) |
+| `app/src/shared/components/home/AdvancedOrb.tsx:850,860,1115` & `useMemoryGraphScene.ts:756,767,1085` | **Confirmed** — allocate fresh `THREE.WebGLRenderer` canvas per mount without `{ canvas: ... }` (safe under StrictMode) |
+| `docs/specs/design-spec.md:153,478-479`, `Drawer.tsx:275,292` & `app/src/index.css:873-883` | **Confirmed** — commit `98df759bb` disabled blur globally in §2, leaving §12.2 contradicting it; backdrop uses `bg-[rgb(var(--background))]/75`, sheet uses `bg-[rgb(var(--card))]/96`; ~15 components still carry dead `backdrop-blur-*` utilities |
+| `docs/specs/harness-spec.md:107` (`RULE-HARN-04A`) & `docs/specs/providers-spec.md:120` | **Confirmed** — specs currently **mandate** `ReasoningMode::Enabled` + auto-max `context_window` (`options.num_ctx`) + auto-max `max_output_tokens` (floor `8192`) |
+| `docs/specs/storage-spec.md:171` | **Confirmed** — defines `config/agent.jsonc` as storing `modular_prompt` / `realtime_prompt` (full prompt replacement, next-turn hot reload) |
+| `docs/specs/events-spec.md:111,234` | **Confirmed** — `Sleeping -> Ready` says re-warm *before* `Ready`, while `SessionStart` says mounts session, warms models, transitions to `Ready` without explicitly gating on STT load completion |
 | `app/scripts/lint-arch.mjs` Invariant 4 vs `66049862d` | **Confirmed** — T5 removed `transform-gpu`/`will-change-transform` from `Drawer.tsx` without running `pnpm lint:arch`; Invariant 4 has been red since `66049862d` |
 | `scripts/test.sh:32-39`, `app/src-tauri/tests/tier-default.txt`, `scripts/live_drive.sh` | **Confirmed** — blank `mktemp -d` `VOX_HOME`, `e2e_voice_pipeline_test` outside default tier (needs models), `live_drive.sh` unwired from `scripts/test.sh` |
 | `vox.log.2026-12-30`, `~/.vox/config/*`, Turso `1798468106040`, remote Ollama `/api/show`, `app/dist/` timestamps | **Reported by Phase 1 RCA** (not re-queried outside repo during this retro) |
@@ -44,10 +47,10 @@
 
 ## 3. Environment Upgrades Committed (No Production Code Touched)
 
-1. `app/scripts/lint-arch.mjs` — Invariants 38 (WebGL StrictMode context-loss safety + stale-entry detection) and 39 (`design-spec.md §12.2` blur drift guard).
+1. `app/scripts/lint-arch.mjs` — updated **Invariant 3** (removed `forceContextLoss()` as a valid teardown pass), added **Invariant 38** (WebGL StrictMode context-loss safety rejecting borrowed `new THREE.WebGLRenderer({ canvas: ... })` + stale-entry detection for `orbitFieldEngine.ts`), and added **Invariant 39** (whole-file `design-spec.md` `backdrop-blur-*` ban).
 2. `scripts/lint-arch.sh` — Check 14 (`RULE-AUDIO-01`: ban bare `.default_input_config()` + stale-entry detection for `device.rs` and `voice.rs`).
-3. `scripts/test.sh` — added `live` tier wrapping `scripts/live_drive.sh`.
-4. `docs/specs/design-spec.md` — aligned §12.2 Backdrop Dimming Contract with §2 global WebKitGTK blur ban.
+3. `scripts/test.sh` — added `live` tier wrapping `scripts/live_drive.sh` (skips creating/exporting the temp `VOX_HOME` sandbox when `TIER == live` so `--external` reaches the real host and `exec` leaks no temp dir).
+4. `docs/specs/design-spec.md` — aligned §12.2 Backdrop Dimming Contract with §2 global WebKitGTK blur ban and actual `Drawer.tsx:275,292` classes (`bg-[rgb(var(--background))]/75` backdrop, `bg-[rgb(var(--card))]/96` sheet).
 5. `.agents/rules/frontend-style-guide.md` — fixed §4.6 WebGL teardown rule (StrictMode-safe canvas ownership distinction).
 6. `.agents/rules/frontend-engineer.md` — aligned teardown rule + added StrictMode remount & clean `app/dist/` verification.
 7. `.agents/rules/backend-style-guide.md` — added explicit input sample-rate negotiation & audio/STT boundary diagnostics standards.
@@ -61,17 +64,19 @@
 
 - **~15 dead `backdrop-blur-*` utility classes in `app/src/`** (globally overridden by `index.css:873-876`). Clean up during Phase 2 UI sweep rather than expanding a large lint allowlist now.
 - **`.drawer-keep-blur` class name** in `Drawer.tsx:292` and `index.css:880` is now semantically inverted (`backdrop-filter: none !important`). Rename/remove during Phase 2 UI sweep.
+- **`voice.rs:381-388` hot-path mutex & heap allocation** — the cpal input callback in `start_recording()` acquires `samples_clone.lock()` and pushes to a `Vec` inside the real-time audio callback (violates `backend-style-guide.md §7`). Fix alongside its `.default_input_config()` site in Phase 2.
+- **Invariant 38 `createElement("canvas")` heuristic** — a file that creates an unrelated 2D canvas and also calls `loseContext()` on a prop/ref WebGL canvas would bypass the check; full ownership tracing requires AST analysis.
 - **Stale `app/src/test/unit/remoteStore.test.ts` pattern** — good precedent for StrictMode unit testing, but WebGL2 canvas remount needs a real browser/Playwright/WebKitGTK check or dedicated canvas-mock test.
-- **Missing `docs/specs/` prompt-layering contract** — not yet codified; see §5 below.
+- **Authoritative spec updates required before Phase 2 edits** — `harness-spec.md` (`RULE-HARN-04A`), `providers-spec.md:120`, `storage-spec.md:171`, and `events-spec.md:111,234` must be updated first (`AGENTS.md §5`) where Phase 2 changes current mandates; see §5 below.
 
 ---
 
 ## 5. Spec & Config Decisions Phase 2 MUST Lock Before Editing Production Code
 
-1. **System prompt layering (`agent.jsonc` vs `DEFAULT_SYSTEM_PROMPT_MODULAR`):** Decide whether user `agent.jsonc` persona overrides **append/slot** inside a locked grounding/tool/verification base prompt (XML-delimited `<prosody>` / `<persona>` / `<grounding>` / `<tools>`) rather than replacing the entire prompt. Also resolve `defaults.rs:102` ("No filler") vs voice-cascading prosody needs.
-2. **STT readiness gating (`Idle → Ready`):** Lock the behavioral contract in `events-spec.md` for whether `Ready` waits for STT model load completion (or emits an explicit `Loading` / warming state) so Turn 1 cannot silently queue for 4s+ behind model initialization.
+1. **System prompt layering (`agent.jsonc` vs `DEFAULT_SYSTEM_PROMPT_MODULAR`):** Update `docs/specs/storage-spec.md:171` FIRST (`AGENTS.md §5`) — currently it specifies `agent.jsonc` storing full `modular_prompt` / `realtime_prompt` overrides. Decide whether user `agent.jsonc` persona overrides **append/slot** inside a locked grounding/tool/verification base prompt (XML-delimited `<prosody>` / `<persona>` / `<grounding>` / `<tools>`) rather than replacing the entire prompt. Also resolve `defaults.rs:102` ("No filler") vs voice-cascading prosody needs.
+2. **STT readiness gating (`Idle → Ready`):** Align `docs/specs/events-spec.md:111,234` FIRST — `Sleeping → Ready` already says re-warm before `Ready`, while `SessionStart` says warms models and transitions to `Ready` without explicitly blocking on STT load completion. Lock whether `Ready` waits for STT model load completion (or emits an explicit `Loading` / warming state) so Turn 1 cannot silently queue for 4s+ behind model initialization.
 3. **Multilingual LID & transliteration policy:** Decide how Nemotron-3.5 English/Hindi sessions prevent Devanagari mis-decode (e.g. session language hint vs script/confidence gate vs disabling transliteration when session locale is `en`). Update spec before modifying `nemotron.rs` / `translit.rs`.
-4. **Ollama `granite4.2:8b` request policy:** Lock default `think` / `num_ctx` / `temperature` / `max_output_tokens` behavior when provider capabilities report `["tools","thinking","completion"]` and `context_length: 131072` (never blindly requesting full `131072` `num_ctx` or unbounded generation on local/remote Ollama without VRAM/budget capping).
+4. **Ollama `granite4.2:8b` request policy (`RULE-HARN-04A` conflict):** Update `docs/specs/harness-spec.md:107` (`RULE-HARN-04A`) and `docs/specs/providers-spec.md:120` FIRST (`AGENTS.md §5`) — both currently **mandate** `ReasoningMode::Enabled` and auto-max `context_window` (`options.num_ctx`, floor `8192`) + auto-max `max_output_tokens`. Lock capped defaults (`think` / `num_ctx` / `temperature` / `max_output_tokens`) when capabilities report `["tools","thinking","completion"]` and `context_length: 131072`.
 5. **User `~/.vox/config/settings.jsonc` defaults & VAD floor:** Decide whether `silence_duration_ms: 400`, `threshold: 0.5`, `speech_onset_ms: 120` remain unrestricted user overrides when `smart_turn.onnx` is absent, or whether docs/UI/warnings flag aggressive cutoffs.
 6. **`Home.tsx` `Idle` visual contract:** Confirm whether `Idle` should animate a subtle live `OrbitField` (or ambient ring) instead of rendering a static CSS border ring (`resolveFieldKey("Idle")` returns `null`).
 7. **Audio diagnostic telemetry level:** Confirm whether RMS/peak/duration/drop-count logs live at `info` per utterance (plus optional gated WAV dump env flag for RCA) while keeping the audio callback hot path allocation-free.

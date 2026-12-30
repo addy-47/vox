@@ -609,3 +609,14 @@
   - `AGENTS.md`: added 1-bullet router in §3 for `./scripts/test.sh live` and clean-tree `app/dist/` freshness.
 - **Verification:** `./scripts/lint-arch.sh` PASS (exit 0) + negative scratch probe verified `RULE-AUDIO-01` catches new violations and stale allowlist entries; `bash -n scripts/test.sh` exit 0; `pnpm --dir app lint:arch` passed Invariants 38 & 39 and surfaced pre-existing Invariant 4 failure on `Drawer.tsx` (left unweakened as Phase 2 Decision #9).
 - **Next:** Lock the 9 spec/config decisions in `docs/plans/phase15/rca-retro.md §5` before starting Phase 2 production fixes.
+
+## 2026-12-30 — Phase 15.5 Retro Audit & Guardrail Hardening
+
+- **Review catches on `c916c70d1`:**
+  1. `scripts/test.sh` created/exported a blank `mktemp -d` `VOX_HOME` before dispatching `live)` via `exec` — breaking `./scripts/test.sh live --external` (wrong `VOX_HOME`) and leaking temp dirs on every `live` run. Fixed by guarding sandbox creation with `[ "$TIER" != "live" ]`.
+  2. `app/scripts/lint-arch.mjs` **Invariant 3** still accepted `forceContextLoss()` as a valid teardown pass despite Invariant 38 & `frontend-style-guide.md §4.6`. Removed `forceContextLoss()` from Invariant 3.
+  3. `app/scripts/lint-arch.mjs` **Invariant 38** falsely treated `new THREE.WebGLRenderer({ canvas: ref })` as owning a fresh canvas. Added `borrowedRendererRegex` rejection.
+  4. `app/scripts/lint-arch.mjs` **Invariant 39** only sliced `### 12.2 .. ### 12.3` in `design-spec.md`. Expanded to scan all of `docs/specs/design-spec.md`.
+  5. `docs/specs/design-spec.md §12.2` conflated `Drawer.tsx` backdrop dimming (`bg-[rgb(var(--background))]/75`, `:275`) with sheet surface (`bg-[rgb(var(--card))]/96`, `:292`). Corrected wording.
+  6. `docs/plans/phase15/rca-retro.md` missed existing authoritative spec mandates (`harness-spec.md:107 RULE-HARN-04A`, `providers-spec.md:120`, `storage-spec.md:171`, `events-spec.md:111,234`) that Phase 2 must update spec-first (`AGENTS.md §5`). Added to §1/§5; also noted `voice.rs:381-388` hot-path mutex/alloc and `glUtils.ts:21`.
+- **Zero production code modified.**

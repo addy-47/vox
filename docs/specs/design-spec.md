@@ -476,7 +476,7 @@ Every transient surface (panel, drawer, popover, modal) responds to unified dism
 * **Single Dismissal Authority**: Surfaces do not install their own Escape or outside-click listeners. `shared/lib/overlayStack.ts` manages a FILO stack: `Escape` pops the topmost surface, and root pointer-down dismisses the topmost active overlay.
 * **Backdrop Dimming Contract**:
   - Centered dialogs (`Modal.tsx`) and edge rails (`EdgePanel.tsx`) use `bg-black/50` (no `backdrop-filter` blur; see §2 WebKitGTK tiling fix).
-  - Bottom sheets (`Drawer.tsx`) use a near-opaque surface `bg-[rgb(var(--card))]/96` with zero `backdrop-filter` blur (see §2 WebKitGTK tiling fix).
+  - Bottom sheets (`Drawer.tsx`) dim the backdrop with `bg-[rgb(var(--background))]/75` and render a near-opaque sheet surface `bg-[rgb(var(--card))]/96`, both with zero `backdrop-filter` blur (see §2 WebKitGTK tiling fix).
 * **Z-Index Ladder**:
   - `z-[70]`: Global overlays, modals, and open edge rails.
   - `z-[60]`: Top chrome clusters (`TopRightCluster`).

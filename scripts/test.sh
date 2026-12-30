@@ -30,7 +30,7 @@ export VOX_MODELS_DIR="${VOX_MODELS_DIR:-$HOME/.vox/models}"
 export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-$(nproc)}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$(nproc)}"
 
-if [ -z "${VOX_HOME:-}" ]; then
+if [ "$TIER" != "live" ] && [ -z "${VOX_HOME:-}" ]; then
   TEST_SANDBOX_DIR=$(mktemp -d -t vox-test-sandbox-XXXXXX)
   export VOX_HOME="$TEST_SANDBOX_DIR"
   cleanup_test_sandbox() {

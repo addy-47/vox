@@ -75,13 +75,13 @@ const tsFiles = allSourceFiles(SRC_DIR).filter((f) => !rel(f).startsWith("test/"
   const offenders = canvasFiles.filter((f) => {
     const content = fs.readFileSync(f, "utf-8");
     const hasReset = content.includes(".width = 1") || content.includes('width = "1"') || content.includes(".width=1");
-    const hasDispose = content.includes(".dispose()") || content.includes("forceContextLoss()") || content.includes("cancelAnimationFrame");
+    const hasDispose = content.includes(".dispose()") || content.includes("cancelAnimationFrame");
     return !hasReset && !hasDispose;
   });
   check(
     "Invariant 3 (Canvas teardown)",
     offenders.length === 0,
-    offenders.map((f) => `  ${rel(f)}: missing width=1 reset or dispose/forceContextLoss`).join("\n")
+    offenders.map((f) => `  ${rel(f)}: missing width=1 reset or dispose/cancelAnimationFrame`).join("\n")
   );
 }
 
@@ -461,10 +461,11 @@ function offenderPush(list, src, idx, file, frag) {
     "shared/components/home/orbitFieldEngine.ts",
   ]);
   const lossCallRegex = /\b(?:loseContext|forceContextLoss)\s*\(/;
+  const borrowedRendererRegex = /\bnew\s+THREE\.WebGLRenderer\s*\(\s*\{[^}]*\bcanvas\s*(?:[:,}])/;
   const ownsCanvas = (src) =>
     src.includes('createElement("canvas")') ||
     src.includes("createElement('canvas')") ||
-    src.includes("new THREE.WebGLRenderer(");
+    (src.includes("new THREE.WebGLRenderer(") && !borrowedRendererRegex.test(src));
   const offenders = [];
   const stillFlagged = new Set();
   for (const f of tsFiles) {
@@ -492,27 +493,19 @@ function offenderPush(list, src, idx, file, frag) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Invariant 39 — design-spec.md §2 vs §12.2 backdrop-blur contract consistency.
+// Invariant 39 — design-spec.md backdrop-blur contract consistency.
 // §2 disables backdrop-filter globally (WebKitGTK tiling fix, commit 98df759bb).
-// §12.2 must not mandate backdrop-blur-* utility classes.
+// No section in docs/specs/design-spec.md may mandate backdrop-blur-* utilities.
 // ─────────────────────────────────────────────────────────────────────────────
 {
   const designSpecPath = path.join(REPO_DIR, "docs", "specs", "design-spec.md");
   if (fs.existsSync(designSpecPath)) {
     const spec = fs.readFileSync(designSpecPath, "utf-8");
-    const section12Start = spec.indexOf("### 12.2 Dismissal & Stacking Contracts");
-    const section12End = section12Start > -1 ? spec.indexOf("### 12.3", section12Start) : -1;
-    const section12 =
-      section12Start > -1 && section12End > -1
-        ? spec.slice(section12Start, section12End)
-        : "";
-    const hasBlurMandate = /\bbackdrop-blur-[\w[\]-]+/.test(section12);
+    const matches = spec.match(/\bbackdrop-blur-[\w[\]-]+/g) ?? [];
     check(
-      "Invariant 39 (design-spec §12.2 has no stale backdrop-blur mandate)",
-      section12.length > 0 && !hasBlurMandate,
-      section12.length === 0
-        ? "  could not locate ### 12.2 .. ### 12.3 in docs/specs/design-spec.md"
-        : "  docs/specs/design-spec.md §12.2 still mandates backdrop-blur-* contradicting §2 global blur ban",
+      "Invariant 39 (design-spec has no stale backdrop-blur mandate)",
+      matches.length === 0,
+      `  docs/specs/design-spec.md mandates backdrop-blur utility (${[...new Set(matches)].join(", ")}) contradicting §2 global blur ban`,
     );
   }
 }
