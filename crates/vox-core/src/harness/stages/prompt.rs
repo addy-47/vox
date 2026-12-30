@@ -1,6 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
+    core::defaults::{
+        DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TASK_EXECUTION_MODULAR,
+        DEFAULT_VOICE_DELIVERY_MODULAR,
+    },
     harness::{
         skills::{SkillCatalog, SkillPlatform},
         ChatMessage, PromptTag, Role,
@@ -25,6 +29,7 @@ pub struct PromptBuilderStage {
     workspace_root: Option<PathBuf>,
     skill_catalog: SkillCatalog,
     usable_budget_tokens: Option<usize>,
+    modular_shell: bool,
 }
 
 impl PromptBuilderStage {
@@ -43,7 +48,13 @@ impl PromptBuilderStage {
             workspace_root: None,
             skill_catalog: SkillCatalog::default(),
             usable_budget_tokens: None,
+            modular_shell: true,
         }
+    }
+
+    /// Controls whether the locked modular `<voice_delivery>` and `<task_execution>` XML sections wrap `base_system_prompt` as `<persona>`.
+    pub fn set_modular_shell(&mut self, modular_shell: bool) {
+        self.modular_shell = modular_shell;
     }
 
     /// Sets the explicit workspace root and rebuilds the shared skill catalog.
@@ -95,12 +106,16 @@ impl PromptBuilderStage {
         has_web_search_evidence: bool,
     ) -> String {
         let mut sections = Vec::new();
-        sections.push(self.base_system_prompt.trim().to_string());
-        // Voice-modality anchor always follows the (possibly user-overridden)
-        // persona so the model never infers a terminal/text-only setting.
-        sections.push(VOICE_MODALITY_ANCHOR.to_string());
-        // Fixed prefix (RULE-HARN-07): persona, runtime environment anchor,
-        // then the Tier 1 skills index, before any memory/context sections.
+        if self.modular_shell {
+            // Fixed XML prefix order (RULE-HARN-07): locked voice delivery,
+            // customizable <persona> slot (agent.jsonc), locked task execution.
+            sections.push(DEFAULT_VOICE_DELIVERY_MODULAR.to_string());
+            sections.push(format_persona_section(&self.base_system_prompt));
+            sections.push(DEFAULT_TASK_EXECUTION_MODULAR.to_string());
+        } else {
+            sections.push(self.base_system_prompt.trim().to_string());
+        }
+        // Environment anchor and Tier 1 skills index precede any memory/context sections.
         sections.push(environment_anchor(self.workspace_root.as_deref()));
         if let Some(skills) = self
             .skill_catalog
@@ -220,9 +235,22 @@ impl PromptBuilderStage {
     }
 }
 
-/// Static voice-input grounding (ISS-03): present even when the user persona
-/// in `agent.jsonc` replaces the default prompt, which never mentions input.
-const VOICE_MODALITY_ANCHOR: &str = "Voice modality: the user speaks to you through a microphone and hears your replies spoken aloud. Treat every user message as transcribed speech from that microphone; you can hear the user. Never claim you are in a terminal, a text-only chat, or without microphone access. Sound natural, like a person speaking — not a manual being read.";
+/// Wraps the customizable persona text inside `<persona>...</persona>`, falling back to
+/// `DEFAULT_SYSTEM_PROMPT_MODULAR` when empty and avoiding duplicate outer tags.
+fn format_persona_section(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unwrapped = trimmed
+        .strip_prefix("<persona>")
+        .and_then(|s| s.strip_suffix("</persona>"))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    let body = if unwrapped.is_empty() {
+        DEFAULT_SYSTEM_PROMPT_MODULAR
+    } else {
+        unwrapped
+    };
+    format!("<persona>\n{}\n</persona>", body)
+}
 
 /// Lightweight runtime environment anchor for the fixed prompt prefix.
 ///

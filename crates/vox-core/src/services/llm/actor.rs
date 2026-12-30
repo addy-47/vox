@@ -77,12 +77,14 @@ impl GenerationPolicy {
     /// Constructs default generation policy with an optional compaction token ceiling.
     pub fn new(compaction_max_tokens: Option<u32>) -> Self {
         Self {
-            // Interactive turns: provider-managed (auto-max) output, reasoning on.
+            // Interactive turns: provider-managed (auto-max) output, reasoning per RULE-HARN-04A default.
             conversation: GenerationDefaults {
                 temperature: DEFAULT_LLM_TEMPERATURE,
                 max_output_tokens: None,
                 output: OutputConstraint::Text,
-                reasoning: ReasoningMode::Enabled,
+                reasoning: ReasoningMode::from_enabled(
+                    crate::core::defaults::DEFAULT_LLM_REASONING_ENABLED,
+                ),
                 seed: None,
             },
             // Background compaction: autonomous budget, reasoning always off.

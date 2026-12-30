@@ -11,7 +11,10 @@ use tokio::time::{sleep, timeout};
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW},
+        defaults::{
+            DEFAULT_AUTO_MAX_CONTEXT_WINDOW, DEFAULT_LLM_CONTEXT_WINDOW,
+            DEFAULT_LLM_REASONING_ENABLED, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW,
+        },
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
         events::{
@@ -980,7 +983,7 @@ async fn load_user_model_params(db: &VoxDb, model_id: &str) -> UserModelParams {
         reasoning_enabled: raw
             .get("reasoning_enabled")
             .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+            .unwrap_or(DEFAULT_LLM_REASONING_ENABLED),
     }
 }
 
@@ -1027,6 +1030,7 @@ impl AutoMaxCeilings {
         .max();
         Self {
             context_window: context_ceiling
+                .map(|c| c.min(DEFAULT_AUTO_MAX_CONTEXT_WINDOW))
                 .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
                 .max(MIN_LLM_CONTEXT_WINDOW) as usize,
             max_output_tokens: output_ceiling.filter(|v| *v > 0).map(|v| v as usize),
@@ -1189,4 +1193,23 @@ fn emit_tool_unsupported_notification(state: &Arc<AppState>, model: &str) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AutoMaxCeilings;
+    use crate::core::defaults::DEFAULT_AUTO_MAX_CONTEXT_WINDOW;
+
+    #[test]
+    fn auto_max_ceilings_caps_128k_model_while_allowing_explicit_user_override() {
+        let auto = AutoMaxCeilings {
+            context_window: 131_072u32.min(DEFAULT_AUTO_MAX_CONTEXT_WINDOW) as usize,
+            max_output_tokens: None,
+            context_ceiling: Some(131_072),
+            output_ceiling: None,
+        };
+        assert_eq!(auto.context_window, 32_768);
+        assert_eq!(auto.clamp_context(65_536), 65_536);
+        assert_eq!(auto.clamp_context(262_144), 131_072);
+    }
 }

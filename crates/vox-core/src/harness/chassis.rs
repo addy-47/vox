@@ -10,7 +10,9 @@ use super::{execute_turn, PipelineDomain, TurnExecutionRequest, TurnOutcome};
 use crate::{
     config::VoxSettings,
     core::{
-        defaults::{DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_TEMPERATURE},
+        defaults::{
+            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_REASONING_ENABLED, DEFAULT_LLM_TEMPERATURE,
+        },
         events::PipelineMode,
         state::AppState,
     },
@@ -85,7 +87,7 @@ impl Default for LlmExecutionParams {
             context_window: DEFAULT_LLM_CONTEXT_WINDOW as usize,
             max_output_tokens: None,
             temperature: DEFAULT_LLM_TEMPERATURE,
-            reasoning_enabled: true,
+            reasoning_enabled: DEFAULT_LLM_REASONING_ENABLED,
         }
     }
 }
@@ -106,6 +108,7 @@ impl Harness {
         let runtime_target = settings.llm.runtime_target(Some(&settings.providers.llm));
 
         let mut prompt_stage = PromptBuilderStage::new(base_prompt, ctx_window, max_share);
+        prompt_stage.set_modular_shell(false);
         prompt_stage.set_personal_memory(personal_memory);
         let assembled_prompt = prompt_stage.assemble();
 
@@ -167,6 +170,7 @@ impl Harness {
         let runtime_target = settings.llm.runtime_target(Some(&settings.providers.llm));
 
         let mut prompt_stage = PromptBuilderStage::new(base_prompt, ctx_window, max_share);
+        prompt_stage.set_modular_shell(false);
         prompt_stage.set_personal_memory(personal_memory);
         let assembled_prompt = prompt_stage.assemble();
 
