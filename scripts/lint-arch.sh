@@ -589,10 +589,7 @@ for src_dir in SRC_ROOTS:
 #     via `supported_input_configs()` (mirroring `build_output_stream`).
 # ---------------------------------------------------------------------------
 
-PENDING_PHASE2_INPUT_CONFIG = {
-    "crates/vox-core/src/services/audio/device.rs",
-    "crates/vox-core/src/services/tts/voice.rs",
-}
+PENDING_PHASE2_INPUT_CONFIG = set()
 DEFAULT_INPUT_CONFIG_REGEX = re.compile(r"\.default_input_config\s*\(")
 seen_input_config_allowlist = set()
 

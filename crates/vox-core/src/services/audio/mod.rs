@@ -87,6 +87,7 @@ pub use decode::{
     decode_bytes_to_24khz_mono, decode_to_24khz_mono, truncate_to, write_wav_f32,
     write_wav_f32_raw, DecodedAudio,
 };
+pub(crate) use device::negotiate_input_config;
 pub use device::{
     build_output_stream, resolve_audio_host, resolve_output_device_and_config, AudioStream,
     SharedRingProducer,

@@ -1,7 +1,9 @@
 use std::{
+    fs::create_dir_all,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, OnceLock,
     },
     thread::{Builder, JoinHandle},
     time::{Duration, Instant},
@@ -13,8 +15,10 @@ use super::{
 };
 use crate::{
     core::events::{InteractionOwner, VoxEvent},
-    services::audio::SAMPLE_RATE,
+    services::audio::{write_wav_f32_raw, SAMPLE_RATE},
 };
+
+const ENV_DEBUG_DUMP_AUDIO: &str = "VOX_DEBUG_DUMP_AUDIO";
 
 pub enum SttCommand {
     StreamChunk {
@@ -37,7 +41,9 @@ pub enum SttCommand {
         owner: InteractionOwner,
     },
     ResetStream,
-    Warmup,
+    Warmup {
+        done: Option<mpsc::SyncSender<Result<(), String>>>,
+    },
     Shutdown,
 }
 
@@ -48,6 +54,7 @@ pub struct SttActorChannels {
     pub rx: mpsc::Receiver<SttCommand>,
     pub pipeline_event_tx: Option<mpsc::Sender<VoxEvent>>,
     pub partial_emitter: Option<PartialEmitter>,
+    pub diagnostics_audio_dir: Option<PathBuf>,
 }
 
 pub struct SttActorHandles {
@@ -69,6 +76,7 @@ struct WorkerContext<'a> {
     pub pipeline_event_tx: &'a Option<mpsc::Sender<VoxEvent>>,
     pub partial_emitter: &'a Option<PartialEmitter>,
     pub cancel_flag: &'a Arc<AtomicBool>,
+    pub diagnostics_audio_dir: Option<&'a Path>,
 }
 
 /// Drains subsequent partial commands from the channel and returns the latest audio slice.
@@ -340,12 +348,29 @@ fn handle_final_command(
 
     state.current_active_turn = tid;
 
+    let (rms, peak) = compute_signal_metrics(utterance);
+    let duration_s = utterance.len() as f32 / SAMPLE_RATE as f32;
+    let duration_ms = (duration_s * 1000.0).round() as u64;
+
+    if debug_dump_audio_enabled() {
+        if let Some(dir) = ctx.diagnostics_audio_dir {
+            dump_utterance_wav(dir, tid, utterance_id, utterance);
+        }
+    }
+
+    let decode_start = Instant::now();
     let transcript = match ctx.provider.transcribe_chunk(utterance, true) {
         Ok(text) => text,
         Err(e) => {
             log::error!("[STT] Final transcription failed: {}", e);
             String::new()
         }
+    };
+    let decode_elapsed = decode_start.elapsed();
+    let rtf = if duration_s > 0.0 {
+        decode_elapsed.as_secs_f32() / duration_s
+    } else {
+        0.0
     };
 
     state.stream_open = false;
@@ -354,8 +379,15 @@ fn handle_final_command(
     }
 
     log::info!(
-        "[STT] Final transcribed (turn {}, chars {}, words {})",
+        "[STT::Boundary] turn={} utterance={} sample_rate={} channels=1 duration_ms={} rms={:.5} peak={:.5} stt_decode_ms={} rtf={:.3} chars={} words={}",
         tid,
+        utterance_id,
+        SAMPLE_RATE,
+        duration_ms,
+        rms,
+        peak,
+        decode_elapsed.as_millis(),
+        rtf,
         transcript.chars().count(),
         transcript.split_whitespace().count()
     );
@@ -364,6 +396,54 @@ fn handle_final_command(
 
     state.last_transcript.clear();
     state.last_emit_time = Instant::now();
+}
+
+/// Computes `(rms, peak)` over a mono f32 utterance buffer on the non-real-time STT worker thread.
+fn compute_signal_metrics(samples: &[f32]) -> (f32, f32) {
+    if samples.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut sum_sq = 0.0f64;
+    let mut peak = 0.0f32;
+    for &sample in samples {
+        let abs = sample.abs();
+        if abs > peak {
+            peak = abs;
+        }
+        sum_sq += (sample as f64) * (sample as f64);
+    }
+    let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+    (rms, peak)
+}
+
+fn debug_dump_audio_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var(ENV_DEBUG_DUMP_AUDIO)
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+fn dump_utterance_wav(dir: &Path, turn_id: u32, utterance_id: u32, samples: &[f32]) {
+    if let Err(e) = create_dir_all(dir) {
+        log::warn!(
+            "[STT::Boundary] Failed to create audio dump dir {:?}: {}",
+            dir,
+            e
+        );
+        return;
+    }
+    let path = dir.join(format!("turn_{}_utt_{}.wav", turn_id, utterance_id));
+    if let Err(e) = write_wav_f32_raw(&path, samples, SAMPLE_RATE) {
+        log::warn!(
+            "[STT::Boundary] Failed to dump utterance WAV {:?}: {}",
+            path,
+            e
+        );
+    } else {
+        log::info!("[STT::Boundary] Dumped utterance WAV to {:?}", path);
+    }
 }
 
 /// Drains stream reset commands and clears transcription state.
@@ -393,8 +473,8 @@ fn drain_reset_stream(
                 }
                 continue;
             }
-            SttCommand::ResetStream | SttCommand::Warmup => continue,
-            SttCommand::Final { .. } => {
+            SttCommand::ResetStream | SttCommand::Warmup { done: None } => continue,
+            cmd @ (SttCommand::Warmup { done: Some(_) } | SttCommand::Final { .. }) => {
                 *pending_cmd = Some(cmd);
                 break;
             }
@@ -415,6 +495,7 @@ fn run_worker_loop(
         pipeline_event_tx: &channels.pipeline_event_tx,
         partial_emitter: &channels.partial_emitter,
         cancel_flag: &handles.cancel_flag,
+        diagnostics_audio_dir: channels.diagnostics_audio_dir.as_deref(),
     };
 
     let mut state = WorkerState {
@@ -489,16 +570,25 @@ fn run_worker_loop(
                     break;
                 }
             }
-            SttCommand::Warmup => {
+            SttCommand::Warmup { done } => {
                 log::info!("[STT] Warming up STT engine...");
                 let start = Instant::now();
-                if let Err(e) = ctx.provider.warmup() {
-                    log::warn!("[STT] STT warmup failed: {:?}", e);
-                } else {
-                    log::info!(
-                        "[STT] STT engine warmed up in {}ms",
-                        start.elapsed().as_millis()
-                    );
+                let outcome = match ctx.provider.warmup() {
+                    Ok(()) => {
+                        log::info!(
+                            "[STT] STT engine warmed up in {}ms",
+                            start.elapsed().as_millis()
+                        );
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        log::warn!("[STT] STT warmup failed: {}", msg);
+                        Err(msg)
+                    }
+                };
+                if let Some(done_tx) = done {
+                    let _ = done_tx.try_send(outcome);
                 }
             }
         }
@@ -667,14 +757,15 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (first, _first_rx) = partial(1, vec![1.0]);
         tx.send(SttCommand::ResetStream).expect("queue reset");
-        tx.send(SttCommand::Warmup).expect("queue warmup");
+        tx.send(SttCommand::Warmup { done: None })
+            .expect("queue warmup");
 
         let mut pending = None;
         let _ = coalesce_partials(first, &rx, &mut pending);
 
         assert!(matches!(pending, Some(SttCommand::ResetStream)));
         assert!(
-            matches!(rx.try_recv(), Ok(SttCommand::Warmup)),
+            matches!(rx.try_recv(), Ok(SttCommand::Warmup { done: None })),
             "commands after the boundary must remain queued"
         );
     }

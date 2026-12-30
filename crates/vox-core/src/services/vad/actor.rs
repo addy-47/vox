@@ -147,6 +147,14 @@ pub struct VadActorChannels {
     pub vox_event_tx: Option<mpsc::Sender<VoxEvent>>,
 }
 
+/// Minimum recommended `silence_duration_ms` when `smart_turn.onnx` is absent.
+pub const MIN_SILENCE_WITHOUT_SMART_TURN_MS: u32 = 600;
+
+/// Returns true when configured silence cutoff risks clipping natural pauses without SmartTurn.
+pub fn should_warn_short_silence(silence_duration_ms: u32, has_smart_turn: bool) -> bool {
+    !has_smart_turn && silence_duration_ms < MIN_SILENCE_WITHOUT_SMART_TURN_MS
+}
+
 impl VadActorState {
     /// Initializes actor state with settings snapshots and allocated buffers.
     pub fn new(
@@ -164,6 +172,19 @@ impl VadActorState {
 
         let speech_end_frames = (silence_duration_ms as usize / 16).max(1);
         let speech_start_frames = (speech_onset_ms as usize / 16).max(1);
+        let smart_turn_path = paths
+            .models
+            .join(super::MODEL_DIR_VAD)
+            .join(super::MODEL_FILE_SMART_TURN);
+        let turn_detector = super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok();
+        if should_warn_short_silence(silence_duration_ms, turn_detector.is_some()) {
+            log::warn!(
+                "[VAD Actor] silence_duration_ms={} is below {}ms while {} is absent; natural mid-sentence pauses may split or clip utterances (default is 800ms)",
+                silence_duration_ms,
+                MIN_SILENCE_WITHOUT_SMART_TURN_MS,
+                super::MODEL_FILE_SMART_TURN
+            );
+        }
 
         Self {
             threshold,
@@ -184,13 +205,7 @@ impl VadActorState {
             ),
             pre_roll_buffer: PreRollBuffer::new(VAD_PRE_ROLL_CAPACITY),
             realtime_tx: None,
-            turn_detector: {
-                let smart_turn_path = paths
-                    .models
-                    .join(super::MODEL_DIR_VAD)
-                    .join(super::MODEL_FILE_SMART_TURN);
-                super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok()
-            },
+            turn_detector,
             onset_score: 0.0,
             voiced_samples: 0,
             window_active: false,
@@ -273,7 +288,10 @@ fn process_vad_commands(
                 state.bound_utterance_id = Some(utterance_id);
                 state.awaiting_utterance_binding = false;
                 if state.realtime_tx.is_none() && !state.utterance_buffer.is_empty() {
-                    let audio = std::mem::take(&mut state.utterance_buffer);
+                    // Clone instead of taking so `utterance_buffer` stays aligned with
+                    // the samples streamed to STT; taking dropped pre-roll/onset from
+                    // the final buffer and triggered spurious Nemotron stream discards.
+                    let audio = state.utterance_buffer.clone();
                     let owner: InteractionOwner =
                         handles.owner_atomic.load(Ordering::Relaxed).into();
                     if let Err(e) = stt_tx.send(crate::services::stt::SttCommand::StreamChunk {
@@ -600,5 +618,62 @@ mod tests {
         s.window_last_speech_sample = 99_999;
 
         assert_eq!(trim_window(&s, raw_len).len(), raw_len - 5);
+    }
+
+    #[test]
+    fn short_silence_warns_only_when_smart_turn_is_absent() {
+        assert!(should_warn_short_silence(400, false));
+        assert!(should_warn_short_silence(599, false));
+        assert!(!should_warn_short_silence(600, false));
+        assert!(!should_warn_short_silence(800, false));
+        assert!(!should_warn_short_silence(400, true));
+    }
+
+    #[test]
+    fn bind_utterance_preserves_pre_roll_in_utterance_buffer_for_final_parity() {
+        let (stt_tx, stt_rx) = mpsc::channel();
+        let mut vad = crate::services::vad::providers::VadBackend::Earshot(
+            crate::services::vad::providers::EarshotVadEngine::new(0.5)
+                .expect("earshot init must succeed"),
+        );
+        let mut state = window_state();
+        let pre_roll = vec![0.1f32, 0.2, 0.3, 0.4];
+        state.utterance_buffer = pre_roll.clone();
+        state.awaiting_utterance_binding = true;
+
+        let handles = VadActorHandles {
+            state_atomic: Arc::new(AtomicU32::new(0)),
+            turn_id_atomic: Arc::new(AtomicU32::new(0)),
+            audio_suppressed: Arc::new(AtomicBool::new(false)),
+            engine_shutdown: Arc::new(AtomicBool::new(false)),
+            dropped_counter: Arc::new(AtomicU64::new(0)),
+            purged_frames_counter: Arc::new(AtomicU64::new(0)),
+            ingestion_gate: Arc::new(AtomicBool::new(true)),
+            owner_atomic: Arc::new(AtomicU32::new(InteractionOwner::Assistant as u32)),
+        };
+
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        cmd_tx
+            .send(VadCommand::BindUtterance {
+                turn_id: 7,
+                utterance_id: 11,
+            })
+            .expect("send BindUtterance");
+        process_vad_commands(&cmd_rx, &mut vad, &mut state, &handles, &stt_tx);
+
+        assert_eq!(state.utterance_buffer, pre_roll);
+        match stt_rx.try_recv().expect("StreamChunk must be emitted") {
+            crate::services::stt::SttCommand::StreamChunk {
+                turn_id,
+                utterance_id,
+                audio,
+                ..
+            } => {
+                assert_eq!(turn_id, 7);
+                assert_eq!(utterance_id, 11);
+                assert_eq!(audio, pre_roll);
+            }
+            other => panic!("expected StreamChunk, got {:?}", std::mem::discriminant(&other)),
+        }
     }
 }

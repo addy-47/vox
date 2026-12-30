@@ -181,12 +181,15 @@ impl SttEngineTrait for SttEngine {
         // Any divergence means the fed stream cannot be reconciled with the
         // final utterance by slicing an approximate margin; rebuild over the
         // complete audio instead (RULE-DICT-11).
+        let fed_samples = inner.fed_samples;
+        let mut stream_discarded = false;
         let stream = match inner.stream.take() {
-            Some(existing_stream) if inner.fed_samples == audio.len() => existing_stream,
+            Some(existing_stream) if fed_samples == audio.len() => existing_stream,
             Some(_) => {
-                log::debug!(
-                    "[STT-Nemotron] Stream sample count ({}) diverged from final utterance ({}); performing full utterance decode to prevent clipping/duplication.",
-                    inner.fed_samples,
+                stream_discarded = true;
+                log::info!(
+                    "[STT-Nemotron] Stream sample count ({}) diverged from final utterance ({}); rebuilding stream (stream_discarded=true).",
+                    fed_samples,
                     audio.len()
                 );
                 let fresh = create_warmed_stream(&inner.recognizer);
@@ -218,19 +221,21 @@ impl SttEngineTrait for SttEngine {
         inner.stream_start = None;
         inner.stream = None;
 
-        let elapsed = start.elapsed().as_secs_f32();
+        let elapsed = start.elapsed();
+        let elapsed_s = elapsed.as_secs_f32();
         let rtf = if audio_duration > 0.0 {
-            elapsed / audio_duration
+            elapsed_s / audio_duration
         } else {
             0.0
         };
 
         log::info!(
-            "[STT-Nemotron] Transcribed: {:?}. (Audio: {:.2}s, Latency: {:.3}s, RTF: {:.3})",
+            "[STT-Nemotron] Transcribed: {:?}. (Audio: {:.2}s, stt_decode_ms: {}, rtf: {:.3}, stream_discarded: {})",
             full_text,
             audio_duration,
-            elapsed,
-            rtf
+            elapsed.as_millis(),
+            rtf,
+            stream_discarded
         );
 
         Ok(full_text)

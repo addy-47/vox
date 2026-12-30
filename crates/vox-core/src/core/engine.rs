@@ -84,6 +84,8 @@ const RING_BUFFER_SIZE: usize = 16000 * 4; // 4s buffer
 const ENGINE_THREAD_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Poll interval while waiting for engine threads to finish.
 const ENGINE_THREAD_JOIN_POLL: Duration = Duration::from_millis(10);
+/// Bound for awaiting STT model load/warmup before allowing `SessionStart` to enter `Ready`.
+const STT_WARMUP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Ensures the persistence background worker is active and holds a valid channel.
 fn ensure_persistence_worker(state: &AppState) {
@@ -478,6 +480,7 @@ pub async fn start_audio_engine(state: &Arc<AppState>) -> Result<(), String> {
         rx: stt_rx,
         pipeline_event_tx: Some(vox_event_tx.clone()),
         partial_emitter,
+        diagnostics_audio_dir: Some(state.paths.diagnostics.join("audio")),
     };
 
     let stt_handles = SttActorHandles {
@@ -796,10 +799,43 @@ pub async fn ensure_modular_workers(state: &AppState) -> Result<(), String> {
         std::sync::Arc::clone(&state.paths),
     );
 
-    {
+    let stt_warmup_rx = {
         let lock = state.engine.lock().await;
         if let Some(ref engine) = *lock {
-            let _ = engine.stt_tx.send(SttCommand::Warmup);
+            let (done_tx, done_rx) = mpsc::sync_channel(1);
+            if let Err(e) = engine.stt_tx.send(SttCommand::Warmup {
+                done: Some(done_tx),
+            }) {
+                return Err(format!("[Core::Engine] Failed to enqueue STT warmup: {}", e));
+            }
+            Some(done_rx)
+        } else {
+            None
+        }
+    };
+
+    if let Some(done_rx) = stt_warmup_rx {
+        let warmup_outcome = state
+            .runtime_handle
+            .spawn_blocking(move || done_rx.recv_timeout(STT_WARMUP_TIMEOUT))
+            .await
+            .map_err(|e| format!("[Core::Engine] STT warmup waiter panicked: {}", e))?;
+        match warmup_outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                return Err(format!("[Core::Engine] STT warmup failed: {}", e));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "[Core::Engine] STT warmup timed out after {:?}",
+                    STT_WARMUP_TIMEOUT
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(
+                    "[Core::Engine] STT worker disconnected before completing warmup".to_string(),
+                );
+            }
         }
     }
 

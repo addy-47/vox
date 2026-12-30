@@ -185,6 +185,68 @@ fn preferred_linux_device(host: &cpal::Host, input: bool) -> Option<cpal::Device
     None
 }
 
+/// Candidate input stream configuration extracted from CPAL for pure rate selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InputConfigCandidate {
+    pub channels: u16,
+    pub min_rate: u32,
+    pub max_rate: u32,
+    pub is_f32: bool,
+}
+
+/// Selects `(channels, sample_rate)` from supported input ranges, preferring `preferred_rate` Hz F32.
+/// Falls back to the F32 range whose clamped rate is closest to `preferred_rate`, breaking ties by lowest channel count.
+pub(crate) fn select_preferred_input_config(
+    candidates: &[InputConfigCandidate],
+    preferred_rate: u32,
+) -> Option<(u16, u32)> {
+    let mut best: Option<(u32, u16, u32)> = None;
+    for candidate in candidates.iter().filter(|c| c.is_f32) {
+        let clamped_rate = preferred_rate.clamp(candidate.min_rate, candidate.max_rate);
+        let distance = clamped_rate.abs_diff(preferred_rate);
+        let key = (distance, candidate.channels, clamped_rate);
+        if best.is_none_or(|(best_dist, best_ch, _)| {
+            distance < best_dist || (distance == best_dist && candidate.channels < best_ch)
+        }) {
+            best = Some(key);
+        }
+    }
+    best.map(|(_, channels, rate)| (channels, rate))
+}
+
+/// Negotiates an explicit F32 input stream config preferring `PLAYBACK_SAMPLE_RATE` (48 kHz)
+/// to match output playback and avoid 44.1 kHz / 48 kHz clock mismatches (RULE-AUDIO-01).
+pub(crate) fn negotiate_input_config(device: &cpal::Device) -> Result<cpal::StreamConfig> {
+    let candidates: Vec<InputConfigCandidate> = device
+        .supported_input_configs()
+        .map_err(|e| anyhow!("[Audio::Device] Failed to query input configs: {}", e))?
+        .map(|r| InputConfigCandidate {
+            channels: r.channels(),
+            min_rate: r.min_sample_rate().0,
+            max_rate: r.max_sample_rate().0,
+            is_f32: r.sample_format() == SampleFormat::F32,
+        })
+        .collect();
+
+    let (channels, sample_rate) = select_preferred_input_config(&candidates, PLAYBACK_SAMPLE_RATE)
+        .ok_or_else(|| anyhow!("[Audio::Device] No F32 input stream configuration supported"))?;
+
+    if sample_rate != PLAYBACK_SAMPLE_RATE {
+        log::warn!(
+            "[Audio::Device] {}Hz f32 input not supported; negotiated closest rate {}Hz ({} ch)",
+            PLAYBACK_SAMPLE_RATE,
+            sample_rate,
+            channels
+        );
+    }
+
+    Ok(cpal::StreamConfig {
+        channels,
+        sample_rate: cpal::SampleRate(sample_rate),
+        buffer_size: cpal::BufferSize::Default,
+    })
+}
+
 /// Resolves the default audio host and queries the default input device.
 fn resolve_input_device() -> Result<(cpal::Device, cpal::StreamConfig)> {
     let host = resolve_audio_host();
@@ -199,7 +261,7 @@ fn resolve_input_device() -> Result<(cpal::Device, cpal::StreamConfig)> {
         .or_else(|| host.default_input_device())
         .ok_or_else(|| anyhow!("No input device found on host {:?}", host.id()))?;
 
-    let config: cpal::StreamConfig = device.default_input_config()?.into();
+    let config = negotiate_input_config(&device)?;
     Ok((device, config))
 }
 
@@ -478,6 +540,66 @@ mod tests {
         assert!(
             dropped.load(Ordering::SeqCst),
             "AudioSink must be cleanly dropped"
+        );
+    }
+
+    #[test]
+    fn select_preferred_input_config_prefers_48khz_f32_mono_over_44k_or_stereo() {
+        let candidates = [
+            InputConfigCandidate {
+                channels: 2,
+                min_rate: 44_100,
+                max_rate: 44_100,
+                is_f32: true,
+            },
+            InputConfigCandidate {
+                channels: 2,
+                min_rate: 44_100,
+                max_rate: 48_000,
+                is_f32: true,
+            },
+            InputConfigCandidate {
+                channels: 1,
+                min_rate: 16_000,
+                max_rate: 48_000,
+                is_f32: true,
+            },
+        ];
+        assert_eq!(
+            select_preferred_input_config(&candidates, PLAYBACK_SAMPLE_RATE),
+            Some((1, 48_000))
+        );
+    }
+
+    #[test]
+    fn select_preferred_input_config_falls_back_to_closest_f32_rate_and_ignores_non_f32() {
+        let candidates = [
+            InputConfigCandidate {
+                channels: 1,
+                min_rate: 48_000,
+                max_rate: 48_000,
+                is_f32: false,
+            },
+            InputConfigCandidate {
+                channels: 1,
+                min_rate: 44_100,
+                max_rate: 44_100,
+                is_f32: true,
+            },
+            InputConfigCandidate {
+                channels: 1,
+                min_rate: 16_000,
+                max_rate: 16_000,
+                is_f32: true,
+            },
+        ];
+        assert_eq!(
+            select_preferred_input_config(&candidates, PLAYBACK_SAMPLE_RATE),
+            Some((1, 44_100))
+        );
+        assert_eq!(
+            select_preferred_input_config(&candidates[..1], PLAYBACK_SAMPLE_RATE),
+            None
         );
     }
 }

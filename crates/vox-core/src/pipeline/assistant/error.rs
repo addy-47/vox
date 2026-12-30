@@ -185,14 +185,17 @@ pub fn on_cancelled(turn_id: u32, state: &Arc<AppState>, ctx: &RoutingContext) {
         return;
     }
 
-    // Defense-in-depth (ISS-01): an async Cancelled from a turn cancelled
-    // around PauseSession must never un-pause a suspended session.
+    // Defense-in-depth (ISS-01 / RULE-EVT-08): an async Cancelled from a turn
+    // paused or cancelled during Stage-1 acoustic barge-in must never stomp
+    // Listening, clear the in-flight continuation accumulator, or un-pause a
+    // suspended session.
     let current_state = state.pipeline.state();
-    if current_state == InteractionState::Paused
+    if current_state == InteractionState::Listening
+        || current_state == InteractionState::Paused
         || current_state == InteractionState::Sleeping
     {
         log::debug!(
-            "[Pipeline::Cancelled] Ignoring Cancelled for turn {} while {:?} (suspended question preserved)",
+            "[Pipeline::Cancelled] Ignoring Cancelled for turn {} while {:?}",
             turn_id,
             current_state
         );

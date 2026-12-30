@@ -378,6 +378,12 @@ pub fn on_transcript_final(
         let query = transliterate_if_hi(&raw_query, true, transliterate_enabled, &state.paths);
 
         // Non-empty transcript on barge-in cancels the prior turn and advances to a new dialogue turn (RULE-EVT-08A / RULE-EVT-08 §2b).
+        // Stage 1 only paused playback preserving buffered PCM; Stage 2 real barge-in must cancel playback to clear `sink_occupied`.
+        if let Ok(guard) = state.engine.try_lock() {
+            if let Some(ref engine) = *guard {
+                engine.playback_engine.cancel();
+            }
+        }
         state.pipeline.cancel_active_turn();
         {
             let guard = state.harness.lock();

@@ -3,14 +3,21 @@
 use std::{
     fs::{create_dir_all, File},
     io::ErrorKind,
-    mem,
     path::Path,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use once_cell::sync::Lazy;
+use ringbuf::{
+    traits::{Consumer, Producer, Split},
+    HeapRb,
+};
 use serde::{Deserialize, Serialize};
 use symphonia_core::audio::{Audio, GenericAudioBufferRef};
 
@@ -18,7 +25,7 @@ use crate::{
     core::defaults::{DEFAULT_TTS_KOKORO_VOICE_ID, DEFAULT_TTS_SUPERTONIC_VOICE_ID},
     persistence::voices,
     services::{
-        audio::resolve_audio_host,
+        audio::{negotiate_input_config, resolve_audio_host},
         sidecar,
         tts::{
             providers::edge_tts::get_trusted_client_token, TtsActiveProvider, CHATTERBOX_MODEL_DIR,
@@ -340,9 +347,15 @@ pub fn pre_bake_speaker_tensors(
     Ok(())
 }
 
+const RECORDING_RING_BUFFER_CAPACITY: usize = 48_000 * 4;
+const RECORDING_DRAIN_INTERVAL: Duration = Duration::from_millis(10);
+const RECORDING_DRAIN_CHUNK: usize = 4096;
+
 struct ActiveRecorder {
     _stream: cpal::Stream,
-    samples: Arc<parking_lot::Mutex<Vec<f32>>>,
+    stop_flag: Arc<AtomicBool>,
+    dropped_samples: Arc<AtomicU64>,
+    drain_handle: JoinHandle<Vec<f32>>,
     sample_rate: u32,
 }
 
@@ -352,7 +365,7 @@ unsafe impl Sync for ActiveRecorder {}
 static ACTIVE_RECORDER: Lazy<parking_lot::Mutex<Option<ActiveRecorder>>> =
     Lazy::new(|| parking_lot::Mutex::new(None));
 
-/// Start recording mono float32 audio samples from the default input device.
+/// Start recording mono float32 audio samples from the default input device using a lock-free ring buffer.
 pub fn start_recording() -> Result<(), String> {
     let mut recorder_guard = ACTIVE_RECORDER.lock();
     if recorder_guard.is_some() {
@@ -364,27 +377,58 @@ pub fn start_recording() -> Result<(), String> {
         .default_input_device()
         .ok_or_else(|| "No default input device found".to_string())?;
 
-    let config: cpal::StreamConfig = device
-        .default_input_config()
-        .map_err(|e| format!("Failed to get default input config: {}", e))?
-        .into();
+    let config = negotiate_input_config(&device)
+        .map_err(|e| format!("Failed to negotiate input config: {}", e))?;
 
     let sample_rate = config.sample_rate.0;
     let channels = config.channels as usize;
-    let samples = Arc::new(parking_lot::Mutex::new(Vec::new()));
-    let samples_clone = Arc::clone(&samples);
+    let (mut prod, mut cons) = HeapRb::<f32>::new(RECORDING_RING_BUFFER_CAPACITY).split();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let dropped_samples = Arc::new(AtomicU64::new(0));
+    let stop_for_drain = Arc::clone(&stop_flag);
+    let dropped_for_cb = Arc::clone(&dropped_samples);
+
+    let drain_handle = thread::Builder::new()
+        .name("vox-voice-recorder-drain".to_string())
+        .spawn(move || {
+            let mut captured = Vec::new();
+            let mut scratch = vec![0.0f32; RECORDING_DRAIN_CHUNK];
+            loop {
+                let mut drained = false;
+                loop {
+                    let count = cons.pop_slice(&mut scratch);
+                    if count == 0 {
+                        break;
+                    }
+                    captured.extend_from_slice(&scratch[..count]);
+                    drained = true;
+                }
+                if stop_for_drain.load(Ordering::Acquire) {
+                    break;
+                }
+                if !drained {
+                    thread::sleep(RECORDING_DRAIN_INTERVAL);
+                }
+            }
+            captured
+        })
+        .map_err(|e| format!("Failed to spawn recording drain thread: {}", e))?;
 
     let stream = device
         .build_input_stream(
             &config,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                let mut guard = samples_clone.lock();
                 if channels == 1 {
-                    guard.extend_from_slice(data);
+                    let pushed = prod.push_slice(data);
+                    if pushed < data.len() {
+                        dropped_for_cb.fetch_add((data.len() - pushed) as u64, Ordering::Relaxed);
+                    }
                 } else {
                     for chunk in data.chunks_exact(channels) {
                         let avg: f32 = chunk.iter().sum::<f32>() / channels as f32;
-                        guard.push(avg);
+                        if prod.try_push(avg).is_err() {
+                            dropped_for_cb.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
             },
@@ -399,11 +443,17 @@ pub fn start_recording() -> Result<(), String> {
 
     *recorder_guard = Some(ActiveRecorder {
         _stream: stream,
-        samples,
+        stop_flag,
+        dropped_samples,
+        drain_handle,
         sample_rate,
     });
 
-    log::info!("[Voice] Recording started at {} Hz", sample_rate);
+    log::info!(
+        "[Voice] Recording started at {} Hz ({} ch)",
+        sample_rate,
+        channels
+    );
     Ok(())
 }
 
@@ -415,8 +465,18 @@ pub fn stop_recording() -> Result<(Vec<f32>, u32), String> {
         .ok_or_else(|| "No active recording found to stop".to_string())?;
 
     drop(recorder._stream);
-
-    let samples = mem::take(&mut *recorder.samples.lock());
+    recorder.stop_flag.store(true, Ordering::Release);
+    let samples = recorder
+        .drain_handle
+        .join()
+        .expect("voice recorder drain thread panicked");
+    let dropped = recorder.dropped_samples.load(Ordering::Relaxed);
+    if dropped > 0 {
+        log::warn!(
+            "[Voice] Recording ring buffer dropped {} samples during capture",
+            dropped
+        );
+    }
     let sample_rate = recorder.sample_rate;
     log::info!(
         "[Voice] Recording stopped. Captured {} samples at {} Hz ({:.2}s)",
