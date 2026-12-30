@@ -425,7 +425,7 @@ fn harness_generation_options_propagate_auto_max_and_reasoning() {
     assert_eq!(options.reasoning, ReasoningMode::Enabled);
 }
 
-/// PURPOSE:  Reasoning defaults on but remains a user setting: an explicit
+/// PURPOSE:  Reasoning defaults off but remains a user setting: an explicit
 ///           per-model opt-out must reach GenerationOptions unchanged.
 /// SCENARIO: Harness::new_modular with reasoning_enabled false.
 /// ASSERTS:  generation_options reasoning is Disabled.
@@ -523,6 +523,64 @@ Keep every response short and sharp.";
     let empty_assembled = empty_stage.assemble();
     assert!(empty_assembled.contains(DEFAULT_SYSTEM_PROMPT_MODULAR));
     assert!(empty_assembled.contains("<task_execution>"));
+}
+
+/// PURPOSE:  `Harness::new_modular` must keep the locked `<voice_delivery>` and
+///           `<task_execution>` XML sections even when `agent.jsonc` supplies a
+///           short persona override, while `Harness::new_realtime` must leave
+///           the realtime prompt unwrapped.
+/// SCENARIO: Construct both `Harness::new_modular` and `Harness::new_realtime`
+///           with a 1-line persona override.
+/// ASSERTS:  Modular `assembled_system_prompt()` and `initial_warmup_prompt()`
+///           contain `<voice_delivery>`, `<persona>`, `<task_execution>` in
+///           order with grounding/tool rules intact; realtime omits the modular
+///           wrapper tags.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Call `prompt_stage.set_modular_shell(false)` inside `Harness::new_modular`.
+#[test]
+fn harness_new_modular_preserves_xml_prompt_sections_and_realtime_leaves_unwrapped() {
+    let (_guard, _app, state) = common::harness::setup_isolated_app_state_sync();
+    let settings = state.settings.read().unwrap().clone();
+    let (llm_tx, _llm_rx) = mpsc::channel::<LlmCommand>();
+    let custom_persona = "You are Vox, a quick-witted voice assistant like Jarvis.";
+
+    let modular = Harness::new_modular(
+        None,
+        custom_persona.to_string(),
+        None,
+        &settings,
+        LlmExecutionParams::default(),
+        llm_tx,
+        true,
+    );
+    for prompt in [
+        modular.assembled_system_prompt(),
+        modular.initial_warmup_prompt(),
+    ] {
+        let voice_idx = prompt
+            .find("<voice_delivery>")
+            .expect("modular harness must include <voice_delivery>");
+        let persona_idx = prompt
+            .find("<persona>")
+            .expect("modular harness must include <persona>");
+        let task_idx = prompt
+            .find("<task_execution>")
+            .expect("modular harness must include <task_execution>");
+        assert!(voice_idx < persona_idx);
+        assert!(persona_idx < task_idx);
+        assert!(prompt.contains("cascading voice pipeline"));
+        assert!(prompt.contains(custom_persona));
+        assert!(prompt.contains("verify the result"));
+        assert!(prompt.contains("parallel"));
+        assert!(!prompt.contains("No filler"));
+    }
+
+    let realtime = Harness::new_realtime(None, custom_persona.to_string(), None, &settings);
+    let rt_prompt = realtime.assembled_system_prompt();
+    assert!(!rt_prompt.contains("<voice_delivery>"));
+    assert!(!rt_prompt.contains("<task_execution>"));
+    assert!(rt_prompt.contains(custom_persona));
 }
 
 /// PURPOSE:  Interactive harness defaults must disable reasoning for low-latency

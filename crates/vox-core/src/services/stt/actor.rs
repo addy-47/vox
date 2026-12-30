@@ -367,6 +367,7 @@ fn handle_final_command(
         }
     };
     let decode_elapsed = decode_start.elapsed();
+    let stream_discarded = ctx.provider.take_last_stream_discarded();
     let rtf = if duration_s > 0.0 {
         decode_elapsed.as_secs_f32() / duration_s
     } else {
@@ -379,7 +380,7 @@ fn handle_final_command(
     }
 
     log::info!(
-        "[STT::Boundary] turn={} utterance={} sample_rate={} channels=1 duration_ms={} rms={:.5} peak={:.5} stt_decode_ms={} rtf={:.3} chars={} words={}",
+        "[STT::Boundary] turn={} utterance={} sample_rate={} channels=1 duration_ms={} rms={:.5} peak={:.5} stt_decode_ms={} rtf={:.3} stream_discarded={} chars={} words={}",
         tid,
         utterance_id,
         SAMPLE_RATE,
@@ -388,6 +389,7 @@ fn handle_final_command(
         peak,
         decode_elapsed.as_millis(),
         rtf,
+        stream_discarded,
         transcript.chars().count(),
         transcript.split_whitespace().count()
     );

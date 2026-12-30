@@ -365,6 +365,17 @@ unsafe impl Sync for ActiveRecorder {}
 static ACTIVE_RECORDER: Lazy<parking_lot::Mutex<Option<ActiveRecorder>>> =
     Lazy::new(|| parking_lot::Mutex::new(None));
 
+fn stop_and_join_drain(stop_flag: &AtomicBool, drain_handle: JoinHandle<Vec<f32>>) -> Vec<f32> {
+    stop_flag.store(true, Ordering::Release);
+    match drain_handle.join() {
+        Ok(samples) => samples,
+        Err(_) => {
+            log::error!("[Voice] Recording drain thread panicked");
+            Vec::new()
+        }
+    }
+}
+
 /// Start recording mono float32 audio samples from the default input device using a lock-free ring buffer.
 pub fn start_recording() -> Result<(), String> {
     let mut recorder_guard = ACTIVE_RECORDER.lock();
@@ -414,32 +425,38 @@ pub fn start_recording() -> Result<(), String> {
         })
         .map_err(|e| format!("Failed to spawn recording drain thread: {}", e))?;
 
-    let stream = device
-        .build_input_stream(
-            &config,
-            move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                if channels == 1 {
-                    let pushed = prod.push_slice(data);
-                    if pushed < data.len() {
-                        dropped_for_cb.fetch_add((data.len() - pushed) as u64, Ordering::Relaxed);
-                    }
-                } else {
-                    for chunk in data.chunks_exact(channels) {
-                        let avg: f32 = chunk.iter().sum::<f32>() / channels as f32;
-                        if prod.try_push(avg).is_err() {
-                            dropped_for_cb.fetch_add(1, Ordering::Relaxed);
-                        }
+    let stream = match device.build_input_stream(
+        &config,
+        move |data: &[f32], _: &cpal::InputCallbackInfo| {
+            if channels == 1 {
+                let pushed = prod.push_slice(data);
+                if pushed < data.len() {
+                    dropped_for_cb.fetch_add((data.len() - pushed) as u64, Ordering::Relaxed);
+                }
+            } else {
+                for chunk in data.chunks_exact(channels) {
+                    let avg: f32 = chunk.iter().sum::<f32>() / channels as f32;
+                    if prod.try_push(avg).is_err() {
+                        dropped_for_cb.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-            },
-            |err| log::error!("Error in recording stream: {}", err),
-            None,
-        )
-        .map_err(|e| format!("Failed to build input stream: {}", e))?;
+            }
+        },
+        |err| log::error!("Error in recording stream: {}", err),
+        None,
+    ) {
+        Ok(stream) => stream,
+        Err(e) => {
+            stop_and_join_drain(&stop_flag, drain_handle);
+            return Err(format!("Failed to build input stream: {}", e));
+        }
+    };
 
-    stream
-        .play()
-        .map_err(|e| format!("Failed to start recording stream: {}", e))?;
+    if let Err(e) = stream.play() {
+        drop(stream);
+        stop_and_join_drain(&stop_flag, drain_handle);
+        return Err(format!("Failed to start recording stream: {}", e));
+    }
 
     *recorder_guard = Some(ActiveRecorder {
         _stream: stream,
@@ -465,11 +482,7 @@ pub fn stop_recording() -> Result<(Vec<f32>, u32), String> {
         .ok_or_else(|| "No active recording found to stop".to_string())?;
 
     drop(recorder._stream);
-    recorder.stop_flag.store(true, Ordering::Release);
-    let samples = recorder
-        .drain_handle
-        .join()
-        .expect("voice recorder drain thread panicked");
+    let samples = stop_and_join_drain(&recorder.stop_flag, recorder.drain_handle);
     let dropped = recorder.dropped_samples.load(Ordering::Relaxed);
     if dropped > 0 {
         log::warn!(

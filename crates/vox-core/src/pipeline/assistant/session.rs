@@ -907,8 +907,8 @@ fn read_cached_capabilities(
 /// automatic maxima: context window capabilities cache → baseline catalog →
 /// provider preset metadata → the 8192 floor; output tokens capabilities
 /// cache → baseline catalog → `None` (provider-managed). Reasoning defaults
-/// to enabled and can be turned off per model. Background compaction keeps
-/// its own disabled policy (RULE-MEM-06).
+/// to disabled for low-latency spoken turns and can be enabled per model.
+/// Background compaction keeps its own disabled policy (RULE-MEM-06).
 pub(crate) async fn resolve_llm_execution_params(
     db: &VoxDb,
     settings: &VoxSettings,
@@ -1197,17 +1197,68 @@ fn emit_tool_unsupported_notification(state: &Arc<AppState>, model: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::AutoMaxCeilings;
-    use crate::core::defaults::DEFAULT_AUTO_MAX_CONTEXT_WINDOW;
+    use std::fs;
+
+    use super::{AutoMaxCeilings, CAP_KIND_SERVER};
+    use crate::{
+        config::VoxSettings,
+        services::llm::{
+            catalog::{CapabilityProvenance, ModelCapabilities},
+            Support,
+        },
+        utils::paths::{HostPathsConfig, VoxPaths},
+    };
 
     #[test]
-    fn auto_max_ceilings_caps_128k_model_while_allowing_explicit_user_override() {
-        let auto = AutoMaxCeilings {
-            context_window: 131_072u32.min(DEFAULT_AUTO_MAX_CONTEXT_WINDOW) as usize,
+    fn auto_max_ceilings_resolve_caps_128k_model_while_allowing_explicit_user_override() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "vox_auto_max_cap_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(temp_dir.clone()));
+        fs::create_dir_all(&paths.cache).expect("create cache dir");
+
+        let model_id = "test-granite-128k";
+        let caps = ModelCapabilities {
+            model_id: model_id.to_string(),
+            provider_kind: CAP_KIND_SERVER.to_string(),
+            supports_tools: Support::Supported,
+            supports_latin: Support::Supported,
+            supports_devanagari: Support::Unknown,
+            context_window: Some(131_072),
             max_output_tokens: None,
-            context_ceiling: Some(131_072),
-            output_ceiling: None,
+            provenance: CapabilityProvenance::ProbedServer,
+            tps: None,
+            ttft_ms: None,
+            server_has_gpu: true,
+            is_gpu_accelerated: true,
+            gpu_status: "100% GPU".to_string(),
+            vram_bytes: None,
+            parameter_size: None,
+            quantization: None,
+            family: None,
+            tested_at_epoch: 0,
+            checks: Vec::new(),
         };
+        let mut cache = std::collections::HashMap::new();
+        cache.insert(format!("{CAP_KIND_SERVER}:{model_id}"), caps);
+        fs::write(
+            paths.cache.join("model_capabilities.json"),
+            serde_json::to_string(&cache).expect("serialize cache"),
+        )
+        .expect("write cache");
+
+        let mut settings = VoxSettings::default();
+        settings.llm.active.category = CAP_KIND_SERVER.to_string();
+        settings.llm.active.model = model_id.to_string();
+
+        let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
+        let _ = fs::remove_dir_all(&temp_dir);
+
         assert_eq!(auto.context_window, 32_768);
         assert_eq!(auto.clamp_context(65_536), 65_536);
         assert_eq!(auto.clamp_context(262_144), 131_072);

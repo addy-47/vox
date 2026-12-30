@@ -18,6 +18,7 @@ struct NemotronInner {
     stream: Option<OnlineStream>,
     fed_samples: usize,
     stream_start: Option<Instant>,
+    last_stream_discarded: bool,
 }
 
 /// Speech-to-text inference engine wrapping Sherpa-ONNX Nemotron-3.5 online streaming transducer.
@@ -73,6 +74,7 @@ impl SttEngine {
                 stream: None,
                 fed_samples: 0,
                 stream_start: None,
+                last_stream_discarded: false,
             }),
             language,
         })
@@ -140,6 +142,7 @@ impl SttEngineTrait for SttEngine {
         let duration_s = inner.fed_samples as f32 / SAMPLE_RATE as f32;
         inner.fed_samples = 0;
         inner.stream_start = None;
+        inner.last_stream_discarded = false;
 
         let elapsed = start.elapsed().as_secs_f32();
         let rtf = if duration_s > 0.0 {
@@ -165,6 +168,7 @@ impl SttEngineTrait for SttEngine {
         inner.stream = None;
         inner.fed_samples = 0;
         inner.stream_start = None;
+        inner.last_stream_discarded = false;
         Ok(())
     }
 
@@ -220,6 +224,7 @@ impl SttEngineTrait for SttEngine {
         inner.fed_samples = 0;
         inner.stream_start = None;
         inner.stream = None;
+        inner.last_stream_discarded = stream_discarded;
 
         let elapsed = start.elapsed();
         let elapsed_s = elapsed.as_secs_f32();
@@ -239,6 +244,10 @@ impl SttEngineTrait for SttEngine {
         );
 
         Ok(full_text)
+    }
+
+    fn take_last_stream_discarded(&self) -> bool {
+        std::mem::take(&mut self.inner.lock().last_stream_discarded)
     }
 }
 

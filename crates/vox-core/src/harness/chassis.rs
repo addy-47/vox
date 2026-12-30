@@ -71,8 +71,9 @@ pub struct Harness {
 /// Dynamic per-model execution parameters for interactive agent turns.
 ///
 /// Defaults are the provider-advertised maxima (`max_output_tokens: None`
-/// when provider-managed) with reasoning enabled. Explicit per-model user
-/// configuration, when present, overrides those defaults.
+/// when provider-managed, `context_window` auto-capped at 32768) with
+/// reasoning disabled for low-latency spoken turns (`RULE-HARN-04A`).
+/// Explicit per-model user configuration, when present, overrides those defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct LlmExecutionParams {
     pub context_window: usize,
@@ -108,7 +109,6 @@ impl Harness {
         let runtime_target = settings.llm.runtime_target(Some(&settings.providers.llm));
 
         let mut prompt_stage = PromptBuilderStage::new(base_prompt, ctx_window, max_share);
-        prompt_stage.set_modular_shell(false);
         prompt_stage.set_personal_memory(personal_memory);
         let assembled_prompt = prompt_stage.assemble();
 
@@ -120,7 +120,7 @@ impl Harness {
         prompt_stage.set_usable_budget_tokens(budget_stage.usable_budget());
         let compaction_stage = CompactionStage::new(settings.memory.auto_compaction);
         // Interactive turns run at the resolved context/output ceilings with
-        // reasoning enabled by default; explicit user configuration in
+        // reasoning disabled by default; explicit user configuration in
         // `params` still wins when set (RULE-HARN-04A).
         let generation_options = GenerationOptions {
             temperature: Some(params.temperature),

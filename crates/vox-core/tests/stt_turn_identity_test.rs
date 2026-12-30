@@ -37,6 +37,8 @@ struct Recording {
     chunks: Mutex<Vec<(usize, bool)>>,
     resets: AtomicUsize,
     warmups: AtomicUsize,
+    stream_discarded: AtomicBool,
+    discard_polls: AtomicUsize,
 }
 
 impl Recording {
@@ -90,6 +92,11 @@ impl SttProvider for Provider {
     fn warmup(&self) -> anyhow::Result<()> {
         self.0.warmups.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+
+    fn take_last_stream_discarded(&self) -> bool {
+        self.0.discard_polls.fetch_add(1, Ordering::SeqCst);
+        self.0.stream_discarded.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -543,5 +550,28 @@ fn warmup_acknowledges_done_channel_on_completion() {
         .expect("STT worker must acknowledge Warmup");
     assert_eq!(result, Ok(()));
     assert_eq!(h.recording.warmup_count(), 1);
+    h.close();
+}
+
+/// PURPOSE:  `[STT::Boundary]` diagnostics must consume the provider's
+///           `stream_discarded` signal after each final decode.
+/// SCENARIO: Seed `stream_discarded = true` on the recording provider and send `Final`.
+/// ASSERTS:  The worker emits `TranscriptFinal`, calls `take_last_stream_discarded()`,
+///           and clears the flag back to `false`.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Remove `ctx.provider.take_last_stream_discarded()` from `handle_final_command`.
+#[test]
+fn final_consumes_stream_discarded_flag_for_boundary_diagnostics() {
+    let h = Harness::new();
+    h.recording.stream_discarded.store(true, Ordering::SeqCst);
+    h.send(final_cmd(1, 9, InteractionOwner::Assistant));
+    assert!(matches!(
+        h.next_event(),
+        VoxEvent::TranscriptFinal { turn_id: 1, .. }
+    ));
+
+    assert_eq!(h.recording.discard_polls.load(Ordering::SeqCst), 1);
+    assert!(!h.recording.stream_discarded.load(Ordering::SeqCst));
     h.close();
 }

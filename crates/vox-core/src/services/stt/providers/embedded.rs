@@ -146,4 +146,13 @@ impl SttProvider for EmbeddedSttProvider {
         }
         Ok(())
     }
+
+    fn take_last_stream_discarded(&self) -> bool {
+        let inner = self.inner.lock();
+        inner
+            .nemotron_engine
+            .as_ref()
+            .map(|engine| engine.take_last_stream_discarded())
+            .unwrap_or(false)
+    }
 }

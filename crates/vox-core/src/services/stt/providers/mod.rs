@@ -24,6 +24,10 @@ pub trait SttProvider: Send {
     fn warmup(&self) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Returns and clears whether the most recent final decode discarded an active streaming decoder.
+    fn take_last_stream_discarded(&self) -> bool {
+        false
+    }
 }
 
 /// Speech-to-Text inference engine contract for ONNX models.
@@ -40,5 +44,9 @@ pub trait SttEngine: Send + Sync {
     }
     fn reset_stream(&self) -> anyhow::Result<()> {
         Ok(())
+    }
+    /// Returns and clears whether the most recent final decode discarded an active streaming decoder.
+    fn take_last_stream_discarded(&self) -> bool {
+        false
     }
 }

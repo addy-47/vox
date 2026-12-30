@@ -107,6 +107,7 @@ impl PlaybackStreamContext {
             self.consumer.skip(self.consumer.occupied_len());
             self.discard_request.store(false, Ordering::Relaxed);
             self.turn_armed.store(false, Ordering::Relaxed);
+            self.handles.sink_occupied.store(false, Ordering::Release);
             self.played_samples = 0;
             self.reset_telemetry_state();
         }

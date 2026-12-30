@@ -290,3 +290,120 @@ async fn duplicate_session_start_while_ready_is_ignored() {
     .await
     .expect("duplicate_session_start_while_ready_is_ignored timed out");
 }
+
+/// PURPOSE:  `SessionStart` must gate `Idle -> Ready` on STT warmup completion
+///           so Turn 1 cannot silently stall behind cold model loading.
+/// SCENARIO: Replace the mock engine's `stt_tx` with a test-controlled receiver,
+///           dispatch `SessionStart`, verify state stays `Idle` while warmup is
+///           unacknowledged, then send `Ok(())` on `done`.
+/// ASSERTS:  State stays `Idle` before ack and transitions to `Ready` after ack.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Skip awaiting `done_rx` in `ensure_modular_workers`.
+#[tokio::test]
+async fn session_start_waits_for_stt_warmup_ack_before_ready() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
+
+        let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
+        let (_orig_stt_tx, _pipeline_rx, _pipeline_tx) =
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
+        let (gated_stt_tx, gated_stt_rx) =
+            mpsc::channel::<vox_core::services::stt::SttCommand>();
+        {
+            let mut guard = state.engine.lock().await;
+            if let Some(ref mut engine) = *guard {
+                engine.stt_tx = gated_stt_tx;
+            }
+        }
+
+        state.pipeline.set_state(InteractionState::Idle);
+        let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
+        let router_handle =
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
+
+        event_tx
+            .send(VoxEvent::SessionStart {
+                owner: InteractionOwner::Assistant,
+                session_id: None,
+            })
+            .expect("Failed to dispatch SessionStart");
+
+        let done_tx = match gated_stt_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("SessionStart must send SttCommand::Warmup")
+        {
+            vox_core::services::stt::SttCommand::Warmup { done: Some(tx) } => tx,
+            _ => panic!("expected SttCommand::Warmup with ack channel"),
+        };
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            state.pipeline.state(),
+            InteractionState::Idle,
+            "SessionStart must NOT enter Ready before STT warmup completes"
+        );
+
+        done_tx.try_send(Ok(())).expect("send warmup ack");
+        wait_for_state(&state, InteractionState::Ready, Duration::from_secs(5)).await;
+
+        shutdown_router(event_tx, router_handle).await;
+    })
+    .await
+    .expect("session_start_waits_for_stt_warmup_ack_before_ready timed out");
+}
+
+/// PURPOSE:  A failed STT warmup during `SessionStart` must fail loudly into
+///           `Error` rather than entering `Ready` with an unusable decoder.
+/// SCENARIO: Send `Err("model missing")` on the `SttCommand::Warmup` ack channel.
+/// ASSERTS:  Pipeline transitions to `InteractionState::Error`.
+/// CLASS:    error-path
+/// REQUIRES: none
+/// MUTANT:   Swallow `Err` from `done_rx` inside `ensure_modular_workers`.
+#[tokio::test]
+async fn session_start_transitions_to_error_when_stt_warmup_fails() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (_paths_guard, _app, state) = common::harness::setup_isolated_app_state().await;
+
+        let (vad_cmd_tx, _vad_cmd_rx) = mpsc::channel::<VadCommand>();
+        let (_orig_stt_tx, _pipeline_rx, _pipeline_tx) =
+            attach_lifecycle_mock_engine(&state, vad_cmd_tx);
+        let (gated_stt_tx, gated_stt_rx) =
+            mpsc::channel::<vox_core::services::stt::SttCommand>();
+        {
+            let mut guard = state.engine.lock().await;
+            if let Some(ref mut engine) = *guard {
+                engine.stt_tx = gated_stt_tx;
+            }
+        }
+
+        state.pipeline.set_state(InteractionState::Idle);
+        let (event_tx, event_rx) = mpsc::channel::<VoxEvent>();
+        let router_handle =
+            spawn_router(Arc::clone(&state), event_rx).expect("Failed to spawn router thread");
+
+        event_tx
+            .send(VoxEvent::SessionStart {
+                owner: InteractionOwner::Assistant,
+                session_id: None,
+            })
+            .expect("Failed to dispatch SessionStart");
+
+        let done_tx = match gated_stt_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("SessionStart must send SttCommand::Warmup")
+        {
+            vox_core::services::stt::SttCommand::Warmup { done: Some(tx) } => tx,
+            _ => panic!("expected SttCommand::Warmup with ack channel"),
+        };
+
+        done_tx
+            .try_send(Err("model missing".to_string()))
+            .expect("send warmup failure");
+        wait_for_state(&state, InteractionState::Error, Duration::from_secs(5)).await;
+
+        shutdown_router(event_tx, router_handle).await;
+    })
+    .await
+    .expect("session_start_transitions_to_error_when_stt_warmup_fails timed out");
+}
