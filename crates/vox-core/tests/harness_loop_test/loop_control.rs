@@ -850,25 +850,26 @@ async fn completed_turn_enqueues_exactly_one_turn_completed_event() {
 
         // `execute_turn` returns only after finalize flushes the persist
         // queue, so the proxy seam has already recorded every emission.
-        let recorded = rig.recorded_persist_events.lock();
-        let emissions = recorded
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event,
-                    vox_core::persistence::PersistenceEvent::TurnCompleted {
-                        session_id,
-                        turn_id: tid,
-                        ..
-                    } if *session_id == rig.session_id && *tid == turn_id
-                )
-            })
-            .count();
-        assert_eq!(
-            emissions, 1,
-            "exactly one TurnCompleted event must be enqueued per completed turn, recorded: {recorded:?}"
-        );
-        drop(recorded);
+        {
+            let recorded = rig.recorded_persist_events.lock();
+            let emissions = recorded
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        vox_core::persistence::PersistenceEvent::TurnCompleted {
+                            session_id,
+                            turn_id: tid,
+                            ..
+                        } if *session_id == rig.session_id && *tid == turn_id
+                    )
+                })
+                .count();
+            assert_eq!(
+                emissions, 1,
+                "exactly one TurnCompleted event must be enqueued per completed turn, recorded: {recorded:?}"
+            );
+        }
 
         let conn = rig.state.db.connect().expect("db connect");
         let mut rows = conn

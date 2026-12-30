@@ -76,6 +76,7 @@ fn setup_stt_with_partial_recording() -> RecordingStt {
         rx: stt_rx,
         pipeline_event_tx: Some(pipeline_event_tx),
         partial_emitter,
+        diagnostics_audio_dir: None,
     };
     let handles = SttActorHandles {
         cancel_flag,

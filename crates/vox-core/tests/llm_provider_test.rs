@@ -454,10 +454,11 @@ fn harness_honors_user_disabled_reasoning() {
     );
 }
 
-/// PURPOSE:  Conversation policy must be provider-managed auto-max while
-///           background compaction keeps its own disabled-reasoning budget.
+/// PURPOSE:  Conversation policy defaults to provider-managed output with
+///           reasoning disabled for low-latency spoken turns (RULE-HARN-04A),
+///           while background compaction keeps its own disabled-reasoning budget.
 /// SCENARIO: GenerationPolicy requests built for both purposes.
-/// ASSERTS:  Conversation has no output cap and reasoning on; compaction
+/// ASSERTS:  Conversation has no output cap and reasoning off; compaction
 ///           keeps the supplied budget with reasoning off.
 /// CLASS:    contract
 /// REQUIRES: none
@@ -471,7 +472,7 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
         },
     );
     assert_eq!(conversation.options.max_output_tokens, None);
-    assert_eq!(conversation.options.reasoning, ReasoningMode::Enabled);
+    assert_eq!(conversation.options.reasoning, ReasoningMode::Disabled);
 
     let compaction = policy.build_request(
         GenerationPurpose::MemoryCompaction,
@@ -481,6 +482,62 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
     );
     assert_eq!(compaction.options.max_output_tokens, Some(500));
     assert_eq!(compaction.options.reasoning, ReasoningMode::Disabled);
+}
+
+/// PURPOSE:  A custom persona in `agent.jsonc` must never strip the locked
+///           voice-delivery or task-execution grounding/tool rules.
+/// SCENARIO: PromptBuilderStage with a short 4-line user persona override,
+///           and separately with an empty persona string.
+/// ASSERTS:  Assembled prompt contains `<voice_delivery>`, `<persona>`, and
+///           `<task_execution>` in fixed order; grounding ("verify") and
+///           parallel batching ("parallel") remain present; the old "No filler"
+///           ban is absent; empty persona falls back to DEFAULT_SYSTEM_PROMPT_MODULAR.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Replace the modular XML wrapper with raw `base_system_prompt`.
+#[test]
+fn persona_override_preserves_locked_voice_delivery_and_task_execution_xml() {
+    let custom = "You are Vox, a quick-witted, casual voice assistant like Jarvis or Friday.\n\
+Keep every response short and sharp.";
+    let stage = PromptBuilderStage::new(custom.to_string(), 32_768, 0.15);
+    let assembled = stage.assemble();
+
+    let voice_idx = assembled
+        .find("<voice_delivery>")
+        .expect("voice_delivery section must always be present");
+    let persona_idx = assembled
+        .find("<persona>")
+        .expect("persona section must always be present");
+    let task_idx = assembled
+        .find("<task_execution>")
+        .expect("task_execution section must always be present");
+    assert!(voice_idx < persona_idx);
+    assert!(persona_idx < task_idx);
+    assert!(assembled.contains("cascading voice pipeline"));
+    assert!(assembled.contains("quick-witted, casual voice assistant"));
+    assert!(assembled.contains("verify the result"));
+    assert!(assembled.contains("parallel"));
+    assert!(!assembled.contains("No filler"));
+
+    let empty_stage = PromptBuilderStage::new("   ".to_string(), 32_768, 0.15);
+    let empty_assembled = empty_stage.assemble();
+    assert!(empty_assembled.contains(DEFAULT_SYSTEM_PROMPT_MODULAR));
+    assert!(empty_assembled.contains("<task_execution>"));
+}
+
+/// PURPOSE:  Interactive harness defaults must disable reasoning for low-latency
+///           voice turns while explicit per-model opt-in still enables it.
+/// SCENARIO: LlmExecutionParams::default() checked directly.
+/// ASSERTS:  reasoning_enabled defaults to false and DEFAULT_AUTO_MAX_CONTEXT_WINDOW is 32768.
+/// CLASS:    contract
+/// REQUIRES: none
+#[test]
+fn default_llm_execution_params_cap_auto_ctx_and_disable_reasoning() {
+    assert!(!LlmExecutionParams::default().reasoning_enabled);
+    assert_eq!(
+        vox_core::core::defaults::DEFAULT_AUTO_MAX_CONTEXT_WINDOW,
+        32_768
+    );
 }
 
 /// PURPOSE:  The assembled prompt must keep the fixed prefix order with the

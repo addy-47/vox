@@ -114,6 +114,7 @@ impl Harness {
             rx,
             pipeline_event_tx: Some(event_tx),
             partial_emitter: None,
+            diagnostics_audio_dir: None,
         };
         let handles = SttActorHandles {
             cancel_flag: cancel.clone(),
@@ -418,7 +419,7 @@ fn reset_stream_clears_provider_before_the_next_final() {
 #[test]
 fn warmup_reaches_the_provider() {
     let h = Harness::new();
-    h.send(SttCommand::Warmup);
+    h.send(SttCommand::Warmup { done: None });
     h.send(final_cmd(1, 8, InteractionOwner::Assistant));
 
     assert!(matches!(
@@ -519,5 +520,28 @@ fn stt_resets_stream_on_turn_divergence_without_prior_reset() {
         "STT decoder must be reset on turn divergence to prevent acoustic bleeding across turns"
     );
 
+    h.close();
+}
+
+/// PURPOSE:  SessionStart gates `Idle -> Ready` on STT warmup completion so Turn 1
+///           cannot silently stall behind cold model loading.
+/// SCENARIO: Send `SttCommand::Warmup { done: Some(tx) }` and await the ack.
+/// ASSERTS:  The ack channel receives `Ok(())` and warmup count increments to 1.
+/// CLASS:    contract
+/// REQUIRES: none
+/// MUTANT:   Drop the `done_tx.try_send(outcome)` line in stt/actor.rs.
+#[test]
+fn warmup_acknowledges_done_channel_on_completion() {
+    let h = Harness::new();
+    let (done_tx, done_rx) = mpsc::sync_channel(1);
+    h.send(SttCommand::Warmup {
+        done: Some(done_tx),
+    });
+
+    let result = done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("STT worker must acknowledge Warmup");
+    assert_eq!(result, Ok(()));
+    assert_eq!(h.recording.warmup_count(), 1);
     h.close();
 }

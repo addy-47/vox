@@ -518,6 +518,7 @@ pub fn setup_stt_worker() -> (
         rx: stt_rx,
         pipeline_event_tx: Some(pipeline_event_tx),
         partial_emitter: None,
+        diagnostics_audio_dir: None,
     };
 
     let handles = SttActorHandles {
@@ -1146,7 +1147,19 @@ pub fn attach_lifecycle_mock_engine(
     mpsc::Receiver<VoxEvent>,
     mpsc::Sender<VoxEvent>,
 ) {
-    let (stt_tx, _stt_rx) = mpsc::channel::<SttCommand>();
+    let (stt_tx, stt_rx) = mpsc::channel::<SttCommand>();
+    // Simulate a live STT worker responding to SessionStart's warmup gate
+    // until `stt_tx` is dropped at test teardown.
+    std::thread::Builder::new()
+        .name("mock-lifecycle-stt".to_string())
+        .spawn(move || {
+            while let Ok(cmd) = stt_rx.recv() {
+                if let SttCommand::Warmup { done: Some(tx) } = cmd {
+                    let _ = tx.try_send(Ok(()));
+                }
+            }
+        })
+        .expect("spawn mock lifecycle STT ack thread");
     let (pipeline_tx, pipeline_rx) = mpsc::channel::<VoxEvent>();
     let (telemetry_tx, _telemetry_rx) = crossbeam_channel::unbounded();
     let (playback_engine, _consumer) = create_mock_playback_engine();
@@ -1491,6 +1504,7 @@ impl E2eVoiceRig {
             rx: stt_rx,
             pipeline_event_tx: Some(vox_event_tx.clone()),
             partial_emitter,
+            diagnostics_audio_dir: None,
         };
         let stt_handles = SttActorHandles {
             cancel_flag: Arc::clone(&hardware_cancel_flag),

@@ -364,6 +364,7 @@ pub fn setup_e2e_pipeline(settings: VoxSettings) -> E2ePipelineSetup {
         rx: stt_rx,
         pipeline_event_tx: Some(event_tx.clone()),
         partial_emitter,
+        diagnostics_audio_dir: None,
     };
     let stt_handles = SttActorHandles {
         cancel_flag: Arc::new(AtomicBool::new(false)),
