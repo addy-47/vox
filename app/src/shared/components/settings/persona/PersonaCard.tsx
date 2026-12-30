@@ -315,6 +315,12 @@ export const PersonaCard = memo(({ layoutMode = "full-max" }: PersonaCardProps) 
         title={PERSONA_COPY.cardTitle}
       />
 
+      {isModular && (
+        <p className="text-[11px] sm:text-[12px] leading-snug text-[rgb(var(--foreground-muted))]/75 mb-2.5">
+          {PERSONA_COPY.modularScopeNote}
+        </p>
+      )}
+
       {/* Main Body: Default Preview with Floating Pencil Icon Toggle in Corner */}
       <div className="flex-1 flex flex-col w-full relative">
         {/* Edit trigger sits in the top corner only while previewing. */}

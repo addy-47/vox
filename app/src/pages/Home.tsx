@@ -462,12 +462,6 @@ export const Home = memo(() => {
         {/* Dynamic Celestial Time Rings & Core Halo — Activates during Search Mode */}
         {isSearchMode && <SearchModeOrbHalo />}
 
-        {/* Subtle dynamic ring behind orb — shown when OrbitField is dormant */}
-        {!isEngaged && !isSearchMode && (
-          <div
-            className="absolute inset-0 rounded-full border border-[rgb(var(--accent))]/10 transition-all duration-1000 scale-90 opacity-60"
-          />
-        )}
         <div
           className="relative w-full h-full flex items-center justify-center transition-[mask-image,-webkit-mask-image] duration-500 ease-out"
           style={{
@@ -480,7 +474,7 @@ export const Home = memo(() => {
           }}
         >
           <OrbitField
-            interactionState={isSearchMode ? "Idle" : (isRemoteActive ? "Sleeping" : interactionState)}
+            interactionState={isSearchMode ? "Sleeping" : (isRemoteActive ? "Sleeping" : interactionState)}
             activity={isSearchMode ? undefined : activeActivity?.name}
             telemetryRef={telemetryRef}
             paused={isPanelOpen("sessions") || isPanelOpen("notifications") || isPanelOpen("help")}

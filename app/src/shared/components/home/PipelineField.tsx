@@ -13,6 +13,7 @@ export const PipelineField = React.memo(({ state, volume = 0, paused = false }: 
   const containerRef = useRef<HTMLDivElement>(null);
 
   const isOrbitOwned =
+    state === "Idle" ||
     state === "Ready" ||
     state === "Listening" ||
     state === "Thinking" ||

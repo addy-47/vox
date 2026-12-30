@@ -456,10 +456,7 @@ function offenderPush(list, src, idx, file, frag) {
 // call forced context loss on teardown.
 // ─────────────────────────────────────────────────────────────────────────────
 {
-  const PENDING_PHASE2_WEBGL_FIX = new Set([
-    // Caller-owned canvas passed in from OrbitField.tsx; fails StrictMode Mount 2.
-    "shared/components/home/orbitFieldEngine.ts",
-  ]);
+  const PENDING_PHASE2_WEBGL_FIX = new Set();
   const lossCallRegex = /\b(?:loseContext|forceContextLoss)\s*\(/;
   const borrowedRendererRegex = /\bnew\s+THREE\.WebGLRenderer\s*\(\s*\{[^}]*\bcanvas\s*(?:[:,}])/;
   const ownsCanvas = (src) =>

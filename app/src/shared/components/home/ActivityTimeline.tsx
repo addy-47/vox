@@ -14,10 +14,29 @@ import type { SessionArtifactSummary } from "@/services/eventsService";
 import { PerfProfiler } from "@/shared/lib/voxPerf";
 
 const SUMMARY_MAX_CHARS = 120;
+const COMMAND_PREVIEW_MAX_CHARS = 72;
 
 /** Caps one line of text for an always-visible row label. */
-function truncateLabel(text: string): string {
-  return text.length > SUMMARY_MAX_CHARS ? `${text.slice(0, SUMMARY_MAX_CHARS)}…` : text;
+function truncateLabel(text: string, maxChars = SUMMARY_MAX_CHARS): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
+}
+
+/** Concise single-line bash command preview shown alongside a human description. */
+function bashCommandPreview(call: TimelineCall): string | undefined {
+  if (call.toolName !== "bash") return undefined;
+  if (!call.description?.trim()) return undefined;
+  const command = stringArg(call.args, "command");
+  if (!command) return undefined;
+  const singleLine = command.replace(/\s+/g, " ").trim();
+  return truncateLabel(singleLine, COMMAND_PREVIEW_MAX_CHARS);
+}
+
+/** Formats call duration for finished/settled calls; keeps 0 ms visible on failures. */
+function formatDuration(call: TimelineCall): string | undefined {
+  if (call.status === "pending" || call.status === "running") return undefined;
+  const ms = Math.max(0, Math.round(call.durationMs));
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
 /** First line of a tool result, capped, for the always-visible row summary. */
@@ -166,6 +185,8 @@ const StepGroupCluster = memo(({ group }: { group: ActivityStepGroup }) => (
           callId={call.callId}
           name={callLabel(call)}
           status={call.status}
+          commandPreview={bashCommandPreview(call)}
+          durationLabel={formatDuration(call)}
           summary={summarizeCall(call)}
           error={call.error}
           actions={

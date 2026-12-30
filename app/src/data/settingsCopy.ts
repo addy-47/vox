@@ -266,9 +266,11 @@ export const PERSONA_COPY = {
   cardTitle: "Persona",
   tabModular: "Modular",
   tabRealtime: "Realtime",
-  modularPlaceholder: "Modular instruction prompt...",
+  modularScopeNote:
+    "Voice delivery and tool-execution rules are locked and applied automatically. Edit identity and tone here.",
+  modularPlaceholder: "Identity, tone, and speaking personality...",
   realtimePlaceholder: "Realtime instruction prompt...",
-  emptyPrompt: "No instructions defined. Switch to Edit to write prompt directives.",
+  emptyPrompt: "No custom persona set. The default Vox persona is used.",
   tagsProtectedHint: "That edit touches protected system tags, so it wasn't saved.",
   doneEditing: "Done editing",
   editPersona: "Edit persona",

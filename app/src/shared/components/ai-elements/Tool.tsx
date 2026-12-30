@@ -58,6 +58,10 @@ export interface ToolProps {
   callId: string;
   name: string;
   status: ActivityCallStatus;
+  /** Concise single-line command preview shown under bash rows when a description is also present. */
+  commandPreview?: string;
+  /** Formatted duration string (e.g. "0 ms", "42 ms", "1.4 s") for finished calls. */
+  durationLabel?: string;
   summary?: string;
   error?: string;
   defaultOpen?: boolean;
@@ -77,6 +81,8 @@ export const Tool = memo(
     callId,
     name,
     status,
+    commandPreview,
+    durationLabel,
     summary,
     error,
     defaultOpen = false,
@@ -86,9 +92,17 @@ export const Tool = memo(
   }: ToolProps) => {
     const [open, setOpen] = useState(defaultOpen);
     const hasDetail = Boolean(detail);
+    const isFailed = status === "failed";
 
     return (
-      <div data-testid={`activity-call-${callId}`} className={cn("w-full", className)}>
+      <div
+        data-testid={`activity-call-${callId}`}
+        className={cn(
+          "w-full",
+          isFailed && "border-l-2 border-[rgba(var(--error),0.6)] bg-[rgba(var(--error),0.04)] rounded-r-md pl-1",
+          className
+        )}
+      >
         <div
           data-testid="activity-call"
           className="flex w-full flex-col gap-0.5 py-0.5"
@@ -107,13 +121,28 @@ export const Tool = memo(
             <span className="min-w-0 truncate font-sans text-[12px] font-medium text-[rgb(var(--foreground))]/85">
               {name}
             </span>
-            <span
-              className={cn(
-                "ml-auto shrink-0 font-sans text-[11px] capitalize",
-                STATUS_LABEL_CLASS[status]
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              {durationLabel && (
+                <span
+                  data-testid="activity-call-duration"
+                  className={cn(
+                    "font-mono text-[11px] tabular-nums",
+                    isFailed
+                      ? "text-[rgb(var(--error))]/80"
+                      : "text-[rgb(var(--foreground-muted))]/55"
+                  )}
+                >
+                  {durationLabel}
+                </span>
               )}
-            >
-              {ACTIVITY_STATUS_LABEL[status]}
+              <span
+                className={cn(
+                  "font-sans text-[11px] capitalize",
+                  STATUS_LABEL_CLASS[status]
+                )}
+              >
+                {ACTIVITY_STATUS_LABEL[status]}
+              </span>
             </span>
             {hasDetail && (
               <ChevronRight
@@ -126,6 +155,15 @@ export const Tool = memo(
               />
             )}
           </button>
+
+          {commandPreview && (
+            <code
+              data-testid="activity-call-command"
+              className="pl-6 pr-1 block truncate font-mono text-[11px] text-[rgb(var(--foreground-muted))]/65"
+            >
+              {commandPreview}
+            </code>
+          )}
 
           {(summary || error) && (
             <p

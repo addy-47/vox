@@ -26,6 +26,7 @@ export interface FieldPreset {
 
 /** Preset registry keys */
 export type FieldPresetKey =
+  | 'idle'
   | 'ready'
   | 'listening'
   | 'thinking'
@@ -36,6 +37,7 @@ export type FieldPresetKey =
   | 'compaction';
 
 export const FIELD_PRESETS: Record<FieldPresetKey, FieldPreset> = {
+  idle:          { intensity: 0.24, speed: 0.16, orbits: 3,  nodes: 1,   trail: 0.4, flow: 0,    scale: 0.96, orbScale: 1.00 },
   ready:         { intensity: 0.35, speed: 0.35, orbits: 4,  nodes: 1,   trail: 0.5, flow: 0,    scale: 1,    orbScale: 1.00 },
   listening:     { intensity: 0.55, speed: 0.40, orbits: 5,  nodes: 1,   trail: 0.6, flow: -0.4, scale: 0.92, orbScale: 0.94 },
   thinking:      { intensity: 0.75, speed: 0.60, orbits: 6,  nodes: 1,   trail: 0.75, flow: 0,   scale: 1,    orbScale: 1.00 },
@@ -60,6 +62,7 @@ export const FIELD_ALIASES: Record<string, string> = {
 };
 
 export function resolveFieldKey(state?: string, activity?: string): string | null {
+  if (state === 'Idle') return 'idle';
   if (state === 'Ready') return 'ready';
   if (state === 'Listening') return 'listening';
   if (state === 'Thinking') return 'thinking';
@@ -247,7 +250,13 @@ export class OrbitFieldEngine {
 
     const lineBuffer = gl.createBuffer();
     const pointBuffer = gl.createBuffer();
-    if (!lineBuffer || !pointBuffer) throw new Error("OrbitField: buffer allocation failed");
+    if (!lineBuffer || !pointBuffer) {
+      if (lineBuffer) gl.deleteBuffer(lineBuffer);
+      if (pointBuffer) gl.deleteBuffer(pointBuffer);
+      gl.deleteProgram(this.lineProgram);
+      gl.deleteProgram(this.pointProgram);
+      throw new Error("OrbitField: buffer allocation failed");
+    }
     this.lineBuffer = lineBuffer;
     this.pointBuffer = pointBuffer;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
@@ -514,15 +523,17 @@ export class OrbitFieldEngine {
   }
 
   dispose(): void {
-    // Shrink the backing store before context teardown (WebKitGTK invariant).
+    // Shrink the backing store before cleanup (WebKitGTK invariant).
+    // Never call loseContext() on a React-owned <canvas> ref: StrictMode
+    // Mount 2 reuses the same DOM node and would inherit a lost context.
     this.canvas.width = 1;
     this.canvas.height = 1;
     const gl = this.gl;
+    gl.useProgram(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.deleteBuffer(this.lineBuffer);
     gl.deleteBuffer(this.pointBuffer);
     gl.deleteProgram(this.lineProgram);
     gl.deleteProgram(this.pointProgram);
-    const ext = gl.getExtension('WEBGL_lose_context');
-    ext?.loseContext();
   }
 }

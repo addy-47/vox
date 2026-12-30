@@ -13,15 +13,16 @@ import type {
  *
  * PURPOSE:  Catch the timeline dropping live tool events, splitting one parallel
  *           step group into separate groups, re-introducing assistant bubble chrome,
- *           or hiding the bash description behind the raw shell command.
+ *           or hiding the bash command preview / duration / failure state.
  * SCENARIO: A StepGroupStarted carries two parallel calls; each call then starts and
  *           finishes out of order; a bash call carries a human description, an old
  *           bash call carries only its command, and a persisted row carries neither.
  * ASSERTS:  Both parallel calls live inside ONE step group, a call card flips
  *           running -> completed from the real CallFinished payload, bash rows prefer
- *           the description over the command and fall back to the truncated command,
- *           and only the user message keeps card border/background chrome while the
- *           timeline and assistant prose stay frameless.
+ *           the description as primary label while showing a concise command preview
+ *           and duration_ms (including 0 ms on failures), and only the user message
+ *           keeps card border/background chrome while the timeline and assistant prose
+ *           stay frameless.
  * CLASS:    concurrency
  * REQUIRES: none
  * MUTANT:   (Wiring) drop CallFinished in `activityTimelineStore.applyToolActivity`;
@@ -118,10 +119,14 @@ describe("ActivityTimeline live group rendering", () => {
       stepIndex: 0,
       callId: "call-bash",
       status: "failed",
-      durationMs: 3,
-      error: "permission denied",
+      durationMs: 0,
+      error: "missing required field: command",
     });
-    expect(within(screen.getByTestId("activity-call-call-bash")).getByText(/failed/i)).toBeTruthy();
+    const failedBash = screen.getByTestId("activity-call-call-bash");
+    expect(within(failedBash).getByText(/failed/i)).toBeTruthy();
+    expect(within(failedBash).getByTestId("activity-call-duration").textContent).toBe("0 ms");
+    expect(failedBash.className).toContain("border-[rgba(var(--error),0.6)]");
+    expect(within(taskCard).getByTestId("activity-call-duration").textContent).toBe("12 ms");
 
     // One group, two parallel calls: the group identity is the payload groupId.
     expect(screen.getAllByTestId("activity-step-group")).toHaveLength(1);
@@ -189,14 +194,15 @@ describe("ActivityTimeline live group rendering", () => {
       startedAt: 2,
     });
 
-    // New rows: the human description is the primary label, not the raw command.
+    // New rows: the human description is the primary label, with a concise command preview alongside.
     const described = screen.getByTestId("activity-call-bash-described");
     expect(within(described).getByText("Cleaning build output")).toBeTruthy();
-    expect(within(described).queryByText("rm -rf build")).toBeNull();
+    expect(within(described).getByTestId("activity-call-command").textContent).toBe("rm -rf build");
 
-    // Old rows without a description fall back to the truncated command.
+    // Old rows without a description fall back to the truncated command without duplicating it.
     const legacy = screen.getByTestId("activity-call-bash-command");
     expect(within(legacy).getByText(`${longCommand.slice(0, 120)}…`)).toBeTruthy();
+    expect(within(legacy).queryByTestId("activity-call-command")).toBeNull();
 
     // Persisted rows carry neither description nor args: the tool name remains.
     expect(within(screen.getByTestId("activity-call-bash-persisted")).getByText("bash")).toBeTruthy();
