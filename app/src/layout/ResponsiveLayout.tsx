@@ -13,6 +13,7 @@ import { useLocation, useNavigate, useOutlet, type NavigateOptions } from "react
 import { motion } from "framer-motion";
 import { Activity } from "lucide-react";
 import { useVoxFootprint } from "@/shared/hooks/useRuntimeSnapshot";
+import { useLiveFps } from "@/shared/hooks/useLiveFps";
 import { cn } from "@/shared/lib/utils";
 import { ModelStatusOverlay } from "@/shared/components/settings/ModelStatusOverlay";
 import { preloadSettingsCardChunks } from "@/shared/components/settings/settingsCardChunks";
@@ -83,8 +84,9 @@ const PAGE_TITLES: Record<string, string> = {
   "/monitoring": "Vox — Monitoring",
 };
 
-const FootprintHudButton = React.memo(({ onOpenProfiler }: { onOpenProfiler: () => void }) => {
+export const FootprintHudButton = React.memo(({ onOpenProfiler }: { onOpenProfiler: () => void }) => {
   const { voxCpu, voxRam, isReady } = useVoxFootprint();
+  const fps = useLiveFps();
   if (!isReady) return null;
   return (
     <Tooltip label={LAYOUT_COPY.nav.openProfiler} shortcutId="home.profiler">
@@ -92,7 +94,7 @@ const FootprintHudButton = React.memo(({ onOpenProfiler }: { onOpenProfiler: () 
         onClick={onOpenProfiler}
         className="text-[14px] font-mono text-[rgb(var(--foreground-muted))]/80 hover:text-[rgb(var(--accent))] hover:bg-white/[0.04] px-2 py-1 rounded-lg transition-all leading-none select-none tabular-nums cursor-pointer border border-transparent hover:border-[rgba(var(--border),0.15)]"
       >
-        {voxCpu.toFixed(1)}% · {Math.round(voxRam)} MB
+        {voxCpu.toFixed(1)}% · {Math.round(voxRam)} MB · {fps !== null ? `${fps}` : LAYOUT_COPY.nav.fpsUnavailable} {LAYOUT_COPY.nav.fpsUnit}
       </button>
     </Tooltip>
   );
@@ -754,7 +756,7 @@ export const ResponsiveLayout: React.FC<ResponsiveLayoutProps> = ({ children }) 
             </button>
             </Tooltip>
 
-            {/* Mini footprint HUD — CPU% · RAM MB (Click to launch Memory Profiler) */}
+            {/* Mini footprint HUD — CPU% · RAM MB · FPS (Click to launch Memory Profiler) */}
             <FootprintHudButton
               onOpenProfiler={() => {
                 setMonitorOpen(false);

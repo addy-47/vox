@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useDynamicFPS } from '@/shared/hooks/useDynamicFPS';
 import { type InteractionState } from '@/services/eventsService';
 import { useMemoryTrace } from '@/shared/hooks/useMemoryTrace';
-import { isSoftwareRasterizer } from '@/shared/lib/glUtils';
+import { isIntegratedOrSoftwareGpu, isSoftwareRasterizer } from '@/shared/lib/glUtils';
 import { getThemeTransitioning, subscribeThemeTransition } from '@/shared/theme';
 import { isViewportResizing, subscribeViewportGate } from '@/layout/viewportResize';
 
@@ -817,13 +817,34 @@ export const VoxOrb = React.memo(({
   }, [telemetryRef]);
 
   // State-calibrated frame targets: calm states need far fewer frames.
-  // The hook's adaptive downscale handles slow-frame devices on top.
+  // Integrated/software GPUs cap active speaking/listening at 45fps (which
+  // rides the timer path and snaps smoothly to ~30fps on 60Hz displays).
+  const [isLowPowerGpu] = useState(() => isIntegratedOrSoftwareGpu());
   const orbFpsActive =
     interactionState === 'Ready'
       ? 15
       : interactionState === 'Thinking' || interactionState === 'Working'
         ? 33
-        : 60;
+        : isLowPowerGpu
+          ? 45
+          : 60;
+
+  const isOrbPaused = paused || lowPowerPause || isSettledIdle;
+
+  // Suspend the full-viewport micro-grain overlay while the orb is actively
+  // animating (design-spec.md §2), restoring it as soon as idle settle pauses.
+  useEffect(() => {
+    const root = document.documentElement;
+    const animating = !isOrbPaused && isVisible && isPageVisible;
+    if (animating) {
+      root.setAttribute('data-orb-animating', 'true');
+    } else {
+      root.removeAttribute('data-orb-animating');
+    }
+    return () => {
+      root.removeAttribute('data-orb-animating');
+    };
+  }, [isOrbPaused, isVisible, isPageVisible]);
 
   useDynamicFPS({
     onFrame: tickFn,
@@ -832,7 +853,7 @@ export const VoxOrb = React.memo(({
     fpsActive: orbFpsActive,
     fpsIdle: 12,
     isActive,
-    isPaused: paused || lowPowerPause || isSettledIdle,
+    isPaused: isOrbPaused,
   });
 
   // ── Scene initialisation (runs once) ─────────────────────────────────────
@@ -901,11 +922,13 @@ export const VoxOrb = React.memo(({
     const discAnims: DiscAnim[] = [];
 
     // Share a single BufferGeometry across all silk-sheet meshes.
-    // Tier-aware density: low segment counts facet visibly under per-vertex
-    // noise displacement, so GPU tiers get a denser disc than software.
+    // Tier-aware density: integrated/software GPUs use fewer segments to cut
+    // per-vertex simplex noise cost while keeping a smooth silhouette.
     const sharedDiscGeo = isSoftwareRaster
       ? createDiscGeometry(DISC_R, 32, 12)
-      : createDiscGeometry(DISC_R, 64, 24);
+      : isLowPowerGpu
+        ? createDiscGeometry(DISC_R, 40, 16)
+        : createDiscGeometry(DISC_R, 64, 24);
 
     const baseWave: number[] = [];
     const baseOpac: number[] = [];
@@ -1120,7 +1143,7 @@ export const VoxOrb = React.memo(({
         renderer.dispose();
       }, 0);
     };
-  }, []);
+  }, [isLowPowerGpu]);
 
   return (
     <div

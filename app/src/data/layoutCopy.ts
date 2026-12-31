@@ -3,6 +3,8 @@ export const LAYOUT_COPY = {
     monitor: "System Monitor (Ctrl+M)",
     engineMonitor: "Engine Monitor",
     openProfiler: "Open UI Memory Profiler (Shift+Up)",
+    fpsUnit: "FPS",
+    fpsUnavailable: "—",
     loadingPage: "Loading page",
   },
   layoutFlip: {

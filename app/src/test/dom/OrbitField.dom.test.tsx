@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { OrbitField } from "@/shared/components/home/OrbitField";
 import { FIELD_PRESETS, resolveFieldKey } from "@/shared/components/home/orbitFieldEngine";
 
@@ -247,6 +247,119 @@ describe("OrbitField StrictMode & Idle preset contract", () => {
       delete document.documentElement.dataset.drawerOpen;
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  it("paces frames with setTimeout (~30fps), settles after 3s, and wakes on hover or state change", () => {
+    vi.useFakeTimers();
+    const callbacks = new Map<number, FrameRequestCallback>();
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextId = 1;
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      callbacks.delete(id);
+    };
+
+    try {
+      const { container, rerender } = render(
+        <OrbitField interactionState="Idle">
+          <div>orb</div>
+        </OrbitField>
+      );
+
+      // Immediate first rAF, then sleeps on setTimeout (no 60Hz rAF poll).
+      expect(callbacks.size).toBe(1);
+      const firstEntry = callbacks.entries().next().value!;
+      callbacks.delete(firstEntry[0]);
+      firstEntry[1](16);
+      expect(callbacks.size).toBe(0);
+
+      // After FRAME_MS (~33.3ms), next paint is queued.
+      vi.advanceTimersByTime(34);
+      expect(callbacks.size).toBe(1);
+
+      const drawsBeforeSettle = mock.getStats().drawCalls;
+      // Idle settle timeout (3000ms) stops pending work and paints one calm snapped frame.
+      vi.advanceTimersByTime(3000);
+      expect(callbacks.size).toBe(0);
+      expect(mock.getStats().drawCalls).toBeGreaterThan(drawsBeforeSettle);
+
+      // Hovering wakes the loop immediately.
+      fireEvent.pointerEnter(container.firstElementChild!);
+      expect(callbacks.size).toBe(1);
+
+      // Leaving re-arms idle settle.
+      fireEvent.pointerLeave(container.firstElementChild!);
+      vi.advanceTimersByTime(3000);
+      expect(callbacks.size).toBe(0);
+
+      // Engaging wakes the loop immediately.
+      rerender(
+        <OrbitField interactionState="Speaking">
+          <div>orb</div>
+        </OrbitField>
+      );
+      expect(callbacks.size).toBe(1);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      vi.useRealTimers();
+    }
+  });
+
+  it("defers the calm settled frame while drawer is open and paints it on close and resize", async () => {
+    vi.useFakeTimers();
+    const callbacks = new Map<number, FrameRequestCallback>();
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextId = 1;
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      callbacks.delete(id);
+    };
+
+    try {
+      render(
+        <OrbitField interactionState="Idle">
+          <div>orb</div>
+        </OrbitField>
+      );
+
+      document.documentElement.dataset.drawerOpen = "true";
+      await Promise.resolve();
+      expect(callbacks.size).toBe(0);
+
+      const drawsWhileBlocked = mock.getStats().drawCalls;
+      vi.advanceTimersByTime(3000);
+      // Must NOT draw while drawer blocks the canvas.
+      expect(mock.getStats().drawCalls).toBe(drawsWhileBlocked);
+      expect(callbacks.size).toBe(0);
+
+      // Closing drawer paints the deferred settled calm frame without starting a loop.
+      delete document.documentElement.dataset.drawerOpen;
+      await Promise.resolve();
+      expect(mock.getStats().drawCalls).toBeGreaterThan(drawsWhileBlocked);
+      expect(callbacks.size).toBe(0);
+
+      // Resizing while settled repaints the cleared backing store.
+      const drawsBeforeResize = mock.getStats().drawCalls;
+      window.dispatchEvent(new Event("resize"));
+      expect(mock.getStats().drawCalls).toBeGreaterThan(drawsBeforeResize);
+      expect(callbacks.size).toBe(0);
+    } finally {
+      delete document.documentElement.dataset.drawerOpen;
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      vi.useRealTimers();
     }
   });
 });

@@ -44,7 +44,11 @@ mod desktop {
         state.hud_visible.store(new_state, Ordering::Relaxed);
 
         if new_state {
-            if let Ok(window) = ensure_halo_window(&app) {
+            if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
+                if let Some(bridge) = &shell_state.pill_bridge {
+                    bridge.show();
+                }
+            } else if let Ok(window) = ensure_halo_window(&app) {
                 if let Err(e) = window.show() {
                     log::warn!("[Halo] Failed to show halo window: {}", e);
                 }
@@ -52,6 +56,10 @@ mod desktop {
                 if let Err(e) = state.event_sink.emit(IpcEvent::ShowHalo) {
                     log::warn!("[Halo] Failed to emit show_halo: {}", e);
                 }
+            }
+        } else if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill {
+            if let Some(bridge) = &shell_state.pill_bridge {
+                bridge.hide();
             }
         } else if let Some(window) = app.get_webview_window("halo") {
             if let Err(e) = window.hide() {

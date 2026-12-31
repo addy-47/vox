@@ -51,12 +51,16 @@ export interface VoiceSessionStreamHandlers {
   onHydrated: (result: VoiceSessionHydration) => void;
 }
 
+const PARTIAL_COMMIT_THROTTLE_MS = 30;
+const LLM_TOKEN_COMMIT_THROTTLE_MS = 90;
+
 /**
  * Single lifecycle hook owning the voice session event stream. Consolidates the
  * former useSessionEvents + useSessionHydration + useTranscriptStream trio:
  * one subscription set (state_changed, transcript partial/final, llm tokens,
- * settings-updated, turn metrics), streaming transcript state with 30ms
- * commit throttling, and first-mount state hydration.
+ * settings-updated, turn metrics), streaming transcript state with throttled
+ * commits (30ms partials, 90ms LLM tokens for ReactMarkdown), and first-mount
+ * state hydration.
  */
 export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
   commitTurn: () => void;
@@ -181,7 +185,7 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
             if (!mounted.current) return;
             useSessionStore.getState().setTranscript(activeUserTextRef.current);
             partialThrottleTimer.current = null;
-          }, 30);
+          }, PARTIAL_COMMIT_THROTTLE_MS);
         }
       }),
       onTranscriptFinal((payload: TranscriptPayload) => {
@@ -232,7 +236,7 @@ export function useVoiceSessionStream(handlers: VoiceSessionStreamHandlers): {
             if (!mounted.current) return;
             useSessionStore.getState().setAssistantText(activeAiTextRef.current);
             tokenThrottleTimer.current = null;
-          }, 30);
+          }, LLM_TOKEN_COMMIT_THROTTLE_MS);
         }
       }),
       onSettingsUpdated(() => {

@@ -112,6 +112,16 @@ const MAX_POINT_VERTS = 2048;
 const TRAIL_POINTS = 12;
 const DASH_ON_PX = 26;
 const DASH_OFF_PX = 16;
+const WAVE_RADII = [1.9, 3.1, 4.6, 6.4] as const;
+const PASS_SINGLE = [{ scale: 1, alphaMul: 1 }] as const;
+const PASS_BAND = [
+  { scale: 1, alphaMul: 0.45 },
+  { scale: 1, alphaMul: 0.9 },
+] as const;
+const PASS_DOUBLE = [
+  { scale: 1, alphaMul: 1 },
+  { scale: 1.045, alphaMul: 0.6 },
+] as const;
 
 const VERTEX_HEAD = `
 attribute vec3 aPos;
@@ -227,6 +237,9 @@ export class OrbitFieldEngine {
   private pointDprLoc: WebGLUniformLocation | null;
   private lineData = new Float32Array(MAX_LINE_VERTS * 4);
   private pointData = new Float32Array(MAX_POINT_VERTS * 5);
+  private scratchPt = new Float32Array(3);
+  private scratchPrev = new Float32Array(3);
+  private scratchCur = new Float32Array(3);
   private cur: FieldPreset = { ...FIELD_PRESETS.thinking, intensity: 0 };
   private tgt: FieldPreset = { ...FIELD_PRESETS.thinking, intensity: 0 };
   private activeKey: string | null = null;
@@ -240,9 +253,12 @@ export class OrbitFieldEngine {
   private cleared = true;
 
   constructor(private canvas: HTMLCanvasElement, private wrap: HTMLElement) {
+    // Disable MSAA on OrbitField: point sprites do falloff in-shader and 1px
+    // additive lines avoid a full-viewport multisample resolve buffer on
+    // integrated/Tier 1A GPUs without creating an extra probe WebGL context.
     const gl =
-      (canvas.getContext('webgl2', { alpha: true, antialias: true, depth: false, stencil: false }) as WebGLRenderingContext | null) ||
-      canvas.getContext('webgl', { alpha: true, antialias: true, depth: false, stencil: false });
+      (canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false }) as WebGLRenderingContext | null) ||
+      canvas.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false });
     if (!gl) throw new Error("OrbitField: WebGL unavailable");
     this.gl = gl;
     this.lineProgram = linkProgram(gl, LINE_VERTEX, LINE_FRAGMENT);
@@ -381,9 +397,9 @@ export class OrbitFieldEngine {
     };
 
     // Concentric waves — always behind the orb plane (z < 0 discards inside the disc).
-    [1.9, 3.1, 4.6, 6.4].forEach((m) => {
-      ring(m * R * (c.scale + thinkBob), Math.min(1, 0.05 * c.intensity * gain), -0.5);
-    });
+    for (let wi = 0; wi < WAVE_RADII.length; wi++) {
+      ring(WAVE_RADII[wi] * R * (c.scale + thinkBob), Math.min(1, 0.05 * c.intensity * gain), -0.5);
+    }
     const fa = Math.min(1, Math.abs(c.flow));
     if (fa > 0.02) {
       for (let q = 0; q < 3; q++) {
@@ -392,9 +408,11 @@ export class OrbitFieldEngine {
       }
     }
 
-    ORBITS.forEach((o, i) => {
+    const pt = this.scratchPt;
+    for (let i = 0; i < ORBITS.length; i++) {
+      const o = ORBITS[i];
       const vis = Math.max(0, Math.min(1, c.orbits - i)) * c.intensity;
-      if (vis < 0.01) return;
+      if (vis < 0.01) continue;
       const m = this.motion[i];
       let a = o.a * R * (c.scale + thinkBob), kk = o.k, phi = (o.phi * Math.PI) / 180;
       if (o.motion === 'precess') phi += m;
@@ -408,9 +426,13 @@ export class OrbitFieldEngine {
       const shim = 1 - o.shimmer + o.shimmer * (0.5 + 0.5 * Math.sin(this.t * 0.5 + i * 2.1));
       const base = o.alpha * vis * gain * shim;
 
-      const pointOnOrbit = (theta: number): [number, number, number] => {
-        const xr = a * Math.cos(theta), yr = ry * Math.sin(theta);
-        return [ox + xr * cos - yr * sin, oy + xr * sin + yr * cos, Math.sin(theta) * ns];
+      const writeOrbitPoint = (theta: number, out: Float32Array) => {
+        const sinT = Math.sin(theta);
+        const xr = a * Math.cos(theta);
+        const yr = ry * sinT;
+        out[0] = ox + xr * cos - yr * sin;
+        out[1] = oy + xr * sin + yr * cos;
+        out[2] = sinT * ns;
       };
 
       if (o.style === 'dust') {
@@ -418,27 +440,30 @@ export class OrbitFieldEngine {
         const dustAlpha = Math.min(1, base * 1.1);
         for (let sIdx = 0; sIdx < RING_SEGMENTS; sIdx++) {
           const theta = (sIdx / RING_SEGMENTS) * TAU + this.dust * dir;
-          const [x, y, z] = pointOnOrbit(theta);
-          pushPoint(x, y, z, dustAlpha, 3.2);
+          writeOrbitPoint(theta, pt);
+          pushPoint(pt[0], pt[1], pt[2], dustAlpha, 3.2);
         }
       } else {
-        const passes: Array<{ scale: number; alphaMul: number }> =
-          o.style === 'band'
-            ? [{ scale: 1, alphaMul: 0.45 }, { scale: 1, alphaMul: 0.9 }]
-            : o.style === 'double'
-              ? [{ scale: 1, alphaMul: 1 }, { scale: 1.045, alphaMul: 0.6 }]
-              : [{ scale: 1, alphaMul: 1 }];
+        const passes = o.style === 'band' ? PASS_BAND : o.style === 'double' ? PASS_DOUBLE : PASS_SINGLE;
         const circumference = TAU * a;
-        for (const pass of passes) {
+        for (let pi = 0; pi < passes.length; pi++) {
+          const pass = passes[pi];
           const segAlpha = Math.min(1, base * pass.alphaMul);
-          const scaled = (p: [number, number, number]): [number, number, number] =>
-            pass.scale === 1
-              ? p
-              : [ox + (p[0] - ox) * pass.scale, oy + (p[1] - oy) * pass.scale, p[2]];
-          let prev = scaled(pointOnOrbit(0));
+          const scale = pass.scale;
+          let prev = this.scratchPrev;
+          let cur = this.scratchCur;
+          writeOrbitPoint(0, prev);
+          if (scale !== 1) {
+            prev[0] = ox + (prev[0] - ox) * scale;
+            prev[1] = oy + (prev[1] - oy) * scale;
+          }
           for (let sIdx = 1; sIdx <= RING_SEGMENTS; sIdx++) {
             const theta = (sIdx / RING_SEGMENTS) * TAU;
-            const cur = scaled(pointOnOrbit(theta));
+            writeOrbitPoint(theta, cur);
+            if (scale !== 1) {
+              cur[0] = ox + (cur[0] - ox) * scale;
+              cur[1] = oy + (cur[1] - oy) * scale;
+            }
             if (o.style === 'dash') {
               const arcPos = ((theta / TAU) * circumference - this.dust * 3 * dir) % (DASH_ON_PX + DASH_OFF_PX);
               const wrapped = arcPos < 0 ? arcPos + DASH_ON_PX + DASH_OFF_PX : arcPos;
@@ -448,7 +473,9 @@ export class OrbitFieldEngine {
             } else {
               pushLine(prev[0], prev[1], prev[2], segAlpha, cur[0], cur[1], cur[2], segAlpha);
             }
+            const tmp = prev;
             prev = cur;
+            cur = tmp;
           }
         }
       }
@@ -462,17 +489,17 @@ export class OrbitFieldEngine {
         const step = 0.03 * c.trail;
         for (let sTrail = 0; sTrail < TRAIL_POINTS; sTrail++) {
           const theta = th - dir * sTrail * step;
-          const [x, y, z] = pointOnOrbit(theta);
-          const near = z >= 0;
+          writeOrbitPoint(theta, pt);
+          const near = pt[2] >= 0;
           const fade = 1 - sTrail / TRAIL_POINTS;
           if (sTrail === 0) {
-            pushPoint(x, y, z, Math.min(1, na * (near ? 1 : 0.7)), near ? 30 : 26);
+            pushPoint(pt[0], pt[1], pt[2], Math.min(1, na * (near ? 1 : 0.7)), near ? 30 : 26);
           } else {
-            pushPoint(x, y, z, Math.min(1, na * fade * fade * 0.85 * (near ? 1 : 0.7)), 4 + 5 * fade);
+            pushPoint(pt[0], pt[1], pt[2], Math.min(1, na * fade * fade * 0.85 * (near ? 1 : 0.7)), 4 + 5 * fade);
           }
         }
       }
-    });
+    }
 
     this.drawGpu(lineCount, pointCount, effOrbR);
   }
@@ -485,15 +512,16 @@ export class OrbitFieldEngine {
     } else {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     }
-    const [r, g, b] = this.accent;
-    const color: [number, number, number] = [r / 255, g / 255, b / 255];
+    const r = this.accent[0] / 255;
+    const g = this.accent[1] / 255;
+    const b = this.accent[2] / 255;
 
     if (lineCount > 0) {
       gl.useProgram(this.lineProgram);
       gl.uniform2f(this.lineResLoc, this.bw, this.bh);
       gl.uniform2f(this.lineOrbCenterLoc, this.cx, this.cy);
       gl.uniform1f(this.lineOrbRadiusLoc, orbRadius);
-      gl.uniform3f(this.lineColorLoc, color[0], color[1], color[2]);
+      gl.uniform3f(this.lineColorLoc, r, g, b);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.lineData.subarray(0, lineCount * 4));
       gl.enableVertexAttribArray(this.linePosLoc);
@@ -510,7 +538,7 @@ export class OrbitFieldEngine {
       gl.uniform2f(this.pointResLoc, this.bw, this.bh);
       gl.uniform2f(this.pointOrbCenterLoc, this.cx, this.cy);
       gl.uniform1f(this.pointOrbRadiusLoc, orbRadius);
-      gl.uniform3f(this.pointColorLoc, color[0], color[1], color[2]);
+      gl.uniform3f(this.pointColorLoc, r, g, b);
       gl.uniform1f(this.pointDprLoc, this.dpr);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.pointData.subarray(0, pointCount * 5));

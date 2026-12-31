@@ -248,6 +248,10 @@ body:not(.is-halo) {
   body.is-halo #root::after {
     display: none !important;
   }
+  /* Suspend full-viewport micro-grain during active WebGL orb animation (design-spec.md §2). */
+  [data-orb-animating] #root::after {
+    opacity: 0;
+  }
 
   
   a:focus-visible,

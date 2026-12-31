@@ -924,9 +924,13 @@ pub fn run() {
                 };
 
                 if setup_completed && should_show_halo {
-                    log::info!("[BOOTSTRAP] Halo HUD mode active. Lazily constructing halo window...");
-                    if let Err(e) = ensure_halo_window(app.handle()) {
-                        log::error!("[BOOTSTRAP] Failed to construct halo window on startup: {}", e);
+                    if halo_surface::resolve() == halo_surface::HaloSurface::GnomePill {
+                        log::info!("[BOOTSTRAP] GNOME Wayland pill surface active. Skipping hidden halo webview (saving ~184MB RAM).");
+                    } else {
+                        log::info!("[BOOTSTRAP] Halo HUD mode active. Lazily constructing halo window...");
+                        if let Err(e) = ensure_halo_window(app.handle()) {
+                            log::error!("[BOOTSTRAP] Failed to construct halo window on startup: {}", e);
+                        }
                     }
                 } else if !setup_completed {
                     log::info!("[BOOTSTRAP] Onboarding setup not completed. 0 halo webviews spawned.");

@@ -224,7 +224,10 @@ impl<R: Runtime> EventSink for TauriEventSink<R> {
         self.runtime_handle.spawn(async move {
             match action {
                 HaloWindowAction::Ensure => {
-                    if let Err(e) = crate::halo::ensure_halo_window(&app) {
+                    if crate::halo_surface::resolve() == crate::halo_surface::HaloSurface::GnomePill
+                    {
+                        log::debug!("[EventSink::Halo] GNOME pill surface active; skipping hidden halo webview.");
+                    } else if let Err(e) = crate::halo::ensure_halo_window(&app) {
                         log::warn!("[EventSink::Halo] Failed to ensure halo window: {}", e);
                     }
                 }

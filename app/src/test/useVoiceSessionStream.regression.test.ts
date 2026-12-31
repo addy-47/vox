@@ -20,9 +20,9 @@ import type { TurnRow } from "@/services/persistenceService";
  *   The single lifecycle hook consolidating the session event stream —
  *   subscription fan-in (state_changed, transcript partial/final, llm_token,
  *   settings-updated, turn metrics), dictation-owner isolation, turn-boundary
- *   commit flushing on turn_id change, 30ms commit throttling, and the
- *   first-mount hydration snapshot (settings + runtime snapshot + persisted
- *   turns).
+ *   commit flushing on turn_id change, commit throttling (30ms partials,
+ *   90ms LLM tokens for ReactMarkdown), and the first-mount hydration
+ *   snapshot (settings + runtime snapshot + persisted turns).
  *
  * Production Entry Seam:
  *   The hook as mounted by the voice pages; events are delivered through the
@@ -39,7 +39,7 @@ import type { TurnRow } from "@/services/persistenceService";
  * Production Path:
  *   backend event → Tauri event envelope → eventsService.on(handler)
  *   → transport.listen(event, wrapper) → useVoiceSessionStream subscriber
- *   → throttle timers (30ms) → transcript / assistantText state
+ *   → throttle timers (30ms partials, 90ms tokens) → transcript / assistantText state
  *   → turn_id boundary → commitTurn → onTurnComplete
  *
  * Observable Exit: sessionStore transcript/assistantText, handler calls
@@ -214,6 +214,10 @@ describe("turn boundaries — commit flush on turn_id change", () => {
     emit("llm_token", { turn_id: 3, token: "world" });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30);
+    });
+    expect(useSessionStore.getState().assistantText).toBe("");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
     });
     expect(useSessionStore.getState().assistantText).toBe("Hello, world");
 

@@ -33,8 +33,10 @@ interface DynamicFPSOptions {
 }
 
 const FPS_NOTCHES = [60, 45, 33, 24, 15] as const;
-const SLOW_STREAK_TO_STEP_DOWN = 20;
+const FPS_NOTCHES_ASC = [...FPS_NOTCHES].reverse();
+const SLOW_STREAK_TO_STEP_DOWN = 8;
 const FAST_STREAK_TO_STEP_UP = 240;
+const VSYNC_ALIGN_CUSHION_MS = 18;
 
 /**
  * Manages an animation loop with dynamic frame-rate targeting.
@@ -150,7 +152,7 @@ export function useDynamicFPS({
       if (slowStreakRef.current >= SLOW_STREAK_TO_STEP_DOWN) {
         slowStreakRef.current = 0;
         const current = effectiveFpsRef.current;
-        const next = [...FPS_NOTCHES].reverse().find((notch) => notch < current);
+        const next = FPS_NOTCHES.find((notch) => notch < current);
         if (next !== undefined) effectiveFpsRef.current = next;
       }
     } else if (overrunMs <= 2) {
@@ -160,7 +162,7 @@ export function useDynamicFPS({
         fastStreakRef.current = 0;
         const current = effectiveFpsRef.current;
         const ceiling = config.isActive ? config.fpsActive : config.fpsIdle;
-        const nextNotch = FPS_NOTCHES.find((notch) => notch > current && notch <= ceiling);
+        const nextNotch = FPS_NOTCHES_ASC.find((notch) => notch > current && notch <= ceiling);
         const next = nextNotch ?? (ceiling > current ? ceiling : undefined);
         if (next !== undefined) effectiveFpsRef.current = next;
       }
@@ -212,11 +214,17 @@ export function useDynamicFPS({
     const delta = timestamp - lastDeliveredRef.current;
     if (delta >= intervalMs) {
       lastDeliveredRef.current = timestamp;
-      // Only the direct rAF path measures true frame overrun. On the timer
-      // path, delta includes up-to-one-vsync alignment wait, which is
-      // scheduling latency, not frame cost — adapting on it would collapse
-      // every sub-55fps target to the floor notch.
-      const overrun = intervalMs <= 1000 / 55 ? delta - intervalMs : 4;
+      // Direct rAF measures overrun against intervalMs. On the timer path,
+      // normal 60Hz vsync snap adds up to ~18ms above intervalMs: frames
+      // within that window are on-budget (0, eligible for gradual recovery),
+      // while excess is genuine overrun clamped out of the fast-streak band
+      // (>= 4) so slight overruns never trigger a false step-up.
+      const overrun =
+        intervalMs <= 1000 / 55
+          ? delta - intervalMs
+          : delta > intervalMs + VSYNC_ALIGN_CUSHION_MS
+            ? Math.max(4, delta - (intervalMs + VSYNC_ALIGN_CUSHION_MS))
+            : 0;
       adapt(overrun, targetFps);
       config.onFrame(delta);
     }
