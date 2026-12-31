@@ -158,7 +158,7 @@ workspace.
     where Monitoring is integrated inside the navigation dock.
   - **Desktop (`>= 1024px`)**: Full-width floor feather is **suppressed**. Feathering is strictly localized around active
     corner clusters and dynamically mounts only when an overlapping side panel/drawer is open:
-    1. *Bottom-Left* (Monitoring button & CPU/RAM HUD): Mounts feather only when `sessionsOpen` is true.
+    1. *Bottom-Left* (Monitoring button & CPU/RAM/FPS HUD): Mounts feather only when `sessionsOpen` is true.
     2. *Bottom-Right* (Model Status / Turn Metrics / Memory Legend): Mounts feather only when right panels (`help`, `notifications`, or memory drawer) are open.
     3. *Center EdgeNav*: Enclosed in a compact localized capsule feather rather than bleeding edge-to-edge.
 
