@@ -165,3 +165,8 @@ harness = false
 name = "agentic_tool_eval"
 path = "evals/agentic-tool/main.rs"
 harness = false
+
+[[bench]]
+name = "voice_golden_eval"
+path = "evals/voice-golden/main.rs"
+harness = false

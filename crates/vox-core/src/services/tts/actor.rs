@@ -289,7 +289,7 @@ pub fn warm_up_tts(
 
 /// Normalizes text for speech (RULE-HARN-20): Markdown link targets become
 /// their link text, and bare local paths / URLs are removed entirely.
-fn strip_link_targets_and_paths(text: &str) -> String {
+pub fn strip_link_targets_and_paths(text: &str) -> String {
     strip_bare_paths_and_urls(&normalize_markdown_links(text))
 }
 
