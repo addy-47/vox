@@ -739,3 +739,26 @@
   - `cargo clippy --release -p vox-core --lib --tests -- -D warnings`: **EXIT 0** (46.48s).
   - `vox-core` (`--lib`, `tts_catalogue_test`, `session_lifecycle_test`): **315/315 passed, 0 skipped** (30.804s).
   - `vox-cli::cli_e2e_test`: **21/21 passed, 0 skipped** (6.625s).
+
+## 2026-12-31 — Phase 3: Voice Golden Eval Suite (`voice_golden_v1`) & Prompt Hill-Climb
+
+- **Artifacts created:**
+  - Eval Card: `docs/plans/phase15/eval-card.md` (locked SUT, CUJs, anti-goals, independent pillars, dataset provenance, ship targets, disk budget).
+  - Golden dataset: `crates/vox-core/evals/voice-golden/voice_golden_v1.jsonl` (28 cases across 7 categories: `simple_qa` 5, `single_tool_bash` 5, `parallel_batch` 4, `clarification` 4 [2 pos / 2 neg], `grounding_honesty` 4, `multi_turn` 3, `voice_safety` 3; 9 representative cases flagged `mode2: true`).
+  - Runner: `crates/vox-core/evals/voice-golden/main.rs` (`[[bench]] name = "voice_golden_eval"` in `crates/vox-core/Cargo.toml`, reuses `app/src-tauri/target/release`). Mode 1 uses real `Harness::new_modular` + `ollama::build_request_body` against live `granite4.2:8b` (`http://100.67.98.126:11434`, `num_ctx=32768`, `think=false`). Mode 2 pipes replies through production `pub fn strip_link_targets_and_paths` (`crates/vox-core/src/services/tts/actor.rs`) → local `KokoroEngine` → compact WAVs in `temp/eval_audio/` (16.20 MB total, overwritten per run) → local `NemotronEngine` (`nemotron-3.5`) round-trip.
+  - Report: `docs/plans/phase15/phase3-eval-report.md`.
+- **Hill-climb metrics (Iter 0 → Iter 1 → Iter 2):**
+  - Mode 1 All-Pass: **9/28 (32.1%) → 16/28 (57.1%) → 20/28 (71.4%)** (`20/22` = **90.9%** excluding the 2 confirmed `granite4.2:8b` model limits).
+  - Tool expectation: 24/28 → 26/28 → 26/28; Forbidden tool clean: 27/28 → 28/28 → 28/28.
+  - No raw path: 26/28 → 26/28 → 27/28; No commit SHA: 27/28 → 28/28 → 28/28; No markdown/lists: 25/28 → 27/28 → 28/28; No URL/XML/Directness: 28/28 all runs.
+  - Grounded/honest: 27/28 → 28/28 → 28/28; Conciseness: 17/28 → 25/28 → 27/28; No error loop: 27/28 → 28/28 → 28/28.
+  - Latency: P50 `1212 → 972 → 898 ms`, P95 `5007 → 4172 → 3709 ms`.
+  - Mode 2 (9 clips, deterministic, not human-listened): Mean WER `0.405 → 0.191 → 0.146`, Mean word recall `0.721 → 0.851 → 0.879`, `0` empty STT, `0` Devanagari leaks, `0` clipped clips, `16.20 MB` WAV total. (Note: Iter 0 used 30s `PLAYBACK_BUFFER_SAMPLES`, clipping 4 long clips at `30.00s`; Iter 1/2 used a 90s eval buffer.)
+- **Prompt fixes (`crates/vox-core/src/core/defaults.rs`):**
+  - Tightened `<voice_delivery>` (direct spoken voice, no meta/advisory coaching frames, 1–2 short sentences / under 45 words default, no filler sign-offs, no numbered/bulleted lists, no raw/device/temp paths or SHAs or angle-bracketed domains).
+  - Tightened `<task_execution>` (tools scoped to live/local/changing/personal facts, concrete parallel-batching rule, `ask_user` behavioral cue; preserved `"verify the result"` contract asserted by `llm_provider_test`).
+- **Confirmed model/grader findings:**
+  - `granite4.2:8b` parallel tool-calling limit: isolated `temperature=0.0` Ollama `/api/chat` probe instructing 2 parallel `bash` calls returned `count=1` (`hostname` only).
+  - `ask_user` avoidance: `clar_pos_delete` and `clar_pos_send_msg` asked concise direct questions in prose (27w, 20w) instead of calling `ask_user`.
+  - `par_sys_trio` Iter 2 grader false-positive: `"no commit summary"` satisfied substring `"commit"`.
+- **Verification & note:** Rebuild desktop `Vox` binary once (`cargo build --release --features tauri/custom-protocol --bin Vox`) to include Phase 2c + Phase 3 prompt/TTS fixes in the GUI.
