@@ -36,7 +36,7 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_DIR = path.resolve(__dirname, "..", "..", "..");
-const RESULTS_DIR = path.join(REPO_DIR, "sandbox", "results", "theme_flip");
+const RESULTS_DIR = path.join(REPO_DIR, "temp", "results", "theme_flip");
 fs.mkdirSync(RESULTS_DIR, { recursive: true });
 
 const args = process.argv.slice(2);

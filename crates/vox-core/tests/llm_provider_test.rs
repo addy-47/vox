@@ -411,6 +411,7 @@ fn harness_generation_options_propagate_auto_max_and_reasoning() {
         &settings,
         LlmExecutionParams {
             context_window: 16384,
+            wire_context_window: Some(16384),
             max_output_tokens: None,
             temperature: 0.7,
             reasoning_enabled: true,
@@ -455,11 +456,11 @@ fn harness_honors_user_disabled_reasoning() {
 }
 
 /// PURPOSE:  Conversation policy defaults to provider-managed output with
-///           reasoning disabled for low-latency spoken turns (RULE-HARN-04A),
+///           reasoning enabled for full agentic fidelity (RULE-HARN-04A),
 ///           while background compaction keeps its own disabled-reasoning budget.
 /// SCENARIO: GenerationPolicy requests built for both purposes.
-/// ASSERTS:  Conversation has no output cap and reasoning off; compaction
-///           keeps the supplied budget with reasoning off.
+/// ASSERTS:  Conversation has no output cap and reasoning enabled; compaction
+///           keeps the supplied budget with reasoning disabled.
 /// CLASS:    contract
 /// REQUIRES: none
 #[test]
@@ -472,7 +473,7 @@ fn generation_policy_splits_conversation_and_compaction_rules() {
         },
     );
     assert_eq!(conversation.options.max_output_tokens, None);
-    assert_eq!(conversation.options.reasoning, ReasoningMode::Disabled);
+    assert_eq!(conversation.options.reasoning, ReasoningMode::Enabled);
 
     let compaction = policy.build_request(
         GenerationPurpose::MemoryCompaction,
@@ -583,19 +584,18 @@ fn harness_new_modular_preserves_xml_prompt_sections_and_realtime_leaves_unwrapp
     assert!(rt_prompt.contains(custom_persona));
 }
 
-/// PURPOSE:  Interactive harness defaults must disable reasoning for low-latency
-///           voice turns while explicit per-model opt-in still enables it.
+/// PURPOSE:  Interactive harness defaults must enable reasoning for full
+///           agentic tool use with no forced wire context cap (`None`), while
+///           explicit per-model opt-out still disables reasoning.
 /// SCENARIO: LlmExecutionParams::default() checked directly.
-/// ASSERTS:  reasoning_enabled defaults to false and DEFAULT_AUTO_MAX_CONTEXT_WINDOW is 32768.
+/// ASSERTS:  reasoning_enabled defaults to true and wire_context_window is None.
 /// CLASS:    contract
 /// REQUIRES: none
 #[test]
-fn default_llm_execution_params_cap_auto_ctx_and_disable_reasoning() {
-    assert!(!LlmExecutionParams::default().reasoning_enabled);
-    assert_eq!(
-        vox_core::core::defaults::DEFAULT_AUTO_MAX_CONTEXT_WINDOW,
-        32_768
-    );
+fn default_llm_execution_params_enable_reasoning_and_leave_wire_ctx_auto() {
+    let params = LlmExecutionParams::default();
+    assert!(params.reasoning_enabled);
+    assert_eq!(params.wire_context_window, None);
 }
 
 /// PURPOSE:  The assembled prompt must keep the fixed prefix order with the

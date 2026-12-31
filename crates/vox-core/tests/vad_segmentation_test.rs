@@ -636,3 +636,147 @@ fn smart_turn_detector_gracefully_degrades_when_model_absent() {
         "predict_eou must return None for dormant detector"
     );
 }
+
+/// PURPOSE:  Feeding 256-sample sequential chunks to `SileroVadEngine::predict`
+///           must advance Sherpa's internal clock at real-time (1×) speed rather
+///           than duplicating samples via a sliding 512-sample window (2× slow).
+/// SCENARIO: Run the same real speech WAV + trailing silence through two fresh
+///           `SileroVadEngine` instances: one fed in 256-sample chunks and one
+///           fed in native 512-sample chunks.
+/// ASSERTS:  Both detect speech, and the detected speech span in samples agrees
+///           within 2,048 samples (~128 ms) — a 2× duplication bug diverges by
+///           thousands of samples (nearly doubling the active span).
+/// CLASS:    regression
+/// REQUIRES: VOX_MODELS_DIR with silero_vad.onnx
+/// MUTANT:   Re-introduce sliding 512-sample `window_buf` feeding on every 256-sample hop.
+#[test]
+fn silero_vad_sequential_256_chunks_match_native_512_timing() {
+    use vox_core::services::vad::{
+        SileroVadEngine, VadEngine, MODEL_DIR_VAD, MODEL_FILE_VAD_SILERO,
+    };
+
+    let paths = common::paths::resolve_env_paths();
+    let model_path = paths.models.join(MODEL_DIR_VAD).join(MODEL_FILE_VAD_SILERO);
+    if !model_path.exists() {
+        eprintln!(
+            "Skipping silero timing parity test: {:?} not present",
+            model_path
+        );
+        return;
+    }
+
+    let clip_path = common::paths::get_asset_path(common::ASSET_SUPERTONIC_01_EN_FILENAME);
+    let mut audio = common::audio::decode_wav_to_mono_16k(&clip_path)
+        .expect("Failed to decode supertonic_01_en_briefing.wav");
+    // Append 1.0s of silence so Sherpa's internal silence hangover closes cleanly.
+    audio.extend(std::iter::repeat_n(0.0f32, 16_000));
+
+    let measure_span = |chunk_size: usize| -> (usize, usize, usize) {
+        let mut engine =
+            SileroVadEngine::new(&model_path, 0.45, 0.064, 0.032, 30.0).expect("load silero");
+        let mut first_sample = None;
+        let mut last_sample = 0usize;
+        let mut detected_samples = 0usize;
+        for (idx, chunk) in audio.chunks_exact(chunk_size).enumerate() {
+            let end_sample = (idx + 1) * chunk_size;
+            if engine.predict(chunk) {
+                if first_sample.is_none() {
+                    first_sample = Some(end_sample);
+                }
+                last_sample = end_sample;
+                detected_samples += chunk_size;
+            }
+        }
+        (
+            first_sample.expect("Silero must detect speech"),
+            last_sample,
+            detected_samples,
+        )
+    };
+
+    let (first_256, last_256, count_256) = measure_span(256);
+    let (first_512, last_512, count_512) = measure_span(512);
+    let span_256 = last_256 - first_256;
+    let span_512 = last_512 - first_512;
+    let drift = span_256.abs_diff(span_512);
+    eprintln!(
+        "[SileroParity] 256-chunk: first={first_256} last={last_256} span={span_256} voiced={count_256} | \
+         512-chunk: first={first_512} last={last_512} span={span_512} voiced={count_512} | drift={drift}"
+    );
+    assert!(
+        drift <= 2048,
+        "256-sample chunks must match 512-sample timing within 128ms (drift={drift} samples, span_256={span_256}, span_512={span_512})"
+    );
+}
+
+/// PURPOSE:  Real `smart-turn-v3` ONNX model must accept `[1, 80, 800]` Whisper
+///           log-mel features and return a valid finite probability in `[0, 1]`.
+/// SCENARIO: Load `vad/smart_turn_v3.onnx` and evaluate a real speech WAV clip.
+/// ASSERTS:  `is_loaded()` is true, empty audio yields `None`, real audio yields
+///           `Some(prob)` in `0.0..=1.0`.
+/// CLASS:    integration
+/// REQUIRES: VOX_MODELS_DIR with vad/smart_turn_v3.onnx
+/// MUTANT:   Send raw `waveform` tensor instead of `[1, 80, 800]` `input_features`.
+#[test]
+fn smart_turn_v3_predicts_eou_probability_from_real_onnx() {
+    use vox_core::services::vad::{
+        turn_detector::SmartTurnDetector, MODEL_DIR_VAD, MODEL_FILE_SMART_TURN,
+    };
+
+    let paths = common::paths::resolve_env_paths();
+    let model_path = paths.models.join(MODEL_DIR_VAD).join(MODEL_FILE_SMART_TURN);
+    assert!(
+        model_path.exists(),
+        "smart_turn_v3.onnx must exist at {:?}",
+        model_path
+    );
+
+    let detector =
+        SmartTurnDetector::new(&model_path).expect("SmartTurnDetector::new must load v3 model");
+    assert!(detector.is_loaded(), "smart-turn-v3 must report loaded");
+    assert_eq!(
+        detector.predict_eou(&[]).expect("empty audio"),
+        None,
+        "empty audio must yield None"
+    );
+
+    let clip_path = common::paths::get_asset_path(common::ASSET_SUPERTONIC_01_EN_FILENAME);
+    let audio = common::audio::decode_wav_to_mono_16k(&clip_path)
+        .expect("Failed to decode supertonic_01_en_briefing.wav");
+    let start = Instant::now();
+    let prob = detector
+        .predict_eou(&audio)
+        .expect("smart-turn-v3 inference must succeed")
+        .expect("non-empty audio must yield probability");
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let incomplete_slice = &audio[..32_000.min(audio.len())];
+    let prob_incomplete = detector
+        .predict_eou(incomplete_slice)
+        .expect("smart-turn-v3 incomplete inference must succeed")
+        .expect("non-empty incomplete audio must yield probability");
+    let mut padded_complete = audio.clone();
+    padded_complete.extend(std::iter::repeat_n(0.0f32, 12_800));
+    let prob_with_800ms_silence = detector
+        .predict_eou(&padded_complete)
+        .expect("smart-turn-v3 trailing-silence inference must succeed")
+        .expect("non-empty padded audio must yield probability");
+    eprintln!(
+        "[SmartTurnV3] clip={} samples={} prob_complete={:.4} prob_2s_cut={:.4} prob_plus_800ms_sil={:.4} latency_ms={:.2}",
+        common::ASSET_SUPERTONIC_01_EN_FILENAME,
+        audio.len(),
+        prob,
+        prob_incomplete,
+        prob_with_800ms_silence,
+        elapsed_ms
+    );
+    for (label, value) in [
+        ("complete", prob),
+        ("2s_cut", prob_incomplete),
+        ("plus_800ms_sil", prob_with_800ms_silence),
+    ] {
+        assert!(
+            value.is_finite() && (0.0..=1.0).contains(&value),
+            "expected finite probability in [0, 1] for {label}, got {value}"
+        );
+    }
+}

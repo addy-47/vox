@@ -154,31 +154,32 @@ pub fn get_gemma_model_path() -> PathBuf {
     models_dir.join(GEMMA_MODEL_DIR).join(GEMMA_MODEL_FILE)
 }
 
-/// Resolves a dataset file under `sandbox/datasets/` from any test working
-/// directory (crate root or `app/src-tauri/`). Single home for the candidate
-/// path arrays previously duplicated in every memory test loader.
+/// Resolves a dataset file under `crates/vox-core/tests/assets/datasets/` from
+/// any test working directory (workspace root, crate root, or `app/src-tauri/`).
 pub fn find_dataset_file(relative: &str) -> PathBuf {
     let clean_relative = relative.strip_prefix("100-turns/").unwrap_or(relative);
     let candidates = [
-        PathBuf::from("sandbox/datasets").join(relative),
-        PathBuf::from("../../sandbox/datasets").join(relative),
-        PathBuf::from("../sandbox/datasets").join(relative),
-        PathBuf::from("sandbox/datasets/legacy").join(clean_relative),
-        PathBuf::from("../../sandbox/datasets/legacy").join(clean_relative),
-        PathBuf::from("../sandbox/datasets/legacy").join(clean_relative),
+        PathBuf::from("crates/vox-core/tests/assets/datasets").join(relative),
+        PathBuf::from("tests/assets/datasets").join(relative),
+        PathBuf::from("../../crates/vox-core/tests/assets/datasets").join(relative),
+        PathBuf::from("../crates/vox-core/tests/assets/datasets").join(relative),
+        PathBuf::from("crates/vox-core/tests/assets/datasets/legacy").join(clean_relative),
+        PathBuf::from("tests/assets/datasets/legacy").join(clean_relative),
+        PathBuf::from("../../crates/vox-core/tests/assets/datasets/legacy").join(clean_relative),
+        PathBuf::from("../crates/vox-core/tests/assets/datasets/legacy").join(clean_relative),
     ];
     candidates
         .into_iter()
         .find(|p| p.exists())
         .unwrap_or_else(|| {
             panic!(
-                "Dataset file '{}' not found. Run from workspace root or app/src-tauri.",
+                "Dataset file '{}' not found under crates/vox-core/tests/assets/datasets.",
                 relative
             )
         })
 }
 
-/// Reads and parses a JSON dataset file under `sandbox/datasets/`.
+/// Reads and parses a JSON dataset file under `crates/vox-core/tests/assets/datasets/`.
 pub fn load_json_dataset<T>(relative: &str) -> T
 where
     T: serde::de::DeserializeOwned,

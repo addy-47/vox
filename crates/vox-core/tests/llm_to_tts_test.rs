@@ -99,6 +99,7 @@ impl SeamRig {
                 &settings,
                 vox_core::harness::LlmExecutionParams {
                     context_window: 8192,
+                    wire_context_window: Some(8192),
                     max_output_tokens: Some(300),
                     reasoning_enabled: false,
                     temperature: 0.7,

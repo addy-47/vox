@@ -305,6 +305,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
             &settings,
             vox_core::harness::LlmExecutionParams {
                 context_window: 8192,
+                wire_context_window: Some(8192),
                 max_output_tokens: Some(512),
                 reasoning_enabled: false,
                 temperature: 0.7,
@@ -388,6 +389,7 @@ async fn compaction_filler_is_dispatched_and_counted() {
             &settings,
             vox_core::harness::LlmExecutionParams {
                 context_window: 8192,
+                wire_context_window: Some(8192),
                 max_output_tokens: Some(512),
                 reasoning_enabled: false,
                 temperature: 0.7,

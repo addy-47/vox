@@ -767,7 +767,18 @@ pub struct PipelineTestChannels {
 
 /// Creates a fresh set of pipeline test channels.
 pub fn setup_pipeline_channels() -> PipelineTestChannels {
-    let (stt_tx, _stt_rx) = mpsc::channel();
+    let (stt_tx, stt_rx) = mpsc::channel::<SttCommand>();
+    // Keep a lightweight mock STT receiver alive so `SttCommand::Warmup { done }`
+    // acknowledgements succeed on `SessionStart`/`ResumeSession` in rig tests.
+    let _ = std::thread::Builder::new()
+        .name("test-mock-stt-rx".to_string())
+        .spawn(move || {
+            while let Ok(cmd) = stt_rx.recv() {
+                if let SttCommand::Warmup { done: Some(tx) } = cmd {
+                    let _ = tx.send(Ok(()));
+                }
+            }
+        });
     let (vad_tx, _vad_rx) = mpsc::channel();
     let (tts_tx, tts_rx) = mpsc::channel::<TtsCommand>();
     let (llm_tx, llm_rx) = mpsc::channel::<LlmCommand>();
@@ -2074,6 +2085,7 @@ impl HarnessRig {
                 &settings,
                 vox_core::harness::LlmExecutionParams {
                     context_window: 8192,
+                    wire_context_window: Some(8192),
                     max_output_tokens: Some(512),
                     reasoning_enabled: true,
                     temperature: 0.7,

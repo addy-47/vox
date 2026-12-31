@@ -51,7 +51,7 @@ const DEFAULT_MODEL: &str = "gemma4:12b";
     about = "Vox Memory Pipeline Evaluation Harness (compaction -> ingestion -> consolidation)"
 )]
 struct CliArgs {
-    /// Number of sequential cases to evaluate from sandbox/datasets/eval-sessions/ (1..14)
+    /// Number of sequential cases to evaluate from crates/vox-core/evals/assets/datasets/ (1..14)
     #[arg(long, default_value_t = 1)]
     cases: usize,
 

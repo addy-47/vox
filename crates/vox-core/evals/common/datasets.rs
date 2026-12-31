@@ -15,13 +15,12 @@ pub struct SessionTurn {
     pub assistant: String,
 }
 
-/// Discovers candidate paths for the `sandbox/datasets/eval-sessions` directory.
+/// Discovers candidate paths for the `crates/vox-core/evals/assets/datasets` directory.
 fn resolve_eval_sessions_dir() -> Result<PathBuf> {
     let candidates = [
-        PathBuf::from("sandbox/datasets/eval-sessions"),
-        PathBuf::from("../../sandbox/datasets/eval-sessions"),
-        PathBuf::from("../../../sandbox/datasets/eval-sessions"),
+        PathBuf::from("crates/vox-core/evals/assets/datasets"),
         PathBuf::from("evals/assets/datasets"),
+        PathBuf::from("../../crates/vox-core/evals/assets/datasets"),
     ];
 
     for c in &candidates {

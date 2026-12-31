@@ -4,7 +4,7 @@
 //! Category  : Integration (Seam 13 — memory ingestion)
 //! Component : src/services/memory/ingestion.rs, src/services/memory/ml/embedder.rs, src/persistence/queue.rs, src/persistence/facts.rs
 //! Binary    : memory_ingestion_test
-//! Prereqs   : VOX_MODELS_DIR with the MiniLM-L12 ONNX embedder; datasets under sandbox/datasets/
+//! Prereqs   : VOX_MODELS_DIR with the MiniLM-L12 ONNX embedder; datasets under crates/vox-core/tests/assets/datasets/
 //! Run       : cargo nextest run --test memory_ingestion_test --release --test-threads=1
 //! ============================================================================
 

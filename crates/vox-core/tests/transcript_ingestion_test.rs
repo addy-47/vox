@@ -51,6 +51,14 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::build(false).await
+    }
+
+    async fn new_holding_first_turn() -> Self {
+        Self::build(true).await
+    }
+
+    async fn build(hold_first_turn: bool) -> Self {
         let paths = common::paths::TempPathsGuard::new();
         let (app, state) = common::harness::get_test_app_and_state().await;
 
@@ -95,6 +103,7 @@ impl Rig {
                 &settings,
                 LlmExecutionParams {
                     context_window: 8192,
+                    wire_context_window: Some(8192),
                     max_output_tokens: Some(512),
                     reasoning_enabled: false,
                     temperature: 0.7,
@@ -109,7 +118,7 @@ impl Rig {
         let llm_join = std::thread::Builder::new()
             .name("test-stub-llm".into())
             .spawn(move || {
-                stub_llm_worker(llm_rx, worker_recorded);
+                stub_llm_worker(llm_rx, worker_recorded, hold_first_turn);
             })
             .expect("spawn test-stub-llm");
 
@@ -247,7 +256,13 @@ impl Drop for Rig {
 }
 
 /// Stub LLM worker: records the request and answers with one token.
-fn stub_llm_worker(llm_rx: mpsc::Receiver<LlmCommand>, recorded: Recorded) {
+/// When `hold_first_turn` is true, waits for cancellation on the first request
+/// so mid-thought continuation tests actually exercise an uncommitted turn.
+fn stub_llm_worker(
+    llm_rx: mpsc::Receiver<LlmCommand>,
+    recorded: Recorded,
+    mut hold_first_turn: bool,
+) {
     while let Ok(cmd) = llm_rx.recv() {
         match cmd {
             LlmCommand::Generate {
@@ -269,7 +284,14 @@ fn stub_llm_worker(llm_rx: mpsc::Receiver<LlmCommand>, recorded: Recorded) {
                     .expect("recording lock")
                     .push((turn_id, user_text));
 
-                if cancel.is_cancelled() {
+                if hold_first_turn {
+                    hold_first_turn = false;
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    let _ = response_tx.send(LlmResponse::Cancelled);
+                } else if cancel.is_cancelled() {
                     let _ = response_tx.send(LlmResponse::Cancelled);
                 } else {
                     let _ = response_tx.send(LlmResponse::Token("ack".to_string()));
@@ -445,7 +467,7 @@ async fn duplicate_user_turn_is_suppressed_before_dispatch() {
 /// MUTANT:   Drop the prefix in `resolve_merged_transcript`.
 #[tokio::test]
 async fn continuation_prefix_is_merged_into_the_next_query() {
-    let rig = Rig::new().await;
+    let rig = Rig::new_holding_first_turn().await;
     let first_turn = rig.state.pipeline.next_turn().0;
     rig.state.pipeline.set_state(InteractionState::Thinking);
 
@@ -744,5 +766,125 @@ async fn dropped_transcript_is_not_dispatched_or_stored() {
     assert!(
         rig.accumulator().is_empty(),
         "dropped transcript must not be stored"
+    );
+}
+
+/// PURPOSE:  Barge-in during `Speaking` on a committed non-tool turn must
+///           dispatch standalone (excluding Turn N's text) and release
+///           `speech_hold` instead of wedging forever.
+/// SCENARIO: Turn 1 commits a non-tool response and enters `Speaking`. User
+///           triggers Stage 1 `SpeechStart` then Stage 2 `TranscriptFinal`.
+/// ASSERTS:  `speech_hold` is released, turn id advances, and Turn 2 receives
+///           only the new utterance text.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Revert `has_committed_work_for_turn` to session-wide `Role::Tool` check.
+#[tokio::test]
+async fn committed_non_tool_speaking_barge_in_dispatches_standalone_without_wedging_hold() {
+    let rig = Rig::new().await;
+    let (turn1, _) = rig.state.pipeline.next_turn();
+    rig.state.pipeline.set_state(InteractionState::Thinking);
+
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: turn1,
+        text: "what time is it".to_string(),
+        owner: InteractionOwner::Assistant,
+    });
+    assert_eq!(rig.await_query(turn1), "what time is it");
+    assert!(
+        rig.wait_accumulator("", DEADLINE),
+        "user_transcript must clear once Turn 1 completes"
+    );
+
+    // Non-tool turn finished generating and audio playback is still active.
+    rig.state.pipeline.set_state(InteractionState::Speaking);
+    rig.send(VoxEvent::SpeechStart {
+        owner: InteractionOwner::Assistant,
+    });
+    assert!(
+        rig.wait_state(InteractionState::Listening, DEADLINE),
+        "SpeechStart during Speaking must enter Listening"
+    );
+
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: turn1,
+        text: "actually check my calendar".to_string(),
+        owner: InteractionOwner::Assistant,
+    });
+
+    let turn2 = turn1 + 1;
+    let query2 = rig.await_query(turn2);
+    assert_eq!(
+        query2, "actually check my calendar",
+        "barge-in on a committed non-tool turn must not inherit Turn 1 text or wedge"
+    );
+    let still_held = rig
+        .state
+        .harness
+        .lock()
+        .as_ref()
+        .map(|h| h.inbox().is_speech_held())
+        .unwrap_or(false);
+    assert!(
+        !still_held,
+        "speech_hold must be released after standalone barge-in dispatch"
+    );
+}
+
+/// PURPOSE:  `committed_work` must be scoped to the active turn, not session-wide
+///           history; a prior turn's tool call must not break Step 0 continuation
+///           merging on a later turn.
+/// SCENARIO: Session history already contains a `Role::Tool` turn from Turn 1.
+///           Turn 2 stages a Step 0 query without committing, then receives a
+///           Stage 1 interrupt + Stage 2 continuation transcript.
+/// ASSERTS:  The rotated turn receives the merged `"first part second part"` query.
+/// CLASS:    regression
+/// REQUIRES: none
+/// MUTANT:   Check `h.messages().iter().any(|m| m.role == Role::Tool)` instead of active turn id.
+#[tokio::test]
+async fn post_tool_step0_barge_in_merges_only_current_uncommitted_turn() {
+    let rig = Rig::new().await;
+    let (turn1, _) = rig.state.pipeline.next_turn();
+    {
+        let mut guard = rig.state.harness.lock();
+        let h = guard.as_mut().expect("harness mounted");
+        h.stage_user_query(turn1, "check disk".to_string());
+        h.commit_tool_step(
+            String::new(),
+            vec![vox_core::services::llm::CanonicalToolCall {
+                id: "call_1".to_string(),
+                name: "bash".to_string(),
+                arguments: serde_json::json!({ "command": "df -h" }),
+            }],
+            vec![("call_1".to_string(), "35G free".to_string())],
+        );
+        h.commit_completed_turn("You have 35 GB free.".to_string());
+    }
+
+    // Turn 2 is uncommitted at Step 0 with a staged query.
+    let (turn2, _) = rig.state.pipeline.next_turn();
+    rig.state.pipeline.set_state(InteractionState::Thinking);
+    {
+        let mut guard = rig.state.harness.lock();
+        let h = guard.as_mut().expect("harness mounted");
+        h.stage_user_query(turn2, "first part".to_string());
+    }
+    rig.send(VoxEvent::SpeechStart {
+        owner: InteractionOwner::Assistant,
+    });
+    assert!(
+        rig.wait_state(InteractionState::Listening, DEADLINE),
+        "SpeechStart in Thinking must enter Listening"
+    );
+    rig.send(VoxEvent::TranscriptFinal {
+        turn_id: turn2,
+        text: "second part".to_string(),
+        owner: InteractionOwner::Assistant,
+    });
+
+    assert_eq!(
+        rig.await_query(turn2 + 1),
+        "first part second part",
+        "prior turn tool history must not suppress Step 0 continuation merge on Turn 2"
     );
 }

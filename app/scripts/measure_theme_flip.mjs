@@ -23,7 +23,7 @@
  * before measuring if that is the state you care about; the script records the
  * DOM node and blur-region counts so the state is self-describing.
  *
- * RESULTS -> sandbox/results/theme_flip/<label>.json
+ * RESULTS -> temp/results/theme_flip/<label>.json
  *
  * GATE (assert by reading the output):
  *   - totalBlockingMs must not scale with openCards. Compare the `--label`
@@ -39,7 +39,7 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_DIR = path.resolve(__dirname, "..", "..", "..");
-const RESULTS_DIR = path.join(REPO_DIR, "sandbox", "results", "theme_flip");
+const RESULTS_DIR = path.join(REPO_DIR, "temp", "results", "theme_flip");
 
 const args = process.argv.slice(2);
 const argValue = (name, fallback) => {
