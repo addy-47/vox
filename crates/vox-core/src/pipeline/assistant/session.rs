@@ -12,8 +12,8 @@ use crate::{
     config::VoxSettings,
     core::{
         defaults::{
-            DEFAULT_AUTO_MAX_CONTEXT_WINDOW, DEFAULT_LLM_CONTEXT_WINDOW,
-            DEFAULT_LLM_REASONING_ENABLED, DEFAULT_LLM_TEMPERATURE, MIN_LLM_CONTEXT_WINDOW,
+            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_LLM_REASONING_ENABLED, DEFAULT_LLM_TEMPERATURE,
+            MIN_LLM_CONTEXT_WINDOW,
         },
         engine::{ensure_memory_embedder, ensure_modular_workers_sync, stop_audio_engine_sync},
         error::PipelineImpact,
@@ -903,11 +903,13 @@ fn read_cached_capabilities(
 /// Resolves interactive execution parameters.
 ///
 /// Explicit per-model user configuration stored in the models table wins
-/// when present. Anything the user has not configured falls back to the
-/// automatic maxima: context window capabilities cache → baseline catalog →
-/// provider preset metadata → the 8192 floor; output tokens capabilities
-/// cache → baseline catalog → `None` (provider-managed). Reasoning defaults
-/// to disabled for low-latency spoken turns and can be enabled per model.
+/// when present (clamped to the known model ceiling). Otherwise resolution is
+/// provider- and hardware-aware: Cloud uses the catalog/probed ceiling; Server
+/// (Ollama) uses `/api/ps` `loaded_context_length` when loaded or leaves
+/// `wire_context_window` as `None` when unloaded so Ollama selects a VRAM-safe
+/// default; Embedded keeps the local safe default/ceiling without a global cap.
+/// Output tokens default to `None` (provider-managed). Reasoning defaults to
+/// `DEFAULT_LLM_REASONING_ENABLED` (true) and can be overridden per model.
 /// Background compaction keeps its own disabled policy (RULE-MEM-06).
 pub(crate) async fn resolve_llm_execution_params(
     db: &VoxDb,
@@ -918,25 +920,24 @@ pub(crate) async fn resolve_llm_execution_params(
     let user = load_user_model_params(db, model_id).await;
     let auto = AutoMaxCeilings::resolve(settings, model_id, paths);
 
-    let context_window = user
-        .context_window
-        .map(|value| auto.clamp_context(value))
-        .unwrap_or(auto.context_window);
+    let (context_window, wire_context_window) = auto.resolve_with_user_override(user.context_window);
     let max_output_tokens = user
         .max_output_tokens
         .map(|value| auto.clamp_output(value))
         .or(auto.max_output_tokens);
 
     log::info!(
-        "[Pipeline::Session] Resolved params model={} context_window={} max_output_tokens={:?} temperature={} reasoning_enabled={}",
+        "[Pipeline::Session] Resolved params model={} context_window={} wire_context_window={:?} max_output_tokens={:?} temperature={} reasoning_enabled={}",
         model_id,
         context_window,
+        wire_context_window,
         max_output_tokens,
         user.temperature,
         user.reasoning_enabled
     );
     LlmExecutionParams {
         context_window,
+        wire_context_window,
         max_output_tokens,
         temperature: user.temperature,
         reasoning_enabled: user.reasoning_enabled,
@@ -987,11 +988,13 @@ async fn load_user_model_params(db: &VoxDb, model_id: &str) -> UserModelParams {
     }
 }
 
-/// Automatic maxima from capabilities cache, baseline catalog, and preset
-/// metadata. User overrides win when present but are clamped to the known
-/// ceiling so a stale value cannot exceed what the model actually offers.
+/// Automatic context and output bounds resolved from capabilities cache,
+/// baseline catalog, and preset metadata without a global cross-provider cap.
+/// User overrides win when present and are clamped to the known ceiling so a
+/// stale value cannot exceed what the model actually offers.
 struct AutoMaxCeilings {
     context_window: usize,
+    wire_context_window: Option<u32>,
     max_output_tokens: Option<usize>,
     context_ceiling: Option<u32>,
     output_ceiling: Option<u32>,
@@ -1005,7 +1008,8 @@ impl AutoMaxCeilings {
     ) -> Self {
         let cached = read_cached_capabilities(capability_kind(settings), model_id, paths);
         let baseline = get_baseline_spec(model_id);
-        let preset_context = match settings.llm.runtime_target(Some(&settings.providers.llm)) {
+        let target = settings.llm.runtime_target(Some(&settings.providers.llm));
+        let preset_context = match &target {
             LlmRuntimeTarget::Server { provider_id, .. }
             | LlmRuntimeTarget::Cloud { provider_id, .. } => provider_id
                 .as_deref()
@@ -1021,6 +1025,10 @@ impl AutoMaxCeilings {
         .into_iter()
         .flatten()
         .max();
+        let loaded_context = cached
+            .as_ref()
+            .and_then(|caps| caps.loaded_context_length)
+            .filter(|&v| v > 0);
         let output_ceiling = [
             cached.as_ref().and_then(|caps| caps.max_output_tokens),
             baseline.as_ref().and_then(|spec| spec.max_output_tokens),
@@ -1028,14 +1036,56 @@ impl AutoMaxCeilings {
         .into_iter()
         .flatten()
         .max();
+
+        let (context_window, wire_context_window) = match target {
+            LlmRuntimeTarget::Cloud { .. } => {
+                let effective = context_ceiling
+                    .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+                    .max(MIN_LLM_CONTEXT_WINDOW);
+                (
+                    effective as usize,
+                    context_ceiling.map(|c| c.max(MIN_LLM_CONTEXT_WINDOW)),
+                )
+            }
+            LlmRuntimeTarget::Server { .. } => {
+                if let Some(loaded) = loaded_context {
+                    // Use the exact `/api/ps` loaded `context_length` without
+                    // clamping upward to `MIN_LLM_CONTEXT_WINDOW` so an already-
+                    // loaded 4k model is never evicted and reloaded.
+                    (loaded as usize, Some(loaded))
+                } else {
+                    let budget = context_ceiling
+                        .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+                        .max(MIN_LLM_CONTEXT_WINDOW);
+                    // Unloaded server: omit `options.num_ctx` on the wire so
+                    // Ollama selects a VRAM-safe default without spilling KV cache.
+                    (budget as usize, None)
+                }
+            }
+            LlmRuntimeTarget::Embedded | LlmRuntimeTarget::Unresolved { .. } => {
+                let effective = context_ceiling
+                    .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
+                    .max(MIN_LLM_CONTEXT_WINDOW);
+                (effective as usize, Some(effective))
+            }
+        };
+
         Self {
-            context_window: context_ceiling
-                .map(|c| c.min(DEFAULT_AUTO_MAX_CONTEXT_WINDOW))
-                .unwrap_or(DEFAULT_LLM_CONTEXT_WINDOW)
-                .max(MIN_LLM_CONTEXT_WINDOW) as usize,
+            context_window,
+            wire_context_window,
             max_output_tokens: output_ceiling.filter(|v| *v > 0).map(|v| v as usize),
             context_ceiling,
             output_ceiling,
+        }
+    }
+
+    fn resolve_with_user_override(&self, user_override: Option<u32>) -> (usize, Option<u32>) {
+        match user_override {
+            Some(value) => {
+                let clamped = self.clamp_context(value);
+                (clamped, Some(clamped as u32))
+            }
+            None => (self.context_window, self.wire_context_window),
         }
     }
 
@@ -1199,7 +1249,7 @@ fn emit_tool_unsupported_notification(state: &Arc<AppState>, model: &str) {
 mod tests {
     use std::fs;
 
-    use super::{AutoMaxCeilings, CAP_KIND_SERVER};
+    use super::{AutoMaxCeilings, CAP_KIND_CLOUD, CAP_KIND_EMBEDDED, CAP_KIND_SERVER};
     use crate::{
         config::VoxSettings,
         services::llm::{
@@ -1209,27 +1259,20 @@ mod tests {
         utils::paths::{HostPathsConfig, VoxPaths},
     };
 
-    #[test]
-    fn auto_max_ceilings_resolve_caps_128k_model_while_allowing_explicit_user_override() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "vox_auto_max_cap_test_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(temp_dir.clone()));
-        fs::create_dir_all(&paths.cache).expect("create cache dir");
-
-        let model_id = "test-granite-128k";
-        let caps = ModelCapabilities {
+    fn make_caps(
+        provider_kind: &str,
+        model_id: &str,
+        context_window: Option<u32>,
+        loaded_context_length: Option<u32>,
+    ) -> ModelCapabilities {
+        ModelCapabilities {
             model_id: model_id.to_string(),
-            provider_kind: CAP_KIND_SERVER.to_string(),
+            provider_kind: provider_kind.to_string(),
             supports_tools: Support::Supported,
             supports_latin: Support::Supported,
             supports_devanagari: Support::Unknown,
-            context_window: Some(131_072),
+            context_window,
+            loaded_context_length,
             max_output_tokens: None,
             provenance: CapabilityProvenance::ProbedServer,
             tps: None,
@@ -1243,24 +1286,144 @@ mod tests {
             family: None,
             tested_at_epoch: 0,
             checks: Vec::new(),
-        };
+        }
+    }
+
+    fn write_cache(paths: &VoxPaths, key: String, caps: ModelCapabilities) {
+        fs::create_dir_all(&paths.cache).expect("create cache dir");
         let mut cache = std::collections::HashMap::new();
-        cache.insert(format!("{CAP_KIND_SERVER}:{model_id}"), caps);
+        cache.insert(key, caps);
         fs::write(
             paths.cache.join("model_capabilities.json"),
             serde_json::to_string(&cache).expect("serialize cache"),
         )
         .expect("write cache");
+    }
 
+    fn temp_paths(tag: &str) -> (std::path::PathBuf, VoxPaths) {
+        let dir = std::env::temp_dir().join(format!(
+            "vox_auto_max_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let paths = VoxPaths::resolve(HostPathsConfig::from_app_data_dir(dir.clone()));
+        (dir, paths)
+    }
+
+    #[test]
+    fn cloud_keeps_full_catalog_ceiling_without_32k_cap() {
+        let (dir, paths) = temp_paths("cloud");
+        let model_id = "test-cloud-200k";
+        write_cache(
+            &paths,
+            format!("{CAP_KIND_CLOUD}:{model_id}"),
+            make_caps(CAP_KIND_CLOUD, model_id, Some(200_000), None),
+        );
         let mut settings = VoxSettings::default();
-        settings.llm.active.category = CAP_KIND_SERVER.to_string();
+        settings.llm.active.category = CAP_KIND_CLOUD.to_string();
+        settings.llm.active.provider = Some("openai".to_string());
         settings.llm.active.model = model_id.to_string();
 
         let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
-        let _ = fs::remove_dir_all(&temp_dir);
+        let _ = fs::remove_dir_all(&dir);
 
-        assert_eq!(auto.context_window, 32_768);
+        assert_eq!(auto.context_window, 200_000);
+        assert_eq!(auto.wire_context_window, Some(200_000));
+        assert_eq!(auto.clamp_context(500_000), 200_000);
+    }
+
+    #[test]
+    fn loaded_ollama_uses_api_ps_context_length() {
+        let (dir, paths) = temp_paths("ollama_loaded");
+        let model_id = "test-granite-128k";
+        write_cache(
+            &paths,
+            format!("{CAP_KIND_SERVER}:{model_id}"),
+            make_caps(CAP_KIND_SERVER, model_id, Some(131_072), Some(24_576)),
+        );
+        let mut settings = VoxSettings::default();
+        settings.llm.active.category = CAP_KIND_SERVER.to_string();
+        settings.llm.active.provider = Some("ollama".to_string());
+        settings.llm.active.model = model_id.to_string();
+
+        let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(auto.context_window, 24_576);
+        assert_eq!(auto.wire_context_window, Some(24_576));
         assert_eq!(auto.clamp_context(65_536), 65_536);
         assert_eq!(auto.clamp_context(262_144), 131_072);
+    }
+
+    #[test]
+    fn unloaded_ollama_omits_wire_num_ctx_and_budgets_from_ceiling() {
+        let (dir, paths) = temp_paths("ollama_unloaded");
+        let model_id = "test-granite-unloaded";
+        write_cache(
+            &paths,
+            format!("{CAP_KIND_SERVER}:{model_id}"),
+            make_caps(CAP_KIND_SERVER, model_id, Some(131_072), None),
+        );
+        let mut settings = VoxSettings::default();
+        settings.llm.active.category = CAP_KIND_SERVER.to_string();
+        settings.llm.active.provider = Some("ollama".to_string());
+        settings.llm.active.model = model_id.to_string();
+
+        let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(auto.context_window, 131_072);
+        assert_eq!(auto.wire_context_window, None);
+        assert_eq!(auto.clamp_context(16_384), 16_384);
+        assert_eq!(
+            auto.resolve_with_user_override(Some(16_384)),
+            (16_384, Some(16_384))
+        );
+        assert_eq!(auto.resolve_with_user_override(None), (131_072, None));
+    }
+
+    #[test]
+    fn loaded_ollama_below_8k_uses_exact_api_ps_context_length_without_reload() {
+        let (dir, paths) = temp_paths("ollama_loaded_4k");
+        let model_id = "test-ollama-4k";
+        write_cache(
+            &paths,
+            format!("{CAP_KIND_SERVER}:{model_id}"),
+            make_caps(CAP_KIND_SERVER, model_id, Some(131_072), Some(4_096)),
+        );
+        let mut settings = VoxSettings::default();
+        settings.llm.active.category = CAP_KIND_SERVER.to_string();
+        settings.llm.active.provider = Some("ollama".to_string());
+        settings.llm.active.model = model_id.to_string();
+
+        let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(auto.context_window, 4_096);
+        assert_eq!(auto.wire_context_window, Some(4_096));
+    }
+
+    #[test]
+    fn embedded_uses_local_ceiling_without_32k_cap_and_reasoning_defaults_enabled() {
+        let (dir, paths) = temp_paths("embedded");
+        let model_id = "test-embedded-local";
+        write_cache(
+            &paths,
+            format!("{CAP_KIND_EMBEDDED}:{model_id}"),
+            make_caps(CAP_KIND_EMBEDDED, model_id, Some(16_384), None),
+        );
+        let mut settings = VoxSettings::default();
+        settings.llm.active.category = CAP_KIND_EMBEDDED.to_string();
+        settings.llm.active.model = model_id.to_string();
+
+        let auto = AutoMaxCeilings::resolve(&settings, model_id, &paths);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(auto.context_window, 16_384);
+        assert_eq!(auto.wire_context_window, Some(16_384));
+        assert!(crate::harness::LlmExecutionParams::default().reasoning_enabled);
     }
 }

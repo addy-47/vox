@@ -1,6 +1,9 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, Result};
@@ -19,6 +22,8 @@ const DEFAULT_STREAM_DELAY_MS: i32 = 120;
 const MAX_RENDER_QUEUE_BACKLOG_SAMPLES: usize = 9600;
 /// Bounded wait for the paired render frame before falling back to silence (ms).
 const RENDER_PAIR_WAIT_MS: u64 = 10;
+/// Rate limit for compact `[Audio::AEC]` health telemetry emitted by the worker thread.
+const AEC_TELEMETRY_LOG_INTERVAL: Duration = Duration::from_secs(2);
 /// Residual-echo likelihood (sonora `[0.0, 1.0]`) at or above which the clean
 /// output is considered echo-dominated rather than a doubletalk onset.
 #[cfg(test)]
@@ -273,6 +278,8 @@ where
 
             let mut capture_frame = [0.0f32; AEC_FRAME_SAMPLES];
             let mut clean_frame = [0.0f32; AEC_FRAME_SAMPLES];
+            let mut last_telemetry_log = Instant::now();
+            let mut frames_since_log: u64 = 0;
 
             while !shutdown.load(Ordering::Relaxed) {
                 if let Some(ref rx) = command_rx {
@@ -309,6 +316,21 @@ where
                                 "[Audio::AEC] Clean audio buffer overflow — dropped {} samples",
                                 AEC_FRAME_SAMPLES - pushed
                             );
+                        }
+                        frames_since_log += 1;
+                        if last_telemetry_log.elapsed() >= AEC_TELEMETRY_LOG_INTERVAL {
+                            let stats = aec.statistics();
+                            log::info!(
+                                "[Audio::AEC] frames={} delay_ms={:?} erle={:?} residual_echo_likelihood={:?} underruns={} overflows={}",
+                                frames_since_log,
+                                stats.delay_ms,
+                                stats.echo_return_loss_enhancement,
+                                stats.residual_echo_likelihood,
+                                stats.underruns,
+                                stats.overflows,
+                            );
+                            last_telemetry_log = Instant::now();
+                            frames_since_log = 0;
                         }
                     }
                 } else {

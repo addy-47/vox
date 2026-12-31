@@ -380,17 +380,11 @@ async fn finalize_persistence(ctx: &TurnLoopContext<'_>, outcome: &TurnOutcome) 
     } = outcome
     {
         if !assistant_response.trim().is_empty() {
-            let user_text = ctx
-                .req
-                .app_state
-                .pipeline_accumulator
-                .lock()
-                .user_transcript();
             if let Err(e) = crate::harness::stages::persistence::persist_completed_turn(
                 persist_tx.as_ref(),
                 ctx.session_id,
                 *turn_id,
-                user_text,
+                ctx.req.query.clone(),
                 assistant_response.clone(),
             )
             .await

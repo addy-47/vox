@@ -33,7 +33,7 @@ use vox_core::{
     config::VoxSettings,
     core::{
         defaults::{
-            DEFAULT_AUTO_MAX_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
+            DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
         },
         events::PipelineMode,
     },
@@ -435,7 +435,7 @@ fn run_case_mode1(
         ConnectionConfig::from_protocol(llm_url, llm_model, None, Some("ollama"), Some("ollama"));
     let settings = VoxSettings::default();
     let params = LlmExecutionParams {
-        context_window: DEFAULT_AUTO_MAX_CONTEXT_WINDOW as usize,
+        context_window: DEFAULT_LLM_CONTEXT_WINDOW as usize,
         reasoning_enabled: false,
         ..LlmExecutionParams::default()
     };

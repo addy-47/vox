@@ -252,17 +252,15 @@ pub fn warm_up_tts(
     }
 
     log::info!("[TTS Actor] Warming up TTS worker");
-    let provider = create_tts_provider(
-        cfg.settings,
-        cfg.providers,
-        cfg.super_tts_path,
-        cfg.reference_audio,
-        cfg.speed,
-        cfg.paths,
-    )?;
-
     let (tx, rx) = mpsc::channel::<TtsCommand>();
-    *handles.tts_tx = Some(tx);
+    let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+
+    let settings = cfg.settings.clone();
+    let providers = cfg.providers.cloned();
+    let super_tts_path = cfg.super_tts_path.to_path_buf();
+    let reference_audio = cfg.reference_audio.map(ToOwned::to_owned);
+    let speed = cfg.speed;
+    let paths = cfg.paths;
 
     let worker_handles = TtsWorkerHandles {
         playback: handles.playback_engine,
@@ -274,17 +272,49 @@ pub fn warm_up_tts(
         turn_metrics: handles.turn_metrics,
     };
 
+    // Initialize the TTS provider inside the dedicated worker thread so ONNX
+    // Runtime intra-op threads inherit `vox-tts-persistent` instead of `vox-router`.
     let handle = Builder::new()
         .name("vox-tts-persistent".to_string())
         .spawn(move || {
             let _ =
                 thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Max);
+            let provider = match create_tts_provider(
+                &settings,
+                providers.as_ref(),
+                &super_tts_path,
+                reference_audio.as_deref(),
+                speed,
+                paths,
+            ) {
+                Ok(p) => {
+                    let _ = init_tx.send(Ok(()));
+                    p
+                }
+                Err(e) => {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+            };
             spawn_tts_worker(rx, provider, worker_handles);
         })
         .map_err(|e| e.to_string())?;
 
-    *handles.tts_handle = Some(handle);
-    Ok(())
+    match init_rx.recv() {
+        Ok(Ok(())) => {
+            *handles.tts_tx = Some(tx);
+            *handles.tts_handle = Some(handle);
+            Ok(())
+        }
+        Ok(Err(e)) => {
+            let _ = handle.join();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = handle.join();
+            Err("TTS worker thread terminated during provider initialization".to_string())
+        }
+    }
 }
 
 /// Normalizes text for speech (RULE-HARN-20): Markdown link targets become

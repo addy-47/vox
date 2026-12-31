@@ -27,10 +27,8 @@ pub const DEFAULT_STT_PARTIAL_THROTTLE_MS: u64 = 300;
 pub const DEFAULT_LLM_MODEL: &str = "qwen_3_5_0_8b";
 pub const MIN_LLM_CONTEXT_WINDOW: u32 = 8192;
 pub const DEFAULT_LLM_CONTEXT_WINDOW: u32 = 8192;
-/// Ceiling for automatic `context_window` resolution so 128k+ models do not spill KV cache to CPU RAM.
-pub const DEFAULT_AUTO_MAX_CONTEXT_WINDOW: u32 = 32768;
-/// Default interactive reasoning mode (off for low-latency spoken turns; overridable per model).
-pub const DEFAULT_LLM_REASONING_ENABLED: bool = false;
+/// Default interactive reasoning mode (enabled for full agentic fidelity; overridable per model).
+pub const DEFAULT_LLM_REASONING_ENABLED: bool = true;
 
 pub const DEFAULT_LLM_TEMPERATURE: f32 = 0.6;
 pub const DEFAULT_LLM_COMPACTION_TEMPERATURE: f32 = 0.5;

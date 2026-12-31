@@ -1,8 +1,11 @@
 use std::{
     collections::VecDeque,
-    sync::{atomic::Ordering, Arc, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, RwLock,
+    },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
@@ -81,6 +84,7 @@ pub struct RuntimeSnapshot {
 pub struct MonitoringState {
     history: Arc<RwLock<VecDeque<RuntimeSnapshot>>>,
     latest: Arc<RwLock<Option<RuntimeSnapshot>>>,
+    last_snapshot_query_ms: AtomicU64,
 }
 
 impl Default for MonitoringState {
@@ -95,7 +99,30 @@ impl MonitoringState {
         Self {
             history: Arc::new(RwLock::new(VecDeque::with_capacity(MAX_SNAPSHOT_HISTORY))),
             latest: Arc::new(RwLock::new(None)),
+            last_snapshot_query_ms: AtomicU64::new(0),
         }
+    }
+
+    /// Marks that a consumer actively pulled `get_runtime_snapshot()`.
+    pub fn record_snapshot_query(&self) {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.last_snapshot_query_ms.store(now_ms, Ordering::Relaxed);
+    }
+
+    /// Returns true if `get_runtime_snapshot()` was queried within `window`.
+    pub fn has_recent_snapshot_consumer(&self, window: Duration) -> bool {
+        let last = self.last_snapshot_query_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            return false;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        now_ms.saturating_sub(last) <= window.as_millis() as u64
     }
 
     /// Adds a new snapshot to the history, evicting the oldest if capacity is exceeded.

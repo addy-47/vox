@@ -93,6 +93,10 @@ struct CliArgs {
     #[arg(long, default_value_t = 10)]
     zv_min_char: i32,
 
+    /// Kokoro-only: ONNX threads per provider (default 2).
+    #[arg(long, default_value_t = 2)]
+    kokoro_threads: u32,
+
     /// ZipVoice-only: ONNX threads per provider (default 2).
     #[arg(long, default_value_t = 2)]
     zv_threads: u32,
@@ -419,7 +423,12 @@ fn main() {
             let kd_str = kokoro_dir.to_string_lossy().to_string();
             let voice = base_voice;
             let provider: Box<dyn vox_core::services::tts::providers::TtsProvider> = Box::new(
-                vox_core::services::tts::KokoroEngine::new(&kokoro_dir, voice, 1.0, 2)
+                vox_core::services::tts::KokoroEngine::new(
+                    &kokoro_dir,
+                    voice,
+                    1.0,
+                    args.kokoro_threads,
+                )
                     .expect("Failed to init Kokoro"),
             );
             let run = benchmark_tts_provider(

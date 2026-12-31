@@ -6,7 +6,7 @@ pub const FALLBACK_LOGICAL_CORES: usize = 4;
 
 const VAD_THREADS: u32 = 1;
 const MAX_STT_THREADS: u32 = 4;
-const MAX_TTS_THREADS: u32 = 4;
+const MAX_TTS_THREADS: u32 = 2;
 const MAX_LLM_THREADS: u32 = 8;
 
 static CAPACITY: OnceLock<Capacity> = OnceLock::new();

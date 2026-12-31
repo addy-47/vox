@@ -281,6 +281,63 @@ pub async fn download_single_model(
     Ok(())
 }
 
+/// Silently ensures a manifest model group is present on disk without blocking
+/// startup or audio callbacks. When `smart_turn` finishes downloading, hot-loads
+/// the detector into the running VAD actor if one is active.
+pub fn spawn_ensure_model_present(state: Arc<AppState>, group_id: &'static str) {
+    let models_dir = state.paths.models.clone();
+    let handle = state.runtime_handle.clone();
+    let manifest = VoxManifest::bundled();
+    let Some(group) = manifest.model_groups.into_iter().find(|g| g.id == group_id) else {
+        log::warn!("[Setup] Auto-download skipped: group '{}' not in manifest", group_id);
+        return;
+    };
+    let missing: Vec<ModelEntry> = group
+        .files
+        .into_iter()
+        .filter(|file| !is_model_file_present(file, &models_dir))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+
+    handle.spawn(async move {
+        let base_url = "https://huggingface.co/addyo07/vox-models/resolve/main";
+        let manager = ModelManager::with_emitter(None, None, state.runtime_handle.clone());
+        for entry in &missing {
+            log::info!(
+                "[Setup] Auto-downloading missing model {} ({})",
+                entry.id,
+                entry.path
+            );
+            if let Err(e) = manager.setup_model(entry, base_url, &models_dir).await {
+                log::warn!(
+                    "[Setup] Auto-download failed for {} (graceful fallback remains active): {}",
+                    entry.id,
+                    e
+                );
+                return;
+            }
+        }
+        if group_id == "smart_turn" {
+            let model_path = models_dir
+                .join(crate::services::vad::MODEL_DIR_VAD)
+                .join(crate::services::vad::MODEL_FILE_SMART_TURN);
+            let guard = state.engine.lock().await;
+            if let Some(ref engine) = *guard {
+                if let Err(e) = engine.vad_tx.send(
+                    crate::services::vad::VadCommand::ReloadTurnDetector { model_path },
+                ) {
+                    log::warn!(
+                        "[Setup] Failed to notify VAD actor to reload smart-turn-v3: {}",
+                        e
+                    );
+                }
+            }
+        }
+    });
+}
+
 pub async fn start_batch_setup(
     state: Arc<AppState>,
     selected_ids: Option<Vec<String>>,

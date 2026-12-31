@@ -126,13 +126,12 @@ impl TurnAccumulator {
     }
 
     /// Merges any stashed `continuation_prefix` with `new_segment` and stores it as `user_transcript`.
+    /// Consumes only `continuation_prefix` so a previously committed `user_transcript`
+    /// can never bleed into the next turn.
     pub fn resolve_merged_transcript(&mut self, new_segment: &str) -> String {
         self.awaiting_continuation = false;
         let trimmed_new = new_segment.trim();
-        let mut prefix = take(&mut self.continuation_prefix);
-        if prefix.is_empty() {
-            prefix = take(&mut self.user_transcript);
-        }
+        let prefix = take(&mut self.continuation_prefix);
 
         let merged = match (!prefix.is_empty(), !trimmed_new.is_empty()) {
             (true, true) => format!("{} {}", prefix, trimmed_new),

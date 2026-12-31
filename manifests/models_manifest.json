@@ -5,7 +5,7 @@
     "Short user-facing names: name is display-only, description carries detail.",
     "Rule: version bumps never rename an id."
   ],
-  "total_size_bytes": 9855209345,
+  "total_size_bytes": 9855499919,
   "model_groups": [
     {
       "id": "earshot",
@@ -72,27 +72,27 @@
     },
     {
       "id": "smart_turn",
-      "name": "smart-turn",
+      "name": "smart-turn-v3",
       "category": "vad",
       "subcategory": "turn_detector",
-      "description": "Acoustic end-of-utterance and conversational turn-taking prosody classifier. Distinguishes mid-thought pauses from finished turns.",
+      "description": "Smart Turn v3.2 semantic end-of-utterance and conversational turn-taking prosody classifier (Whisper Tiny encoder). Distinguishes mid-thought pauses from finished turns.",
       "parameters": "ONNX INT8",
       "ram_usage": "~8 MB",
       "tradeoffs": "Acoustic turn-taking prosody, eliminates premature turn cutoffs",
-      "version": "3.0.0",
+      "version": "3.2.0",
       "is_built_in": false,
       "is_cloud": false,
       "is_remote": false,
       "files": [
         {
           "id": "smart_turn_onnx",
-          "path": "vad/smart_turn.onnx",
-          "size": 8388608,
-          "sha256": "3cb01311ff08a964a7da5a784cb17887e50409cb32e93549ee144e5ce3ca8da0",
-          "required": false
+          "path": "vad/smart_turn_v3.onnx",
+          "size": 8679182,
+          "sha256": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+          "required": true
         }
       ],
-      "required": false
+      "required": true
     },
     {
       "id": "vox_translit_rnn",

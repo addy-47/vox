@@ -24,8 +24,8 @@ use crate::{
     utils::audio_filters::FilterBank,
 };
 
-/// Minimum silence frames (~304ms @ 16ms/frame) before querying SmartTurn EOU acoustic prosody.
-const SMART_TURN_SILENCE_FRAMES: usize = 19;
+/// Completion probability threshold above which `smart-turn-v3` closes the turn at `base_end_frames`.
+const SMART_TURN_COMPLETE_THRESHOLD: f32 = 0.6;
 /// Hard ceiling on mid-thought silence grace period (75 frames = 1200ms) to ensure turn always closes.
 const MAX_SILENCE_CEILING_FRAMES: usize = 75;
 
@@ -372,24 +372,29 @@ pub fn process_continuous_segmentation(
             state.active_frames = 0;
 
             let base_end_frames = state.speech_end_frames.max(1);
-            let is_turn_complete = if let Some(ref detector) = state.turn_detector {
-                if state.inactive_frames >= SMART_TURN_SILENCE_FRAMES {
-                    match detector.predict_eou(&state.utterance_buffer) {
-                        Ok(Some(prob)) => {
-                            if prob >= 0.6 {
-                                true
-                            } else {
-                                // Mid-thought pause: hold turn open up to 1200ms ceiling (75 frames)
-                                state.inactive_frames >= MAX_SILENCE_CEILING_FRAMES
-                            }
+            let ceiling_frames = MAX_SILENCE_CEILING_FRAMES.max(base_end_frames);
+            // Evaluate SmartTurn once at the configured silence boundary for
+            // STT-eligible utterances rather than cutting off natural mid-sentence
+            // pauses at 304ms, looping Whisper Tiny every 16ms, or holding sub-threshold
+            // noise bursts open for 1.2s. Incomplete prosody extends to `ceiling_frames`.
+            let is_turn_complete = if state.inactive_frames >= ceiling_frames
+                || (state.inactive_frames >= base_end_frames
+                    && state.voiced_samples < VAD_MIN_UTTERANCE_SAMPLES)
+            {
+                true
+            } else if state.inactive_frames >= base_end_frames {
+                match state.turn_detector.as_ref() {
+                    Some(detector) if state.inactive_frames == base_end_frames => {
+                        match detector.predict_eou(&state.utterance_buffer) {
+                            Ok(Some(prob)) => prob >= SMART_TURN_COMPLETE_THRESHOLD,
+                            _ => true,
                         }
-                        _ => state.inactive_frames >= base_end_frames,
                     }
-                } else {
-                    false
+                    Some(detector) if detector.is_loaded() => false,
+                    _ => true,
                 }
             } else {
-                state.inactive_frames >= base_end_frames
+                false
             };
 
             if is_turn_complete {

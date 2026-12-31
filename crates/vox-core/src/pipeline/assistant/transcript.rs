@@ -6,7 +6,7 @@ use crate::{
         events::{IpcEvent, PipelineMode, Severity, TranscriptPayload},
         state::{AppState, InteractionState},
     },
-    harness::{Harness, Role, TurnExecutionRequest, TurnOutcome},
+    harness::{Harness, TurnExecutionRequest, TurnOutcome},
     pipeline::{target_window, transition, RoutingContext},
     services::{
         self,
@@ -86,11 +86,9 @@ pub(crate) fn spawn_harness_turn_task(
                     harness.on_turn_completed(Arc::clone(&app_state), Arc::clone(&harness_arc));
                 }
                 if turn_id == app_state.pipeline.peek_turn_id() {
-                    app_state
-                        .pipeline_accumulator
-                        .lock()
-                        .continuation_prefix
-                        .clear();
+                    let mut acc = app_state.pipeline_accumulator.lock();
+                    acc.continuation_prefix.clear();
+                    acc.user_transcript.clear();
                 }
             }
             TurnOutcome::DuplicateIgnored { turn_id } => {
@@ -322,11 +320,7 @@ pub fn on_transcript_final(
             let guard = state.harness.lock();
             guard
                 .as_ref()
-                .map(|h| {
-                    h.messages()
-                        .iter()
-                        .any(|m| m.role == Role::Tool || m.tool_calls.is_some())
-                })
+                .map(|h| h.has_committed_work_for_turn(turn_id))
                 .unwrap_or(false)
         };
         let staged = {
@@ -335,6 +329,8 @@ pub fn on_transcript_final(
         };
 
         // A final for a segment whose query is still in flight is stashed, not dispatched.
+        // Committed turns (including non-tool Speaking turns) always dispatch standalone
+        // so `speech_hold` can never wedge waiting for an uncommitted query that already ran.
         let has_stashed_text = {
             let acc = state.pipeline_accumulator.lock();
             !acc.user_transcript.trim().is_empty() || !acc.continuation_prefix.is_empty()

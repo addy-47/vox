@@ -17,6 +17,9 @@ pub struct ModelCapabilities {
     pub supports_latin: Support,
     pub supports_devanagari: Support,
     pub context_window: Option<u32>,
+    /// Loaded `n_ctx` reported by Ollama `/api/ps`, separate from the model's native ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaded_context_length: Option<u32>,
     pub max_output_tokens: Option<u32>,
     pub provenance: CapabilityProvenance,
     pub tps: Option<f32>,

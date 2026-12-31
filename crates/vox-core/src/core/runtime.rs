@@ -252,6 +252,10 @@ impl VoxRuntime {
                 ports.runtime_handle.clone(),
                 Arc::clone(&paths),
             );
+            crate::setup::manager_ops::spawn_ensure_model_present(
+                Arc::clone(&state),
+                "smart_turn",
+            );
             crate::pipeline::spawn_dictation_idle_monitor(Arc::clone(&state));
             crate::monitoring::spawn_monitoring_collector(Arc::clone(&state));
             spawn_system_monitor(Arc::clone(&state));

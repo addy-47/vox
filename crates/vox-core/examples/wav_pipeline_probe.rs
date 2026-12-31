@@ -23,7 +23,7 @@ use ringbuf::traits::{Consumer, Split};
 use vox_core::{
     config::VoxSettings,
     core::defaults::{
-        DEFAULT_AUTO_MAX_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
+        DEFAULT_LLM_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
     },
     harness::{ChatMessage, Harness, LlmExecutionParams, Role},
     services::{
@@ -234,7 +234,7 @@ fn call_ollama(url: &str, model: &str, prompt: &str) -> Result<(String, u128)> {
     let config = ConnectionConfig::from_protocol(url, model, None, Some("ollama"), Some("ollama"));
     let settings = VoxSettings::default();
     let params = LlmExecutionParams {
-        context_window: DEFAULT_AUTO_MAX_CONTEXT_WINDOW as usize,
+        context_window: DEFAULT_LLM_CONTEXT_WINDOW as usize,
         ..LlmExecutionParams::default()
     };
     let (llm_tx, _llm_rx) = mpsc::channel();

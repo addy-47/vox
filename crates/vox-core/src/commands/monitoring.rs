@@ -9,6 +9,7 @@ use crate::monitoring::{
 /// Get the most recent runtime snapshot.
 /// Throttled pull-based IPC for frontend monitoring.
 pub fn get_runtime_snapshot(state: &Arc<AppState>) -> Option<RuntimeSnapshot> {
+    state.monitoring.record_snapshot_query();
     state.monitoring.get_latest()
 }
 

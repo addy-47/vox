@@ -11,20 +11,14 @@ use crate::core::compute::{self, Execution, Workload};
 /// a second 120ms onset delay on top of `segmenter.rs`.
 const SILERO_INTERNAL_MIN_SPEECH_S: f32 = 0.032;
 
-/// Minimum internal Sherpa-ONNX silence hold window (2 native 512-sample Silero frames = 64ms).
-/// Smooths 1-frame micro-dropouts inside Sherpa while delegating dynamic hangover (500–1100ms)
-/// to the adaptive segmenter in `segmenter.rs`.
-const SILERO_INTERNAL_MIN_SILENCE_S: f32 = 0.064;
-
-/// Native Silero window length in samples (32 ms @ 16 kHz). The actor feeds
-/// 256-sample chunks, so a rolling two-chunk window gives one classification
-/// per chunk with the model's required 512-sample context.
-const SILERO_WINDOW_SAMPLES: usize = 512;
+/// Minimum internal Sherpa-ONNX silence hold window (1 native 512-sample Silero frame = 32ms).
+/// Matches single-window responsiveness so Sherpa does not inflate `voiced_samples` by +64ms
+/// on sub-threshold bursts while delegating hangover (500–1100ms) to `segmenter.rs`.
+const SILERO_INTERNAL_MIN_SILENCE_S: f32 = 0.032;
 
 /// Voice Activity Detection engine wrapping Silero VAD ONNX model via Sherpa-ONNX.
 pub struct SileroVadEngine {
     detector: VoiceActivityDetector,
-    window_buf: Vec<f32>,
     model_path: PathBuf,
     threshold: f32,
     min_silence_duration: f32,
@@ -59,7 +53,6 @@ impl SileroVadEngine {
         );
         Ok(Self {
             detector,
-            window_buf: Vec::with_capacity(SILERO_WINDOW_SAMPLES),
             model_path: model_path_buf,
             threshold,
             min_silence_duration,
@@ -173,7 +166,6 @@ impl SileroVadEngine {
 
     /// Resets internal detector state at utterance boundaries.
     pub fn flush(&mut self) {
-        self.window_buf.clear();
         self.detector.flush();
     }
 }
@@ -181,21 +173,10 @@ impl SileroVadEngine {
 impl VadEngineTrait for SileroVadEngine {
     /// Evaluates if the current audio buffer chunk contains speech.
     fn predict(&mut self, chunk: &[f32]) -> bool {
-        if self.window_buf.len() < SILERO_WINDOW_SAMPLES {
-            self.window_buf.extend_from_slice(chunk);
-            if self.window_buf.len() < SILERO_WINDOW_SAMPLES {
-                return false;
-            }
-        } else {
-            self.window_buf
-                .drain(..chunk.len().min(self.window_buf.len()));
-            self.window_buf.extend_from_slice(chunk);
-        }
-
-        // Feed exactly one native 512-sample window so the classifier sees the
-        // context Silero expects, with a 256-sample hop for low latency.
-        self.detector
-            .accept_waveform(&self.window_buf[..SILERO_WINDOW_SAMPLES]);
+        // Sherpa's internal circular buffer accumulates samples into native
+        // 512-sample Silero windows; feeding the raw chunk once matches
+        // `TenVadEngine::predict` and avoids 2× frame duplication.
+        self.detector.accept_waveform(chunk);
         let detected = self.detector.detected();
         // Prevent internal Sherpa speech-segment queue growth across long sessions.
         while !self.detector.is_empty() {

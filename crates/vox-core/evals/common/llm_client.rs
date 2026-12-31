@@ -233,7 +233,7 @@ pub struct JudgeClient {
     model: String,
     seed: Option<u64>,
     temperature: f32,
-    num_ctx: u32,
+    num_ctx: Option<u32>,
     num_predict: u32,
 }
 
@@ -256,7 +256,7 @@ impl JudgeClient {
             model,
             seed: None,
             temperature: 0.0,
-            num_ctx: 32768,
+            num_ctx: None,
             num_predict: 16384,
         }
     }
@@ -295,9 +295,11 @@ impl JudgeClient {
     async fn evaluate_native(&self, prompt: &str) -> Result<String> {
         let mut options = serde_json::json!({
             "temperature": self.temperature,
-            "num_ctx": self.num_ctx,
             "num_predict": self.num_predict,
         });
+        if let Some(num_ctx) = self.num_ctx {
+            options["num_ctx"] = serde_json::json!(num_ctx);
+        }
         if let Some(seed) = self.seed {
             options["seed"] = serde_json::json!(seed);
         }

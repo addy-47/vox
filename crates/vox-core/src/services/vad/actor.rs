@@ -69,6 +69,9 @@ pub enum VadCommand {
         is_ptt: bool,
     },
     StopRealtime,
+    ReloadTurnDetector {
+        model_path: std::path::PathBuf,
+    },
 }
 
 /// Result returned from windowed speech validation.
@@ -147,14 +150,6 @@ pub struct VadActorChannels {
     pub vox_event_tx: Option<mpsc::Sender<VoxEvent>>,
 }
 
-/// Minimum recommended `silence_duration_ms` when `smart_turn.onnx` is absent.
-pub const MIN_SILENCE_WITHOUT_SMART_TURN_MS: u32 = 600;
-
-/// Returns true when configured silence cutoff risks clipping natural pauses without SmartTurn.
-pub fn should_warn_short_silence(silence_duration_ms: u32, has_smart_turn: bool) -> bool {
-    !has_smart_turn && silence_duration_ms < MIN_SILENCE_WITHOUT_SMART_TURN_MS
-}
-
 impl VadActorState {
     /// Initializes actor state with settings snapshots and allocated buffers.
     pub fn new(
@@ -177,17 +172,6 @@ impl VadActorState {
             .join(super::MODEL_DIR_VAD)
             .join(super::MODEL_FILE_SMART_TURN);
         let turn_detector = super::turn_detector::SmartTurnDetector::new(&smart_turn_path).ok();
-        let has_smart_turn = turn_detector
-            .as_ref()
-            .is_some_and(super::turn_detector::SmartTurnDetector::is_loaded);
-        if should_warn_short_silence(silence_duration_ms, has_smart_turn) {
-            log::warn!(
-                "[VAD Actor] silence_duration_ms={} is below {}ms while {} is absent; natural mid-sentence pauses may split or clip utterances (default is 800ms)",
-                silence_duration_ms,
-                MIN_SILENCE_WITHOUT_SMART_TURN_MS,
-                super::MODEL_FILE_SMART_TURN
-            );
-        }
 
         Self {
             threshold,
@@ -378,6 +362,26 @@ fn process_vad_commands(
                     InteractionMode::Passive => VadOperationalMode::ContinuousSegmentation,
                     InteractionMode::PTT => VadOperationalMode::WindowedValidation,
                 };
+            }
+            VadCommand::ReloadTurnDetector { model_path } => {
+                match super::turn_detector::SmartTurnDetector::new(&model_path) {
+                    Ok(detector) if detector.is_loaded() => {
+                        log::info!(
+                            "[VAD Actor] Hot-loaded smart-turn-v3 detector from {:?}",
+                            model_path
+                        );
+                        state.turn_detector = Some(detector);
+                    }
+                    Ok(_) => {
+                        log::debug!(
+                            "[VAD Actor] smart-turn-v3 still absent at {:?}",
+                            model_path
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("[VAD Actor] Failed to reload smart-turn-v3: {}", e);
+                    }
+                }
             }
             VadCommand::Shutdown => {
                 log::info!("[VAD Actor] Shutdown signal received");
@@ -621,15 +625,6 @@ mod tests {
         s.window_last_speech_sample = 99_999;
 
         assert_eq!(trim_window(&s, raw_len).len(), raw_len - 5);
-    }
-
-    #[test]
-    fn short_silence_warns_only_when_smart_turn_is_absent() {
-        assert!(should_warn_short_silence(400, false));
-        assert!(should_warn_short_silence(599, false));
-        assert!(!should_warn_short_silence(600, false));
-        assert!(!should_warn_short_silence(800, false));
-        assert!(!should_warn_short_silence(400, true));
     }
 
     #[test]

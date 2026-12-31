@@ -54,6 +54,7 @@ pub const DEFAULT_PROBE_TEMPERATURE: f32 = 0.1;
 struct EndpointMeta {
     supports_tools: Support,
     context_window: Option<u32>,
+    loaded_context_length: Option<u32>,
     max_output_tokens: Option<u32>,
     provenance: CapabilityProvenance,
     server_has_gpu: bool,
@@ -1000,6 +1001,7 @@ impl CapabilityProbeEngine {
             supports_latin: Support::Unknown,
             supports_devanagari: Support::Unknown,
             context_window,
+            loaded_context_length: None,
             max_output_tokens: None,
             provenance: CapabilityProvenance::DeclaredStatic,
             tps: None,
@@ -1162,6 +1164,7 @@ impl CapabilityProbeEngine {
             supports_latin,
             supports_devanagari,
             context_window: meta.context_window,
+            loaded_context_length: meta.loaded_context_length,
             max_output_tokens: meta.max_output_tokens,
             provenance: meta.provenance,
             tps,
@@ -1310,18 +1313,13 @@ impl CapabilityProbeEngine {
                                             meta.vram_bytes = Some(vram);
                                         }
                                     }
-                                    // ISS-05: `/api/show` reports the model's
-                                    // native ceiling; a loaded `/api/ps` entry
-                                    // reports the actual `n_ctx`. Cap the
-                                    // advertised window at the loaded size so
-                                    // the harness budget cannot exceed it.
+                                    // Keep the native ceiling in `context_window`
+                                    // and record `/api/ps`'s actual loaded `n_ctx`
+                                    // separately so session resolution avoids
+                                    // reloading the model without hiding the ceiling.
                                     if let Some(loaded) = running.context_length {
                                         if loaded > 0 {
-                                            let loaded = loaded as u32;
-                                            meta.context_window = Some(
-                                                meta.context_window
-                                                    .map_or(loaded, |current| current.min(loaded)),
-                                            );
+                                            meta.loaded_context_length = Some(loaded as u32);
                                         }
                                     }
                                 }

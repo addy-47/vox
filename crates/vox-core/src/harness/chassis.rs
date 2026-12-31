@@ -65,18 +65,25 @@ pub struct Harness {
     pub(crate) pending_user_query: Option<(u32, String)>,
     /// Single-flight claim (ISS-02): turn_id of the in-flight `execute_turn`.
     pub(crate) active_turn_id: Option<u32>,
+    /// Turn id whose user query has already been committed into history (via
+    /// `commit_tool_step` or `commit_completed_turn`). Scopes commit tracking
+    /// to the active turn rather than session-wide history.
+    pub(crate) committed_turn_id: Option<u32>,
     pub(crate) runtime_target: LlmRuntimeTarget,
 }
 
 /// Dynamic per-model execution parameters for interactive agent turns.
 ///
-/// Defaults are the provider-advertised maxima (`max_output_tokens: None`
-/// when provider-managed, `context_window` auto-capped at 32768) with
-/// reasoning disabled for low-latency spoken turns (`RULE-HARN-04A`).
-/// Explicit per-model user configuration, when present, overrides those defaults.
+/// Defaults resolve provider- and hardware-aware context windows without a
+/// global cap (`wire_context_window: None` lets servers like Ollama pick a
+/// VRAM-safe default when unloaded), provider-managed output length
+/// (`max_output_tokens: None`), and reasoning enabled for full agentic
+/// fidelity (`RULE-HARN-04A`). Explicit per-model user configuration wins
+/// when present.
 #[derive(Debug, Clone, Copy)]
 pub struct LlmExecutionParams {
     pub context_window: usize,
+    pub wire_context_window: Option<u32>,
     pub max_output_tokens: Option<usize>,
     pub temperature: f32,
     pub reasoning_enabled: bool,
@@ -86,6 +93,7 @@ impl Default for LlmExecutionParams {
     fn default() -> Self {
         Self {
             context_window: DEFAULT_LLM_CONTEXT_WINDOW as usize,
+            wire_context_window: None,
             max_output_tokens: None,
             temperature: DEFAULT_LLM_TEMPERATURE,
             reasoning_enabled: DEFAULT_LLM_REASONING_ENABLED,
@@ -119,13 +127,14 @@ impl Harness {
             ContextBudgetStage::new(ctx_window, params.max_output_tokens.unwrap_or(usize::MAX));
         prompt_stage.set_usable_budget_tokens(budget_stage.usable_budget());
         let compaction_stage = CompactionStage::new(settings.memory.auto_compaction);
-        // Interactive turns run at the resolved context/output ceilings with
-        // reasoning disabled by default; explicit user configuration in
-        // `params` still wins when set (RULE-HARN-04A).
+        // Interactive turns use the provider/hardware-aware context budget and
+        // wire override (`None` lets unloaded servers choose a VRAM-safe
+        // default) with reasoning enabled by default; explicit user settings
+        // in `params` always win (RULE-HARN-04A).
         let generation_options = GenerationOptions {
             temperature: Some(params.temperature),
             max_output_tokens: params.max_output_tokens.map(|v| v as u32),
-            context_window: Some(ctx_window as u32),
+            context_window: params.wire_context_window,
             reasoning: ReasoningMode::from_enabled(params.reasoning_enabled),
             ..Default::default()
         };
@@ -154,6 +163,7 @@ impl Harness {
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
             active_turn_id: None,
+            committed_turn_id: None,
             runtime_target,
         }
     }
@@ -200,6 +210,7 @@ impl Harness {
             inbox: Arc::new(StepInbox::new()),
             pending_user_query: None,
             active_turn_id: None,
+            committed_turn_id: None,
             runtime_target,
         }
     }
@@ -435,9 +446,16 @@ impl Harness {
         }
     }
 
+    /// Returns true if `turn_id` has already committed its user query into
+    /// canonical history (either via a tool step or a completed response).
+    pub fn has_committed_work_for_turn(&self, turn_id: u32) -> bool {
+        self.committed_turn_id == Some(turn_id)
+    }
+
     fn flush_staged_user_query(&mut self) {
-        if let Some((_, text)) = self.pending_user_query.take() {
+        if let Some((turn_id, text)) = self.pending_user_query.take() {
             self.history.push_user_turn(text);
+            self.committed_turn_id = Some(turn_id);
         }
     }
 

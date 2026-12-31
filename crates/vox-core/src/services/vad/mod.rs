@@ -21,7 +21,7 @@ pub use turn_detector::SmartTurnDetector;
 pub const MODEL_DIR_VAD: &str = "vad";
 pub const MODEL_FILE_VAD: &str = "ten_vad.onnx";
 pub const MODEL_FILE_VAD_SILERO: &str = "silero_vad.onnx";
-pub const MODEL_FILE_SMART_TURN: &str = "smart_turn.onnx";
+pub const MODEL_FILE_SMART_TURN: &str = "smart_turn_v3.onnx";
 
 /// Input sample rate (Hz) of audio frames evaluated by the VAD actor.
 pub const VAD_INPUT_SAMPLE_RATE: u32 = 16000;

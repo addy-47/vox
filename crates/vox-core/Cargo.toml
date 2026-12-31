@@ -22,6 +22,7 @@ hound = "3.5"                  # WAV encoder/decoder
 rubato = "3.0.0"               # High-performance sinc-interpolated sample rate converter
 audioadapter = "3.0.0"         # Audio buffer adapter abstraction
 audioadapter-buffers = "3.0.0" # Audio buffer containers
+realfft = "3.5.0"              # Real-valued FFT for Whisper log-mel spectrogram (SmartTurn v3)
 symphonia = { version = "0.6.0", features = ["mp3", "flac", "wav", "aac"] } # Media container demuxing
 symphonia-core = "0.6.0"       # Symphonia core primitives
 sonora = "0.3.0"               # Pure-Rust WebRTC AEC3, NS, and AGC2 audio processing

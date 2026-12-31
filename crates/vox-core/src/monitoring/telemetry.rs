@@ -210,11 +210,10 @@ pub fn spawn_system_monitor(state_arc: Arc<AppState>) {
         loop {
             tokio::time::sleep(SYSTEM_MONITOR_INTERVAL).await;
 
-            // Demand gate: the full process-tree refresh and descendant
-            // `smaps_rollup` scan only run while a stats consumer can exist —
-            // the halo HUD is shown, or a main/wizard window is visible.
-            // With no visible consumer the loop sleeps at 1 Hz doing no OS
-            // scans and emitting no IPC.
+            // Demand gate: the full OS `sysinfo` refresh and descendant
+            // `smaps_rollup` scan only run when `get_runtime_snapshot()` was
+            // actively polled within the demand window (there are zero live
+            // frontend listeners on `system_stats`).
             if !monitoring_demand_active(&state_arc) {
                 continue;
             }
@@ -406,12 +405,14 @@ fn get_current_audio_levels(state: &AppState) -> (f32, f32, f32, f32) {
     }
 }
 
-/// Reports whether any `system_stats` consumer can currently be visible:
-/// the halo HUD shown, or a main/wizard window visible.
+/// Reports whether a consumer recently polled `get_runtime_snapshot()`.
+/// Gates the expensive `sysinfo` process-tree refresh and `smaps_rollup` scan
+/// so an idle desktop window burns zero CPU when no metrics view is open.
 fn monitoring_demand_active(state: &AppState) -> bool {
-    state.hud_visible.load(Ordering::Relaxed)
-        || state.main_visible.load(Ordering::Relaxed)
-        || state.wizard_visible.load(Ordering::Relaxed)
+    // 2.5s lets a single 30s `get_runtime_snapshot()` poll capture a fresh
+    // 2-tick CPU% delta while keeping 1-2s pollers continuously active.
+    const DEMAND_WINDOW: std::time::Duration = std::time::Duration::from_millis(2500);
+    state.monitoring.has_recent_snapshot_consumer(DEMAND_WINDOW)
 }
 
 /// Resolves the frontend window that owns the current interaction.
