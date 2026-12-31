@@ -1,60 +1,88 @@
-//! `vox session list|show|delete`: Client `HeadlessTextAgent` boot via the
-//! shared CLI boot helper, session CRUD through `CommandGateway`.
+//! `vox session list|show|delete`: routes through the live host over
+//! `vox.sock` when reachable (Turso MVCC holds a single-process file lock in
+//! `turso 0.9.0-pre.9`), falling back to an offline Client `HeadlessTextAgent`
+//! boot when no host is running.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{json, Value};
 use vox_core::{commands::gateway::CommandGateway, core::state::AppState};
 
-use crate::{boot::with_client_state, live, ports::CliEventSink, SessionFormat};
+use crate::{
+    boot::with_client_state,
+    client::{self, ExchangeError},
+    live,
+    ports::CliEventSink,
+    resolve_paths, SessionFormat,
+};
 
 const SESSION_CONTEXT: &str = "vox session";
+const LIVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Lists active (non-deleted) sessions, pinned first then newest.
 pub fn list(format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
-        let sessions = match dispatch(handle, state, "get_sessions", &json!({})) {
-            Ok(sessions) => sessions,
-            Err(message) => return report_failure(&message),
-        };
-        match format {
+    run_with_fallback(
+        || {
+            let sessions = live_call("get_sessions", json!({}))?;
+            Ok(Some(sessions))
+        },
+        |handle, state| {
+            let sessions = dispatch(handle, state, "get_sessions", &json!({}))?;
+            Ok(sessions)
+        },
+        |sessions| match format {
             SessionFormat::Json => print_json(&json!({ "sessions": sessions })),
             SessionFormat::Text => print_session_list(&sessions),
-        }
-        0
-    })
+        },
+    )
 }
 
 /// Prints one session's metadata and its finalized turns.
 pub fn show(id: i64, format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
-        let sessions = match dispatch(handle, state, "get_sessions", &json!({})) {
-            Ok(sessions) => sessions,
-            Err(message) => return report_failure(&message),
-        };
-        let Some(session) = find_session(&sessions, id) else {
-            return report_failure(&format!("session {id} not found"));
-        };
-        let turns = match dispatch(handle, state, "get_turns", &json!({ "session_id": id })) {
-            Ok(turns) => turns,
-            Err(message) => return report_failure(&message),
-        };
-        match format {
+    run_with_fallback(
+        || {
+            let sessions = live_call("get_sessions", json!({}))?;
+            let Some(session) = find_session(&sessions, id) else {
+                return Err(ExchangeError::Other(format!("session {id} not found")));
+            };
+            let turns = client::exchange(
+                &resolve_paths().socket,
+                "get_turns",
+                json!({ "sessionId": id }),
+                LIVE_TIMEOUT,
+            )
+            .map_err(ExchangeError::Other)
+            .and_then(unwrap_response)?;
+            Ok(Some((session, turns)))
+        },
+        |handle, state| {
+            let sessions = dispatch(handle, state, "get_sessions", &json!({}))?;
+            let Some(session) = find_session(&sessions, id) else {
+                return Err(format!("session {id} not found"));
+            };
+            let turns = dispatch(handle, state, "get_turns", &json!({ "session_id": id }))?;
+            Ok((session, turns))
+        },
+        |(session, turns)| match format {
             SessionFormat::Json => print_json(&json!({ "session": session, "turns": turns })),
             SessionFormat::Text => print_session_detail(&session, &turns),
-        }
-        0
-    })
+        },
+    )
 }
 
 /// Soft-deletes a session by default; `hard` permanently deletes it.
 pub fn delete(id: i64, hard: bool, format: SessionFormat) -> i32 {
-    with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
-        let args = json!({ "session_id": id, "hard": hard });
-        if let Err(message) = dispatch(handle, state, "delete_session", &args) {
-            return report_failure(&message);
-        }
-        match format {
+    run_with_fallback(
+        || {
+            live_call("delete_session", json!({ "sessionId": id, "hard": hard }))?;
+            Ok(Some(()))
+        },
+        |handle, state| {
+            let args = json!({ "session_id": id, "hard": hard });
+            dispatch(handle, state, "delete_session", &args)?;
+            Ok(())
+        },
+        |()| match format {
             SessionFormat::Json => {
                 print_json(&json!({ "status": "ok", "session_id": id, "hard": hard }))
             }
@@ -62,9 +90,8 @@ pub fn delete(id: i64, hard: bool, format: SessionFormat) -> i32 {
                 "deleted session {id} ({})",
                 if hard { "hard" } else { "soft" }
             ),
-        }
-        0
-    })
+        },
+    )
 }
 
 /// Pauses the live host session over `vox.sock`.
@@ -85,6 +112,55 @@ pub fn end() -> i32 {
 /// Stops the active turn on the live host over `vox.sock`.
 pub fn stop_turn() -> i32 {
     live::session_control("stop_turn")
+}
+
+/// Tries the live host over `vox.sock` first; falls back to an offline local
+/// `Client` boot only when the control socket itself is unreachable.
+fn run_with_fallback<T, L, O, P>(live_op: L, offline_op: O, render: P) -> i32
+where
+    L: FnOnce() -> Result<Option<T>, ExchangeError>,
+    O: FnOnce(&tokio::runtime::Handle, &Arc<AppState>) -> Result<T, String>,
+    P: FnOnce(T),
+{
+    match live_op() {
+        Ok(Some(value)) => {
+            render(value);
+            0
+        }
+        Err(ExchangeError::Unreachable(_)) | Ok(None) => {
+            with_client_state(SESSION_CONTEXT, Arc::new(CliEventSink::new(false)), |handle, state, _paths| {
+                match offline_op(handle, state) {
+                    Ok(value) => {
+                        render(value);
+                        0
+                    }
+                    Err(message) => report_failure(&message),
+                }
+            })
+        }
+        Err(ExchangeError::Other(message)) => report_failure(&message),
+    }
+}
+
+fn live_call(command: &str, args: Value) -> Result<Value, ExchangeError> {
+    let paths = resolve_paths();
+    let response = client::try_exchange(&paths.socket, command, args, LIVE_TIMEOUT)?;
+    unwrap_response(response)
+}
+
+fn unwrap_response(
+    response: vox_core::core::control::ControlResponse,
+) -> Result<Value, ExchangeError> {
+    if response.ok {
+        Ok(response.payload.unwrap_or(Value::Null))
+    } else {
+        Err(ExchangeError::Other(
+            response
+                .error
+                .map(|e| format!("{}: {}", e.code, e.message))
+                .unwrap_or_else(|| "unknown error".to_string()),
+        ))
+    }
 }
 
 fn dispatch(

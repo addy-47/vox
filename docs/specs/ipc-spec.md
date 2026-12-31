@@ -145,7 +145,7 @@ sequenceDiagram
 | `get_task_log_tail` | `taskId: string, lines?: number` | `string` | Reads the last `N` lines of a background task log file on demand when a timeline card is expanded. |
 | `pause_session` | None | `void` | Pauses active assistant session; flushes audio buffers while keeping hardware warm. |
 | `resume_session` | None | `void` | Resumes paused assistant session; re-arms VAD without device reinitialization. |
-| `end_session` | None | `void` | Finalizes assistant session, records completion metrics, and tears down hardware if dictation is idle. |
+| `end_session` | None | `void` | Fire-and-forget router enqueue (`RULE-EVT-01`, matching `start_session`/`pause_session`/`resume_session`/`stop_turn`): returns once `EndSession` is accepted; async teardown finalizes the session, records completion metrics, tears down hardware if dictation is idle, and projects `state_changed` -> `Idle` (~72ms observed). Callers requiring settlement observe `state_changed` or poll `get_runtime_snapshot`. |
 | `stop_turn` | None | `void` | Aborts active conversational turn (`Thinking`, `Working`, `Speaking`, `Listening`), cancels in-flight LLM/tool/playback futures, and returns pipeline to `Ready`. Retains engaged session and warm models. |
 | `ptt_start` | None | `void` | Opens push-to-talk dictation session (booting audio/STT engine lazily if offline) or assistant recording window. |
 | `ptt_stop` | None | `void` | Ends active push-to-talk dictation session (closing after any pending utterance completes) or closes assistant recording window. |

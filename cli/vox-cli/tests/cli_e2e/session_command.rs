@@ -310,3 +310,98 @@ fn session_delete_hard_purges_row_and_turns() {
         "hard delete must purge the turn rows"
     );
 }
+
+/// PURPOSE:  `vox session list|show|delete` must work concurrently while a
+///           live Exclusive host holds `vox.db`, because Turso 0.9 MVCC locks
+///           the database file per OS process.
+/// SCENARIO: Seed one session+turn via `vox run`, start `vox service start`
+///           with dummy dictation models, then run `list`, `show`, and `delete`
+///           against the running host.
+/// SEAM:     vox session -> vox.sock (get_sessions/get_turns/delete_session) ->
+///           CommandGateway on host's single VoxDb.
+/// ASSERTS:  All three exit 0 without Turso locking errors; list returns the
+///           seeded id before delete and omits it after delete; show includes
+///           the seeded turn.
+/// CLASS:    regression
+/// REQUIRES: none.
+/// MUTANT:   Skip the `vox.sock` probe in `session::run_with_fallback` so CLI
+///           always boots locally and hits `Locking error: Failed locking file`.
+#[test]
+fn session_list_show_delete_succeed_while_serve_holds_db() {
+    let root = TempRoot::new("session-live-sock");
+    let fake = FakeLlm::start(Script::Token("LIVE_SOCK_TOKEN"));
+    seed_fake_llm_config(&root.dir, &fake.base_url());
+    let id = seed_session(&root, "live socket prompt");
+
+    super::plant_dummy_dictation_models(&root);
+    let _guard = super::ServiceGuard {
+        home: root.dir.clone(),
+    };
+    let mut start = base_command(&root.dir);
+    start.arg("service").arg("start");
+    let started = run_bounded(start, Duration::from_secs(15), "service start");
+    assert_eq!(
+        started.code,
+        0,
+        "service start must exit 0, stderr: {}",
+        lossy(&started.stderr)
+    );
+
+    let list_before = session_cmd(&root, &["list", "--format", "json"]);
+    assert_eq!(
+        list_before.code,
+        0,
+        "live session list must exit 0, stderr: {}",
+        lossy(&list_before.stderr)
+    );
+    let parsed_before: Value =
+        serde_json::from_slice(&list_before.stdout).expect("list json must parse");
+    let ids_before: Vec<i64> = parsed_before["sessions"]
+        .as_array()
+        .expect("sessions array")
+        .iter()
+        .filter_map(|s| s["id"].as_i64())
+        .collect();
+    assert!(
+        ids_before.contains(&id),
+        "live session list must contain {id}: {ids_before:?}"
+    );
+
+    let show = session_cmd(&root, &["show", &id.to_string(), "--format", "json"]);
+    assert_eq!(
+        show.code,
+        0,
+        "live session show must exit 0, stderr: {}",
+        lossy(&show.stderr)
+    );
+    let parsed_show: Value = serde_json::from_slice(&show.stdout).expect("show json must parse");
+    assert_eq!(parsed_show["turns"].as_array().map(Vec::len), Some(1));
+
+    let delete = session_cmd(&root, &["delete", &id.to_string(), "--format", "json"]);
+    assert_eq!(
+        delete.code,
+        0,
+        "live session delete must exit 0, stderr: {}",
+        lossy(&delete.stderr)
+    );
+
+    let list_after = session_cmd(&root, &["list", "--format", "json"]);
+    assert_eq!(
+        list_after.code,
+        0,
+        "post-delete live session list must exit 0, stderr: {}",
+        lossy(&list_after.stderr)
+    );
+    let parsed_after: Value =
+        serde_json::from_slice(&list_after.stdout).expect("post-delete list json must parse");
+    let ids_after: Vec<i64> = parsed_after["sessions"]
+        .as_array()
+        .expect("sessions array")
+        .iter()
+        .filter_map(|s| s["id"].as_i64())
+        .collect();
+    assert!(
+        !ids_after.contains(&id),
+        "deleted session {id} must vanish from live list: {ids_after:?}"
+    );
+}

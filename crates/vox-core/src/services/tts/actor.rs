@@ -351,36 +351,100 @@ fn parse_inline_link(chars: &[char], open: usize) -> Option<(String, usize)> {
 }
 
 /// Removes whitespace-delimited tokens that are raw local paths or URLs,
-/// preserving surrounding sentence punctuation and all normal prose.
+/// dropping dangling colons and orphaned horizontal spaces while preserving
+/// newlines, surviving sentence punctuation, and all normal prose.
 fn strip_bare_paths_and_urls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut ws = String::new();
     let mut token = String::new();
     for ch in text.chars() {
         if ch.is_whitespace() {
-            out.push_str(&strip_path_token(&token));
-            token.clear();
-            out.push(ch);
+            if !token.is_empty() {
+                flush_token(&mut out, &mut ws, &token);
+                token.clear();
+            }
+            ws.push(ch);
         } else {
             token.push(ch);
         }
     }
-    out.push_str(&strip_path_token(&token));
+    if !token.is_empty() {
+        flush_token(&mut out, &mut ws, &token);
+    }
     out
 }
 
-fn strip_path_token(token: &str) -> String {
+enum TokenOutcome<'a> {
+    Kept(&'a str),
+    Stripped(String),
+}
+
+fn flush_token(out: &mut String, ws: &mut String, token: &str) {
+    match strip_path_token(token) {
+        TokenOutcome::Kept(s) => {
+            if !out.is_empty() {
+                out.push_str(ws);
+            }
+            ws.clear();
+            out.push_str(s);
+        }
+        TokenOutcome::Stripped(suffix) => {
+            if !suffix.is_empty() && !out.is_empty() {
+                out.push_str(&suffix);
+            }
+            ws.clear();
+        }
+    }
+}
+
+fn strip_path_token(token: &str) -> TokenOutcome<'_> {
     if token.is_empty() {
-        return String::new();
+        return TokenOutcome::Kept(token);
     }
-    let core_end = token
-        .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '’', '”'])
-        .len();
-    let (core, suffix) = token.split_at(core_end);
+    let trimmed_end = token.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let trailing_punct = &token[trimmed_end.len()..];
+    let (core, unmatched_close) = unwrap_paired_delimiters(trimmed_end);
     if is_path_or_url_token(core) {
-        suffix.to_string()
+        let mut suffix = String::with_capacity(unmatched_close.len() + trailing_punct.len());
+        suffix.push_str(unmatched_close);
+        for ch in trailing_punct.chars() {
+            if ch != ':' {
+                suffix.push(ch);
+            }
+        }
+        TokenOutcome::Stripped(suffix)
     } else {
-        token.to_string()
+        TokenOutcome::Kept(token)
     }
+}
+
+/// Strips matching outer wrapper delimiters (e.g. `(/a/b)` or `"/a/b"`) so
+/// wrapped paths still match; returns `(inner, unmatched_trailing)`.
+fn unwrap_paired_delimiters(mut s: &str) -> (&str, &str) {
+    const PAIRS: &[(char, char)] = &[
+        ('(', ')'),
+        ('[', ']'),
+        ('{', '}'),
+        ('"', '"'),
+        ('\'', '\''),
+        ('“', '”'),
+        ('‘', '’'),
+    ];
+    loop {
+        let mut stripped = false;
+        for &(open, close) in PAIRS {
+            if let Some(inner) = s.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+                s = inner;
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    let core = s.trim_end_matches([')', ']', '}', '"', '\'', '”', '’']);
+    (core, &s[core.len()..])
 }
 
 fn is_path_or_url_token(core: &str) -> bool {
@@ -437,15 +501,55 @@ mod tests {
     fn bare_paths_and_urls_are_stripped() {
         assert_eq!(
             strip_link_targets_and_paths("Read /home/addy/.vox/brain/x.md, then reply."),
-            "Read , then reply."
+            "Read, then reply."
         );
         assert_eq!(
             strip_link_targets_and_paths("Mirror at https://example.com/doc.md is up."),
-            "Mirror at  is up."
+            "Mirror at is up."
         );
         assert_eq!(
             strip_link_targets_and_paths("Open file:///etc/hosts now."),
-            "Open  now."
+            "Open now."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Open (/home/addy/foo.txt)."),
+            "Open."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("See C:\\Users\\addy\\file.txt: ok."),
+            "See ok."
+        );
+        assert_eq!(strip_link_targets_and_paths("/tmp/only"), "");
+        assert_eq!(strip_link_targets_and_paths("/tmp/lead ready."), "ready.");
+        assert_eq!(
+            strip_link_targets_and_paths("Line one /tmp/a\nLine two."),
+            "Line one\nLine two."
+        );
+    }
+
+    #[test]
+    fn dangling_colon_on_stripped_path_is_removed() {
+        assert_eq!(
+            strip_link_targets_and_paths(
+                "Last two git commits in /home/addy/projects/apps/vox:"
+            ),
+            "Last two git commits in"
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Error in /home/addy/a.rs: failed to parse."),
+            "Error in failed to parse."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Check https://example.com/a: then go."),
+            "Check then go."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("See [the report](/home/addy/x.md): good."),
+            "See the report: good."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Ratio is 3:4 at 12:30."),
+            "Ratio is 3:4 at 12:30."
         );
     }
 

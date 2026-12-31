@@ -21,10 +21,11 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use ringbuf::traits::{Consumer, Split};
 use vox_core::{
+    config::VoxSettings,
     core::defaults::{
-        DEFAULT_LLM_TEMPERATURE, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
+        DEFAULT_AUTO_MAX_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROMPT_MODULAR, DEFAULT_TTS_SPEED,
     },
-    harness::{stages::PromptBuilderStage, ChatMessage, Role},
+    harness::{ChatMessage, Harness, LlmExecutionParams, Role},
     services::{
         audio::{
             decode_to_24khz_mono, write_wav_f32, AecProcessor, AudioResampler,
@@ -33,8 +34,7 @@ use vox_core::{
         },
         llm::{
             transport::{config::ConnectionConfig, ollama},
-            ConversationInput, GenerationOptions, GenerationPurpose, GenerationRequest,
-            OutputConstraint, ReasoningMode,
+            ConversationInput, GenerationPurpose, GenerationRequest, OutputConstraint,
         },
         stt::{
             providers::{NemotronEngine, QwenEngine, SttEngine},
@@ -232,9 +232,23 @@ fn run_stt_compare(models_dir: &Path, paths: &VoxPaths) -> Result<()> {
 
 fn call_ollama(url: &str, model: &str, prompt: &str) -> Result<(String, u128)> {
     let config = ConnectionConfig::from_protocol(url, model, None, Some("ollama"), Some("ollama"));
-    let prompt_stage =
-        PromptBuilderStage::new(DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(), 32_768, 0.15);
-    let system = prompt_stage.assemble();
+    let settings = VoxSettings::default();
+    let params = LlmExecutionParams {
+        context_window: DEFAULT_AUTO_MAX_CONTEXT_WINDOW as usize,
+        ..LlmExecutionParams::default()
+    };
+    let (llm_tx, _llm_rx) = mpsc::channel();
+    let harness = Harness::new_modular(
+        None,
+        DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(),
+        None,
+        &settings,
+        params,
+        llm_tx,
+        false,
+    );
+    let system = harness.initial_warmup_prompt();
+    let options = harness.generation_options().clone();
     let request = GenerationRequest {
         input: ConversationInput {
             messages: vec![
@@ -242,12 +256,7 @@ fn call_ollama(url: &str, model: &str, prompt: &str) -> Result<(String, u128)> {
                 ChatMessage::new(Role::User, prompt.to_string()),
             ],
         },
-        options: GenerationOptions {
-            temperature: Some(DEFAULT_LLM_TEMPERATURE),
-            context_window: Some(32_768),
-            reasoning: ReasoningMode::Disabled,
-            ..Default::default()
-        },
+        options,
         output: OutputConstraint::Text,
         purpose: GenerationPurpose::Conversation,
         tools: None,

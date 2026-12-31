@@ -87,7 +87,12 @@ pub async fn start_session(
     Ok(())
 }
 
-/// Ends the active voice assistant session by routing EndSession to the pipeline router.
+/// Ends the active voice assistant session by routing `EndSession` to the pipeline router.
+///
+/// Fire-and-forget enqueue matching `start_session`, `pause_session`, `resume_session`, and
+/// `stop_turn` (`RULE-EVT-01`): returns once accepted by the router channel, before async
+/// teardown transitions `InteractionState` to `Idle` (observed ~72ms on hardware). Callers
+/// requiring settlement wait for `state_changed` (`Idle`) or poll `get_runtime_snapshot`.
 pub async fn end_session(state: &Arc<AppState>, force: Option<bool>) -> Result<(), VoxIpcError> {
     let force = force.unwrap_or(false);
     let session_id = state.conversation_id.load(Ordering::Relaxed) as i64;

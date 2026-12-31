@@ -209,6 +209,7 @@ let db = turso::Builder::new_local("local.db")
 ### 7.1 Multi-Process WAL (`experimental_multiprocess_wal`)
 - Creates a `.tshm` shared-memory sidecar file alongside `.db` and `.db-wal`.
 - Coordinates WAL read marks and write transactions across multiple distinct OS processes without corrupting database state.
+- **MVCC Incompatibility (confirmed in `turso 0.9.0-pre.9`, `turso_core/database.rs:2300-2310`):** `journal_mode = 'mvcc'` is strictly **single-process** (commit serialization, logical-log append offset, and checkpoint exclusion are process-local). Opening an MVCC database with `experimental_multiprocess_wal(true)` returns `InvalidArgument`, and a second OS process opening `vox.db` while an `Exclusive` host runs fails with `Locking error: Failed locking file`. Cross-process CLI operations while a host is live must route over `vox.sock` -> `CommandGateway`.
 
 ### 7.2 Encryption at Rest (`experimental_encryption`)
 - Uses AEGIS-256 authenticated symmetric encryption.
