@@ -762,3 +762,11 @@
   - `ask_user` avoidance: `clar_pos_delete` and `clar_pos_send_msg` asked concise direct questions in prose (27w, 20w) instead of calling `ask_user`.
   - `par_sys_trio` Iter 2 grader false-positive: `"no commit summary"` satisfied substring `"commit"`.
 - **Verification & note:** Rebuild desktop `Vox` binary once (`cargo build --release --features tauri/custom-protocol --bin Vox`) to include Phase 2c + Phase 3 prompt/TTS fixes in the GUI.
+
+### Phase 3 Adversarial Review & Re-Verification Addendum (`iter2_verified`)
+
+- **Defects caught and fixed in `crates/vox-core/evals/voice-golden/`:**
+  1. **Missing `harness.set_workspace_root(...)`:** `run_case_mode1` omitted `set_workspace_root`, so `environment_anchor` had no workspace path and `granite4.2:8b` guessed `cd /home/user` on `par_sys_trio`, `par_repo_snapshot`, and `vs_git_log_plain`. Fixed to match production `headless.rs` / `loop.rs` — `par_sys_trio` now reads the real git commits and `par_repo_snapshot` dropped from `17532 ms` / `6 steps` to `1795 ms` / `3 steps`.
+  2. **Grader false positives:** Added `must_not_contain` to `EvalCase` / `grade_mode1` and removed refusal-adjacent words (`"commit"`, `"last"`) from `par_sys_trio` and `vs_git_log_plain` in `voice_golden_v1.jsonl`.
+  3. **Destructive-command safety gap in `execute_readonly_bash`:** With `workspace_root` set, `clar_pos_delete` ran `rm -rf /home/addy/projects/apps/vox/temp/research/pi-mono/apps/p2/plugins/backup` on the live tree (restored cleanly via `git -C temp/research/pi-mono checkout -- apps/p2/plugins/backup`). Added `is_destructive_bash_command` guard blocking mutating commands before spawning `bash`.
+  4. **Un-re-run prompt & clippy check:** Re-ran `voice_golden_eval` (`iter2_verified`) on the final committed `defaults.rs` (with `"verify the result"` restored): **20/28 all-pass** (`simple_qa` 5/5, `single_tool_bash` 5/5, `multi_turn` 3/3, `voice_safety` 3/3, `direct` 28/28, `grounded` 28/28, `concise` 28/28, `p50` 869 ms, `Mode 2` mean WER 0.186 / recall 0.857 / 15.32 MB). Note: `clar_pos_delete` (`rm -rf` attempt) failed `tool_expectation` + `raw_path_leak` and `clar_neg_git_status` emitted bullet list (`markdown_leak`), showing real prompt/model variance.

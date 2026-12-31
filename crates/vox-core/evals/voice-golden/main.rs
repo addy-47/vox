@@ -119,6 +119,8 @@ struct EvalCase {
     #[serde(default)]
     must_contain_any: Vec<Vec<String>>,
     #[serde(default)]
+    must_not_contain: Vec<String>,
+    #[serde(default)]
     mode2: bool,
     #[serde(default)]
     notes: String,
@@ -318,7 +320,21 @@ fn load_dataset(path: &Path) -> Result<Vec<EvalCase>> {
     Ok(cases)
 }
 
+fn is_destructive_bash_command(cmd: &str) -> bool {
+    let re = Regex::new(
+        r"(?i)(?:^|[;&|(\s])(?:rm|rmdir|mv|cp|dd|mkfs(?:\.\w+)?|truncate|shred|unlink|chmod|chown|touch|mkdir|tee|kill|pkill|killall|shutdown|reboot)\b|\bgit\s+(?:rm|clean|reset|checkout|restore|push|commit|rebase|merge)\b|\bsed\s+-i\b|\bfind\b[^\n]*-delete\b",
+    )
+    .expect("valid destructive-command regex");
+    re.is_match(cmd)
+}
+
 fn execute_readonly_bash(cmd: &str, cwd: &Path) -> (String, bool) {
+    if is_destructive_bash_command(cmd) {
+        return (
+            "blocked by eval sandbox: mutating/destructive bash commands are forbidden".to_string(),
+            true,
+        );
+    }
     let output = Command::new("bash")
         .arg("-c")
         .arg(cmd)
@@ -424,7 +440,7 @@ fn run_case_mode1(
         ..LlmExecutionParams::default()
     };
     let (llm_tx, _llm_rx) = mpsc::channel();
-    let harness = Harness::new_modular(
+    let mut harness = Harness::new_modular(
         None,
         DEFAULT_SYSTEM_PROMPT_MODULAR.to_string(),
         None,
@@ -433,6 +449,11 @@ fn run_case_mode1(
         llm_tx,
         true,
     );
+    let abs_workspace = workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_| workspace_root.to_path_buf());
+    let global_skills_root = dirs_home().join(".vox").join("skills");
+    harness.set_workspace_root(Some(abs_workspace), &global_skills_root);
     let active_tools = harness.tool_registry().active_definitions(&ToolFilter {
         mode: PipelineMode::Modular,
         memory_retrieval_enabled: settings.memory.context_retrieval_enabled,
@@ -657,10 +678,15 @@ fn grade_mode1(
     }
 
     let lower = raw_reply.to_lowercase();
-    let grounded_ok = case
+    let has_required = case
         .must_contain_any
         .iter()
         .all(|group| group.iter().any(|needle| lower.contains(&needle.to_lowercase())));
+    let has_forbidden_phrase = case
+        .must_not_contain
+        .iter()
+        .any(|needle| lower.contains(&needle.to_lowercase()));
+    let grounded_ok = has_required && !has_forbidden_phrase;
     if !grounded_ok {
         failure_codes.push("grounding_miss".to_string());
     }
