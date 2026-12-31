@@ -111,9 +111,18 @@ pub fn spawn_tts_worker(
                     telemetry_rtf: handles.telemetry_rtf.as_ref(),
                 };
 
-                let res = catch_unwind(AssertUnwindSafe(|| {
-                    provider_ref.synthesize_chunk(&text_clone, &ctx)
-                }));
+                let res = if text.trim().is_empty() {
+                    log::debug!(
+                        "[TTS Worker] Skipping empty post-normalization chunk (job {}, turn {})",
+                        job_seq,
+                        turn_id
+                    );
+                    Ok(Ok(()))
+                } else {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        provider_ref.synthesize_chunk(&text_clone, &ctx)
+                    }))
+                };
 
                 let mut remaining_jobs = 0u32;
                 let mut flushed_pre_roll = false;
@@ -390,9 +399,35 @@ fn flush_token(out: &mut String, ws: &mut String, token: &str) {
         }
         TokenOutcome::Stripped(suffix) => {
             if !suffix.is_empty() && !out.is_empty() {
-                out.push_str(&suffix);
+                append_stripped_suffix(out, &suffix);
             }
             ws.clear();
+        }
+    }
+}
+
+fn is_clause_or_sentence_punct(ch: char) -> bool {
+    matches!(ch, '.' | ',' | ';' | ':' | '!' | '?')
+}
+
+/// Appends surviving trailing punctuation from a stripped path/URL token
+/// without creating colliding or duplicate marks (e.g. `:.`, `,.`, `,,`).
+fn append_stripped_suffix(out: &mut String, suffix: &str) {
+    for ch in suffix.chars() {
+        if is_clause_or_sentence_punct(ch) {
+            match out.chars().last() {
+                None => continue,
+                Some(':' | '.' | '!' | '?') => continue,
+                Some(',') | Some(';') => {
+                    if matches!(ch, '.' | '!' | '?') {
+                        out.pop();
+                        out.push(ch);
+                    }
+                }
+                Some(_) => out.push(ch),
+            }
+        } else {
+            out.push(ch);
         }
     }
 }
@@ -427,6 +462,7 @@ fn unwrap_paired_delimiters(mut s: &str) -> (&str, &str) {
         ('{', '}'),
         ('"', '"'),
         ('\'', '\''),
+        ('`', '`'),
         ('“', '”'),
         ('‘', '’'),
     ];
@@ -551,6 +587,123 @@ mod tests {
             strip_link_targets_and_paths("Ratio is 3:4 at 12:30."),
             "Ratio is 3:4 at 12:30."
         );
+        assert_eq!(
+            strip_link_targets_and_paths("Check `/home/addy/projects/apps/vox`:"),
+            "Check"
+        );
+        assert_eq!(strip_link_targets_and_paths("See `/tmp/a`."), "See.");
+        assert_eq!(
+            strip_link_targets_and_paths("Path: /home/addy/foo.txt."),
+            "Path:"
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Check /a/b.rs, /c/d.rs."),
+            "Check."
+        );
+        assert_eq!(
+            strip_link_targets_and_paths("Read /a/b.rs, /c/d.rs, and /e/f.rs."),
+            "Read, and."
+        );
+    }
+
+    #[test]
+    fn worker_skips_provider_on_empty_stripped_chunk_and_unblocks_latch() {
+        use std::sync::{
+            atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+            mpsc, Arc,
+        };
+
+        use ringbuf::{traits::Split, HeapRb};
+
+        use super::{spawn_tts_worker, TtsCommand, TtsWorkerHandles};
+        use crate::{
+            core::events::VoxEvent,
+            services::{
+                audio::{PlaybackEngine, PlaybackEngineHandles, PLAYBACK_BUFFER_SAMPLES},
+                tts::{
+                    providers::{SynthesisContext, TtsProvider},
+                    ParamRange, ProviderCaps, TtsExecutionKind, TtsVoiceSource,
+                },
+            },
+        };
+
+        struct CountingProvider(Arc<AtomicUsize>);
+        impl TtsProvider for CountingProvider {
+            fn caps() -> ProviderCaps {
+                ProviderCaps {
+                    voices: TtsVoiceSource::Catalog,
+                    clone: false,
+                    speed_range: ParamRange {
+                        min: 0.5,
+                        max: 2.0,
+                        step: 0.05,
+                    },
+                    execution: TtsExecutionKind::Embedded,
+                }
+            }
+            fn synthesize_chunk(&self, _text: &str, _ctx: &SynthesisContext<'_>) -> anyhow::Result<()> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+            fn health_check(&self) -> bool {
+                true
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio rt");
+        let (prod, _cons) = HeapRb::<f32>::new(PLAYBACK_BUFFER_SAMPLES).split();
+        let (event_tx, event_rx) = mpsc::channel();
+        let pending = Arc::new(AtomicU32::new(1));
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let playback = Arc::new(PlaybackEngine::from_parts(
+            prod,
+            PlaybackEngineHandles {
+                cancel_flag: Arc::clone(&cancel_flag),
+                state_atomic: Arc::new(AtomicU32::new(0)),
+                current_turn_id: Arc::new(AtomicU32::new(42)),
+                pending_synthesis_jobs: Arc::clone(&pending),
+                sink_occupied: Arc::new(AtomicBool::new(false)),
+                event_tx: event_tx.clone(),
+                is_playback_muted: Arc::new(AtomicBool::new(false)),
+                turn_metrics: None,
+            },
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            None,
+            rt.handle().clone(),
+        ));
+        let (tx, rx) = mpsc::channel();
+        tx.send(TtsCommand::Generate {
+            turn_id: 42,
+            text: "/home/addy/projects/apps/vox".to_string(),
+        })
+        .expect("send generate");
+        tx.send(TtsCommand::Shutdown).expect("send shutdown");
+
+        spawn_tts_worker(
+            rx,
+            Box::new(CountingProvider(Arc::clone(&calls))),
+            TtsWorkerHandles {
+                playback,
+                event_tx,
+                cancel_flag,
+                engine_shutdown: Arc::new(AtomicBool::new(false)),
+                pending_synthesis_jobs: Some(Arc::clone(&pending)),
+                telemetry_rtf: None,
+                turn_metrics: None,
+            },
+        );
+
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(pending.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(VoxEvent::PlaybackFinished { turn_id: 42 })
+        ));
     }
 
     #[test]

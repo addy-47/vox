@@ -125,13 +125,22 @@ step "answer-skip" "${VOX_BIN}" answer --session-id 0 --turn-id 0 --call-id live
 
 # dump: needs a persisted session id; reuse the first from `session list`.
 SESSION_ID=""
-LIST_JSON="$("${VOX_BIN}" session list --format json 2>&1)" || {
-    echo "live_drive: session list failed: ${LIST_JSON}" >&2
+LIST_ERR_FILE="$(mktemp -t vox-live-drive-err-XXXXXX)"
+LIST_JSON="$("${VOX_BIN}" session list --format json 2>"${LIST_ERR_FILE}")" || {
+    echo "live_drive: session list failed: $(cat "${LIST_ERR_FILE}") ${LIST_JSON}" >&2
     LIST_JSON=""
 }
+if [ -s "${LIST_ERR_FILE}" ] && [ -n "${LIST_JSON}" ]; then
+    echo "live_drive: session list stderr: $(cat "${LIST_ERR_FILE}")" >&2
+fi
+rm -f "${LIST_ERR_FILE}"
 if [ -n "$LIST_JSON" ] && command -v python3 >/dev/null 2>&1; then
     SESSION_ID="$(printf '%s' "$LIST_JSON" | python3 -c \
-        'import json,sys; d=json.load(sys.stdin); s=d.get("sessions") or []; print(s[0].get("id","") if s else "")' 2>/dev/null || true)"
+        'import json,sys; d=json.load(sys.stdin); s=d.get("sessions") or []; print(s[0].get("id","") if s else "")' \
+        )" || {
+        echo "live_drive: failed to parse session list JSON" >&2
+        SESSION_ID=""
+    }
 fi
 if [ -n "$SESSION_ID" ]; then
     step "dump" "${VOX_BIN}" dump "$SESSION_ID" --format json

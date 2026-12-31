@@ -723,3 +723,19 @@
   - Full `verify-targets.sh` (Android cross-check, desktop `Vox` GUI binary rebuild, sidecars) skipped to keep disk lean (`/` 98%, 6.1G free).
   - `architecture-spec.md RULE-ARCH-10` still claims `HostMode::Client` opens Turso MVCC concurrently across processes — contradicts `turso 0.9.0-pre.9` ground truth (`vox run` and `vox models` still open `vox.db` directly when offline or concurrent with a live host). Needs architect/user spec decision.
   - Pre-existing Phase 2b live items unverified here: Turn 2 false barge-in / `TTS First PCM Slice: 10974ms` / `playback_underruns: 25` / `TurnMetricsBadge` `TTFT —` / `granite4.2:8b` sequential vs parallel tool calls / raw SHA speech.
+
+### Phase 2c Adversarial Review Addendum (`cc87d0181` audit)
+
+- **Fixes applied (2 real issues caught in `cc87d0181`):**
+  1. **TTS path stripper & empty-chunk guard (`crates/vox-core/src/services/tts/actor.rs`):**
+     - Added `append_stripped_suffix` so punctuation surviving a stripped path/URL never collides or duplicates (e.g. `"Path: /home/addy/foo.txt."` → `"Path:"` instead of `"Path:."`; `"Check /a/b.rs, /c/d.rs."` → `"Check."` instead of `"Check,."`; `"Read /a/b.rs, /c/d.rs, and /e/f.rs."` → `"Read, and."` instead of `"Read,, and."`).
+     - Added `` ('`', '`') `` to `unwrap_paired_delimiters` so inline-code wrapped paths (e.g. ``"Check `/home/addy/projects/apps/vox`:"`` → `"Check"`, ``"See `/tmp/a`."`` → `"See."`) are stripped cleanly instead of spoken verbatim with a dangling colon.
+     - Skipped `provider_ref.synthesize_chunk` in `spawn_tts_worker` when `text.trim().is_empty()` (`kokoro`, `supertonic`, and `chatterbox_remote` did not guard empty chunks), while preserving `pending_synthesis_jobs` drain / `flush_pre_roll` / `PlaybackFinished` latch unblocking. Added `worker_skips_provider_on_empty_stripped_chunk_and_unblocks_latch`.
+  2. **`live_drive.sh` stderr separation (`scripts/live_drive.sh`):** Replaced `2>&1` on `vox session list --format json` with a separate temp stderr file so harmless stderr warnings never corrupt `LIST_JSON` and silently skip `dump`; surfaced JSON parse errors explicitly.
+- **Confirmed clean from prior attempt:** `turso_core-0.9.0-pre.9/database.rs:2300-2310` and `vdbe/execute.rs:19341-19353` indeed reject `experimental_multiprocess_wal(true)` with MVCC; `core/control.rs:310` maps `sessionId` → `session_id` for `get_turns`/`delete_session`; `commands/pipeline.rs` + `ipc-spec.md` match the other 4 fire-and-forget session verbs; `wav_pipeline_probe.rs` uses real `Harness::new_modular`.
+- **Verification (release, existing `app/src-tauri/target/release`, `/` 98% / 6.1G free):**
+  - `./scripts/lint-arch.sh`: **PASS**.
+  - `bash -n scripts/live_drive.sh` + mock `VOX_BIN` stderr-on-exit-0 test: **PASS** (`FAKE_LIVE_DRIVE_PASS`).
+  - `cargo clippy --release -p vox-core --lib --tests -- -D warnings`: **EXIT 0** (46.48s).
+  - `vox-core` (`--lib`, `tts_catalogue_test`, `session_lifecycle_test`): **315/315 passed, 0 skipped** (30.804s).
+  - `vox-cli::cli_e2e_test`: **21/21 passed, 0 skipped** (6.625s).
