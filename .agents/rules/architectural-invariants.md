@@ -57,7 +57,9 @@ These invariants govern the entire Vox runtime across the shared pure-Rust core 
 
 ---
 
-## 4. Authoritative Specification Ledger (`docs/specs/`)
+## 4. Authoritative Specification Ledger
+
+Behavioral contracts live in `docs/specs/`; the visual design system SSOT is the root `DESIGN.md` (see the final row).
 
 | Domain | Authoritative Spec |
 | :--- | :--- |
@@ -75,4 +77,4 @@ These invariants govern the entire Vox runtime across the shared pure-Rust core 
 | Dictation & Keystroke Injection | `docs/specs/dictation-spec.md` |
 | Notifications & Toast Routing | `docs/specs/notifications-spec.md` |
 | Sidecar Process Management | `docs/specs/sidecar-spec.md` |
-| UI Design System ("Liquid Space") | `docs/specs/design-spec.md` |
+| UI Design System ("Liquid Space") | `DESIGN.md` (repo root) |

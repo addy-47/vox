@@ -89,23 +89,24 @@ rounded:
   '2xl': 1.5rem
   '3xl': 1.75rem
   pill: 9999px
-  # ── Doc metadata ──
-  title: "Vox Design System Spec — Liquid Space"
-  audience: "Internal — UI contributors, designers, frontend agents"
-  last_updated: 2026-08-20
-  owners: "frontend-engineer role"
-  related_docs:
-    - "PRODUCT.md — Product purpose, positioning, and principles"
-    - "docs/frontend.md — Consumes these tokens"
-    - "docs/backend.md — Pipeline mood source"
-    - "docs/features/performance-memory-optimizations.md — UI perf invariants"
+# ── Doc metadata ──
+title: "Vox Design System Spec — Liquid Space"
+audience: "Internal — UI contributors, designers, frontend agents"
+last_updated: 2026-12-31
+owners: "frontend-engineer role"
+related_docs:
+  - "PRODUCT.md — Product purpose, positioning, and principles"
+  - "docs/frontend.md — Consumes these tokens"
+  - "docs/backend.md — Pipeline mood source"
+  - "docs/features/performance-memory-optimizations.md — UI perf invariants"
+---
 
 # Vox Design System Spec — "Liquid Space"
 
 This document is the **authoritative design system** for Vox, a realtime voice AI desktop
 app. It defines the tokens, type system, and visual rules that every user-facing surface
 must follow. Implementation and UX-mechanic details live in
-[`frontend.md`](./frontend.md); anything user-facing not covered here defers to the
+[`frontend.md`](docs/frontend.md); anything user-facing not covered here defers to the
 frontend architecture doc and the impeccable design rules.
 
 ---
@@ -116,7 +117,7 @@ frontend architecture doc and the impeccable design rules.
 - **Scope:** the authoritative design system — tokens, type roles, elevation, motion, accessibility.
 - **Convention:** tokens are declared as CSS variables in `app/src/index.css` and mirrored in this file's frontmatter; implementation lives in `app/src/`.
 - **Non-goals:** not product truth (→ `PRODUCT.md`); not the frontend architecture (→ `docs/frontend.md`); not backend (→ `docs/backend.md`).
-- **SSOT:** the frontmatter token maps are what the `impeccable` design detector enforces.
+- **SSOT:** this root `DESIGN.md` is the sole authoritative design-system document; the former `docs/specs/design-spec.md` was merged here and removed on 2026-12-31 (do not recreate a second copy). The frontmatter token maps are what the `impeccable` design detector enforces.
 
 ## 1. Design Principles
 
@@ -150,9 +151,8 @@ All cards, headers, and navigation bars use a cohesive glassmorphic and matte su
 transparent page root so the animated ambient background bleeds through and unifies the
 workspace.
 
-* **Claude-Style Tactile Micro-Grain**: Depth and surface tactility are unified across the entire application
-  via a global procedural SVG micro-noise grain overlay (`#root::after`), creating a warm paper/matte finish
-  that eliminates clinical digital plastic glares (`opacity: 0.035` dark, `0.045` light with `mix-blend-mode: multiply`).
+* **Claude-Style Tactile Micro-Grain**: Depth and surface tactility use a static pre-rasterized micro-noise tile (never runtime SVG `feTurbulence` evaluation over active WebGL/canvas layers) at subtle opacity (`0.035` dark, `0.045` light), suspended during active animations and transitions on Tier 1A Linux WebKitGTK.
+* **No Backdrop Blur Over WebGL (WebKitGTK Tiling Fix)**: `backdrop-filter` blur is disabled globally across UI chrome, including bottom `Drawer` sheets. On Linux WebKitGTK, blurring a composited sheet over live WebGL canvases triggers repeating tile artifacts and GPU lag. Use a near-opaque `--card` surface (`bg-[rgb(var(--card))]/96`) instead.
 * **Hairline Boundaries**: Borders are drawn with `--border` at crisp hairline opacity (`rgba(var(--border), 0.06–0.08)`);
   outer fuzzy glow drops are eliminated in favor of subtle 1–2px micro-elevations (`0 1px 3px rgba(0, 0, 0, 0.12)`).
 * **Dynamic Bottom Dock Feathering**:
@@ -160,7 +160,7 @@ workspace.
     where Monitoring is integrated inside the navigation dock.
   - **Desktop (`>= 1024px`)**: Full-width floor feather is **suppressed**. Feathering is strictly localized around active
     corner clusters and dynamically mounts only when an overlapping side panel/drawer is open:
-    1. *Bottom-Left* (Monitoring button & CPU/RAM HUD): Mounts feather only when `sessionsOpen` is true.
+    1. *Bottom-Left* (Monitoring button & CPU/RAM/FPS HUD): Mounts feather only when `sessionsOpen` is true.
     2. *Bottom-Right* (Model Status / Turn Metrics / Memory Legend): Mounts feather only when right panels (`help`, `notifications`, or memory drawer) are open.
     3. *Center EdgeNav*: Enclosed in a compact localized capsule feather rather than bleeding edge-to-edge.
 
@@ -309,7 +309,7 @@ Pill-shaped containers (`rounded-full` / `rounded-pill` with background, border,
   2. **No Redundant Value / Status Badges Next to Titles:** Never add a pill badge next to a section or card title that parrots adjacent control settings (e.g. repeating `"300 ms"`, `"1.05x"`, `"Active"`, `"Manual"`). When an active control, button grid, or toggle switch is visible on the card, any duplicate status pill is redundant visual clutter and strictly banned.
   3. Static readouts, kickers, and titles must render as clean, unboxed typography (using font weight, tracking, opacity, or accent text color directly on the card surface).
 
-**Carve-out — OS Dictation Pill:** The dictation feedback pill is an external desktop surface, not an in-app webview card. It is non-interactive, focusless, and 100% click-through. It MAY use the capsule geometry and a matte dark surface because it is an OS-level transient indicator, not clickable app chrome. Its accent dot uses the `--accent` token; it carries zero buttons, zero telemetry, and zero `backdrop-filter`. This is the only capsule exception for static copy.
+**Carve-out — OS Dictation Pill:** The dictation feedback pill is an external desktop surface, not an in-app webview card. It is non-interactive, focusless, and fully click-through. It MAY use capsule geometry and a matte dark surface as an OS-level transient indicator. Its accent dot uses the `--accent` token; it carries zero buttons, zero telemetry, and zero `backdrop-filter`. This is the only capsule exception for static copy.
 
 ### 5.2 Navigation Tabs Invariant: Simple Underline Tabs Only
 
@@ -391,8 +391,11 @@ The pipeline status surface is a **frameless typographic line** centered above t
 | `Sleeping` | `Sleeping` | `dormant` | no |
 | `Error` | `Error` | `alert` | no |
 | `Working` (no activity) | `Working` | `live` | yes |
+| `AwaitingInput` | `Awaiting Input` | `live` | yes |
 
 Tone constrains typography only — never a colored container. The surface carries `role="status"` and `aria-live="polite"`. While `Working`, the label is overridden by the resolved **activity** (§8.2).
+
+* **Status Badge Motion**: Status shimmer MUST use GPU-composited `opacity`/`transform` only — non-composited `background-position` loops on `bg-clip-text` are prohibited.
 
 ### 8.2 Activity Resolution & Orb Motion
 
@@ -401,7 +404,7 @@ Tone constrains typography only — never a colored container. The surface carri
 2. **`activity.kind`** (`tool` or `compaction`). Catches newly added operations without frontend registry edits.
 3. **`interactionState`** default fallback.
 
-Orb motion presets map to activity state (`silk` = default noise displacement, `orbits` = orbital planes, `globe` = meridian scan, `web` = edge pulses, `morph` = particle re-boundary). Transitions use a smooth sheet-to-particle cross-dissolve (~300 ms).
+Orb motion presets map to activity state (`silk` = default noise displacement, `orbits` = orbital planes, `globe` = meridian scan, `web` = edge pulses, `morph` = particle re-boundary). Transitions use a smooth sheet-to-particle cross-dissolve (~300 ms). Orbital rings (`OrbitField`) and the central orb MUST share a GPU-efficient WebGL rendering path (or bounded, non-clipped GPU-composited layers) with zero full-viewport Canvas 2D software clipping or dashed-ellipse CPU tessellation on Tier 1A WebKitGTK.
 
 ### 8.3 Sentient Membrane (`PipelineField`)
 
@@ -413,10 +416,24 @@ Behind the central orb, a radial membrane expands and contracts with VAD probabi
 
 Rather than standard conversation logs, Vox renders a holographic dialogue stream:
 
-* User queries render inside compact, shrink-wrapped user message bubbles (`w-fit`, right-aligned, subtle `--accent`-tinted hairline surface, readable `--foreground` text, zero drop shadows).
-* Assistant spoken responses and Agent Activity Timelines render frameless directly on the ambient field.
-* The scroll zone uses lightweight edge fade gradients so older turns dissolve upward without forcing per-frame mask repaints during streaming.
+* User queries render inside compact, shrink-wrapped user message bubbles (`Message from="user"`, `w-fit`, right-aligned, `rounded-xl rounded-br-xs`, readable `--foreground` text on subtle `--accent`-tinted hairline surface with zero drop shadows); **Agent Activity Timelines and final assistant spoken responses render frameless directly on the ambient field** (no card borders, background fills, or drop shadows around assistant prose or tool trace groups).
+* Activity timelines compose `ai-elements` primitives (`ChainOfThought`, `Tool`, `Artifact`, `Confirmation`) styled strictly with `Liquid Space` semantic status tokens (`--success`, `--error`, `--warning`, `--info`, `--accent`).
+* Artifact mentions in the timeline render as compact clickable document links (`title` + kind badge); clicking opens `ArtifactViewerPanel` in a responsive two-column split layout on desktop (`>= 1024px`, compressing the left ambient stage without unmounting) or Tier 2 `Drawer` on mobile (`< 1024px`).
+* Interactive `ask_user` prompts open inside the bottom Tier 2 `Drawer` (`AskUserDrawer`) with clickable option buttons, voice-bound text input, and **Skip** / **Submit** footer actions.
+* The scroll zone uses lightweight top/bottom `--background` gradient fade overlays so older turns dissolve smoothly without forcing per-frame CSS `maskImage` repaints during token streaming.
 * Words and lines float up smoothly as they stream from the STT/LLM engines.
+* **History access:** the desktop dialogue rail is the history surface on `md` and
+  wider. Below `md`, where the rail is hidden, a chapter scrubber on the right
+  edge indexes the full turn history. It renders a fixed window of the newest 15
+  turns; top and bottom chevrons page one window older or newer, edge aligned
+  with the tick column. A tiny mono range readout (`71–85`) sits under the rail
+  and always states which slice is on screen; paging slides the tick column 8px
+  in the direction of travel (180 ms, skipped under `prefers-reduced-motion`).
+  A newly spoken turn always snaps the window back to the newest page and
+  highlights that turn.
+* The scrubber preview is one popover surface: `rounded-xl` radius, a hairline
+  `--border` at 0.08 alpha, and the standard `0 1px 3px` micro-elevation shadow.
+  Resting ticks use the `--foreground` token, never a hardcoded white.
 
 ---
 
@@ -460,8 +477,8 @@ Every transient surface (panel, drawer, popover, modal) responds to unified dism
 
 * **Single Dismissal Authority**: Surfaces do not install their own Escape or outside-click listeners. `shared/lib/overlayStack.ts` manages a FILO stack: `Escape` pops the topmost surface, and root pointer-down dismisses the topmost active overlay.
 * **Backdrop Dimming Contract**:
-  - Centered dialogs (`Modal.tsx`) and edge rails (`EdgePanel.tsx`) use `bg-black/50 backdrop-blur-[2px]`.
-  - Bottom sheets (`Drawer.tsx`) preserve ambient visibility with `bg-[rgb(var(--background))]/60 backdrop-blur-sm`.
+  - Centered dialogs (`Modal.tsx`) and edge rails (`EdgePanel.tsx`) use `bg-black/50` (no `backdrop-filter` blur; see §2 WebKitGTK tiling fix).
+  - Bottom sheets (`Drawer.tsx`) dim the backdrop with `bg-[rgb(var(--background))]/75` and render a near-opaque sheet surface `bg-[rgb(var(--card))]/96`, both with zero `backdrop-filter` blur (see §2 WebKitGTK tiling fix).
 * **Z-Index Ladder**:
   - `z-[70]`: Global overlays, modals, and open edge rails.
   - `z-[60]`: Top chrome clusters (`TopRightCluster`).
@@ -530,4 +547,4 @@ Full keybinding definitions are maintained in `app/src/data/shortcuts.ts` as the
 
 ---
 
-**Last Updated:** 2026-10-25
+**Last Updated:** 2026-12-31

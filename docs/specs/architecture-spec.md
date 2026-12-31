@@ -188,7 +188,7 @@ flowchart TB
 | **Notifications** | [`notifications-spec.md`](notifications-spec.md) | Persistent vs. transient notification routing and platform delivery. |
 | **Providers & Models** | [`providers-spec.md`](providers-spec.md) | Provider wire formats, catalog sync, capability probing. |
 | **Remote Control** | [`remote-control-spec.md`](remote-control-spec.md) | Noise_XX LAN pairing, link supervision, audio tunneling, headless policy. |
-| **UI Design System** | [`design-spec.md`](design-spec.md) | "Liquid Space" desktop/mobile UI design language. |
+| **UI Design System** | [`DESIGN.md`](../../DESIGN.md) | "Liquid Space" desktop/mobile UI design language (root SSOT). |
 
 ---
 

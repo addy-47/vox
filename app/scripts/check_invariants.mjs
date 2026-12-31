@@ -9,7 +9,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SRC_DIR = path.resolve(__dirname, "../../../../app/src");
+const SRC_DIR = path.resolve(__dirname, "../src");
 
 function getAllFiles(dir, extensions) {
   let files = [];

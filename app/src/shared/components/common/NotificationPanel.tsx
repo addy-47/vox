@@ -242,7 +242,7 @@ const NotificationItem = memo(
           receipt && !unread && "opacity-75 hover:opacity-95"
         )}
       >
-        {/* Kicker: category identity. Unboxed typography per design-spec 5.1.
+        {/* Kicker: category identity. Unboxed typography per DESIGN.md §5.1.
             Severity lives on the card border only (notifications-spec §4.1). */}
         <div className="flex items-center gap-1.5 min-w-0">
           <Tooltip label={blurb} side="top">

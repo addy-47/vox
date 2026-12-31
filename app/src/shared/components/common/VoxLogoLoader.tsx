@@ -17,7 +17,7 @@ const SIZE_MAP: Record<"sm" | "md" | "lg", number> = {
 };
 
 /**
- * Minimalist stroke-style Vox logo SVG loader per design-spec §7.1.
+ * Minimalist stroke-style Vox logo SVG loader per DESIGN.md §7.1.
  * Ultra-lean vector geometry with zero external dependencies, zero typography,
  * and pure CSS hardware-accelerated stroke flow + breathing glow.
  */

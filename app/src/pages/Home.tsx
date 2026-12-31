@@ -211,7 +211,7 @@ export const Home = memo(() => {
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
-  // Artifact split uses the 1024px compact boundary (design-spec §9), not the
+  // Artifact split uses the 1024px compact boundary (DESIGN.md §9), not the
   // 768px mobile boundary that scales the orb.
   const [isCompact, setIsCompact] = useState(() => isCompactWidth());
   useEffect(() => {

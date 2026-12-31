@@ -11,7 +11,7 @@ Vox requires a deterministic alerting model that separates engine execution flow
 ### 1.3 Out of Scope
 - Database table schemas, indexes, and SQL constraints (governed by `db-spec.md`).
 - Frontend IPC bridge serialization and command signatures (governed by `ipc-spec.md`).
-- Visual CSS themes, spacing tokens, and typography (governed by `design-spec.md`).
+- Visual CSS themes, spacing tokens, and typography (governed by root `DESIGN.md`).
 - Pipeline audio processing and error generation (governed by `events-spec.md`).
 
 ---

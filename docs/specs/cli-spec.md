@@ -12,7 +12,7 @@ Users must be able to run Vox dictation, agent harness loops, and full backgroun
 - Internal crate boundaries and `VoxRuntime` ports (governed by `architecture-spec.md`).
 - Dictation audio capture, AT-SPI/Enigo paste, and clipboard safety timers (governed by `dictation-spec.md`).
 - Harness prompt assembly, compaction, and tool execution internals (governed by `harness-spec.md`).
-- Desktop WebView UI design (governed by `design-spec.md`).
+- Desktop WebView UI design (governed by root `DESIGN.md`).
 
 ---
 

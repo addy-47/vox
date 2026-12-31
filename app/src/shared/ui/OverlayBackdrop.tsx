@@ -5,7 +5,7 @@ import { cn } from "@/shared/lib/utils";
 /**
  * Single shared overlay backdrop (Tier 1 perf: one source of truth).
  * Visual contract is unchanged: dim surface + click-outside close (no blur:
- * disabled globally for WebKitGTK tiling fix, design-spec §2).
+ * disabled globally for WebKitGTK tiling fix, DESIGN.md §2).
  * Modal, Drawer, and EdgePanel all render this — no more three divergent
  * backdrop implementations, and stacked overlays share identical styling
  * so double-open no longer double-tunes darkness independently.

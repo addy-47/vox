@@ -832,7 +832,7 @@ export const VoxOrb = React.memo(({
   const isOrbPaused = paused || lowPowerPause || isSettledIdle;
 
   // Suspend the full-viewport micro-grain overlay while the orb is actively
-  // animating (design-spec.md §2), restoring it as soon as idle settle pauses.
+  // animating (DESIGN.md §2), restoring it as soon as idle settle pauses.
   useEffect(() => {
     const root = document.documentElement;
     const animating = !isOrbPaused && isVisible && isPageVisible;

@@ -490,19 +490,25 @@ function offenderPush(list, src, idx, file, frag) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Invariant 39 — design-spec.md backdrop-blur contract consistency.
+// Invariant 39 — DESIGN.md backdrop-blur contract consistency.
 // §2 disables backdrop-filter globally (WebKitGTK tiling fix, commit 98df759bb).
-// No section in docs/specs/design-spec.md may mandate backdrop-blur-* utilities.
+// No section in the root DESIGN.md (design-system SSOT) may mandate backdrop-blur-* utilities.
 // ─────────────────────────────────────────────────────────────────────────────
 {
-  const designSpecPath = path.join(REPO_DIR, "docs", "specs", "design-spec.md");
-  if (fs.existsSync(designSpecPath)) {
-    const spec = fs.readFileSync(designSpecPath, "utf-8");
+  const designDocPath = path.join(REPO_DIR, "DESIGN.md");
+  if (!fs.existsSync(designDocPath)) {
+    check(
+      "Invariant 39 (DESIGN.md design-system SSOT present)",
+      false,
+      "  root DESIGN.md is missing; it is the sole design-system SSOT (docs/specs/design-spec.md was removed)",
+    );
+  } else {
+    const spec = fs.readFileSync(designDocPath, "utf-8");
     const matches = spec.match(/\bbackdrop-blur-[\w[\]-]+/g) ?? [];
     check(
-      "Invariant 39 (design-spec has no stale backdrop-blur mandate)",
+      "Invariant 39 (DESIGN.md has no stale backdrop-blur mandate)",
       matches.length === 0,
-      `  docs/specs/design-spec.md mandates backdrop-blur utility (${[...new Set(matches)].join(", ")}) contradicting §2 global blur ban`,
+      `  DESIGN.md mandates backdrop-blur utility (${[...new Set(matches)].join(", ")}) contradicting §2 global blur ban`,
     );
   }
 }

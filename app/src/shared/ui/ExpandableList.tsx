@@ -62,7 +62,7 @@ export interface ExpandableListProps {
  * A list too long to scan at its inline card height. The inline slot stays
  * authoritative for selection and keeps rendering while the modal is open —
  * the modal is a larger viewport onto the same state, not a second editor
- * (design-spec §13, Tier 2b dense-list expansion).
+ * (DESIGN.md §13, Tier 2b dense-list expansion).
  *
  * When expanded, it can either render `children` or a dedicated `modalContent`
  * tailored for spacious multi-column viewports.
@@ -92,7 +92,7 @@ export const ExpandableList = memo(
 
     const open = useCallback(() => setExpanded(true), []);
     const handleClose = useCallback(() => {
-      // Unsaved draft edits are preserved in draft state across modal open/close (design-spec §13);
+      // Unsaved draft edits are preserved in draft state across modal open/close (DESIGN.md §13);
       // drafts are only committed or discarded via explicit user actions (e.g. SettingsCommitControls).
       onClose?.();
       onDiscard?.();

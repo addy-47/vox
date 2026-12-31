@@ -16,6 +16,7 @@ Only paths with non-obvious rules that agents cannot infer from the codebase ind
 | Path | Rules |
 | ---- | ----- |
 | `PRODUCT.md` | Authoritative product purpose, users, positioning, and principles (SSOT). |
+| `DESIGN.md` | **Design SSOT** ("Liquid Space"): tokens, type, elevation, motion, overlay grammar. `docs/specs/design-spec.md` was merged here and removed — do not recreate it. |
 | `app/src-tauri/src/` | No test logic. No benchmarks. Rust grammar order: `backend-style-guide.md §2.1`. |
 | `app/src-tauri/tests/` | Named `<feature>_test.rs`. Public `vox_lib` API only. |
 | `scripts/verify-targets.sh` | **The compile gate.** Always use this — never bare `cargo check` on a cross target. |
@@ -113,7 +114,7 @@ Every system architect and parent orchestrator MUST read and strictly enforce `/
 
 ## 5. Specifications & Spec Alignment (Non-Drift Gate)
 
-All authoritative specifications live in [`docs/specs/`](file:///home/addy/projects/apps/vox/docs/specs/). Reading the relevant spec is mandatory before designing or modifying code.
+Authoritative behavioral specifications live in [`docs/specs/`](file:///home/addy/projects/apps/vox/docs/specs/); the visual design system SSOT is the root [`DESIGN.md`](file:///home/addy/projects/apps/vox/DESIGN.md). Reading the relevant spec is mandatory before designing or modifying code; for UI work, read `DESIGN.md` as well.
 
 > 🛑 **Spec Alignment Invariant:** Every agent must adhere strictly to the approved specifications.
 > 1. **Divergence / Additions:** If behavior, commands, or schemas diverge from or are absent from the relevant spec — STOP and ask for approval. If approved, update the spec FIRST (following `/create-spec`), then write code. Specs must never quietly drift from code.

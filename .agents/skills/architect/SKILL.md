@@ -7,7 +7,7 @@ description: Lead a rigorous, Socratic system architecture session for Vox befor
 
 This skill governs interactive architectural design and refactoring sessions. It is **not** a generic boilerplate generator. Its purpose is to force first-principles systems thinking, expose hidden state/lifecycle couplings, and lock down exact boundary contracts before touching `docs/specs/`.
 
-Always load and enforce `.agents/rules/architecture-invariants.md` and `.agents/rules/system-architect.md`.
+Always load and enforce `.agents/rules/architectural-invariants.md` and `.agents/rules/system-architect.md`.
 
 ---
 

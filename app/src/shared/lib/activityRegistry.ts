@@ -54,7 +54,7 @@ export const TIER_2_KIND_REGISTRY: Record<string, Omit<ActivityDisplayConfig, "s
 };
 
 /**
- * Three-tier cascade resolution function per design-spec.md §8 and ipc-spec.md §4.1:
+ * Three-tier cascade resolution function per DESIGN.md §8 and ipc-spec.md §4.1:
  * 1. activity.name
  * 2. activity.kind
  * 3. interactionState

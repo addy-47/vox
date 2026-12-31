@@ -1,10 +1,10 @@
 ---
 title: "Vox Frontend Architecture"
 audience: "Internal — agents & contributors needing quick, accurate context"
-last_updated: 2026-11-14
+last_updated: 2026-12-31
 owners: "frontend-engineer role"
 related_docs:
-  - "docs/specs/design-spec.md — Authoritative design system (tokens, type, elevation)"
+  - "DESIGN.md — Authoritative design system (tokens, type, elevation)"
   - "docs/backend.md           — Rust backend, IPC events, provider architecture"
   - "docs/features/performance-memory-optimizations.md — Sole owner of perf/memory details"
   - "docs/specs/dictation-spec.md            — Dictation subsystem & output architecture"
@@ -18,7 +18,7 @@ related_docs:
 - **Audience:** internal. Other agents and contributors use this to get accurate, fast context on the React/Tauri UI without reading every file.
 - **Scope:** the frontend only — `app/src/`. Backend pipeline logic, IPC event contracts, and design tokens live in the referenced docs (see header). This file _consumes and points_, it does not duplicate them.
 - **Convention:** every technical claim uses a `path/to/file.ts` or `dir/` pointer, never invented code. Schemas and types are linked, not pasted.
-- **Non-goals:** not a design-token reference (→ `docs/specs/design-spec.md`), not a backend/IPC spec (→ `docs/backend.md` §8), not a performance ledger (→ `docs/features/performance-memory-optimizations.md`).
+- **Non-goals:** not a design-token reference (→ `DESIGN.md`), not a backend/IPC spec (→ `docs/backend.md` §8), not a performance ledger (→ `docs/features/performance-memory-optimizations.md`).
 
 ## 1. Overview — dual-surface model
 
@@ -42,7 +42,7 @@ Pinned versions live in `app/package.json`. Summary:
 | Build           | Vite 7                         | `pnpm build` = `tsc && vite build`                                  |
 | Desktop runtime | Tauri 2.11                     | Two/three webviews over a Rust core                                 |
 | State           | Zustand 5                      | Single settings store, draft/committed pattern                      |
-| Styling         | Tailwind 4 + shadcn primitives | Glassmorphism "Liquid Space" system (→ `docs/specs/design-spec.md`) |
+| Styling         | Tailwind 4 + shadcn primitives | Glassmorphism "Liquid Space" system (→ `DESIGN.md`) |
 | Animation       | Framer Motion 12               | Mood-synced, frame-throttled                                        |
 | 3D / WebGL      | Three 0.184                    | Memory graph engine only                                            |
 | Routing         | react-router-dom 7             | File-based lazy routes in `App.tsx`                                 |
@@ -157,13 +157,13 @@ Commands are issued via the service modules in §6 — `pipelineService.ts` (`st
 
 ## 10. Design system consumption
 
-Frontend consumes — it does not redefine — the design system in `docs/specs/design-spec.md`:
+Frontend consumes — it does not redefine — the design system in `DESIGN.md`:
 
-- **Tokens** are CSS variables (`rgb(var(--token))`) declared in `app/src/index.css` and mirrored in `design-spec.md` frontmatter.
+- **Tokens** are CSS variables (`rgb(var(--token))`) declared in `app/src/index.css` and mirrored in `DESIGN.md` frontmatter.
 - **Elevation** uses the closed glass system (`.glass-whisper` / `.glass-surface` / `.glass-card`). Do not invent a new level.
-- **Type roles** (`font-display` / `font-sans` / `font-mono`) and the uppercase policy are enforced by `design-spec.md` §4.
+- **Type roles** (`font-display` / `font-sans` / `font-mono`) and the uppercase policy are enforced by `DESIGN.md` §4.
 - **Custom Tooltip** (`shared/ui/Tooltip.tsx`) is mandatory for hover explanations.
-- The `impeccable` design-system detector enforces token/size compliance against `docs/specs/design-spec.md`.
+- The `impeccable` design-system detector enforces token/size compliance against `DESIGN.md`.
 
 ## 11. Performance & memory invariants
 
@@ -184,7 +184,7 @@ General rule from `frontend-engineer.md`: anything visually heavy is memoized an
 
 - **Breakpoints** — desktop `≥1024px` (floating `EdgeNav` capsule + monitoring popover bottom-left); compact `<1024px` (monitoring becomes a 4th `EdgeNav` tab routed to `/monitoring`, soft glass fade mask, `pb-[110px]` scroll padding). Viewport transitions are handled bidirectionally in `ResponsiveLayout.tsx:32-53` — never break this (code-style-guide layout rules).
 - **Orb scaling** — mobile `min(92vw, 85vh)`, desktop `min(70vw, 65vh)`; do not change without design review.
-- **Overlay stack** — `shared/lib/overlayStack.ts` is the single FILO authority. `installOverlayStack()` (called once in `App.tsx`) installs capture-phase `keydown` (Escape pops topmost) and `pointerdown` (outside-click dismisses topmost if `dismissOnOutside`). Surfaces register via `useOverlay` (`shared/hooks/useOverlay.ts`) and `Drawer` (`shared/ui/Drawer.tsx`). Tier model: `docs/specs/design-spec.md` §13 (Tier 0 accordion cards, Tier 1 popovers, Tier 2 bottom drawers). Surfaces must not add their own Escape listeners. Edge panels (`EdgePanel`/`usePanelState`) provide per-edge exclusivity (left sessions + right help/notifications open simultaneously).
+- **Overlay stack** — `shared/lib/overlayStack.ts` is the single FILO authority. `installOverlayStack()` (called once in `App.tsx`) installs capture-phase `keydown` (Escape pops topmost) and `pointerdown` (outside-click dismisses topmost if `dismissOnOutside`). Surfaces register via `useOverlay` (`shared/hooks/useOverlay.ts`) and `Drawer` (`shared/ui/Drawer.tsx`). Tier model: `DESIGN.md` §13 (Tier 0 accordion cards, Tier 1 popovers, Tier 2 bottom drawers). Surfaces must not add their own Escape listeners. Edge panels (`EdgePanel`/`usePanelState`) provide per-edge exclusivity (left sessions + right help/notifications open simultaneously).
 
 ## 13. Resilience
 
@@ -218,11 +218,11 @@ app/src/
 
 ## Appendix B — Cross-links
 
-- `docs/specs/design-spec.md` — tokens, type system, elevation, motion, accessibility (authoritative).
+- `DESIGN.md` — tokens, type system, elevation, motion, accessibility (authoritative).
 - `docs/backend.md` — Rust architecture, IPC event contract (§8), settings reload policies (§10).
 - `docs/features/performance-memory-optimizations.md` — **SSOT for all perf/memory detail** (frontend §11 + backend §1).
 - `docs/specs/dictation-spec.md` — dictation subsystem & output architecture.
 - `AGENTS.md §2` — workspace directory map. `AGENTS.md §5` — system invariants (dictation axes, lazy windows, drawer portal).
-Keyboard contract: `app/src/data/shortcuts.ts` (SSOT) + `docs/specs/design-spec.md` §14; spatial nav zones via `shared/lib/spatialNavigation.ts`.
+Keyboard contract: `app/src/data/shortcuts.ts` (SSOT) + `DESIGN.md` §14; spatial nav zones via `shared/lib/spatialNavigation.ts`.
 - `.agents/rules/frontend-engineer.md` — frontend role invariants. `.agents/rules/code-style-guide.md` — Rust + TS standards.
 ```
